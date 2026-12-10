@@ -53,9 +53,11 @@ import com.yawave.app.ui.screens.SearchPage
 import com.yawave.app.ui.screens.SettingsPage
 import com.yawave.app.ui.screens.WavePage
 import com.yawave.app.ui.shell.AppShell
+import com.yawave.app.ui.shell.SplashScreenHost
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.NavDirection
+import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.launch
@@ -99,139 +101,154 @@ fun App() {
         }
     }
 
-    val initialStrings = remember(settingsStorage) { stringsForLang(settingsStorage.load().lang) }
+    val initialSettings = remember(settingsStorage) { settingsStorage.load() }
+    val initialStrings = remember(initialSettings) { stringsForLang(initialSettings.lang) }
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val initialDark = remember(initialSettings, systemDark) {
+        when (initialSettings.parsedThemeMode()) {
+            ThemeMode.Dark -> true
+            ThemeMode.Light -> false
+            ThemeMode.System -> systemDark
+        }
+    }
 
-    CompositionLocalProvider(
-        LocalSpriteSheet provides sprite,
-        LocalStrings provides initialStrings,
+    SplashScreenHost(
+        dark = initialDark,
+        smoothMotion = initialSettings.smoothMotion,
     ) {
-        when (val state = authState) {
-            AuthUiState.CheckingSession -> {
-                YaWaveTheme(
-                    dark = true,
-                    bodyFontFamily = fonts.body,
-                    headlineFontFamily = fonts.headline,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledBasic),
-                        contentAlignment = Alignment.Center,
+        CompositionLocalProvider(
+            LocalSpriteSheet provides sprite,
+            LocalStrings provides initialStrings,
+        ) {
+            when (val state = authState) {
+                AuthUiState.CheckingSession -> {
+                    YaWaveTheme(
+                        dark = initialDark,
+                        customAccent = initialSettings.customAccent,
+                        bodyFontFamily = fonts.body,
+                        headlineFontFamily = fonts.headline,
                     ) {
-                        YaSpinner(color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledBasic),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            YaSpinner(color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled)
+                        }
                     }
                 }
-            }
 
-            is AuthUiState.LoggedOut -> {
-                YaWaveTheme(
-                    dark = true,
-                    bodyFontFamily = fonts.body,
-                    headlineFontFamily = fonts.headline,
-                ) {
-                    LoginScreen(
-                        state = state,
-                        onStartDeviceFlow = authController::startDeviceFlow,
-                        onCancelDeviceFlow = authController::cancelDeviceFlow,
-                        onOpenVerificationUrl = authController::openVerificationPage,
-                    )
-                }
-            }
-
-            is AuthUiState.Authenticated -> {
-                var reloadNonce by remember { mutableIntStateOf(0) }
-
-                key(state.accountStatus.account?.uid, reloadNonce) {
-                val appStore = remember(state.accountStatus.account?.uid, reloadNonce) {
-                    AppStore(
-                        api = api,
-                        scope = scope,
-                        initialAccount = state.accountStatus,
-                        audioPlayer = audioPlayer,
-                        settingsStorage = settingsStorage,
-                        onReloadApp = { reloadNonce++ },
-                    )
-                }
-                DisposableEffect(appStore) {
-                    onDispose { appStore.release() }
-                }
-                LaunchedEffect(appStore) {
-                    appStore.bootstrap()
-                }
-                val uiState by appStore.state.collectAsState()
-                val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
-
-                val effectiveDark = when (uiState.themeMode) {
-                    com.yawave.app.ui.state.ThemeMode.Dark -> true
-                    com.yawave.app.ui.state.ThemeMode.Light -> false
-                    com.yawave.app.ui.state.ThemeMode.System -> systemDark
+                is AuthUiState.LoggedOut -> {
+                    YaWaveTheme(
+                        dark = initialDark,
+                        customAccent = initialSettings.customAccent,
+                        bodyFontFamily = fonts.body,
+                        headlineFontFamily = fonts.headline,
+                    ) {
+                        LoginScreen(
+                            state = state,
+                            onStartDeviceFlow = authController::startDeviceFlow,
+                            onCancelDeviceFlow = authController::cancelDeviceFlow,
+                            onOpenVerificationUrl = authController::openVerificationPage,
+                        )
+                    }
                 }
 
-                val strings = remember(uiState.lang) { stringsForLang(uiState.lang) }
+                is AuthUiState.Authenticated -> {
+                    var reloadNonce by remember { mutableIntStateOf(0) }
 
-                CompositionLocalProvider(LocalStrings provides strings) {
-                YaWaveTheme(
-                    dark = effectiveDark,
-                    customAccent = uiState.customAccent,
-                    bodyFontFamily = fonts.body,
-                    headlineFontFamily = fonts.headline,
-                ) {
-                    AppShell(
-                        state = uiState,
-                        store = appStore,
-                        onLogout = authController::logout,
-                        pageContent = { narrow ->
-                            AnimatedContent(
-                                targetState = uiState.route,
-                                transitionSpec = {
-                                    when (uiState.navDirection) {
-                                        NavDirection.Back ->
-                                            (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                                                slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 })
-                                                .togetherWith(
-                                                    fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                                                        slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { it / 14 },
-                                                )
-                                        NavDirection.Forward ->
-                                            (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                                                slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 10 })
-                                                .togetherWith(
-                                                    fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                                                        slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { -it / 14 },
-                                                )
-                                        NavDirection.Tab ->
-                                            (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                                                slideInVertically(tween(220, easing = FastOutSlowInEasing)) { 12 })
-                                                .togetherWith(fadeOut(tween(110, easing = FastOutSlowInEasing)))
+                    key(state.accountStatus.account?.uid, reloadNonce) {
+                    val appStore = remember(state.accountStatus.account?.uid, reloadNonce) {
+                        AppStore(
+                            api = api,
+                            scope = scope,
+                            initialAccount = state.accountStatus,
+                            audioPlayer = audioPlayer,
+                            settingsStorage = settingsStorage,
+                            onReloadApp = { reloadNonce++ },
+                        )
+                    }
+                    DisposableEffect(appStore) {
+                        onDispose { appStore.release() }
+                    }
+                    LaunchedEffect(appStore) {
+                        appStore.bootstrap()
+                    }
+                    val uiState by appStore.state.collectAsState()
+
+                    val effectiveDark = when (uiState.themeMode) {
+                        ThemeMode.Dark -> true
+                        ThemeMode.Light -> false
+                        ThemeMode.System -> systemDark
+                    }
+
+                    val strings = remember(uiState.lang) { stringsForLang(uiState.lang) }
+
+                    CompositionLocalProvider(LocalStrings provides strings) {
+                    YaWaveTheme(
+                        dark = effectiveDark,
+                        customAccent = uiState.customAccent,
+                        bodyFontFamily = fonts.body,
+                        headlineFontFamily = fonts.headline,
+                    ) {
+                        AppShell(
+                            state = uiState,
+                            store = appStore,
+                            onLogout = authController::logout,
+                            pageContent = { narrow ->
+                                AnimatedContent(
+                                    targetState = uiState.route,
+                                    transitionSpec = {
+                                        when (uiState.navDirection) {
+                                            NavDirection.Back ->
+                                                (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                                    slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 })
+                                                    .togetherWith(
+                                                        fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                                            slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { it / 14 },
+                                                    )
+                                            NavDirection.Forward ->
+                                                (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                                    slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 10 })
+                                                    .togetherWith(
+                                                        fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                                            slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { -it / 14 },
+                                                    )
+                                            NavDirection.Tab ->
+                                                (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                                    slideInVertically(tween(220, easing = FastOutSlowInEasing)) { 12 })
+                                                    .togetherWith(fadeOut(tween(110, easing = FastOutSlowInEasing)))
+                                        }
+                                    },
+                                    label = "routeTransition",
+                                ) { route ->
+                                    when (route) {
+                                        AppRoute.Wave -> WavePage(uiState, appStore, narrow)
+                                        AppRoute.Search -> SearchPage(uiState, appStore, narrow)
+                                        AppRoute.Trends -> LandingPage("main", strings.navTrends, uiState, appStore, narrow)
+                                        AppRoute.Concerts -> LandingPage("concerts", strings.navConcerts, uiState, appStore, narrow)
+                                        AppRoute.NonMusic -> LandingPage("non_music", strings.navNonMusic, uiState, appStore, narrow)
+                                        AppRoute.Collection -> CollectionPage(uiState, appStore, narrow)
+                                        is AppRoute.CollectionSection -> CollectionSectionPage(uiState, appStore, narrow)
+                                        is AppRoute.ListPage -> ListPage(uiState, appStore, narrow)
+                                        is AppRoute.Artist -> ArtistPage(uiState, appStore, narrow)
+                                        AppRoute.Artists -> MyArtistsPage(uiState, appStore, narrow)
+                                        AppRoute.Settings -> SettingsPage(uiState, appStore, narrow, authController::logout)
+                                        is AppRoute.Grid -> GridPage(route.title, route.cards, uiState, appStore, narrow)
+                                        AppRoute.Chart -> ChartPage(uiState, appStore, narrow)
+                                        AppRoute.History -> HistoryPage(uiState, appStore, narrow)
+                                        is AppRoute.Landing -> LandingPage(route.skeletonId, route.title.ifEmpty { strings.navSectionFallback }, uiState, appStore, narrow)
                                     }
-                                },
-                                label = "routeTransition",
-                            ) { route ->
-                                when (route) {
-                                    AppRoute.Wave -> WavePage(uiState, appStore, narrow)
-                                    AppRoute.Search -> SearchPage(uiState, appStore, narrow)
-                                    AppRoute.Trends -> LandingPage("main", strings.navTrends, uiState, appStore, narrow)
-                                    AppRoute.Concerts -> LandingPage("concerts", strings.navConcerts, uiState, appStore, narrow)
-                                    AppRoute.NonMusic -> LandingPage("non_music", strings.navNonMusic, uiState, appStore, narrow)
-                                    AppRoute.Collection -> CollectionPage(uiState, appStore, narrow)
-                                    is AppRoute.CollectionSection -> CollectionSectionPage(uiState, appStore, narrow)
-                                    is AppRoute.ListPage -> ListPage(uiState, appStore, narrow)
-                                    is AppRoute.Artist -> ArtistPage(uiState, appStore, narrow)
-                                    AppRoute.Artists -> MyArtistsPage(uiState, appStore, narrow)
-                                    AppRoute.Settings -> SettingsPage(uiState, appStore, narrow, authController::logout)
-                                    is AppRoute.Grid -> GridPage(route.title, route.cards, uiState, appStore, narrow)
-                                    AppRoute.Chart -> ChartPage(uiState, appStore, narrow)
-                                    AppRoute.History -> HistoryPage(uiState, appStore, narrow)
-                                    is AppRoute.Landing -> LandingPage(route.skeletonId, route.title.ifEmpty { strings.navSectionFallback }, uiState, appStore, narrow)
                                 }
-                            }
-                        },
-                        modalOverlay = { modal, logout ->
-                            ModalOverlay(modal = modal, state = uiState, store = appStore, onLogout = logout)
-                        },
-                    )
-                }
-                }
+                            },
+                            modalOverlay = { modal, logout ->
+                                ModalOverlay(modal = modal, state = uiState, store = appStore, onLogout = logout)
+                            },
+                        )
+                    }
+                    }
+                    }
                 }
             }
         }
