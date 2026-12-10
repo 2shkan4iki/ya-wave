@@ -70,8 +70,10 @@ import kotlin.math.roundToInt
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.SoundSettingsDropdown
 import com.yawave.app.ui.components.TrackDropdownMenu
@@ -306,6 +308,9 @@ fun DesktopPlayerBar(
                         }
                         if (track?.explicit == true) {
                             ExplicitMark(tint = Color.White.copy(alpha = 0.55f))
+                        }
+                        if (track != null && track.id in LocalSloplessAiTrackIds.current) {
+                            AiBadge()
                         }
                         if (track != null) {
                             Box {

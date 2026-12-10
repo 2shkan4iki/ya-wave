@@ -24,6 +24,8 @@ import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.HotkeyAction
+import com.yawave.app.ui.state.SettingsSection
+import com.yawave.app.ui.state.SloplessMode
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.WaveAnimationStyle
 import com.yawave.app.ui.theme.YaWaveTheme
@@ -453,6 +455,150 @@ class SettingsPageRenderTest {
         } finally {
             scene.close()
         }
+
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun settingsDetailPagesRenderCleanlyAcrossAllSectionsAndLanguages() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+
+        val baseState = AppUiState(
+            route = AppRoute.Settings,
+            canBack = true,
+            darkTheme = true,
+            crossfade = true,
+            crossfadeSecs = 5,
+            disableAds = true,
+            djMix = true,
+            trackColorAccent = true,
+            accentColorHex = "#8B62F7",
+            playerBlurredBg = true,
+            playerBeatPulse = true,
+            playerCoverShake = false,
+            playerPulseSharpness = 25,
+            waveLiveAura = true,
+            waveAuraPulse = true,
+            waveVideoClips = true,
+            waveTrackCover = true,
+            sloplessEnabled = true,
+            sloplessMode = SloplessMode.Balanced,
+            sloplessArtistThreshold = 10,
+            uncensoredTracks = true,
+        )
+
+        for (section in SettingsSection.entries) {
+            for (lang in listOf("ru", "en")) {
+                for (dark in listOf(true, false)) {
+                    val scene = ImageComposeScene(width = 1024, height = 800, density = Density(1f)) {
+                        YaWaveTheme(dark = dark) {
+                            CompositionLocalProvider(
+                                LocalSpriteSheet provides sprite,
+                                com.yawave.app.ui.i18n.LocalStrings provides com.yawave.app.ui.i18n.stringsForLang(lang),
+                            ) {
+                                SettingsDetailPage(
+                                    section = section,
+                                    state = baseState.copy(
+                                        route = AppRoute.SettingsDetail(section),
+                                        darkTheme = dark,
+                                        lang = lang,
+                                    ),
+                                    store = store,
+                                    narrow = false,
+                                )
+                            }
+                        }
+                    }
+                    try {
+                        val img = scene.render()
+                        assertEquals(1024, img.width)
+                        assertEquals(800, img.height)
+                    } finally {
+                        scene.close()
+                    }
+                }
+            }
+        }
+
+        // Verify navigation into SettingsDetail and back to Settings
+        store.navigate(AppRoute.Settings)
+        store.navigate(AppRoute.SettingsDetail(SettingsSection.Appearance))
+        assertEquals(AppRoute.SettingsDetail(SettingsSection.Appearance), store.state.value.route)
+        assertTrue(store.state.value.canBack)
+        store.back()
+        assertEquals(AppRoute.Settings, store.state.value.route)
+
+        // Verify UI state setters & mutual exclusions
+        store.setDisableAds(true)
+        assertTrue(store.state.value.disableAds)
+
+        store.setCrossfade(true)
+        assertTrue(store.state.value.crossfade)
+        assertFalse(store.state.value.djMix)
+        store.setDjMix(true)
+        assertTrue(store.state.value.djMix)
+        assertFalse(store.state.value.crossfade)
+        store.setCrossfade(true)
+        assertTrue(store.state.value.crossfade)
+        assertFalse(store.state.value.djMix)
+
+        store.setTrackColorAccent(true)
+        assertTrue(store.state.value.trackColorAccent)
+        store.setAccentColorHex("#7c4dff")
+        assertEquals("#7C4DFF", store.state.value.accentColorHex)
+        assertFalse(store.state.value.trackColorAccent)
+
+        store.setPlayerPulseSharpness(120)
+        assertEquals(100, store.state.value.playerPulseSharpness)
+
+        store.setSloplessEnabled(true)
+        store.setSloplessBlockEnabled(true)
+        assertTrue(store.state.value.sloplessBlockEnabled)
+        store.setSloplessEnabled(false)
+        assertFalse(store.state.value.sloplessBlockEnabled)
+
+        store.setWaveLiveAura(true)
+        store.setWaveAuraPulse(true)
+        assertTrue(store.state.value.waveLiveAura)
+        assertTrue(store.state.value.waveAuraPulse)
+        store.setWaveVideoClips(true)
+        assertFalse(store.state.value.waveLiveAura)
+        assertFalse(store.state.value.waveAuraPulse)
+        store.setWaveLiveAura(true)
+        assertFalse(store.state.value.waveLiveAura, "Live aura must stay locked while video clips are enabled")
+        store.setWaveVideoClips(false)
+        store.setWaveLiveAura(true)
+        assertTrue(store.state.value.waveLiveAura)
+        store.setWaveTrackCover(true)
+        assertFalse(store.state.value.waveLiveAura)
+        assertFalse(store.state.value.waveAuraPulse)
+
+        store.setPlayerBeatPulse(true)
+        store.setPlayerCoverShake(true)
+        assertTrue(store.state.value.playerCoverShake)
+        store.setPlayerBeatPulse(false)
+        assertFalse(store.state.value.playerCoverShake)
+
+        store.setSloplessMode(SloplessMode.Paranoid)
+        assertEquals(SloplessMode.Paranoid, store.state.value.sloplessMode)
+        store.setSloplessArtistThreshold(25)
+        assertEquals(25, store.state.value.sloplessArtistThreshold)
+
+        store.setUncensoredTracks(true)
+        assertTrue(store.state.value.uncensoredTracks)
+        store.setUncensoredTracks(false)
+        assertFalse(store.state.value.uncensoredTracks)
+
+        // Verify FckCensor list_v2 parsing & URL resolution
+        val parsedCensor = com.yawave.app.network.FckCensorService.parseListV2(
+            """{"sources":[{"supportedVersions":">=2.0.0","tracks":{"101":{"title":"Uncensored"}},"tracksStorages":[{"urlTemplate":"https://cdn.example.com/%%.mp3","trackIds":["101"]}]}]}""",
+        )
+        assertEquals("https://cdn.example.com/101.mp3", com.yawave.app.network.FckCensorService.resolveAudioUrl("101", "https://cdn.example.com/%%.mp3"))
+        assertTrue(parsedCensor.toString().isNotEmpty())
 
         scope.cancel()
         api.close()

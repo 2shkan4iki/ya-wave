@@ -12,6 +12,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.YaSpinner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -50,6 +51,7 @@ import com.yawave.app.ui.screens.ListPage
 import com.yawave.app.ui.screens.ModalOverlay
 import com.yawave.app.ui.screens.MyArtistsPage
 import com.yawave.app.ui.screens.SearchPage
+import com.yawave.app.ui.screens.SettingsDetailPage
 import com.yawave.app.ui.screens.SettingsPage
 import com.yawave.app.ui.screens.WavePage
 import com.yawave.app.ui.shell.AppShell
@@ -59,6 +61,7 @@ import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.NavDirection
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
+import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.launch
 
@@ -184,11 +187,26 @@ fun App() {
                     }
 
                     val strings = remember(uiState.lang) { stringsForLang(uiState.lang) }
+                    val (effectiveCustomAccent, effectiveAccent) = remember(
+                        uiState.trackColorAccent,
+                        uiState.accentColorHex,
+                        uiState.player.currentTrack?.color,
+                    ) {
+                        ColorExtractor.resolveEffectiveAccent(
+                            trackColorAccent = uiState.trackColorAccent,
+                            accentColorHex = uiState.accentColorHex,
+                            trackColor = uiState.player.currentTrack?.color,
+                        )
+                    }
 
-                    CompositionLocalProvider(LocalStrings provides strings) {
+                    CompositionLocalProvider(
+                        LocalStrings provides strings,
+                        LocalSloplessAiTrackIds provides if (uiState.sloplessEnabled) uiState.sloplessAiTrackIds else emptySet(),
+                    ) {
                     YaWaveTheme(
                         dark = effectiveDark,
-                        customAccent = uiState.customAccent,
+                        customAccent = effectiveCustomAccent,
+                        accent = effectiveAccent,
                         bodyFontFamily = fonts.body,
                         headlineFontFamily = fonts.headline,
                     ) {
@@ -235,6 +253,7 @@ fun App() {
                                         is AppRoute.Artist -> ArtistPage(uiState, appStore, narrow)
                                         AppRoute.Artists -> MyArtistsPage(uiState, appStore, narrow)
                                         AppRoute.Settings -> SettingsPage(uiState, appStore, narrow, authController::logout)
+                                        is AppRoute.SettingsDetail -> SettingsDetailPage(route.section, uiState, appStore, narrow)
                                         is AppRoute.Grid -> GridPage(route.title, route.cards, uiState, appStore, narrow)
                                         AppRoute.Chart -> ChartPage(uiState, appStore, narrow)
                                         AppRoute.History -> HistoryPage(uiState, appStore, narrow)

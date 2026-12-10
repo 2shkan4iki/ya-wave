@@ -129,6 +129,23 @@ class AppStore(
             allowExplicit = initialSettings.allowExplicit,
             lessAi = initialSettings.lessAi,
             autostart = initialSettings.autostart,
+            disableAds = initialSettings.disableAds,
+            djMix = initialSettings.djMix,
+            trackColorAccent = initialSettings.trackColorAccent,
+            accentColorHex = initialSettings.accentColorHex,
+            playerBlurredBg = initialSettings.playerBlurredBg,
+            playerBeatPulse = initialSettings.playerBeatPulse,
+            playerCoverShake = initialSettings.playerCoverShake,
+            playerPulseSharpness = initialSettings.playerPulseSharpness,
+            waveLiveAura = initialSettings.waveLiveAura,
+            waveAuraPulse = initialSettings.waveAuraPulse,
+            waveVideoClips = initialSettings.waveVideoClips,
+            waveTrackCover = initialSettings.waveTrackCover,
+            sloplessEnabled = initialSettings.sloplessEnabled,
+            sloplessBlockEnabled = initialSettings.sloplessBlockEnabled,
+            sloplessMode = initialSettings.parsedSloplessMode(),
+            sloplessArtistThreshold = initialSettings.sloplessArtistThreshold,
+            uncensoredTracks = initialSettings.uncensoredTracks,
             lang = initialSettings.lang,
             audioQuality = initialSettings.audioQuality,
             logVolume = initialSettings.logVolume,
@@ -188,6 +205,8 @@ class AppStore(
     internal val pendingWaveFeedbacks = mutableListOf<JsonElement>()
     private var activeAudioGen: Long = -1L
     private var trackEndedHandledForGen: Long = -1L
+    private var crossfadeTriggeredForGen: Long = -1L
+    private var sloplessCheckJob: Job? = null
     private var currentStreamExpectsFlac: Boolean = false
     private var flacFallbackAttemptedForGen: Long = -1L
     private var pendingSeekSec: Float? = null
@@ -199,6 +218,11 @@ class AppStore(
         api.addToEnd = initialSettings.addToEnd
         api.allowExplicit = initialSettings.allowExplicit
         api.lessAi = initialSettings.lessAi
+        com.yawave.app.network.FckCensorService.enabled = initialSettings.uncensoredTracks
+        com.yawave.app.audio.BassMeterBus.setSharpnessPercent(initialSettings.playerPulseSharpness)
+        if (initialSettings.uncensoredTracks) {
+            preloadFckCensorCatalog()
+        }
         if (initialAccount != null) {
             api.setHasPlus(initialAccount.plus?.hasPlus == true)
         }
@@ -206,6 +230,7 @@ class AppStore(
             val st = _state.value
             val p = st.player
             audioPlayer.setLoudness(if (st.logVolume) AudioLoudness.Decibels else AudioLoudness.Square)
+            audioPlayer.setNormalizeVolume(st.normalizeVolume)
             audioPlayer.setEqualizer(st.eq)
             audioPlayer.setVolume(p.volume)
             audioPlayer.setMuted(p.muted)
@@ -260,6 +285,23 @@ class AppStore(
             allowExplicit = st.allowExplicit,
             lessAi = st.lessAi,
             autostart = st.autostart,
+            disableAds = st.disableAds,
+            djMix = st.djMix,
+            trackColorAccent = st.trackColorAccent,
+            accentColorHex = st.accentColorHex,
+            playerBlurredBg = st.playerBlurredBg,
+            playerBeatPulse = st.playerBeatPulse,
+            playerCoverShake = st.playerCoverShake,
+            playerPulseSharpness = st.playerPulseSharpness,
+            waveLiveAura = st.waveLiveAura,
+            waveAuraPulse = st.waveAuraPulse,
+            waveVideoClips = st.waveVideoClips,
+            waveTrackCover = st.waveTrackCover,
+            sloplessEnabled = st.sloplessEnabled,
+            sloplessBlockEnabled = st.sloplessBlockEnabled,
+            sloplessMode = st.sloplessMode.name,
+            sloplessArtistThreshold = st.sloplessArtistThreshold,
+            uncensoredTracks = st.uncensoredTracks,
             lang = st.lang,
             sidebarCollapsed = st.sidebarCollapsed,
             lastTrack = p.currentTrack?.let(PersistedTrack::fromTrack),
@@ -773,7 +815,7 @@ class AppStore(
             AppRoute.Chart -> loadChart()
             AppRoute.History -> loadHistory()
             is AppRoute.Landing -> loadLanding(route.skeletonId)
-            AppRoute.Settings, is AppRoute.Grid -> Unit
+            AppRoute.Settings, is AppRoute.SettingsDetail, is AppRoute.Grid -> Unit
         }
     }
 
@@ -799,6 +841,23 @@ class AppStore(
     fun setAllowExplicit(enabled: Boolean) = settingsController.setAllowExplicit(enabled)
     fun setLessAi(enabled: Boolean) = settingsController.setLessAi(enabled)
     fun setAutostart(enabled: Boolean) = settingsController.setAutostart(enabled)
+    fun setDisableAds(enabled: Boolean) = settingsController.setDisableAds(enabled)
+    fun setDjMix(enabled: Boolean) = settingsController.setDjMix(enabled)
+    fun setTrackColorAccent(enabled: Boolean) = settingsController.setTrackColorAccent(enabled)
+    fun setAccentColorHex(hex: String) = settingsController.setAccentColorHex(hex)
+    fun setPlayerBlurredBg(enabled: Boolean) = settingsController.setPlayerBlurredBg(enabled)
+    fun setPlayerBeatPulse(enabled: Boolean) = settingsController.setPlayerBeatPulse(enabled)
+    fun setPlayerCoverShake(enabled: Boolean) = settingsController.setPlayerCoverShake(enabled)
+    fun setPlayerPulseSharpness(value: Int) = settingsController.setPlayerPulseSharpness(value)
+    fun setWaveLiveAura(enabled: Boolean) = settingsController.setWaveLiveAura(enabled)
+    fun setWaveAuraPulse(enabled: Boolean) = settingsController.setWaveAuraPulse(enabled)
+    fun setWaveVideoClips(enabled: Boolean) = settingsController.setWaveVideoClips(enabled)
+    fun setWaveTrackCover(enabled: Boolean) = settingsController.setWaveTrackCover(enabled)
+    fun setSloplessEnabled(enabled: Boolean) = settingsController.setSloplessEnabled(enabled)
+    fun setSloplessBlockEnabled(enabled: Boolean) = settingsController.setSloplessBlockEnabled(enabled)
+    fun setSloplessMode(mode: SloplessMode) = settingsController.setSloplessMode(mode)
+    fun setSloplessArtistThreshold(percent: Int) = settingsController.setSloplessArtistThreshold(percent)
+    fun setUncensoredTracks(enabled: Boolean) = settingsController.setUncensoredTracks(enabled)
     fun clearCache() = settingsController.clearCache()
     fun setLang(lang: String) = settingsController.setLang(lang)
     fun requestLangChange(targetLang: String) = settingsController.requestLangChange(targetLang)
@@ -1069,7 +1128,12 @@ class AppStore(
         selectQueueIndexInternal(index, recordFeedback = true)
     }
 
-    private fun selectQueueIndexInternal(index: Int, recordFeedback: Boolean) {
+    private fun selectQueueIndexInternal(
+        index: Int,
+        recordFeedback: Boolean,
+        crossfadeSec: Float = 0f,
+        djMode: Boolean = false,
+    ) {
         val p = _state.value.player
         if (index !in p.queue.indices) return
         val prevTrack = p.currentTrack
@@ -1096,7 +1160,7 @@ class AppStore(
                 ),
             )
         }
-        startTrackPlayback(track)
+        startTrackPlayback(track, crossfadeSec = crossfadeSec, djMode = djMode)
         loadTrackMetadata(track)
         if (p.isWaveQueue) {
             maybeFetchMoreWaveTracks()
@@ -1296,21 +1360,113 @@ class AppStore(
         }
     }
 
-    internal fun startTrackPlayback(track: Track, startPositionSec: Float = 0f) {
+    internal fun preloadFckCensorCatalog() {
+        scope.launch {
+            runCatching { com.yawave.app.network.FckCensorService.ensureLoaded() }
+        }
+    }
+
+    internal fun checkCurrentTrackSlopless() {
+        val track = _state.value.player.currentTrack ?: return
+        checkTrackSlopless(track, playbackGeneration)
+    }
+
+    private fun checkTrackSlopless(track: Track, gen: Long) {
+        sloplessCheckJob?.cancel()
+        val st = _state.value
+        if (!st.sloplessEnabled) return
+        val artistIds = track.artistList.map { it.id }.filter { it.isNotBlank() }
+        val mode = st.sloplessMode
+        val threshold = st.sloplessArtistThreshold
+
+        sloplessCheckJob = scope.launch {
+            val isAi = runCatching {
+                com.yawave.app.network.SloplessService.checkTrack(
+                    trackId = track.id,
+                    artistIds = artistIds,
+                    mode = mode,
+                    thresholdPercent = threshold,
+                )
+            }.getOrDefault(false)
+
+            if (!isAi) return@launch
+            _state.update { it.copy(sloplessAiTrackIds = it.sloplessAiTrackIds + track.id) }
+
+            val cur = _state.value
+            if (cur.sloplessEnabled && cur.sloplessBlockEnabled && gen == playbackGeneration) {
+                delay(500L)
+                val latest = _state.value
+                if (latest.sloplessEnabled &&
+                    latest.sloplessBlockEnabled &&
+                    gen == playbackGeneration &&
+                    latest.player.currentTrack?.id == track.id
+                ) {
+                    showToast(strings.sloplessSkippedToast)
+                    nextTrack()
+                }
+            }
+        }
+    }
+
+    internal fun startTrackPlayback(
+        track: Track,
+        startPositionSec: Float = 0f,
+        crossfadeSec: Float = 0f,
+        djMode: Boolean = false,
+    ) {
         val gen = ++playbackGeneration
         trackEndedHandledForGen = -1L
+        crossfadeTriggeredForGen = -1L
         currentStreamExpectsFlac = false
         flacFallbackAttemptedForGen = -1L
         pendingSeekSec = startPositionSec.takeIf { it > 0f }
         streamLoadJob?.cancel()
-        audioPlayer?.stop()
+        if (crossfadeSec <= 0f) {
+            audioPlayer?.stop()
+        }
         lastPlayedAtMs = currentEpochMillis()
         lastPeriodicPersistAtMs = lastPlayedAtMs
         persistSettingsDebounced()
         if (audioPlayer == null) {
             startTicker()
         }
+        checkTrackSlopless(track, gen)
         streamLoadJob = scope.launch {
+            val uncensoredUrl = if (_state.value.uncensoredTracks) {
+                runCatching { com.yawave.app.network.FckCensorService.ensureLoaded() }
+                com.yawave.app.network.FckCensorService.replacementUrl(track.id)
+            } else {
+                null
+            }
+            if (gen != playbackGeneration) return@launch
+
+            if (uncensoredUrl != null) {
+                if (_state.value.player.currentTrack?.id == track.id) {
+                    _state.update { it.copy(player = it.player.copy(formatLabel = "UNCENSORED")) }
+                }
+                if (audioPlayer != null) {
+                    activeAudioGen = gen
+                    val shouldPlay = _state.value.player.isPlaying
+                    if (crossfadeSec > 0f && shouldPlay) {
+                        audioPlayer.crossfadeTo(
+                            url = uncensoredUrl,
+                            userAgent = api.userAgent(),
+                            expectFlac = false,
+                            durationSec = crossfadeSec,
+                            djMode = djMode,
+                        )
+                    } else {
+                        audioPlayer.load(
+                            url = uncensoredUrl,
+                            userAgent = api.userAgent(),
+                            autoPlay = shouldPlay,
+                            expectFlac = false,
+                        )
+                    }
+                }
+                return@launch
+            }
+
             api.streamUrl(track.id).onSuccess { stream ->
                 if (gen != playbackGeneration) return@onSuccess
                 val expectsFlac = stream.expectsFlac()
@@ -1321,12 +1477,22 @@ class AppStore(
                 if (audioPlayer != null) {
                     activeAudioGen = gen
                     val shouldPlay = _state.value.player.isPlaying
-                    audioPlayer.load(
-                        url = stream.url,
-                        userAgent = api.userAgent(),
-                        autoPlay = shouldPlay,
-                        expectFlac = expectsFlac,
-                    )
+                    if (crossfadeSec > 0f && shouldPlay) {
+                        audioPlayer.crossfadeTo(
+                            url = stream.url,
+                            userAgent = api.userAgent(),
+                            expectFlac = expectsFlac,
+                            durationSec = crossfadeSec,
+                            djMode = djMode,
+                        )
+                    } else {
+                        audioPlayer.load(
+                            url = stream.url,
+                            userAgent = api.userAgent(),
+                            autoPlay = shouldPlay,
+                            expectFlac = expectsFlac,
+                        )
+                    }
                 }
             }.onFailure { err ->
                 if (gen != playbackGeneration) return@onFailure
@@ -1396,6 +1562,35 @@ class AppStore(
                             lastPeriodicPersistAtMs = now
                             lastPlayedAtMs = now
                             persistSettingsDebounced()
+                        }
+                        val st = _state.value
+                        val p = st.player
+                        if ((st.crossfade || st.djMix) &&
+                            p.repeatMode != RepeatMode.One &&
+                            crossfadeTriggeredForGen != gen
+                        ) {
+                            val fadeSec = if (st.djMix) {
+                                com.yawave.app.audio.DjCrossover.DJ_DURATION_SECS
+                            } else {
+                                st.crossfadeSecs.toFloat()
+                            }
+                            val dur = p.durationSec
+                            if (dur > 3f * fadeSec && dur - audio.positionSec <= fadeSec) {
+                                val nextIdx = computeNextIndex(p, reshuffleOnWrap = true)
+                                if (nextIdx != null) {
+                                    crossfadeTriggeredForGen = gen
+                                    if (p.isWaveQueue) {
+                                        recordWaveFeedback("trackFinished", p.currentTrack, audio.positionSec)
+                                    }
+                                    selectQueueIndexInternal(
+                                        index = nextIdx,
+                                        recordFeedback = false,
+                                        crossfadeSec = fadeSec,
+                                        djMode = st.djMix,
+                                    )
+                                    return
+                                }
+                            }
                         }
                     }
                 }

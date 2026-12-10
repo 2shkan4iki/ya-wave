@@ -111,8 +111,14 @@ import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.RgbColor as ApiRgbColor
 import com.yawave.app.network.model.WheelItem
 import com.yawave.app.ui.assets.YaIconId
+import androidx.compose.foundation.Image
+import com.yawave.app.network.ClipsApi
+import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.components.rememberAuraClock
+import com.yawave.app.ui.components.rememberBeatLevel
 import com.yawave.app.ui.components.resolveCoverUrl
+import com.yawave.app.ui.wave.rememberWaveClipFrame
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.WaveTuneDropdown
@@ -282,17 +288,42 @@ fun WavePage(
         prevWasLiked = isLiked
     }
 
+    val clipsApi = remember { ClipsApi() }
+    var resolvedClipUrl by remember(currentTrack?.id, state.waveVideoClips) { mutableStateOf<String?>(null) }
+    LaunchedEffect(currentTrack?.id, state.waveVideoClips) {
+        if (!state.waveVideoClips || currentTrack == null) {
+            resolvedClipUrl = null
+        } else {
+            resolvedClipUrl = runCatching { clipsApi.resolveVideoUrl(store.api, currentTrack) }.getOrNull()
+        }
+    }
+    val clipFrame = rememberWaveClipFrame(
+        videoUrl = if (state.waveVideoClips) resolvedClipUrl else null,
+        playing = state.player.isPlaying,
+    )
+    val waveBeatLevel = rememberBeatLevel(
+        active = state.waveAuraPulse,
+        isPlaying = state.player.isPlaying,
+        sharpnessPercent = state.playerPulseSharpness,
+    )
+    val waveAuraTime = rememberAuraClock(active = state.waveLiveAura || state.waveAnimationStyle == WaveAnimationStyle.Aura)
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black),
     ) {
         if (narrow) {
-            WaveBackgroundAnimation(
-                style = state.waveAnimationStyle,
+            WaveBackgroundLayers(
+                state = state,
                 accentRgb = state.activeWaveColor,
                 isPlaying = isPlayingWave,
                 likePulseCount = likePulseCount,
+                clipFrame = clipFrame,
+                coverUrl = resolveCoverUrl(currentTrack?.cover, 800),
+                beatLevel = waveBeatLevel,
+                auraTime = waveAuraTime,
+                stageStartFraction = 0f,
                 centerXFraction = 0.5f,
                 centerYFraction = 0.42f,
                 modifier = Modifier.fillMaxSize(),
@@ -488,11 +519,16 @@ fun WavePage(
             val stageWeight = 1f - wheelWeight
 
             // Full-bleed animated Wave background centered on the right stage
-            WaveBackgroundAnimation(
-                style = state.waveAnimationStyle,
+            WaveBackgroundLayers(
+                state = state,
                 accentRgb = state.activeWaveColor,
                 isPlaying = isPlayingWave,
                 likePulseCount = likePulseCount,
+                clipFrame = clipFrame,
+                coverUrl = resolveCoverUrl(currentTrack?.cover, 800),
+                beatLevel = waveBeatLevel,
+                auraTime = waveAuraTime,
+                stageStartFraction = wheelWeight,
                 centerXFraction = wheelWeight + stageWeight / 2f,
                 centerYFraction = layout.auraCenterY,
                 modifier = Modifier.fillMaxSize(),
@@ -1261,6 +1297,127 @@ internal fun FitWaveTitle(
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun WaveBackgroundLayers(
+    state: AppUiState,
+    accentRgb: ApiRgbColor?,
+    isPlaying: Boolean,
+    likePulseCount: Int,
+    clipFrame: ImageBitmap?,
+    coverUrl: String?,
+    beatLevel: Float,
+    auraTime: Float,
+    stageStartFraction: Float,
+    centerXFraction: Float,
+    centerYFraction: Float,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val stageStartDp = maxWidth * stageStartFraction
+        val stageWidthDp = (maxWidth - stageStartDp).coerceAtLeast(1.dp)
+        val fadeWidthDp = minOf(260.dp, stageWidthDp * 0.45f)
+
+        val showClip = state.waveVideoClips && clipFrame != null
+        val showCover = !showClip && state.waveTrackCover && coverUrl != null
+
+        when {
+            showClip && clipFrame != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = stageStartDp),
+                ) {
+                    Image(
+                        bitmap = clipFrame,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.28f)),
+                    )
+                    if (stageStartFraction > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .width(fadeWidthDp)
+                                .fillMaxHeight()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        0.00f to Color.Black,
+                                        0.16f to Color.Black.copy(alpha = 0.95f),
+                                        0.38f to Color.Black.copy(alpha = 0.74f),
+                                        0.66f to Color.Black.copy(alpha = 0.40f),
+                                        1.00f to Color.Transparent,
+                                    ),
+                                ),
+                        )
+                    }
+                }
+            }
+
+            showCover -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = stageStartDp),
+                ) {
+                    AsyncImage(
+                        model = coverUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.28f)),
+                    )
+                    if (stageStartFraction > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .width(fadeWidthDp)
+                                .fillMaxHeight()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        0.00f to Color.Black,
+                                        0.16f to Color.Black.copy(alpha = 0.95f),
+                                        0.38f to Color.Black.copy(alpha = 0.74f),
+                                        0.66f to Color.Black.copy(alpha = 0.40f),
+                                        1.00f to Color.Transparent,
+                                    ),
+                                ),
+                        )
+                    }
+                }
+            }
+
+            state.waveLiveAura || state.waveAnimationStyle == WaveAnimationStyle.Aura -> {
+                BeatAuraCanvas(
+                    baseColor = accentRgb,
+                    bassLevel = if (state.waveAuraPulse) beatLevel else 0f,
+                    timeSec = auraTime,
+                    centerXFraction = centerXFraction,
+                    centerYFraction = centerYFraction,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            else -> {
+                OriginalWaveVibeCanvas(
+                    accentRgb = accentRgb,
+                    isPlaying = isPlaying,
+                    likePulseCount = likePulseCount,
+                    centerXFraction = centerXFraction,
+                    centerYFraction = centerYFraction,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
     }
 }
 

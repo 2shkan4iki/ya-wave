@@ -95,6 +95,23 @@ data class PersistedSettings(
     val allowExplicit: Boolean = true,
     val lessAi: Boolean = false,
     val autostart: Boolean = false,
+    val disableAds: Boolean = false,
+    val djMix: Boolean = false,
+    val trackColorAccent: Boolean = false,
+    val accentColorHex: String = "#FFDB4D",
+    val playerBlurredBg: Boolean = true,
+    val playerBeatPulse: Boolean = true,
+    val playerCoverShake: Boolean = false,
+    val playerPulseSharpness: Int = 25,
+    val waveLiveAura: Boolean = false,
+    val waveAuraPulse: Boolean = false,
+    val waveVideoClips: Boolean = false,
+    val waveTrackCover: Boolean = false,
+    val sloplessEnabled: Boolean = false,
+    val sloplessBlockEnabled: Boolean = false,
+    val sloplessMode: String = SloplessMode.Balanced.name,
+    val sloplessArtistThreshold: Int = 10,
+    val uncensoredTracks: Boolean = false,
     val lang: String = "ru",
     val sidebarCollapsed: Boolean = false,
     val lastTrack: PersistedTrack? = null,
@@ -117,6 +134,10 @@ data class PersistedSettings(
         themeMode = parsedThemeMode().name,
         waveAnimationStyle = parsedWaveAnimationStyle().name,
         crossfadeSecs = crossfadeSecs.coerceIn(1, 10),
+        accentColorHex = accentColorHex.trim().ifEmpty { "#FFDB4D" },
+        playerPulseSharpness = playerPulseSharpness.coerceIn(0, 100),
+        sloplessMode = parsedSloplessMode().name,
+        sloplessArtistThreshold = if (sloplessArtistThreshold in setOf(5, 10, 25, 50)) sloplessArtistThreshold else 10,
         lang = lang.trim().ifEmpty { "ru" },
         lastPositionSec = if (lastPositionSec.isFinite() && lastPositionSec >= 0f) lastPositionSec else 0f,
         lastPlayedAtMs = lastPlayedAtMs.coerceAtLeast(0L),
@@ -133,6 +154,9 @@ data class PersistedSettings(
 
     fun parsedWaveAnimationStyle(): WaveAnimationStyle =
         WaveAnimationStyle.entries.firstOrNull { it.name == waveAnimationStyle } ?: WaveAnimationStyle.Original
+
+    fun parsedSloplessMode(): SloplessMode =
+        SloplessMode.entries.firstOrNull { it.name == sloplessMode } ?: SloplessMode.Balanced
 
     companion object {
         val json = Json {

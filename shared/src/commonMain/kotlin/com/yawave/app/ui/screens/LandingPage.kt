@@ -245,7 +245,7 @@ fun LandingPage(
                             narrow = narrow,
                         )
                     }
-                } else if (data != null && hasLandingBlockContent(data)) {
+                } else if (data != null && hasLandingBlockContent(data) && !(state.disableAds && data.banner?.ad == true)) {
                     item(key = "${skeletonId}_${def.id}") {
                         LandingBlockView(
                             skeletonId = skeletonId,

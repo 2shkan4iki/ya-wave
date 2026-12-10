@@ -91,11 +91,19 @@ import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.computeBeatCoverScale
+import com.yawave.app.ui.components.rememberAuraClock
+import com.yawave.app.ui.components.rememberBeatLevel
+import com.yawave.app.ui.components.resolveCoverUrl
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
@@ -205,6 +213,10 @@ fun FullscreenPlayer(
     narrow: Boolean,
     likedTrackIds: Set<String>,
     dislikedTrackIds: Set<String> = emptySet(),
+    blurredBg: Boolean = true,
+    beatPulse: Boolean = true,
+    coverShake: Boolean = false,
+    pulseSharpness: Int = 25,
     onClose: () -> Unit,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
@@ -234,6 +246,19 @@ fun FullscreenPlayer(
         animationSpec = tween(durationMillis = 450),
     )
 
+    val beatLevel = rememberBeatLevel(
+        active = beatPulse || coverShake,
+        isPlaying = player.isPlaying,
+        sharpnessPercent = pulseSharpness,
+    )
+    val auraTime = rememberAuraClock(active = beatPulse)
+    val coverScale = computeBeatCoverScale(
+        enabled = beatPulse && coverShake,
+        isPlaying = player.isPlaying,
+        bassLevel = beatLevel,
+        sharpnessPercent = pulseSharpness,
+    )
+
     var dragProgress by remember(track?.id) { mutableStateOf<Float?>(null) }
     val displayProgress = dragProgress ?: player.progress
     val displayPositionSec = if (dragProgress != null) dragProgress!! * player.durationSec else player.positionSec
@@ -251,7 +276,7 @@ fun FullscreenPlayer(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(bgColor)
+            .background(if (blurredBg) Color.Black else bgColor)
             .pointerInput(player.sidePanel) {
                 if (player.sidePanel == PlayerSidePanel.Lyrics) {
                     awaitPointerEventScope {
@@ -265,6 +290,38 @@ fun FullscreenPlayer(
                 }
             },
     ) {
+        if (blurredBg) {
+            val coverUrl = resolveCoverUrl(track?.cover, 400)
+            if (coverUrl != null) {
+                AsyncImage(
+                    model = coverUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(48.dp)
+                        .graphicsLayer { alpha = 0.72f },
+                )
+            }
+        }
+        if (beatPulse) {
+            BeatAuraCanvas(
+                baseColor = track?.color,
+                bassLevel = beatLevel,
+                timeSec = auraTime,
+                centerXFraction = 0.5f,
+                centerYFraction = if (narrow) 0.5f else 0.46f,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (blurredBg || beatPulse) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.22f)),
+            )
+        }
+
         if (narrow) {
             MobileFullscreenContent(
                 player = player,
@@ -297,7 +354,8 @@ fun FullscreenPlayer(
                 maxWidth = maxWidth,
                 maxHeight = maxHeight,
                 player = player,
-                bgColor = bgColor,
+                bgColor = if (blurredBg) Color.Transparent else bgColor,
+                coverScale = coverScale,
                 displayProgress = displayProgress,
                 displayPositionSec = displayPositionSec,
                 likedTrackIds = likedTrackIds,
@@ -331,6 +389,7 @@ private fun DesktopFullscreenContent(
     maxHeight: Dp,
     player: PlayerUiState,
     bgColor: Color,
+    coverScale: Float = 1f,
     displayProgress: Float,
     displayPositionSec: Float,
     likedTrackIds: Set<String>,
@@ -370,6 +429,7 @@ private fun DesktopFullscreenContent(
             track = track,
             player = player,
             posterSize = posterSize,
+            coverScale = coverScale,
             displayProgress = displayProgress,
             displayPositionSec = displayPositionSec,
             isLiked = track != null && track.id in likedTrackIds,
@@ -479,6 +539,7 @@ private fun DesktopPoster(
     track: Track?,
     player: PlayerUiState,
     posterSize: Dp,
+    coverScale: Float = 1f,
     displayProgress: Float,
     displayPositionSec: Float,
     isLiked: Boolean,
@@ -520,6 +581,10 @@ private fun DesktopPoster(
         Box(
             modifier = Modifier
                 .size(posterSize)
+                .graphicsLayer {
+                    scaleX = coverScale
+                    scaleY = coverScale
+                }
                 .shadow(
                     elevation = 24.dp,
                     shape = RoundedCornerShape(12.dp),

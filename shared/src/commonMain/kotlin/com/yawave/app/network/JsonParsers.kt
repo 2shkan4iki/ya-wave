@@ -226,8 +226,9 @@ object JsonParsers {
     fun parseTrack(v: JsonElement): Track? {
         val obj = v.asObj() ?: return null
         val id = s(obj["id"]) ?: return null
-        if (obj["available"].asBool() == false) return null
-        val title = obj["title"].asStr() ?: return null
+        val censorOv = FckCensorService.trackOverride(id)
+        if (obj["available"].asBool() == false && censorOv?.hasAudio != true) return null
+        val title = censorOv?.title ?: obj["title"].asStr() ?: return null
         val album = obj["albums"].asArr()?.firstOrNull()
         val albumId = album?.let { s(it.asObj()?.get("id")) }
         val artistList = artistsOf(obj)
@@ -243,8 +244,8 @@ object JsonParsers {
             version = strOf(obj, "version"),
             artists = joinNames(artistList),
             artistList = artistList,
-            durationMs = obj["durationMs"].asLong() ?: 0L,
-            cover = obj["coverUri"].asStr(),
+            durationMs = censorOv?.durationMs ?: obj["durationMs"].asLong() ?: 0L,
+            cover = censorOv?.cover ?: obj["coverUri"].asStr(),
             cutout = obj.pointer("/cutoutCover/uri").asStr(),
             explicit = obj["contentWarning"].asStr() == "explicit" || (obj["explicit"].asBool() ?: false),
             lyrics = hasSyncLyrics,

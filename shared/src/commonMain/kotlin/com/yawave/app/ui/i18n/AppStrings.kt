@@ -192,6 +192,51 @@ interface AppStrings {
     fun eqPresetName(index: Int): String
 
     // Settings page
+    val settingsGeneralPlayback: String
+    val settingsAppearance: String
+    val settingsSlopless: String
+    val settingsCensorship: String
+    val settingsDisableAds: String
+    val settingsDisableAdsDesc: String
+    val settingsDjMix: String
+    val settingsDjMixDesc: String
+    val settingsColorsGroup: String
+    val settingsTrackColor: String
+    val settingsTrackColorDesc: String
+    val settingsAccentColor: String
+    val settingsApply: String
+    val settingsFullscreenPlayerGroup: String
+    val settingsPlayerBlurredBg: String
+    val settingsPlayerBlurredBgDesc: String
+    val settingsPlayerBeatPulse: String
+    val settingsPlayerBeatPulseDesc: String
+    val settingsPlayerCoverShake: String
+    val settingsPlayerCoverShakeDesc: String
+    val settingsPlayerPulseSharpness: String
+    val settingsMyWaveScreenGroup: String
+    val settingsWaveLiveAura: String
+    val settingsWaveLiveAuraDesc: String
+    val settingsWaveAuraPulse: String
+    val settingsWaveAuraPulseDesc: String
+    val settingsWaveVideoClips: String
+    val settingsWaveVideoClipsDesc: String
+    val settingsWaveTrackCover: String
+    val settingsWaveTrackCoverDesc: String
+    val settingsSloplessDetectAi: String
+    val settingsSloplessDetectAiDesc: String
+    val settingsSloplessBlockAi: String
+    val settingsSloplessBlockAiDesc: String
+    val settingsSloplessMode: String
+    val settingsSloplessModeBalanced: String
+    val settingsSloplessModeBalancedDesc: String
+    val settingsSloplessModeParanoid: String
+    val settingsSloplessModeParanoidDesc: String
+    val settingsSloplessModeTrackOnly: String
+    val settingsSloplessModeTrackOnlyDesc: String
+    val settingsSloplessArtistThreshold: String
+    val sloplessSkippedToast: String
+    val settingsUncensoredTracks: String
+    val settingsUncensoredTracksDesc: String
     val settingsWaveMotion: String
     val settingsWaveMotionDesc: String
     val settingsSidebarSections: String

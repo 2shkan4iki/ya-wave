@@ -59,6 +59,20 @@ interface AudioPlayer {
         expectFlac: Boolean = false,
     )
 
+    /**
+     * Crossfade from the currently playing stream into [url] over [durationSec] seconds.
+     * When [djMode] is true, applies 3-band bass-swap crossover curves.
+     */
+    fun crossfadeTo(
+        url: String,
+        userAgent: String = "",
+        expectFlac: Boolean = false,
+        durationSec: Float,
+        djMode: Boolean = false,
+    ) {
+        load(url = url, userAgent = userAgent, autoPlay = true, expectFlac = expectFlac)
+    }
+
     fun play()
     fun pause()
     fun stop()
@@ -71,6 +85,9 @@ interface AudioPlayer {
 
     /** Volume loudness curve mode. */
     fun setLoudness(loudness: AudioLoudness) {}
+
+    /** Enable or disable loudness normalization (ReplayGain / dynamic normalization). */
+    fun setNormalizeVolume(enabled: Boolean) {}
 
     /** 10-band equalizer and preamp settings. */
     fun setEqualizer(settings: AudioEqSettings) {}

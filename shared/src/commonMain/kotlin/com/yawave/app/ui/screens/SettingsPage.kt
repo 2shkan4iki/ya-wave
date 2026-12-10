@@ -1,7 +1,7 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import com.yawave.app.ui.i18n.LocalStrings
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -12,7 +12,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -24,11 +23,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,11 +35,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import com.yawave.app.ui.components.YaDivider
-import com.yawave.app.ui.components.YaSpinner
-import com.yawave.app.ui.components.YaSwitch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,39 +44,46 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
-import com.yawave.app.audio.AudioEq
-import com.yawave.app.audio.AudioEqSettings
-import com.yawave.app.network.ApiTarget
 import com.yawave.app.ui.assets.YaIconId
-import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
-import com.yawave.app.ui.components.YaIconButton
-import com.yawave.app.ui.components.YaPillButton
+import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.YaTextField
-import com.yawave.app.ui.components.YandexIdIcons
+import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
-import com.yawave.app.ui.state.HotkeyAction
-import com.yawave.app.ui.state.HotkeyKeyCatalog
+import com.yawave.app.ui.state.SettingsSection
+import com.yawave.app.ui.state.SloplessMode
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlin.math.roundToInt
+
+private val AccentColorPresets: List<Pair<String, Color>> = listOf(
+    "#FFDB4D" to Color(0xFFFFDB4D),
+    "#8B62F7" to Color(0xFF8B62F7),
+    "#1C8EFF" to Color(0xFF1C8EFF),
+    "#F73164" to Color(0xFFF73164),
+    "#14C9B8" to Color(0xFF14C9B8),
+    "#34C759" to Color(0xFF34C759),
+    "#F74437" to Color(0xFFF74437),
+    "#FF7A00" to Color(0xFFFF7A00),
+)
+
+private val SloplessThresholdOptions = listOf(5, 10, 25, 50)
 
 @Composable
 fun SettingsPage(
@@ -94,14 +94,424 @@ fun SettingsPage(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
+
+    SettingsPageScaffold(
+        title = strings.settings,
+        showBack = !narrow && state.canBack,
+        onBack = store::back,
+        narrow = narrow,
+        modifier = modifier,
+    ) {
+        SettingItemRow(
+            title = strings.settingsGeneralPlayback,
+            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.GeneralPlayback)) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsAppearance,
+            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Appearance)) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsSlopless,
+            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Slopless)) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsCensorship,
+            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Censorship)) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsSidebarSections,
+            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.SidebarSections)) },
+        )
+
+        SettingChipRow(
+            title = strings.settingsInterfaceLanguage,
+            options = listOf("Русский", "English"),
+            selectedIndex = if (state.lang == "en") 1 else 0,
+            onSelect = { idx -> store.requestLangChange(if (idx == 1) "en" else "ru") },
+        )
+
+        SettingItemRow(
+            title = strings.settingsAddToEnd,
+            toggle = true,
+            checked = state.addToEnd,
+            onClick = { store.setAddToEnd(!state.addToEnd) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsClearCache,
+            onClick = store::clearCache,
+        )
+
+        SettingItemRow(
+            title = strings.hotkeys,
+            onClick = { store.openModal(ActiveModal.Shortcuts) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsAutostart,
+            description = strings.settingsAutostartDesc,
+            toggle = true,
+            checked = state.autostart,
+            onClick = { store.setAutostart(!state.autostart) },
+        )
+
+        SettingItemRow(
+            title = strings.logout,
+            description = state.accountLogin.ifEmpty { state.accountName },
+            onClick = onLogout,
+        )
+
+        SettingItemRow(
+            title = strings.aboutApp,
+            description = strings.aboutClientBanner,
+            onClick = { store.openModal(ActiveModal.About) },
+        )
+    }
+}
+
+@Composable
+fun SettingsDetailPage(
+    section: SettingsSection,
+    state: AppUiState,
+    store: AppStore,
+    narrow: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalStrings.current
+    val title = when (section) {
+        SettingsSection.GeneralPlayback -> strings.settingsGeneralPlayback
+        SettingsSection.Appearance -> strings.settingsAppearance
+        SettingsSection.Slopless -> strings.settingsSlopless
+        SettingsSection.Censorship -> strings.settingsCensorship
+        SettingsSection.SidebarSections -> strings.settingsSidebarSections
+    }
+
+    SettingsPageScaffold(
+        title = title,
+        showBack = !narrow,
+        onBack = {
+            if (state.canBack) store.back() else store.navigate(AppRoute.Settings)
+        },
+        narrow = narrow,
+        modifier = modifier,
+    ) {
+        when (section) {
+            SettingsSection.GeneralPlayback -> GeneralPlaybackSettingsContent(state, store)
+            SettingsSection.Appearance -> AppearanceSettingsContent(state, store)
+            SettingsSection.Slopless -> SloplessSettingsContent(state, store)
+            SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
+            SettingsSection.SidebarSections -> SidebarSectionsSettingsContent(state, store)
+        }
+    }
+}
+
+@Composable
+private fun GeneralPlaybackSettingsContent(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+
+    SettingItemRow(
+        title = strings.settingsDisableAds,
+        description = strings.settingsDisableAdsDesc,
+        toggle = true,
+        checked = state.disableAds,
+        onClick = { store.setDisableAds(!state.disableAds) },
+    )
+
+    SettingItemRow(
+        title = strings.settingsDjMix,
+        description = strings.settingsDjMixDesc,
+        toggle = true,
+        checked = state.djMix,
+        enabled = !state.crossfade,
+        onClick = { store.setDjMix(!state.djMix) },
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingItemRow(
+            title = strings.settingsCrossfade,
+            description = strings.settingsCrossfadeDesc,
+            toggle = true,
+            checked = state.crossfade,
+            enabled = !state.djMix,
+            onClick = { store.setCrossfade(!state.crossfade) },
+        )
+        AnimatedVisibility(
+            visible = state.crossfade,
+            enter = expandVertically(tween(220)) + fadeIn(tween(220)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
+        ) {
+            CrossfadeSecondsSlider(
+                value = state.crossfadeSecs,
+                onValueChange = store::setCrossfadeSecs,
+            )
+        }
+    }
+
+    SettingItemRow(
+        title = strings.settingsLogVolume,
+        description = strings.settingsLogVolumeDesc,
+        toggle = true,
+        checked = state.logVolume,
+        onClick = { store.setLogVolume(!state.logVolume) },
+    )
+
+    SettingItemRow(
+        title = strings.settingsNormalizeVolume,
+        description = strings.settingsNormalizeVolumeDesc,
+        toggle = true,
+        checked = state.normalizeVolume,
+        onClick = { store.setNormalizeVolume(!state.normalizeVolume) },
+    )
+}
+
+@Composable
+private fun AppearanceSettingsContent(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+
+    SettingSectionGroup(title = strings.settingsColorsGroup) {
+        SettingItemRow(
+            title = strings.settingsTrackColor,
+            description = strings.settingsTrackColorDesc,
+            toggle = true,
+            checked = state.trackColorAccent,
+            onClick = { store.setTrackColorAccent(!state.trackColorAccent) },
+        )
+
+        AccentColorPicker(
+            title = strings.settingsAccentColor,
+            applyLabel = strings.settingsApply,
+            selectedHex = state.accentColorHex,
+            enabled = !state.trackColorAccent,
+            onSelectHex = store::setAccentColorHex,
+        )
+    }
+
+    SettingSectionGroup(title = strings.settingsFullscreenPlayerGroup) {
+        SettingItemRow(
+            title = strings.settingsPlayerBlurredBg,
+            description = strings.settingsPlayerBlurredBgDesc,
+            toggle = true,
+            checked = state.playerBlurredBg,
+            onClick = { store.setPlayerBlurredBg(!state.playerBlurredBg) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsPlayerBeatPulse,
+            description = strings.settingsPlayerBeatPulseDesc,
+            toggle = true,
+            checked = state.playerBeatPulse,
+            onClick = { store.setPlayerBeatPulse(!state.playerBeatPulse) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsPlayerCoverShake,
+            description = strings.settingsPlayerCoverShakeDesc,
+            toggle = true,
+            checked = state.playerCoverShake,
+            enabled = state.playerBeatPulse,
+            onClick = { store.setPlayerCoverShake(!state.playerCoverShake) },
+        )
+
+        AnimatedVisibility(
+            visible = state.playerBeatPulse,
+            enter = expandVertically(tween(220)) + fadeIn(tween(220)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
+        ) {
+            PulseSharpnessSlider(
+                label = strings.settingsPlayerPulseSharpness,
+                value = state.playerPulseSharpness,
+                onValueChange = store::setPlayerPulseSharpness,
+            )
+        }
+    }
+
+    val waveMediaActive = state.waveVideoClips || state.waveTrackCover
+    SettingSectionGroup(title = strings.settingsMyWaveScreenGroup) {
+        SettingItemRow(
+            title = strings.settingsWaveLiveAura,
+            description = strings.settingsWaveLiveAuraDesc,
+            toggle = true,
+            checked = state.waveLiveAura,
+            enabled = !waveMediaActive,
+            onClick = { store.setWaveLiveAura(!state.waveLiveAura) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsWaveAuraPulse,
+            description = strings.settingsWaveAuraPulseDesc,
+            toggle = true,
+            checked = state.waveAuraPulse,
+            enabled = !waveMediaActive && state.waveLiveAura,
+            onClick = { store.setWaveAuraPulse(!state.waveAuraPulse) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsWaveVideoClips,
+            description = strings.settingsWaveVideoClipsDesc,
+            toggle = true,
+            checked = state.waveVideoClips,
+            onClick = { store.setWaveVideoClips(!state.waveVideoClips) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsWaveTrackCover,
+            description = strings.settingsWaveTrackCoverDesc,
+            toggle = true,
+            checked = state.waveTrackCover,
+            onClick = { store.setWaveTrackCover(!state.waveTrackCover) },
+        )
+    }
+}
+
+@Composable
+private fun SloplessSettingsContent(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+
+    SettingItemRow(
+        title = strings.settingsSloplessDetectAi,
+        description = strings.settingsSloplessDetectAiDesc,
+        toggle = true,
+        checked = state.sloplessEnabled,
+        onClick = { store.setSloplessEnabled(!state.sloplessEnabled) },
+    )
+
+    SettingItemRow(
+        title = strings.settingsSloplessBlockAi,
+        description = strings.settingsSloplessBlockAiDesc,
+        toggle = true,
+        checked = state.sloplessBlockEnabled,
+        enabled = state.sloplessEnabled,
+        onClick = { store.setSloplessBlockEnabled(!state.sloplessBlockEnabled) },
+    )
+
+    AnimatedVisibility(
+        visible = state.sloplessEnabled && state.sloplessBlockEnabled,
+        enter = expandVertically(tween(220)) + fadeIn(tween(220)),
+        exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(28.dp)) {
+            SettingRadioGroup(
+                title = strings.settingsSloplessMode,
+                options = listOf(
+                    RadioOption(
+                        value = SloplessMode.Balanced,
+                        title = strings.settingsSloplessModeBalanced,
+                        description = strings.settingsSloplessModeBalancedDesc,
+                    ),
+                    RadioOption(
+                        value = SloplessMode.Paranoid,
+                        title = strings.settingsSloplessModeParanoid,
+                        description = strings.settingsSloplessModeParanoidDesc,
+                    ),
+                    RadioOption(
+                        value = SloplessMode.TrackOnly,
+                        title = strings.settingsSloplessModeTrackOnly,
+                        description = strings.settingsSloplessModeTrackOnlyDesc,
+                    ),
+                ),
+                selected = state.sloplessMode,
+                onSelect = store::setSloplessMode,
+            )
+
+            AnimatedVisibility(
+                visible = state.sloplessMode == SloplessMode.Balanced,
+                enter = expandVertically(tween(220)) + fadeIn(tween(220)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
+            ) {
+                val selectedThresholdIndex = SloplessThresholdOptions.indexOf(state.sloplessArtistThreshold)
+                    .let { if (it >= 0) it else 1 }
+
+                SettingChipRow(
+                    title = strings.settingsSloplessArtistThreshold,
+                    options = SloplessThresholdOptions.map { "$it%" },
+                    selectedIndex = selectedThresholdIndex,
+                    onSelect = { idx ->
+                        SloplessThresholdOptions.getOrNull(idx)?.let(store::setSloplessArtistThreshold)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CensorshipSettingsContent(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+
+    SettingItemRow(
+        title = strings.settingsAllowExplicit,
+        description = strings.settingsAllowExplicitDesc,
+        toggle = true,
+        checked = state.allowExplicit,
+        onClick = { store.setAllowExplicit(!state.allowExplicit) },
+    )
+
+    SettingItemRow(
+        title = strings.settingsUncensoredTracks,
+        description = strings.settingsUncensoredTracksDesc,
+        toggle = true,
+        checked = state.uncensoredTracks,
+        onClick = { store.setUncensoredTracks(!state.uncensoredTracks) },
+    )
+}
+
+@Composable
+private fun SidebarSectionsSettingsContent(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+
+    SettingItemRow(
+        title = strings.navTrends,
+        toggle = true,
+        checked = !state.hideNavTrends,
+        onClick = { store.setHideNavTrends(!state.hideNavTrends) },
+    )
+
+    SettingItemRow(
+        title = strings.navConcerts,
+        toggle = true,
+        checked = !state.hideNavConcerts,
+        onClick = { store.setHideNavConcerts(!state.hideNavConcerts) },
+    )
+
+    SettingItemRow(
+        title = strings.navNonMusic,
+        toggle = true,
+        checked = !state.hideNavNonMusic,
+        onClick = { store.setHideNavNonMusic(!state.hideNavNonMusic) },
+    )
+}
+
+@Composable
+private fun SettingsPageScaffold(
+    title: String,
+    showBack: Boolean,
+    onBack: () -> Unit,
+    narrow: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
-
-    val qualityLabel = when (state.audioQuality) {
-        0 -> strings.qualitySuperb
-        1 -> strings.qualityOptimal
-        else -> strings.qualityEconomy
-    }
 
     Column(
         modifier = modifier
@@ -113,17 +523,17 @@ fun SettingsPage(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (!narrow && state.canBack) {
+            if (showBack) {
                 YaCircleButton(
                     icon = YaIconId.ArrowLeftSmall,
-                    onClick = store::back,
+                    onClick = onBack,
                     size = 32.dp,
                     iconSize = 16.dp,
                     contentDescription = strings.back,
                 )
             }
             Text(
-                text = strings.settings,
+                text = title,
                 fontFamily = typo.headlineFontFamily,
                 color = colors.controlsColorPrimaryTextEnabledVariant,
                 fontSize = typo.fontSizeHeadlineXl,
@@ -141,138 +551,7 @@ fun SettingsPage(
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(36.dp),
         ) {
-            SettingItemRow(
-                title = strings.settingsClearCache,
-                onClick = store::clearCache,
-            )
-
-            SettingItemRow(
-                title = strings.hotkeys,
-                onClick = { store.openModal(ActiveModal.Shortcuts) },
-            )
-
-            SettingSectionGroup(title = strings.settingsSidebarSections) {
-                SettingItemRow(
-                    title = strings.navTrends,
-                    toggle = true,
-                    checked = !state.hideNavTrends,
-                    onClick = { store.setHideNavTrends(!state.hideNavTrends) },
-                )
-                SettingItemRow(
-                    title = strings.navConcerts,
-                    toggle = true,
-                    checked = !state.hideNavConcerts,
-                    onClick = { store.setHideNavConcerts(!state.hideNavConcerts) },
-                )
-                SettingItemRow(
-                    title = strings.navNonMusic,
-                    toggle = true,
-                    checked = !state.hideNavNonMusic,
-                    onClick = { store.setHideNavNonMusic(!state.hideNavNonMusic) },
-                )
-            }
-
-            SettingItemRow(
-                title = strings.equalizer,
-                description = if (state.eq.enabled) strings.enabledLabel else strings.disabledLabel,
-                onClick = { store.openModal(ActiveModal.SoundSettings) },
-            )
-
-            SettingItemRow(
-                title = strings.audioQuality,
-                description = qualityLabel,
-                onClick = { store.openModal(ActiveModal.SoundSettings) },
-            )
-
-            SettingChipRow(
-                title = strings.settingsInterfaceLanguage,
-                options = listOf("Русский", "English"),
-                selectedIndex = if (state.lang == "en") 1 else 0,
-                onSelect = { idx -> store.requestLangChange(if (idx == 1) "en" else "ru") },
-            )
-
-            SettingItemRow(
-                title = strings.settingsWaveMotion,
-                description = strings.settingsWaveMotionDesc,
-                toggle = true,
-                checked = state.waveMotion,
-                onClick = { store.setWaveMotion(!state.waveMotion) },
-            )
-
-            SettingItemRow(
-                title = strings.settingsLogVolume,
-                description = strings.settingsLogVolumeDesc,
-                toggle = true,
-                checked = state.logVolume,
-                onClick = { store.setLogVolume(!state.logVolume) },
-            )
-
-            SettingItemRow(
-                title = strings.settingsNormalizeVolume,
-                description = strings.settingsNormalizeVolumeDesc,
-                toggle = true,
-                checked = state.normalizeVolume,
-                onClick = { store.setNormalizeVolume(!state.normalizeVolume) },
-            )
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SettingItemRow(
-                    title = strings.settingsCrossfade,
-                    description = strings.settingsCrossfadeDesc,
-                    toggle = true,
-                    checked = state.crossfade,
-                    onClick = { store.setCrossfade(!state.crossfade) },
-                )
-                if (state.crossfade) {
-                    CrossfadeSecondsSlider(
-                        value = state.crossfadeSecs,
-                        onValueChange = store::setCrossfadeSecs,
-                    )
-                }
-            }
-
-            SettingItemRow(
-                title = strings.settingsAddToEnd,
-                toggle = true,
-                checked = state.addToEnd,
-                onClick = { store.setAddToEnd(!state.addToEnd) },
-            )
-
-            SettingItemRow(
-                title = strings.settingsAllowExplicit,
-                description = strings.settingsAllowExplicitDesc,
-                toggle = true,
-                checked = state.allowExplicit,
-                onClick = { store.setAllowExplicit(!state.allowExplicit) },
-            )
-
-            SettingItemRow(
-                title = strings.settingsLessAi,
-                description = strings.settingsLessAiDesc,
-                toggle = true,
-                checked = state.lessAi,
-                onClick = { store.setLessAi(!state.lessAi) },
-            )
-
-            SettingItemRow(
-                title = strings.settingsAutostart,
-                description = strings.settingsAutostartDesc,
-                toggle = true,
-                checked = state.autostart,
-                onClick = { store.setAutostart(!state.autostart) },
-            )
-
-            SettingItemRow(
-                title = strings.logout,
-                description = state.accountLogin.ifEmpty { state.accountName },
-                onClick = onLogout,
-            )
-
-            SettingItemRow(
-                title = strings.aboutApp,
-                description = strings.aboutClientBanner,
-                onClick = { store.openModal(ActiveModal.About) },
-            )
+            content()
         }
     }
 }
@@ -283,11 +562,11 @@ private fun SettingSectionGroup(
     content: @Composable () -> Unit,
 ) {
     val colors = YaWaveTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Text(
             text = title,
             color = colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = 16.sp,
+            fontSize = 18.sp,
             lineHeight = 24.sp,
             fontWeight = FontWeight.Bold,
         )
@@ -301,21 +580,34 @@ private fun SettingItemRow(
     description: String = "",
     toggle: Boolean = false,
     checked: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val colors = YaWaveTheme.colors
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.42f,
+        animationSpec = tween(200),
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .hoverable(interaction)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
+            .alpha(contentAlpha)
+            .then(
+                if (enabled) {
+                    Modifier
+                        .hoverable(interaction)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = null,
+                            onClick = onClick,
+                        )
+                } else {
+                    Modifier
+                },
             ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -328,7 +620,7 @@ private fun SettingItemRow(
         ) {
             Text(
                 text = title,
-                color = if (hovered && !toggle) colors.controlsColorPrimaryTextHovered else colors.controlsColorPrimaryTextEnabledVariant,
+                color = if (enabled && hovered && !toggle) colors.controlsColorPrimaryTextHovered else colors.controlsColorPrimaryTextEnabledVariant,
                 fontSize = 16.sp,
                 lineHeight = 24.sp,
                 fontWeight = FontWeight.Bold,
@@ -348,13 +640,13 @@ private fun SettingItemRow(
         if (toggle) {
             YaSwitch(
                 checked = checked,
-                onCheckedChange = { onClick() },
+                onCheckedChange = { if (enabled) onClick() },
             )
         } else {
             YaIcon(
                 icon = YaIconId.ArrowRight,
                 size = 24.dp,
-                tint = if (hovered) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
+                tint = if (enabled && hovered) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
             )
         }
     }
@@ -372,7 +664,7 @@ private fun SettingChipRow(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = title,
-            color = colors.controlsColorPrimaryTextEnabledVariant,
+            color = colors.controlsColorPrimaryTextEnabled,
             fontSize = 14.sp,
             lineHeight = 20.sp,
             fontWeight = FontWeight.SemiBold,
@@ -403,7 +695,7 @@ private fun SettingChipRow(
                             indication = null,
                             onClick = { onSelect(idx) },
                         )
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -413,6 +705,336 @@ private fun SettingChipRow(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AccentColorPicker(
+    title: String,
+    applyLabel: String,
+    selectedHex: String,
+    enabled: Boolean = true,
+    onSelectHex: (String) -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    var hexInput by remember(selectedHex) {
+        mutableStateOf(
+            if (AccentColorPresets.any { it.first.equals(selectedHex, ignoreCase = true) }) "" else selectedHex,
+        )
+    }
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.42f,
+        animationSpec = tween(200),
+    )
+
+    Column(
+        modifier = Modifier.alpha(contentAlpha),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = title,
+            color = colors.controlsColorPrimaryTextEnabledVariant,
+            fontSize = 16.sp,
+            lineHeight = 24.sp,
+            fontWeight = FontWeight.Bold,
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            AccentColorPresets.forEach { (hex, swatchColor) ->
+                val selected = selectedHex.equals(hex, ignoreCase = true)
+                val interaction = remember { MutableInteractionSource() }
+                val hovered by interaction.collectIsHoveredAsState()
+                val ringColor = when {
+                    selected -> Color.White
+                    enabled && hovered -> Color.White.copy(alpha = 0.55f)
+                    else -> Color.Transparent
+                }
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(swatchColor)
+                        .border(2.dp, ringColor, CircleShape)
+                        .then(
+                            if (enabled) {
+                                Modifier
+                                    .hoverable(interaction)
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable(
+                                        interactionSource = interaction,
+                                        indication = null,
+                                        onClick = {
+                                            hexInput = ""
+                                            onSelectHex(hex)
+                                        },
+                                    )
+                            } else {
+                                Modifier
+                            },
+                        ),
+                )
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            YaTextField(
+                value = hexInput,
+                onValueChange = { raw -> if (enabled) hexInput = raw.take(7) },
+                placeholder = "#7C4DFF",
+                leadingIcon = null,
+                height = 38.dp,
+                modifier = Modifier.width(172.dp),
+            )
+
+            val applyInteraction = remember { MutableInteractionSource() }
+            val applyHovered by applyInteraction.collectIsHoveredAsState()
+            Box(
+                modifier = Modifier
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(19.dp))
+                    .background(
+                        if (enabled && applyHovered) colors.controlsColorSecondaryDefaultHovered
+                        else colors.controlsColorSecondaryDefaultEnabled,
+                    )
+                    .then(
+                        if (enabled) {
+                            Modifier
+                                .hoverable(applyInteraction)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable(
+                                    interactionSource = applyInteraction,
+                                    indication = null,
+                                    onClick = { onSelectHex(hexInput) },
+                                )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = applyLabel,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+private data class RadioOption<T>(
+    val value: T,
+    val title: String,
+    val description: String,
+)
+
+@Composable
+private fun <T> SettingRadioGroup(
+    title: String,
+    options: List<RadioOption<T>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(
+            text = title,
+            color = colors.controlsColorPrimaryTextEnabled,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+
+        options.forEach { option ->
+            val isSelected = option.value == selected
+            val interaction = remember { MutableInteractionSource() }
+            val hovered by interaction.collectIsHoveredAsState()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .hoverable(interaction)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        onClick = { onSelect(option.value) },
+                    ),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .then(
+                            if (isSelected) {
+                                Modifier.background(colors.controlsColorPrimaryDefaultEnabled)
+                            } else {
+                                Modifier.border(
+                                    width = 1.5.dp,
+                                    color = if (hovered) colors.controlsColorPrimaryTextEnabledVariant
+                                    else colors.controlsColorPrimaryTextEnabled,
+                                    shape = CircleShape,
+                                )
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isSelected) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(colors.controlsColorPrimaryOnDefaultEnabled),
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = option.title,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 16.sp,
+                        lineHeight = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (option.description.isNotEmpty()) {
+                        Text(
+                            text = option.description,
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PulseSharpnessSlider(
+    label: String,
+    value: Int,
+    onValueChange: (Int) -> Unit,
+    minValue: Int = 0,
+    maxValue: Int = 100,
+) {
+    val colors = YaWaveTheme.colors
+    val density = LocalDensity.current
+    val thumbSizeDp = 16.dp
+    val thumbPx = with(density) { thumbSizeDp.toPx() }
+    val clamped = value.coerceIn(minValue, maxValue)
+    val fraction = if (maxValue > minValue) {
+        (clamped - minValue).toFloat() / (maxValue - minValue).toFloat()
+    } else {
+        0f
+    }
+    val currentValue by rememberUpdatedState(clamped)
+    val currentOnChange by rememberUpdatedState(onValueChange)
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = "$clamped%",
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val trackWidthPx = with(density) { maxWidth.toPx() }
+            val usablePx = (trackWidthPx - thumbPx).coerceAtLeast(1f)
+            val currentUsablePx by rememberUpdatedState(usablePx)
+
+            fun pickFromX(xPx: Float) {
+                val frac = ((xPx - thumbPx / 2f) / currentUsablePx).coerceIn(0f, 1f)
+                val picked = (minValue + frac * (maxValue - minValue)).roundToInt().coerceIn(minValue, maxValue)
+                if (picked != currentValue) {
+                    currentOnChange(picked)
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .pointerInput(minValue, maxValue) {
+                        detectTapGestures { offset -> pickFromX(offset.x) }
+                    }
+                    .pointerInput(minValue, maxValue) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset -> pickFromX(offset.x) },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                pickFromX(change.position.x)
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = thumbSizeDp / 2)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(colors.controlsColorPrimaryDefaultDisabled),
+                )
+                val fillDp = with(density) { (usablePx * fraction).toDp() }
+                val thumbX = (usablePx * fraction).roundToInt()
+                Box(
+                    modifier = Modifier
+                        .padding(start = thumbSizeDp / 2)
+                        .width(fillDp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(colors.controlsColorPrimaryDefaultEnabled),
+                )
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(thumbX, 0) }
+                        .size(thumbSizeDp)
+                        .clip(CircleShape)
+                        .background(colors.controlsColorPrimaryDefaultEnabled)
+                        .border(2.dp, Color.White, CircleShape),
+                )
             }
         }
     }
