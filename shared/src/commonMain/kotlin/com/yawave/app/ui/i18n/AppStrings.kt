@@ -309,6 +309,8 @@ interface AppStrings {
     val myPlaylists: String
     val favoriteAlbums: String
     val favoriteArtists: String
+    val yourMonthTop: String
+    val youLiked: String
     val noFavoriteArtists: String
     val podcastsAndBooks: String
     val collectionLoadFailed: String

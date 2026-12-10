@@ -137,8 +137,8 @@ fun CollectionPage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .height(78.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(waveBannerBrush)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable {
@@ -165,30 +165,30 @@ fun CollectionPage(
                     )
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
                     ) {
                         Text(
                             text = strings.myWaveByCollection,
                             color = Color.White.copy(alpha = 0.92f),
-                            fontSize = typo.fontSizeLabelS,
+                            fontSize = typo.fontSizeLabelXs,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             YaIcon(
                                 icon = YaIconId.PlaySmall,
-                                size = 16.dp,
+                                size = 14.dp,
                                 tint = Color.White,
                             )
                             Text(
                                 text = strings.navCollection,
                                 fontFamily = typo.headlineFontFamily,
                                 color = Color.White,
-                                fontSize = typo.fontSizeHeadlineXs,
+                                fontSize = typo.fontSizeLabelL,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

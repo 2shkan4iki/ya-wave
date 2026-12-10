@@ -12,25 +12,35 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.Fmt
+import com.yawave.app.network.model.Artist
+import com.yawave.app.network.model.TopArtist
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.ArtistAvatarHoverOverlay
 import com.yawave.app.ui.components.CardTile
@@ -44,6 +54,32 @@ import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.theme.YaWaveTheme
+
+internal data class MobileMyArtistsSplit(
+    val topFive: List<TopArtist>,
+    val remaining: List<Artist>,
+)
+
+internal fun splitMobileMyArtists(
+    topArtists: List<TopArtist>,
+    likedArtists: List<Artist>,
+): MobileMyArtistsSplit {
+    val topFive = topArtists.take(5)
+    val seen = topFive.mapTo(mutableSetOf()) { it.artist.id }
+    val remaining = buildList {
+        for (extra in topArtists.drop(5)) {
+            if (seen.add(extra.artist.id)) {
+                add(extra.artist)
+            }
+        }
+        for (artist in likedArtists) {
+            if (seen.add(artist.id)) {
+                add(artist)
+            }
+        }
+    }
+    return MobileMyArtistsSplit(topFive = topFive, remaining = remaining)
+}
 
 @Composable
 fun MyArtistsPage(
@@ -60,28 +96,199 @@ fun MyArtistsPage(
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
 
+    if (narrow) {
+        when {
+            page.loading && topArtists.isEmpty() -> Box(
+                modifier = modifier.fillMaxSize().padding(top = topOverlay, bottom = bottomOverlay),
+                contentAlignment = Alignment.Center,
+            ) {
+                YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+            }
+            page.artists.isEmpty() && topArtists.isEmpty() -> Box(
+                modifier = modifier.fillMaxSize().padding(top = topOverlay, bottom = bottomOverlay),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(strings.noFavoriteArtists, color = colors.controlsColorPrimaryTextEnabled)
+            }
+            else -> {
+                val split = remember(topArtists, page.artists) {
+                    splitMobileMyArtists(topArtists = topArtists, likedArtists = page.artists)
+                }
+                LazyColumn(
+                    modifier = modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        top = topOverlay + 12.dp,
+                        bottom = bottomOverlay + 24.dp,
+                    ),
+                ) {
+                    if (split.topFive.isNotEmpty()) {
+                        item(key = "mobile_top_header") {
+                            Text(
+                                text = strings.yourMonthTop,
+                                fontFamily = typo.headlineFontFamily,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = typo.fontSizeHeadlineS,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                            Spacer(Modifier.height(14.dp))
+                        }
+                        item(key = "mobile_top_row") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                items(split.topFive.size, key = { "mobile_top_${split.topFive[it].artist.id}_$it" }) { idx ->
+                                    val top = split.topFive[idx]
+                                    val rank = if (top.position > 0) top.position else idx + 1
+                                    val isTopOne = idx == 0 || rank == 1
+                                    val badgeIcon = when {
+                                        isTopOne -> YaIconId.Crown
+                                        top.progress == "up" -> YaIconId.ChartUp
+                                        top.progress == "down" -> YaIconId.ChartDown
+                                        top.progress == "new" -> YaIconId.ChartNew
+                                        else -> YaIconId.ChartSame
+                                    }
+                                    val badgeTint = when {
+                                        isTopOne -> colors.controlsColorPrimaryDefaultEnabled
+                                        top.progress == "up" -> Color(0xFF34C759)
+                                        top.progress == "down" -> Color(0xFFFF453A)
+                                        top.progress == "new" -> colors.controlsColorPrimaryDefaultEnabled
+                                        else -> colors.controlsColorPrimaryTextEnabled
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .width(108.dp)
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .clickable { store.navigate(AppRoute.Artist(top.artist.id)) },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        CoverImage(
+                                            url = top.artist.cover,
+                                            size = 104.dp,
+                                            round = true,
+                                            requestPx = 240,
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text(
+                                                text = rank.toString(),
+                                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                                fontSize = typo.fontSizeLabelM,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            YaIcon(
+                                                icon = badgeIcon,
+                                                size = 16.dp,
+                                                tint = badgeTint,
+                                            )
+                                        }
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = top.artist.name,
+                                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                                            fontSize = typo.fontSizeLabelS,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                        if (top.seconds > 0) {
+                                            Text(
+                                                text = Fmt.listenTime(top.seconds),
+                                                color = colors.controlsColorPrimaryTextEnabled,
+                                                fontSize = typo.fontSizeLabelXs,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (split.remaining.isNotEmpty()) {
+                                Spacer(Modifier.height(26.dp))
+                            }
+                        }
+                    }
+
+                    if (split.remaining.isNotEmpty()) {
+                        if (split.topFive.isNotEmpty()) {
+                            item(key = "mobile_liked_header") {
+                                Text(
+                                    text = strings.youLiked,
+                                    fontFamily = typo.headlineFontFamily,
+                                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                                    fontSize = typo.fontSizeHeadlineS,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                )
+                                Spacer(Modifier.height(10.dp))
+                            }
+                        }
+                        items(split.remaining, key = { "mobile_liked_${it.id}" }) { artist ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable { store.navigate(AppRoute.Artist(artist.id)) }
+                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CoverImage(
+                                    url = artist.cover,
+                                    size = 62.dp,
+                                    round = true,
+                                    requestPx = 200,
+                                )
+                                Spacer(Modifier.width(14.dp))
+                                Text(
+                                    text = artist.name,
+                                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                                    fontSize = typo.fontSizeLabelL,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                YaIcon(
+                                    icon = YaIconId.ArrowRight,
+                                    size = 18.dp,
+                                    tint = colors.controlsColorPrimaryTextEnabled,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .then(
-                if (narrow) {
-                    Modifier.padding(start = 16.dp, end = 16.dp, top = topOverlay + 12.dp)
-                } else {
-                    Modifier.padding(24.dp)
-                },
-            ),
+            .padding(24.dp),
     ) {
-        if (!narrow) {
-            NavArrows(
-                canBack = state.canBack,
-                canForward = state.canForward,
-                onBack = store::back,
-                onForward = store::forward,
-                title = strings.favoriteArtists,
-                showBack = true,
-            )
-            Spacer(Modifier.height(20.dp))
-        }
+        NavArrows(
+            canBack = state.canBack,
+            canForward = state.canForward,
+            onBack = store::back,
+            onForward = store::forward,
+            title = strings.favoriteArtists,
+            showBack = true,
+        )
+        Spacer(Modifier.height(20.dp))
         when {
             page.loading && topArtists.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)

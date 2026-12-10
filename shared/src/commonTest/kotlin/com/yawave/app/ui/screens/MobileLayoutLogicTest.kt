@@ -11,7 +11,10 @@ import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.artistFull
 import com.yawave.app.network.collection
 import com.yawave.app.network.collectionLikes
+import com.yawave.app.Platform
+import com.yawave.app.network.model.Artist
 import com.yawave.app.network.model.Named
+import com.yawave.app.network.model.TopArtist
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.components.chunkIntoMobileColumns
 import com.yawave.app.ui.components.extractQuickArtistFilters
@@ -618,6 +621,78 @@ class MobileLayoutLogicTest {
 
         assertEquals(Color.Transparent, liquidGlassButtonTint(Color.Transparent, primary = false))
         assertEquals(Color.Transparent, liquidGlassButtonIosFallback(Color.Transparent, primary = true))
+    }
+
+    @Test
+    fun shouldShowAutostartSettingHidesOnMobilePlatformsAndKeepsOnDesktop() {
+        val desktop = object : Platform {
+            override val name: String = "Java 21"
+        }
+        val android = object : Platform {
+            override val name: String = "Android 34"
+            override val isAndroid: Boolean = true
+        }
+        val ios = object : Platform {
+            override val name: String = "iOS 26.0"
+            override val isIos: Boolean = true
+        }
+
+        assertTrue(shouldShowAutostartSetting(desktop))
+        assertFalse(shouldShowAutostartSetting(android))
+        assertFalse(shouldShowAutostartSetting(ios))
+    }
+
+    @Test
+    fun computeWaveApplyBurstMetricsExpandsSmoothlyAndFadesOut() {
+        val start = computeWaveApplyBurstMetrics(progress = 0f, startRadiusPx = 40f, maxRadiusPx = 600f)
+        assertEquals(40f, start.radiusPx, 0.01f)
+        assertEquals(0f, start.fillAlpha, 0.001f)
+        assertEquals(0f, start.ringAlpha, 0.001f)
+        assertEquals(1f, start.orbScale, 0.001f)
+
+        val mid = computeWaveApplyBurstMetrics(progress = 0.28f, startRadiusPx = 40f, maxRadiusPx = 600f)
+        assertTrue(mid.radiusPx > start.radiusPx && mid.radiusPx < 600f)
+        assertTrue(mid.fillAlpha > 0.4f)
+        assertTrue(mid.ringAlpha > 0.4f)
+        assertTrue(mid.orbScale > 1.2f)
+
+        val end = computeWaveApplyBurstMetrics(progress = 1f, startRadiusPx = 40f, maxRadiusPx = 600f)
+        assertEquals(600f, end.radiusPx, 0.01f)
+        assertEquals(0f, end.fillAlpha, 0.001f)
+        assertEquals(0f, end.ringAlpha, 0.001f)
+        assertEquals(1f, end.orbScale, 0.001f)
+
+        // Clamps out-of-range progress safely
+        val clampedLow = computeWaveApplyBurstMetrics(progress = -0.5f, startRadiusPx = 40f, maxRadiusPx = 600f)
+        val clampedHigh = computeWaveApplyBurstMetrics(progress = 2.0f, startRadiusPx = 40f, maxRadiusPx = 600f)
+        assertEquals(start, clampedLow)
+        assertEquals(end, clampedHigh)
+    }
+
+    @Test
+    fun splitMobileMyArtistsShowsTopFiveAndDeduplicatesRemainingList() {
+        val tops = (1..7).map { i ->
+            TopArtist(
+                artist = Artist(id = "a$i", name = "Artist $i"),
+                seconds = i * 600L,
+                position = i,
+                progress = if (i == 1) "same" else "up",
+            )
+        }
+        val liked = listOf(
+            Artist(id = "a2", name = "Artist 2"),
+            Artist(id = "a6", name = "Artist 6"),
+            Artist(id = "a8", name = "Artist 8"),
+            Artist(id = "a9", name = "Artist 9"),
+        )
+
+        val split = splitMobileMyArtists(topArtists = tops, likedArtists = liked)
+        assertEquals(listOf("a1", "a2", "a3", "a4", "a5"), split.topFive.map { it.artist.id })
+        assertEquals(listOf("a6", "a7", "a8", "a9"), split.remaining.map { it.id })
+
+        val emptyTopSplit = splitMobileMyArtists(topArtists = emptyList(), likedArtists = liked)
+        assertTrue(emptyTopSplit.topFive.isEmpty())
+        assertEquals(listOf("a2", "a6", "a8", "a9"), emptyTopSplit.remaining.map { it.id })
     }
 
     private fun mockApi(responseForPath: (String) -> String): YaMusicApi {

@@ -342,6 +342,8 @@ object EnStrings : AppStrings {
     override val myPlaylists: String = "My playlists"
     override val favoriteAlbums: String = "Favorite albums"
     override val favoriteArtists: String = "Favorite artists"
+    override val yourMonthTop: String = "Your monthly top"
+    override val youLiked: String = "You liked"
     override val noFavoriteArtists: String = "No favorite artists"
     override val podcastsAndBooks: String = "Podcasts & books"
     override val collectionLoadFailed: String = "Failed to load collection"

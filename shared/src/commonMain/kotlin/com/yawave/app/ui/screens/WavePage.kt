@@ -163,6 +163,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -416,6 +417,21 @@ fun WavePage(
                     hasTrack = currentTrack != null,
                 )
                 val waveSwipeController = rememberTrackSwipeController()
+                var activeBurst by remember { mutableStateOf<MobileWaveApplyBurst?>(null) }
+                var nextBurstId by remember { mutableIntStateOf(0) }
+                val burstAnim = remember { Animatable(0f) }
+
+                LaunchedEffect(activeBurst?.id) {
+                    if (activeBurst != null) {
+                        burstAnim.snapTo(0f)
+                        burstAnim.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 620, easing = LinearEasing),
+                        )
+                        activeBurst = null
+                    }
+                }
+
                 WaveBackgroundLayers(
                     state = state,
                     accentRgb = state.activeWaveColor,
@@ -432,6 +448,61 @@ fun WavePage(
                     mobileBottomFadeHeight = stageMetrics.wheelHeight + bottomOverlayPadding + 52.dp,
                     modifier = Modifier.fillMaxSize(),
                 )
+                val currentBurst = activeBurst
+                if (currentBurst != null) {
+                    val density = LocalDensity.current
+                    val bottomOverlayPx = with(density) { bottomOverlayPadding.toPx() }
+                    val wheelHeightPx = with(density) { stageMetrics.wheelHeight.toPx() }
+                    val startRadiusPx = with(density) { 42.dp.toPx() }
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val originX = (size.width * currentBurst.originXFraction).coerceIn(0f, size.width)
+                        val originY = (size.height - bottomOverlayPx - wheelHeightPx + currentBurst.originYInWheelPx)
+                            .coerceIn(0f, size.height)
+                        val maxDx = maxOf(originX, size.width - originX)
+                        val maxDy = maxOf(originY, size.height - originY)
+                        val maxRadius = hypot(maxDx, maxDy) * 1.12f
+                        val metrics = computeWaveApplyBurstMetrics(
+                            progress = burstAnim.value,
+                            startRadiusPx = startRadiusPx,
+                            maxRadiusPx = maxRadius,
+                        )
+                        val radius = metrics.radiusPx.coerceAtLeast(1f)
+                        val center = Offset(originX, originY)
+                        if (metrics.fillAlpha > 0.005f) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to currentBurst.color.copy(alpha = metrics.fillAlpha * 0.72f),
+                                        0.62f to currentBurst.color.copy(alpha = metrics.fillAlpha * 0.42f),
+                                        0.92f to currentBurst.color.copy(alpha = metrics.fillAlpha * 0.16f),
+                                        1.0f to Color.Transparent,
+                                    ),
+                                    center = center,
+                                    radius = radius,
+                                ),
+                                radius = radius,
+                                center = center,
+                            )
+                        }
+                        if (metrics.ringAlpha > 0.005f) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to Color.Transparent,
+                                        0.76f to Color.Transparent,
+                                        0.90f to currentBurst.color.copy(alpha = metrics.ringAlpha * 0.85f),
+                                        0.96f to Color.White.copy(alpha = metrics.ringAlpha * 0.55f),
+                                        1.0f to Color.Transparent,
+                                    ),
+                                    center = center,
+                                    radius = radius,
+                                ),
+                                radius = radius,
+                                center = center,
+                            )
+                        }
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -641,7 +712,19 @@ fun WavePage(
                         MobileHorizontalWaveArcWheel(
                             items = wave.wheel,
                             selectedIndex = wave.selectedWheelIndex,
-                            onSelect = { idx, item ->
+                            activeBurstIndex = activeBurst?.itemIndex,
+                            burstProgress = if (activeBurst != null) burstAnim.value else 0f,
+                            onSelect = { idx, item, originXFraction, originYInWheelPx ->
+                                val burstColor = item.color?.let { Color(it.r, it.g, it.b) }
+                                    ?: colors.controlsColorPrimaryDefaultEnabled
+                                nextBurstId += 1
+                                activeBurst = MobileWaveApplyBurst(
+                                    id = nextBurstId,
+                                    itemIndex = idx,
+                                    color = burstColor,
+                                    originXFraction = originXFraction,
+                                    originYInWheelPx = originYInWheelPx,
+                                )
                                 store.selectWheelItem(idx)
                                 store.playWave(item.seeds, titleOverride = item.name)
                             },
@@ -2432,11 +2515,65 @@ internal fun mobileWaveSnapTarget(
     return round(currentOffset - (velocityXPxPerSec / safeSlide) * 0.12f)
 }
 
+internal data class WaveApplyBurstMetrics(
+    val radiusPx: Float,
+    val fillAlpha: Float,
+    val ringAlpha: Float,
+    val orbScale: Float,
+)
+
+internal fun computeWaveApplyBurstMetrics(
+    progress: Float,
+    startRadiusPx: Float,
+    maxRadiusPx: Float,
+): WaveApplyBurstMetrics {
+    val p = progress.coerceIn(0f, 1f)
+    val safeStart = startRadiusPx.coerceAtLeast(0f)
+    val safeMax = maxRadiusPx.coerceAtLeast(safeStart)
+    val inv = 1f - p
+    val expandT = 1f - inv * inv * inv
+    val radiusPx = safeStart + (safeMax - safeStart) * expandT
+
+    val fillAlpha = when {
+        p < 0.28f -> (p / 0.28f) * 0.52f
+        else -> ((1f - p) / 0.72f) * 0.52f
+    }.coerceIn(0f, 1f)
+
+    val ringAlpha = when {
+        p < 0.16f -> (p / 0.16f) * 0.85f
+        p < 0.85f -> ((0.85f - p) / 0.69f) * 0.85f
+        else -> 0f
+    }.coerceIn(0f, 1f)
+
+    val orbScale = when {
+        p < 0.30f -> 1f + (p / 0.30f) * 0.30f
+        p < 0.85f -> 1.30f - ((p - 0.30f) / 0.55f) * 0.30f
+        else -> 1f
+    }
+
+    return WaveApplyBurstMetrics(
+        radiusPx = radiusPx,
+        fillAlpha = fillAlpha,
+        ringAlpha = ringAlpha,
+        orbScale = orbScale,
+    )
+}
+
+private data class MobileWaveApplyBurst(
+    val id: Int,
+    val itemIndex: Int,
+    val color: Color,
+    val originXFraction: Float,
+    val originYInWheelPx: Float,
+)
+
 @Composable
 private fun MobileHorizontalWaveArcWheel(
     items: List<WheelItem>,
     selectedIndex: Int,
-    onSelect: (Int, WheelItem) -> Unit,
+    activeBurstIndex: Int? = null,
+    burstProgress: Float = 0f,
+    onSelect: (Int, WheelItem, Float, Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val typo = YaWaveTheme.typography
@@ -2542,7 +2679,19 @@ private fun MobileHorizontalWaveArcWheel(
             val arcY = mobileWaveArcYDp(p).dp
             val slotX = (xcPx - slotWidthPx / 2f).roundToInt()
             val slotY = with(density) { arcY.toPx().roundToInt() }
+            val orbCenterYInWheelPx = slotY + with(density) { 46.dp.toPx() }
             val isSelected = idx == selectedIndex
+            val isBursting = activeBurstIndex == idx && burstProgress > 0f && burstProgress < 1f
+            val burstMetrics = if (isBursting) {
+                computeWaveApplyBurstMetrics(
+                    progress = burstProgress,
+                    startRadiusPx = 0f,
+                    maxRadiusPx = 1f,
+                )
+            } else {
+                null
+            }
+            val orbScale = burstMetrics?.orbScale ?: 1f
             val glowColor = item.color?.let { Color(it.r, it.g, it.b) } ?: Color.White
 
             key(ordinal) {
@@ -2556,24 +2705,24 @@ private fun MobileHorizontalWaveArcWheel(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) {
-                            if (abs(p) >= 0.6f) {
-                                val dest = ordinal.toFloat()
-                                targetOffset = dest
-                                scrollAnimJob?.cancel()
-                                scrollAnimJob = coroutineScope.launch {
-                                    scrollAnim.animateTo(
-                                        targetValue = dest,
-                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                                    )
-                                }
-                            } else {
-                                onSelect(idx, item)
+                            val dest = ordinal.toFloat()
+                            targetOffset = dest
+                            scrollAnimJob?.cancel()
+                            scrollAnimJob = coroutineScope.launch {
+                                scrollAnim.animateTo(
+                                    targetValue = dest,
+                                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                )
                             }
+                            val originXFraction = (xcPx / areaWPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            onSelect(idx, item, originXFraction, orbCenterYInWheelPx)
                         },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
-                        modifier = Modifier.size(92.dp),
+                        modifier = Modifier
+                            .size(92.dp)
+                            .scale(orbScale),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
@@ -2582,8 +2731,20 @@ private fun MobileHorizontalWaveArcWheel(
                                 .background(
                                     Brush.radialGradient(
                                         colors = listOf(
-                                            glowColor.copy(alpha = if (isSelected) 0.62f else 0.38f),
-                                            glowColor.copy(alpha = if (isSelected) 0.24f else 0.12f),
+                                            glowColor.copy(
+                                                alpha = when {
+                                                    isBursting -> 0.88f
+                                                    isSelected -> 0.62f
+                                                    else -> 0.38f
+                                                },
+                                            ),
+                                            glowColor.copy(
+                                                alpha = when {
+                                                    isBursting -> 0.45f
+                                                    isSelected -> 0.24f
+                                                    else -> 0.12f
+                                                },
+                                            ),
                                             Color.Transparent,
                                         ),
                                     ),

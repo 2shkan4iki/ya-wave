@@ -57,6 +57,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yawave.app.Platform
+import com.yawave.app.getPlatform
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
@@ -88,6 +90,8 @@ private val AccentColorPresets: List<Pair<String, Color>> = listOf(
 )
 
 private val SloplessThresholdOptions = listOf(5, 10, 25, 50)
+
+internal fun shouldShowAutostartSetting(platform: Platform = getPlatform()): Boolean = !platform.isMobile
 
 @Composable
 fun SettingsPage(
@@ -160,13 +164,15 @@ fun SettingsPage(
             onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Network)) },
         )
 
-        SettingItemRow(
-            title = strings.settingsAutostart,
-            description = strings.settingsAutostartDesc,
-            toggle = true,
-            checked = state.autostart,
-            onClick = { store.setAutostart(!state.autostart) },
-        )
+        if (remember { shouldShowAutostartSetting() }) {
+            SettingItemRow(
+                title = strings.settingsAutostart,
+                description = strings.settingsAutostartDesc,
+                toggle = true,
+                checked = state.autostart,
+                onClick = { store.setAutostart(!state.autostart) },
+            )
+        }
 
         SettingItemRow(
             title = strings.logout,

@@ -46,6 +46,16 @@ static BOOL YWEnsureAnimatedArtworkRuntime(void) {
 
 #pragma mark - Helpers
 
+static NSString * _Nullable YWNormalizeTrackId(NSString * _Nullable raw) {
+    if (raw.length == 0) return nil;
+    NSString *trimmed = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSRange colon = [trimmed rangeOfString:@":"];
+    if (colon.location != NSNotFound) {
+        trimmed = [trimmed substringToIndex:colon.location];
+    }
+    return trimmed.length > 0 ? trimmed : nil;
+}
+
 static NSString *YWSanitizeFileComponent(NSString *raw) {
     if (raw.length == 0) return @"unknown";
     NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"];
@@ -326,6 +336,7 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
 @property (nonatomic, strong) NSURLSession *downloadSession;
 
 @property (nonatomic, copy, nullable) NSString *activeTrackId;
+@property (nonatomic, copy, nullable) NSString *activeTitle;
 @property (nonatomic, copy, nullable) NSString *activeVideoURL;
 @property (nonatomic, strong, nullable) UIImage *activeStaticImage;
 
@@ -460,9 +471,13 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
         [mutableInfo removeObjectForKey:gKey1x1AnimatedArtwork];
     }
 
-    if (trackId.length == 0 || gKey3x4AnimatedArtwork.length == 0) {
+    NSString *normalizedTrackId = YWNormalizeTrackId(trackId);
+    if (normalizedTrackId.length == 0 || gKey3x4AnimatedArtwork.length == 0) {
         return mutableInfo;
     }
+
+    NSString *title = [nowPlayingInfo[MPMediaItemPropertyTitle] isKindOfClass:[NSString class]]
+        ? nowPlayingInfo[MPMediaItemPropertyTitle] : nil;
 
     uint64_t currentArtHash = YWImageFingerprint(staticCoverImage);
     NSString *normalizedVideo = YWNormalizeHTTPURL(videoURL);
@@ -472,24 +487,32 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
     CFTimeInterval trackChangedAt = 0.0;
 
     [self.lock lock];
-    BOOL trackChanged = ![trackId isEqualToString:self.activeTrackId ?: @""];
+    BOOL idChanged = ![normalizedTrackId isEqualToString:self.activeTrackId ?: @""];
+    BOOL titleChanged = (title.length > 0 && self.activeTitle.length > 0 && ![title isEqualToString:self.activeTitle]);
+    BOOL trackChanged = idChanged || titleChanged;
     if (trackChanged) {
         if (self.activeArtworkFingerprint != 0) {
             self.previousTrackArtworkFingerprint = self.activeArtworkFingerprint;
         }
         self.activeTrackChangedAt = CACurrentMediaTime();
         self.staleCoverRefreshScheduled = NO;
-        self.activeTrackId = trackId;
+        self.activeTrackId = normalizedTrackId;
+        self.activeTitle = title;
         self.activeStaticImage = staticCoverImage;
         self.activeArtworkFingerprint = currentArtHash;
         self.activeVideoURL = videoResolved ? effectiveVideoURL : nil;
         self.cachedAnimatedKey = nil;
         self.cachedAnimatedArtwork = nil;
     } else {
+        if (title.length > 0 && self.activeTitle.length == 0) {
+            self.activeTitle = title;
+        }
         if (staticCoverImage) {
             self.activeStaticImage = staticCoverImage;
-            if (currentArtHash != 0) {
+            if (currentArtHash != 0 && currentArtHash != self.activeArtworkFingerprint) {
                 self.activeArtworkFingerprint = currentArtHash;
+                self.cachedAnimatedKey = nil;
+                self.cachedAnimatedArtwork = nil;
             }
         }
         if (videoResolved) {
@@ -518,7 +541,7 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
             if (elapsed < 1.2) {
                 BOOL shouldSchedule = NO;
                 [self.lock lock];
-                if ([self.activeTrackId isEqualToString:trackId] && !self.staleCoverRefreshScheduled) {
+                if ([self.activeTrackId isEqualToString:normalizedTrackId] && !self.staleCoverRefreshScheduled) {
                     self.staleCoverRefreshScheduled = YES;
                     shouldSchedule = YES;
                 }
@@ -534,11 +557,11 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
         }
     }
 
-    uint64_t keyHash = YWFNV1a64String(trackId);
+    uint64_t keyHash = YWFNV1a64String(normalizedTrackId);
     uint64_t urlHash = YWFNV1a64String(effectiveVideoURL);
     NSString *cacheId = isStaticEntry
-        ? [NSString stringWithFormat:@"%@_%llx_%llx", YWSanitizeFileComponent(trackId), keyHash, currentArtHash]
-        : [NSString stringWithFormat:@"%@_%llx_%llx", YWSanitizeFileComponent(trackId), keyHash, urlHash];
+        ? [NSString stringWithFormat:@"%@_%llx_%llx", YWSanitizeFileComponent(normalizedTrackId), keyHash, currentArtHash]
+        : [NSString stringWithFormat:@"%@_%llx_%llx", YWSanitizeFileComponent(normalizedTrackId), keyHash, urlHash];
 
     id animatedArtwork = nil;
     NSString *artworkID = nil;
@@ -554,9 +577,22 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
 
     if (!animatedArtwork) {
         __weak YWAnimatedArtworkManager *weakSelf = self;
-        NSString *capturedTrackId = [trackId copy];
+        NSString *capturedTrackId = [normalizedTrackId copy];
+        NSString *capturedTitle = [title copy];
         NSString *capturedVideoURL = [effectiveVideoURL copy];
         UIImage *capturedStaticImage = staticCoverImage;
+        uint64_t capturedArtHash = currentArtHash;
+
+        BOOL (^isTrackStillActiveLocked)(YWAnimatedArtworkManager *) = ^BOOL(YWAnimatedArtworkManager *mgr) {
+            if (![mgr.activeTrackId isEqualToString:capturedTrackId]) {
+                return NO;
+            }
+            if (capturedTitle.length > 0 && mgr.activeTitle.length > 0 &&
+                ![mgr.activeTitle isEqualToString:capturedTitle]) {
+                return NO;
+            }
+            return YES;
+        };
 
         void (^previewHandler)(CGSize, void (^)(UIImage * _Nullable)) = ^(CGSize size, void (^completion)(UIImage * _Nullable)) {
             (void)size;
@@ -565,10 +601,16 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
             UIImage *raw = capturedStaticImage;
             if (strongSelf) {
                 [strongSelf.lock lock];
-                if ([strongSelf.activeTrackId isEqualToString:capturedTrackId] && strongSelf.activeStaticImage) {
+                BOOL stillActive = isTrackStillActiveLocked(strongSelf);
+                if (stillActive && strongSelf.activeStaticImage) {
                     raw = strongSelf.activeStaticImage;
                 }
                 [strongSelf.lock unlock];
+                if (!stillActive) {
+                    [strongSelf requestRefreshOnMainThread];
+                    completion(nil);
+                    return;
+                }
             }
             completion(YWCropImageTo3x4(raw));
         };
@@ -585,10 +627,25 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
                     UIImage *raw = capturedStaticImage;
                     if (strongSelf) {
                         [strongSelf.lock lock];
-                        if ([strongSelf.activeTrackId isEqualToString:capturedTrackId] && strongSelf.activeStaticImage) {
+                        BOOL stillMatches = isTrackStillActiveLocked(strongSelf) &&
+                            [strongSelf.activeVideoURL isEqualToString:@"static://"] &&
+                            (strongSelf.activeArtworkFingerprint == 0 || strongSelf.activeArtworkFingerprint == capturedArtHash);
+                        if (stillMatches && strongSelf.activeStaticImage) {
                             raw = strongSelf.activeStaticImage;
                         }
                         [strongSelf.lock unlock];
+                        if (!stillMatches) {
+                            [strongSelf requestRefreshOnMainThread];
+                            completion(nil);
+                            return;
+                        }
+                    }
+                    if (capturedArtHash != 0 && YWImageFingerprint(raw) != capturedArtHash) {
+                        if (strongSelf) {
+                            [strongSelf requestRefreshOnMainThread];
+                        }
+                        completion(nil);
+                        return;
                     }
                     UIImage *cropped = YWCropImageTo3x4(raw);
                     if (!cropped) {
@@ -608,6 +665,18 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
                             completion(nil);
                             return;
                         }
+                        if (strongSelf) {
+                            [strongSelf.lock lock];
+                            BOOL stillMatchesAfterBuild = isTrackStillActiveLocked(strongSelf) &&
+                                [strongSelf.activeVideoURL isEqualToString:@"static://"] &&
+                                (strongSelf.activeArtworkFingerprint == 0 || strongSelf.activeArtworkFingerprint == capturedArtHash);
+                            [strongSelf.lock unlock];
+                            if (!stillMatchesAfterBuild) {
+                                [strongSelf requestRefreshOnMainThread];
+                                completion(nil);
+                                return;
+                            }
+                        }
                         completion(builtURL);
                     });
                 });
@@ -616,6 +685,15 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
 
             __strong YWAnimatedArtworkManager *strongSelf = weakSelf;
             if (!strongSelf) {
+                completion(nil);
+                return;
+            }
+            [strongSelf.lock lock];
+            BOOL stillMatchesBeforeDownload = isTrackStillActiveLocked(strongSelf) &&
+                [strongSelf.activeVideoURL isEqualToString:capturedVideoURL];
+            [strongSelf.lock unlock];
+            if (!stillMatchesBeforeDownload) {
+                [strongSelf requestRefreshOnMainThread];
                 completion(nil);
                 return;
             }
@@ -628,8 +706,8 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
                     return;
                 }
                 [strongSelf.lock lock];
-                BOOL stillMatches = ([strongSelf.activeTrackId isEqualToString:capturedTrackId] &&
-                                     [strongSelf.activeVideoURL isEqualToString:capturedVideoURL]);
+                BOOL stillMatches = isTrackStillActiveLocked(strongSelf) &&
+                    [strongSelf.activeVideoURL isEqualToString:capturedVideoURL];
                 [strongSelf.lock unlock];
                 if (!stillMatches) {
                     [strongSelf requestRefreshOnMainThread];
@@ -647,7 +725,7 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
 
         if (animatedArtwork) {
             [self.lock lock];
-            if ([self.activeTrackId isEqualToString:trackId]) {
+            if ([self.activeTrackId isEqualToString:normalizedTrackId]) {
                 self.cachedAnimatedKey = artworkID;
                 self.cachedAnimatedArtwork = animatedArtwork;
             }
@@ -664,6 +742,7 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
 - (void)clearActiveState {
     [self.lock lock];
     self.activeTrackId = nil;
+    self.activeTitle = nil;
     self.activeVideoURL = nil;
     self.activeStaticImage = nil;
     self.cachedAnimatedKey = nil;

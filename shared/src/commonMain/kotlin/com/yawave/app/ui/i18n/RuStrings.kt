@@ -342,6 +342,8 @@ object RuStrings : AppStrings {
     override val myPlaylists: String = "Мои плейлисты"
     override val favoriteAlbums: String = "Любимые альбомы"
     override val favoriteArtists: String = "Любимые исполнители"
+    override val yourMonthTop: String = "Ваш топ месяца"
+    override val youLiked: String = "Вам понравились"
     override val noFavoriteArtists: String = "Нет любимых исполнителей"
     override val podcastsAndBooks: String = "Подкасты и книги"
     override val collectionLoadFailed: String = "Не удалось загрузить коллекцию"

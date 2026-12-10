@@ -110,7 +110,9 @@ class ClipsApi(
         }
         var clipId = track.clipIds.firstOrNull()
         if (clipId == null && track.id.isNotBlank()) {
-            val fullTrack = api.tracks(listOf(track.id)).getOrNull()?.firstOrNull()
+            val normalizedId = track.id.substringBefore(':')
+            val fullTrack = api.tracks(listOf(track.id)).getOrNull()
+                ?.firstOrNull { it.id.substringBefore(':') == normalizedId }
             if (fullTrack != null) {
                 val fullBg = normalizeVideoUrl(fullTrack.backgroundVideoUri)
                 if (isMp4Url(fullBg)) {
