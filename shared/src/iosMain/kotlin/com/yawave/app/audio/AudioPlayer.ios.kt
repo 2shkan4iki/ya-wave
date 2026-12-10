@@ -41,6 +41,7 @@ import platform.AVFoundation.AVPlayerItemStatusFailed
 import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
 import platform.AVFoundation.AVPlayerStatusFailed
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.allowsExternalPlayback
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.duration

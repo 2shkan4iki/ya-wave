@@ -26,9 +26,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -74,8 +77,10 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.shell.LocalMobileTopBarController
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * Native loading indicator in the style of Yandex Music.
@@ -720,8 +725,130 @@ fun YaSubmenuPopup(
     }
 }
 
+internal fun shouldDismissBottomSheetDrag(dragOffsetPx: Float, dismissThresholdPx: Float): Boolean =
+    dragOffsetPx >= dismissThresholdPx
+
 /**
- * Yandex Music dropdown menu: attached to the button through Popup, without a full-screen overlay.
+ * Full-screen mobile bottom-sheet overlay with backdrop scrim, rounded top corners,
+ * top drag-handle with swipe-down-to-dismiss, and safe navigation bar padding.
+ */
+@Composable
+fun YaMobileBottomSheetOverlay(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    backgroundColor: Color = YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover,
+    maxHeightFraction: Float = 0.88f,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var mounted by remember { mutableStateOf(expanded) }
+    val progressAnim = remember { Animatable(0f) }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    val currentOnDismiss by rememberUpdatedState(onDismissRequest)
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            mounted = true
+            dragOffsetPx = 0f
+            progressAnim.snapTo(0f)
+            progressAnim.animateTo(1f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
+        } else if (mounted) {
+            progressAnim.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
+            dragOffsetPx = 0f
+            mounted = false
+        }
+    }
+
+    if (!mounted) return
+
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 84.dp.toPx() }
+    val slideBasePx = with(density) { 120.dp.toPx() }
+    val sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+
+    Popup(
+        alignment = Alignment.BottomCenter,
+        onDismissRequest = { currentOnDismiss() },
+        properties = PopupProperties(focusable = true),
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val sheetMaxHeight = (maxHeight * maxHeightFraction).coerceAtLeast(240.dp)
+            val progress = progressAnim.value.coerceIn(0f, 1f)
+            val scrimAlpha = (0.58f * progress * (1f - (dragOffsetPx / (dismissThresholdPx * 3f)).coerceIn(0f, 0.7f))).coerceIn(0f, 0.6f)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = scrimAlpha))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { currentOnDismiss() },
+            )
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .heightIn(max = sheetMaxHeight)
+                    .offset {
+                        val animSlide = ((1f - progress) * slideBasePx).roundToInt()
+                        IntOffset(0, animSlide + dragOffsetPx.roundToInt().coerceAtLeast(0))
+                    }
+                    .shadow(24.dp, sheetShape, ambientColor = Color(0x88000000), spotColor = Color(0x88000000))
+                    .clip(sheetShape)
+                    .background(backgroundColor)
+                    .border(
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = 0.08f),
+                        shape = sheetShape,
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {}
+                    .navigationBarsPadding(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(dismissThresholdPx) {
+                            detectVerticalDragGestures(
+                                onVerticalDrag = { change, dragAmount ->
+                                    if (dragAmount > 0f || dragOffsetPx > 0f) {
+                                        change.consume()
+                                        dragOffsetPx = (dragOffsetPx + dragAmount).coerceAtLeast(0f)
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (shouldDismissBottomSheetDrag(dragOffsetPx, dismissThresholdPx)) {
+                                        currentOnDismiss()
+                                    } else {
+                                        dragOffsetPx = 0f
+                                    }
+                                },
+                                onDragCancel = { dragOffsetPx = 0f },
+                            )
+                        }
+                        .padding(top = 10.dp, bottom = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(40.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.28f)),
+                    )
+                }
+
+                content()
+            }
+        }
+    }
+}
+
+/**
+ * Yandex Music dropdown menu: anchored Popup on desktop, bottom-sheet overlay on mobile.
  */
 @Composable
 fun YaDropdownPopover(
@@ -735,6 +862,26 @@ fun YaDropdownPopover(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = YaWaveTheme.colors
+    val isMobile = LocalMobileTopBarController.current != null
+
+    if (isMobile) {
+        YaMobileBottomSheetOverlay(
+            expanded = expanded,
+            onDismissRequest = onDismissRequest,
+            backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(bottom = 14.dp),
+                content = content,
+            )
+        }
+        return
+    }
+
     val shape = RoundedCornerShape(16.dp)
 
     YaAnchoredPopup(

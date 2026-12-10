@@ -91,6 +91,8 @@ internal actual fun PlatformMediaControlsEffect(
         center.changePlaybackPositionCommand.enabled = true
         center.likeCommand.enabled = true
         center.likeCommand.active = false
+        center.likeCommand.localizedTitle = "Like"
+        center.likeCommand.localizedShortTitle = "Like"
 
         val playTarget = center.playCommand.addTargetWithHandler { _ ->
             currentOnAction(SystemMediaAction.Play, SystemMediaSource.OsMediaSession)
@@ -207,7 +209,7 @@ internal actual fun PlatformMediaControlsEffect(
                 MPMediaItemPropertyPlaybackDuration to (metadata.durationMs / 1000.0),
                 MPNowPlayingInfoPropertyElapsedPlaybackTime to (metadata.positionMs / 1000.0),
                 MPNowPlayingInfoPropertyPlaybackRate to (if (metadata.isPlaying) 1.0 else 0.0),
-                MPNowPlayingInfoPropertyMediaType to MPNowPlayingInfoMediaTypeAudio,
+                MPNowPlayingInfoPropertyMediaType to MPNowPlayingInfoMediaTypeAudio.toLong(),
                 MPNowPlayingInfoPropertyIsLiveStream to false,
             )
             val artwork = loadedArtwork?.takeIf { it.first == metadata.coverUrl }?.second

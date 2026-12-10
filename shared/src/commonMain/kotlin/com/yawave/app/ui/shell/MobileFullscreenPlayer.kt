@@ -18,6 +18,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -102,6 +105,13 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+internal enum class SleepTimerSheetAction { Start, Stop }
+
+internal fun resolveSleepTimerButtonAction(
+    isActive: Boolean,
+    edited: Boolean,
+): SleepTimerSheetAction = if (isActive && !edited) SleepTimerSheetAction.Stop else SleepTimerSheetAction.Start
 
 internal fun sleepTimerMinutesFromAngle(angleDegFromTop: Float): Int {
     val normalized = ((angleDegFromTop % 360f) + 360f) % 360f
@@ -1122,12 +1132,17 @@ private fun SleepTimerBottomSheet(
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val isActive = endOfTrackActive || remainingSec != null
-    var endOfTrack by remember(endOfTrackActive) { mutableStateOf(endOfTrackActive) }
-    var selectedMinutes by remember(remainingSec) {
+    var endOfTrack by remember { mutableStateOf(endOfTrackActive) }
+    var selectedMinutes by remember {
         mutableIntStateOf(
             if (remainingSec != null) ((remainingSec + 59) / 60).coerceIn(5, 60) else 30,
         )
     }
+    var edited by remember { mutableStateOf(false) }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 84.dp.toPx() }
+    val buttonAction = resolveSleepTimerButtonAction(isActive = isActive, edited = edited)
 
     Box(
         modifier = Modifier
@@ -1143,6 +1158,7 @@ private fun SleepTimerBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .offset { IntOffset(0, dragOffsetPx.roundToInt().coerceAtLeast(0)) }
                 .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 .background(Color(0xFF0A0A0C))
                 .clickable(
@@ -1150,18 +1166,43 @@ private fun SleepTimerBottomSheet(
                     indication = null,
                     onClick = {},
                 )
+                .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 14.dp)
                 .padding(bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Drag handle
             Box(
                 modifier = Modifier
-                    .width(42.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.24f)),
-            )
+                    .fillMaxWidth()
+                    .pointerInput(dismissThresholdPx) {
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { change, dragAmount ->
+                                if (dragAmount > 0f || dragOffsetPx > 0f) {
+                                    change.consume()
+                                    dragOffsetPx = (dragOffsetPx + dragAmount).coerceAtLeast(0f)
+                                }
+                            },
+                            onDragEnd = {
+                                if (dragOffsetPx >= dismissThresholdPx) {
+                                    onDismiss()
+                                } else {
+                                    dragOffsetPx = 0f
+                                }
+                            },
+                            onDragCancel = { dragOffsetPx = 0f },
+                        )
+                    }
+                    .padding(bottom = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(42.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.24f)),
+                )
+            }
 
             // Close X row
             Box(modifier = Modifier.fillMaxWidth()) {
@@ -1196,7 +1237,10 @@ private fun SleepTimerBottomSheet(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                    ) { endOfTrack = !endOfTrack },
+                    ) {
+                        endOfTrack = !endOfTrack
+                        edited = true
+                    },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -1208,7 +1252,10 @@ private fun SleepTimerBottomSheet(
                 )
                 YaSwitch(
                     checked = endOfTrack,
-                    onCheckedChange = { endOfTrack = it },
+                    onCheckedChange = {
+                        endOfTrack = it
+                        edited = true
+                    },
                 )
             }
 
@@ -1217,9 +1264,12 @@ private fun SleepTimerBottomSheet(
             // Circular Dial (00..55)
             SleepTimerDial(
                 minutes = selectedMinutes,
-                remainingSec = remainingSec,
+                remainingSec = if (edited) null else remainingSec,
                 enabled = !endOfTrack,
-                onMinutesChange = { selectedMinutes = it },
+                onMinutesChange = {
+                    selectedMinutes = it
+                    edited = true
+                },
                 modifier = Modifier.size(276.dp),
             )
 
@@ -1236,16 +1286,15 @@ private fun SleepTimerBottomSheet(
                     .background(buttonBg)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable {
-                        if (isActive && endOfTrack == endOfTrackActive && remainingSec != null) {
-                            onCancel()
-                        } else {
-                            onStart(selectedMinutes, endOfTrack)
+                        when (buttonAction) {
+                            SleepTimerSheetAction.Stop -> onCancel()
+                            SleepTimerSheetAction.Start -> onStart(selectedMinutes, endOfTrack)
                         }
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = if (isActive) strings.sleepTimerStop else strings.sleepTimerStart,
+                    text = if (buttonAction == SleepTimerSheetAction.Stop) strings.sleepTimerStop else strings.sleepTimerStart,
                     color = buttonTextColor,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,

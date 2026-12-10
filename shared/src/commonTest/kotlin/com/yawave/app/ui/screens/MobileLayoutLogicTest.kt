@@ -13,8 +13,10 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.ui.components.chunkIntoMobileColumns
 import com.yawave.app.ui.components.extractQuickArtistFilters
 import com.yawave.app.ui.components.matchesQuickArtistFilter
+import com.yawave.app.ui.components.shouldDismissBottomSheetDrag
 import com.yawave.app.ui.shell.MobileTopBarController
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
+import com.yawave.app.ui.shell.SleepTimerSheetAction
 import com.yawave.app.ui.shell.buildPlatformMediaMetadata
 import com.yawave.app.ui.shell.computeSplashStageSize
 import com.yawave.app.ui.shell.formatSleepTimerCountdown
@@ -22,6 +24,7 @@ import com.yawave.app.ui.shell.formatSpacedNumber
 import com.yawave.app.ui.shell.isHorizontalRightSwipe
 import com.yawave.app.ui.shell.isMobileTopLevelRoute
 import com.yawave.app.ui.shell.isSwipeBackEdgeHit
+import com.yawave.app.ui.shell.resolveSleepTimerButtonAction
 import com.yawave.app.ui.shell.shouldTriggerSwipeBack
 import com.yawave.app.ui.shell.sleepTimerMinutesFromAngle
 import com.yawave.app.ui.state.AppRoute
@@ -384,6 +387,22 @@ class MobileLayoutLogicTest {
         assertEquals("999", formatSpacedNumber(999))
         assertEquals("379 929", formatSpacedNumber(379_929))
         assertEquals("1 234 567", formatSpacedNumber(1_234_567))
+    }
+
+    @Test
+    fun sleepTimerButtonActionHandlesStopVsRestart() {
+        assertEquals(SleepTimerSheetAction.Stop, resolveSleepTimerButtonAction(isActive = true, edited = false))
+        assertEquals(SleepTimerSheetAction.Start, resolveSleepTimerButtonAction(isActive = true, edited = true))
+        assertEquals(SleepTimerSheetAction.Start, resolveSleepTimerButtonAction(isActive = false, edited = false))
+        assertEquals(SleepTimerSheetAction.Start, resolveSleepTimerButtonAction(isActive = false, edited = true))
+    }
+
+    @Test
+    fun bottomSheetSwipeDismissThresholdWorks() {
+        assertFalse(shouldDismissBottomSheetDrag(dragOffsetPx = 0f, dismissThresholdPx = 100f))
+        assertFalse(shouldDismissBottomSheetDrag(dragOffsetPx = 99.9f, dismissThresholdPx = 100f))
+        assertTrue(shouldDismissBottomSheetDrag(dragOffsetPx = 100f, dismissThresholdPx = 100f))
+        assertTrue(shouldDismissBottomSheetDrag(dragOffsetPx = 180f, dismissThresholdPx = 100f))
     }
 
     @Test
