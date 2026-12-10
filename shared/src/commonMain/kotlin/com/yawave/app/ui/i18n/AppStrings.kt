@@ -19,6 +19,7 @@ interface AppStrings {
     val navTrendsShort: String
     val navConcerts: String
     val navNonMusic: String
+    val navNonMusicShort: String
     val navCollection: String
     val navProfile: String
     val navSectionFallback: String
@@ -111,6 +112,16 @@ interface AppStrings {
     val trackAddedNext: String
     val trackAddedToEnd: String
     val audioLoadFailed: String
+
+    // Sleep timer & mobile fullscreen player
+    val sleepTimer: String
+    val sleepTimerEndOfTrack: String
+    val sleepTimerStart: String
+    val sleepTimerStop: String
+    val sleepTimerActiveEndOfTrack: String
+    fun sleepTimerSetMinutes(minutes: Int): String
+    val sleepTimerCancelled: String
+    fun monthlyListeners(count: String): String
 
     // Wave
     val myWave: String

@@ -54,6 +54,8 @@ data class PlayerUiState(
     val sourceHeader: String = "",
     val sourceTarget: String = "",
     val isWaveQueue: Boolean = false,
+    val sleepTimerEndOfTrack: Boolean = false,
+    val sleepTimerRemainingSec: Int? = null,
 ) {
     val currentTrack: Track? get() = queue.getOrNull(index)
     val durationSec: Float get() = ((currentTrack?.durationMs ?: 0L) / 1000f).coerceAtLeast(0f)

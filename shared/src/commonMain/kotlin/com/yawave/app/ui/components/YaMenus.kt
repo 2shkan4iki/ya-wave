@@ -1,8 +1,16 @@
 package com.yawave.app.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.localizeWaveText
+import com.yawave.app.ui.shell.LocalMobileTopBarController
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -10,6 +18,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -759,56 +768,75 @@ private fun MenuSubmenuItem(
 ) {
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val isMobile = LocalMobileTopBarController.current != null
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
 
-    LaunchedEffect(hovered) {
-        if (hovered) onHoverOpen()
+    LaunchedEffect(hovered, isMobile) {
+        if (hovered && !isMobile) onHoverOpen()
     }
 
-    Box(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(36.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(
-                    if (hovered || expanded) colors.surfaceColorPrimaryEnabledList else Color.Transparent,
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        if (hovered || expanded) colors.surfaceColorPrimaryEnabledList else Color.Transparent,
+                    )
+                    .hoverable(interaction)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(interactionSource = interaction, indication = null, onClick = onToggle)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                YaIcon(
+                    icon = icon,
+                    size = 18.dp,
+                    tint = if (hovered || expanded) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
                 )
-                .hoverable(interaction)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(interactionSource = interaction, indication = null, onClick = onToggle)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            YaIcon(
-                icon = icon,
-                size = 18.dp,
-                tint = if (hovered || expanded) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
-            )
 
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = text,
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = typo.fontSizeLabelM,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = text,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = typo.fontSizeLabelM,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
 
-            Spacer(Modifier.width(6.dp))
-            YaIcon(
-                icon = YaIconId.ArrowRightSmall,
-                size = 14.dp,
-                tint = colors.controlsColorPrimaryTextEnabled,
-            )
+                Spacer(Modifier.width(6.dp))
+                YaIcon(
+                    icon = if (isMobile && expanded) YaIconId.ArrowDown else YaIconId.ArrowRightSmall,
+                    size = 14.dp,
+                    tint = colors.controlsColorPrimaryTextEnabled,
+                )
+            }
+            if (!isMobile) {
+                YaSubmenuPopup(
+                    expanded = expanded,
+                    content = submenuContent,
+                )
+            }
         }
-        YaSubmenuPopup(
-            expanded = expanded,
-            content = submenuContent,
-        )
+        if (isMobile) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(tween(180, easing = FastOutSlowInEasing)) + fadeIn(tween(160)),
+                exit = shrinkVertically(tween(140, easing = FastOutSlowInEasing)) + fadeOut(tween(110)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, top = 2.dp, bottom = 4.dp),
+                    content = submenuContent,
+                )
+            }
+        }
     }
 }
 
@@ -863,23 +891,28 @@ fun AccountDropdownMenu(
         horizontalAlignment = horizontalAlignment,
         gap = 8.dp,
     ) {
-        Box(
-            modifier = Modifier
-                .width(320.dp)
-                .shadow(24.dp, cardShape, ambientColor = Color(0x55000000), spotColor = Color(0x55000000))
-                .clip(cardShape)
-                .background(bg)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) { activeSubmenu = -1 },
-        ) {
-            Column(
+        BoxWithConstraints {
+            val cardWidth = (maxWidth - 16.dp).coerceAtLeast(240.dp).coerceAtMost(320.dp)
+            val cardMaxHeight = (maxHeight - 24.dp).coerceAtLeast(220.dp)
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 20.dp, bottom = 14.dp),
+                    .width(cardWidth)
+                    .heightIn(max = cardMaxHeight)
+                    .shadow(24.dp, cardShape, ambientColor = Color(0x55000000), spotColor = Color(0x55000000))
+                    .clip(cardShape)
+                    .background(bg)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { activeSubmenu = -1 },
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(top = 20.dp, bottom = 14.dp),
+                ) {
                 // Top panel: 'Ya ID' logo and close cross
                 Row(
                     modifier = Modifier
@@ -1145,6 +1178,7 @@ fun AccountDropdownMenu(
                         },
                     )
                 }
+            }
             }
         }
     }
@@ -1425,17 +1459,20 @@ fun WaveTuneDropdown(
         openToRight = openToRight,
         gap = if (openToRight) 12.dp else 8.dp,
     ) {
-        Column(
-            modifier = Modifier
-                .width(410.dp)
-                .heightIn(max = 480.dp)
-                .shadow(20.dp, shape, ambientColor = Color(0x88000000), spotColor = Color(0x88000000))
-                .clip(shape)
-                .background(popoverBg)
-                .border(1.dp, popoverBorder, shape)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+        BoxWithConstraints {
+            val popupWidth = (maxWidth - 16.dp).coerceAtLeast(260.dp).coerceAtMost(410.dp)
+            val popupMaxHeight = (maxHeight - 24.dp).coerceAtLeast(200.dp).coerceAtMost(480.dp)
+            Column(
+                modifier = Modifier
+                    .width(popupWidth)
+                    .heightIn(max = popupMaxHeight)
+                    .shadow(20.dp, shape, ambientColor = Color(0x88000000), spotColor = Color(0x88000000))
+                    .clip(shape)
+                    .background(popoverBg)
+                    .border(1.dp, popoverBorder, shape)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
             Text(
                 text = strings.tuneWave,
                 fontFamily = typo.headlineFontFamily,
@@ -1560,6 +1597,7 @@ fun WaveTuneDropdown(
                     }
                 }
             }
+        }
         }
     }
 }

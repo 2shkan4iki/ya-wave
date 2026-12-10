@@ -19,6 +19,7 @@ internal actual fun PlatformMediaControlsEffect(
     metadata: PlatformMediaMetadata?,
     onAction: (SystemMediaAction, SystemMediaSource) -> Unit,
     onSeekToSec: (Float) -> Unit,
+    onToggleLike: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val currentOnAction by rememberUpdatedState(onAction)

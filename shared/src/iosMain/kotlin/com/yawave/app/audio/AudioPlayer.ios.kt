@@ -29,6 +29,7 @@ import platform.AVFAudio.AVAudioSessionModeDefault
 import platform.AVFAudio.AVAudioSessionRouteChangeNotification
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonKey
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonOldDeviceUnavailable
+import platform.AVFAudio.AVAudioSessionRouteSharingPolicyLongFormAudio
 import platform.AVFAudio.AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
 import platform.AVFAudio.setActive
 import platform.AVFoundation.AVPlayer
@@ -106,7 +107,10 @@ internal class IosAudioPlayer : AudioPlayer {
             AVPlayerItem.playerItemWithURL(nsUrl)
         }
 
-        val avPlayer = player ?: AVPlayer().also { player = it }
+        val avPlayer = player ?: AVPlayer().also {
+            it.allowsExternalPlayback = true
+            player = it
+        }
         avPlayer.replaceCurrentItemWithPlayerItem(item)
         avPlayer.volume = loudness.gainFor(volume)
         avPlayer.muted = muted
@@ -232,6 +236,7 @@ internal class IosAudioPlayer : AudioPlayer {
             session.setCategory(
                 category = AVAudioSessionCategoryPlayback,
                 mode = AVAudioSessionModeDefault,
+                routeSharingPolicy = AVAudioSessionRouteSharingPolicyLongFormAudio,
                 options = 0uL,
                 error = errorPtr.ptr,
             )

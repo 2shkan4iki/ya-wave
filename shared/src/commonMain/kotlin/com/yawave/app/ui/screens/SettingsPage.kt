@@ -684,7 +684,7 @@ private fun SettingsPageScaffold(
 
         Column(
             modifier = Modifier
-                .widthIn(max = 482.dp)
+                .then(if (narrow) Modifier else Modifier.widthIn(max = 482.dp))
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(36.dp),
         ) {

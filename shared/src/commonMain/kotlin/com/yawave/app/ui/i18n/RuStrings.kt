@@ -13,6 +13,7 @@ object RuStrings : AppStrings {
     override val navTrendsShort: String = "Тренды"
     override val navConcerts: String = "Концерты"
     override val navNonMusic: String = "Книги и подкасты"
+    override val navNonMusicShort: String = "Книги"
     override val navCollection: String = "Коллекция"
     override val navProfile: String = "Профиль"
     override val navSectionFallback: String = "Раздел"
@@ -103,6 +104,15 @@ object RuStrings : AppStrings {
     override val trackAddedNext: String = "Трек добавлен следующим в очередь"
     override val trackAddedToEnd: String = "Трек добавлен в конец очереди"
     override val audioLoadFailed: String = "Не удалось загрузить аудио"
+
+    override val sleepTimer: String = "Таймер сна"
+    override val sleepTimerEndOfTrack: String = "Конец трека или выпуска"
+    override val sleepTimerStart: String = "Запустить"
+    override val sleepTimerStop: String = "Отключить"
+    override val sleepTimerActiveEndOfTrack: String = "Пауза в конце трека"
+    override fun sleepTimerSetMinutes(minutes: Int): String = "Таймер сна: $minutes мин"
+    override val sleepTimerCancelled: String = "Таймер сна отключён"
+    override fun monthlyListeners(count: String): String = "$count за месяц"
 
     override val myWave: String = "Моя волна"
     override val myWaveForTwo: String = "Моя волна на двоих"

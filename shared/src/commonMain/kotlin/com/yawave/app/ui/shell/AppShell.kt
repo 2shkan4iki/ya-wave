@@ -161,9 +161,13 @@ fun AppShell(
     }
 
     PlatformMediaControlsEffect(
-        metadata = buildPlatformMediaMetadata(state.player),
+        metadata = buildPlatformMediaMetadata(
+            player = state.player,
+            isLiked = state.player.currentTrack?.id in state.likedTrackIds,
+        ),
         onAction = handleSystemMediaAction,
         onSeekToSec = store::seekToPosition,
+        onToggleLike = { state.player.currentTrack?.let(store::toggleLike) },
     )
 
     LaunchedEffect(state.activeModal, state.capturingHotkey) {
@@ -460,6 +464,7 @@ fun AppShell(
                                 currentRoute = state.route,
                                 hideNavTrends = state.hideNavTrends,
                                 hideNavConcerts = state.hideNavConcerts,
+                                hideNavNonMusic = state.hideNavNonMusic,
                                 onSelectRoute = store::navigate,
                             )
                         }
@@ -680,6 +685,8 @@ fun AppShell(
                 narrow = narrow,
                 likedTrackIds = state.likedTrackIds,
                 dislikedTrackIds = state.dislikedTrackIds,
+                likedArtistIds = state.likedArtistIds,
+                ownPlaylists = ownPlaylists,
                 blurredBg = state.playerBlurredBg,
                 beatPulse = state.playerBeatPulse,
                 coverShake = state.playerCoverShake,
@@ -692,6 +699,7 @@ fun AppShell(
                 onSeekBy = store::seekBy,
                 onToggleLike = store::toggleLike,
                 onToggleDislike = store::toggleDislike,
+                onToggleLikeArtist = store::toggleLikeArtist,
                 onToggleShuffle = store::toggleShuffle,
                 onCycleRepeat = store::cycleRepeat,
                 onSelectSidePanel = { panel ->
@@ -703,6 +711,24 @@ fun AppShell(
                     state.player.currentTrack?.let(store::onTrackTitleClick)
                 },
                 onArtistClick = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
+                onStartTrackWave = { track ->
+                    store.startTrackWave(track)
+                    store.setFullscreen(false)
+                },
+                onAddToPlaylist = store::addTrackToPlaylist,
+                onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
+                onOpenSoundSettings = { store.openModal(ActiveModal.SoundSettings) },
+                onOpenTrackAbout = { track ->
+                    store.setFullscreen(false)
+                    store.openTrackInfoPanel(track)
+                },
+                onShareTrack = { track ->
+                    clipboard.setText(AnnotatedString(com.yawave.app.network.ApiLinks.trackLink(track)))
+                    store.showToast(strings.linkCopied)
+                },
+                onStartSleepTimer = store::startSleepTimer,
+                onCancelSleepTimer = store::cancelSleepTimer,
+                onFetchArtistBrief = store::fetchArtistBrief,
             )
         }
 

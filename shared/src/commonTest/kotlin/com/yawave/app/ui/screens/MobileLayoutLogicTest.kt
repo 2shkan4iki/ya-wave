@@ -15,12 +15,18 @@ import com.yawave.app.ui.components.extractQuickArtistFilters
 import com.yawave.app.ui.components.matchesQuickArtistFilter
 import com.yawave.app.ui.shell.MobileTopBarController
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
+import com.yawave.app.ui.shell.buildPlatformMediaMetadata
+import com.yawave.app.ui.shell.computeSplashStageSize
+import com.yawave.app.ui.shell.formatSleepTimerCountdown
+import com.yawave.app.ui.shell.formatSpacedNumber
 import com.yawave.app.ui.shell.isHorizontalRightSwipe
 import com.yawave.app.ui.shell.isMobileTopLevelRoute
 import com.yawave.app.ui.shell.isSwipeBackEdgeHit
 import com.yawave.app.ui.shell.shouldTriggerSwipeBack
+import com.yawave.app.ui.shell.sleepTimerMinutesFromAngle
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppRouter
+import com.yawave.app.ui.state.PlayerUiState
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -349,6 +355,53 @@ class MobileLayoutLogicTest {
         assertEquals(12, artist.popular.size)
         assertEquals("t1", artist.popular.first().id)
         assertEquals("t12", artist.popular.last().id)
+    }
+
+    @Test
+    fun computeSplashStageSizeScalesForPortraitAndLandscape() {
+        // Desktop landscape: unchanged min(w * 0.65, h * 0.92)
+        val desktop = computeSplashStageSize(maxWidth = 1200.dp, maxHeight = 800.dp)
+        assertEquals(736.dp, desktop)
+
+        // Mobile portrait: fills width proportionally min(w * 0.92, h * 0.65)
+        val phone = computeSplashStageSize(maxWidth = 390.dp, maxHeight = 844.dp)
+        assertEquals(390.dp * 0.92f, phone)
+    }
+
+    @Test
+    fun sleepTimerHelpersSnapMinutesAndFormatCountdown() {
+        assertEquals(15, sleepTimerMinutesFromAngle(90f))
+        assertEquals(30, sleepTimerMinutesFromAngle(180f))
+        assertEquals(45, sleepTimerMinutesFromAngle(270f))
+        assertEquals(5, sleepTimerMinutesFromAngle(0f))
+        assertEquals(60, sleepTimerMinutesFromAngle(359f))
+        assertEquals(45, sleepTimerMinutesFromAngle(-90f))
+
+        assertEquals("30:00", formatSleepTimerCountdown(1800))
+        assertEquals("05:09", formatSleepTimerCountdown(309))
+        assertEquals("00:00", formatSleepTimerCountdown(-10))
+
+        assertEquals("999", formatSpacedNumber(999))
+        assertEquals("379 929", formatSpacedNumber(379_929))
+        assertEquals("1 234 567", formatSpacedNumber(1_234_567))
+    }
+
+    @Test
+    fun platformMediaMetadataPropagatesIsLikedForIosStarButton() {
+        val track = Track(id = "t1", title = "Song", artists = "Artist", durationMs = 180_000)
+        val player = PlayerUiState(queue = listOf(track), index = 0, isPlaying = true)
+        assertTrue(buildPlatformMediaMetadata(player, isLiked = true)?.isLiked == true)
+        assertFalse(buildPlatformMediaMetadata(player, isLiked = false)?.isLiked == true)
+    }
+
+    @Test
+    fun waveMobileStageMetricsIncludesResponsiveCoverSize() {
+        val tall = computeWaveMobileStageMetrics(availableHeight = 680.dp, hasTrack = true)
+        val tight = computeWaveMobileStageMetrics(availableHeight = 520.dp, hasTrack = true)
+        val veryTight = computeWaveMobileStageMetrics(availableHeight = 460.dp, hasTrack = true)
+        assertTrue(tall.coverSize > tight.coverSize)
+        assertTrue(tight.coverSize > veryTight.coverSize)
+        assertTrue(veryTight.coverSize >= 80.dp)
     }
 
     private fun mockApi(responseForPath: (String) -> String): YaMusicApi {

@@ -76,9 +76,13 @@ internal data class PlatformMediaMetadata(
     val isPlaying: Boolean,
     val canGoNext: Boolean,
     val canGoPrevious: Boolean,
+    val isLiked: Boolean = false,
 )
 
-internal fun buildPlatformMediaMetadata(player: PlayerUiState): PlatformMediaMetadata? {
+internal fun buildPlatformMediaMetadata(
+    player: PlayerUiState,
+    isLiked: Boolean = false,
+): PlatformMediaMetadata? {
     val track = player.currentTrack ?: return null
 
     val artists = when {
@@ -114,6 +118,7 @@ internal fun buildPlatformMediaMetadata(player: PlayerUiState): PlatformMediaMet
         isPlaying = player.isPlaying,
         canGoNext = canGoNext,
         canGoPrevious = canGoPrevious,
+        isLiked = isLiked,
     )
 }
 
@@ -125,4 +130,5 @@ internal expect fun PlatformMediaControlsEffect(
     metadata: PlatformMediaMetadata?,
     onAction: (SystemMediaAction, SystemMediaSource) -> Unit,
     onSeekToSec: (Float) -> Unit = {},
+    onToggleLike: () -> Unit = {},
 )

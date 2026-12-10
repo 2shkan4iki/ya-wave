@@ -13,6 +13,7 @@ object EnStrings : AppStrings {
     override val navTrendsShort: String = "Trends"
     override val navConcerts: String = "Concerts"
     override val navNonMusic: String = "Books & Podcasts"
+    override val navNonMusicShort: String = "Books"
     override val navCollection: String = "Collection"
     override val navProfile: String = "Profile"
     override val navSectionFallback: String = "Section"
@@ -103,6 +104,15 @@ object EnStrings : AppStrings {
     override val trackAddedNext: String = "Track added next in queue"
     override val trackAddedToEnd: String = "Track added to end of queue"
     override val audioLoadFailed: String = "Failed to load audio"
+
+    override val sleepTimer: String = "Sleep timer"
+    override val sleepTimerEndOfTrack: String = "End of track or episode"
+    override val sleepTimerStart: String = "Start"
+    override val sleepTimerStop: String = "Stop"
+    override val sleepTimerActiveEndOfTrack: String = "Pause at end of track"
+    override fun sleepTimerSetMinutes(minutes: Int): String = "Sleep timer: $minutes min"
+    override val sleepTimerCancelled: String = "Sleep timer stopped"
+    override fun monthlyListeners(count: String): String = "$count monthly"
 
     override val myWave: String = "My Vibe"
     override val myWaveForTwo: String = "My Vibe for Two"

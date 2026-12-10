@@ -92,6 +92,7 @@ private fun mobileSections(
     strings: com.yawave.app.ui.i18n.AppStrings,
     hideNavTrends: Boolean = false,
     hideNavConcerts: Boolean = false,
+    hideNavNonMusic: Boolean = false,
 ) = buildList {
     add(NavSection(AppRoute.Wave, strings.navWaveShort, YaIconId.NavWave))
     if (!hideNavTrends) {
@@ -99,6 +100,9 @@ private fun mobileSections(
     }
     if (!hideNavConcerts) {
         add(NavSection(AppRoute.Concerts, strings.navConcerts, YaIconId.NavConcerts, YaIconId.NavConcertsSelected))
+    }
+    if (!hideNavNonMusic) {
+        add(NavSection(AppRoute.NonMusic, strings.navNonMusicShort, YaIconId.NavNonMusic, YaIconId.NavNonMusicSelected))
     }
     add(NavSection(AppRoute.Collection, strings.navCollection, YaIconId.NavCollection, YaIconId.NavCollectionSelected))
 }
@@ -558,6 +562,7 @@ fun MobileNavbar(
     lang: String = "ru",
     hideNavTrends: Boolean = false,
     hideNavConcerts: Boolean = false,
+    hideNavNonMusic: Boolean = false,
     onSelectRoute: (AppRoute) -> Unit,
     onOpenHistory: () -> Unit = {},
     onToggleTheme: () -> Unit = {},
@@ -614,6 +619,7 @@ fun MobileNavbar(
                 strings = strings,
                 hideNavTrends = hideNavTrends,
                 hideNavConcerts = hideNavConcerts,
+                hideNavNonMusic = hideNavNonMusic,
             ).forEach { section ->
                 val selected = currentRoute == section.route
 
@@ -633,10 +639,11 @@ fun MobileNavbar(
                 )
                 Column(
                     modifier = Modifier
+                        .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable { onSelectRoute(section.route) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     YaIcon(

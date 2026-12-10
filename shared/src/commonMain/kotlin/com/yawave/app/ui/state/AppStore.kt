@@ -45,6 +45,7 @@ import com.yawave.app.network.likesCover
 import com.yawave.app.network.lyricsFor
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Album
+import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.Pin
 import com.yawave.app.network.model.Playlist
@@ -210,6 +211,7 @@ class AppStore(
     private var trackEndedHandledForGen: Long = -1L
     private var crossfadeTriggeredForGen: Long = -1L
     private var sloplessCheckJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var currentStreamExpectsFlac: Boolean = false
     private var flacFallbackAttemptedForGen: Long = -1L
     private var pendingSeekSec: Float? = null
@@ -252,6 +254,7 @@ class AppStore(
 
     fun release() {
         tickerJob?.cancel()
+        sleepTimerJob?.cancel()
         streamLoadJob?.cancel()
         waveMoreJob?.cancel()
         audioObserverJob?.cancel()
@@ -1738,6 +1741,20 @@ class AppStore(
     private fun handleTrackEnded() {
         val p = _state.value.player
         if (p.queue.isEmpty()) return
+        if (p.sleepTimerEndOfTrack) {
+            sleepTimerJob?.cancel()
+            sleepTimerJob = null
+            pause()
+            _state.update {
+                it.copy(
+                    player = it.player.copy(
+                        sleepTimerEndOfTrack = false,
+                        sleepTimerRemainingSec = null,
+                    ),
+                )
+            }
+            return
+        }
         if (p.repeatMode == RepeatMode.One) {
             restartCurrentTrack()
             return
@@ -1909,6 +1926,72 @@ class AppStore(
     fun editPlaylist(uid: String, kind: String, title: String, description: String) =
         libraryController.editPlaylist(uid, kind, title, description)
     fun deleteUserPlaylist(uid: String, kind: String) = libraryController.deleteUserPlaylist(uid, kind)
+
+    fun startSleepTimer(minutes: Int, endOfTrack: Boolean) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (endOfTrack) {
+            _state.update {
+                it.copy(
+                    player = it.player.copy(
+                        sleepTimerEndOfTrack = true,
+                        sleepTimerRemainingSec = null,
+                    ),
+                )
+            }
+            showToast(strings.sleepTimerActiveEndOfTrack)
+            return
+        }
+        val clampedMinutes = minutes.coerceIn(1, 180)
+        val totalSec = clampedMinutes * 60
+        _state.update {
+            it.copy(
+                player = it.player.copy(
+                    sleepTimerEndOfTrack = false,
+                    sleepTimerRemainingSec = totalSec,
+                ),
+            )
+        }
+        showToast(strings.sleepTimerSetMinutes(clampedMinutes))
+        sleepTimerJob = scope.launch {
+            var remaining = totalSec
+            while (remaining > 0) {
+                delay(1000L)
+                remaining--
+                _state.update { it.copy(player = it.player.copy(sleepTimerRemainingSec = remaining)) }
+            }
+            pause()
+            _state.update {
+                it.copy(
+                    player = it.player.copy(
+                        sleepTimerEndOfTrack = false,
+                        sleepTimerRemainingSec = null,
+                    ),
+                )
+            }
+            sleepTimerJob = null
+        }
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        val hadTimer = _state.value.player.sleepTimerEndOfTrack || _state.value.player.sleepTimerRemainingSec != null
+        _state.update {
+            it.copy(
+                player = it.player.copy(
+                    sleepTimerEndOfTrack = false,
+                    sleepTimerRemainingSec = null,
+                ),
+            )
+        }
+        if (hadTimer) {
+            showToast(strings.sleepTimerCancelled)
+        }
+    }
+
+    suspend fun fetchArtistBrief(artistId: String): ArtistFull? =
+        runCatching { api.artistFull(artistId).getOrNull() }.getOrNull()
 
     // ---------- Pages & Search (delegated to PagesController) ----------
 

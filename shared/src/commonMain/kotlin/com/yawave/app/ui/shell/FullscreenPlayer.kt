@@ -88,7 +88,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
+import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.Lyrics
+import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
@@ -214,6 +216,8 @@ fun FullscreenPlayer(
     narrow: Boolean,
     likedTrackIds: Set<String>,
     dislikedTrackIds: Set<String> = emptySet(),
+    likedArtistIds: Set<String> = emptySet(),
+    ownPlaylists: List<Playlist> = emptyList(),
     blurredBg: Boolean = true,
     beatPulse: Boolean = true,
     coverShake: Boolean = false,
@@ -226,6 +230,7 @@ fun FullscreenPlayer(
     onSeekBy: (Float) -> Unit = {},
     onToggleLike: (Track) -> Unit,
     onToggleDislike: (Track) -> Unit = {},
+    onToggleLikeArtist: (String, String) -> Unit = { _, _ -> },
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSelectSidePanel: (PlayerSidePanel) -> Unit,
@@ -233,6 +238,15 @@ fun FullscreenPlayer(
     onPlaySimilar: (List<Track>, Int) -> Unit,
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
     onArtistClick: (String) -> Unit,
+    onStartTrackWave: (Track) -> Unit = {},
+    onAddToPlaylist: (Track, Playlist) -> Unit = { _, _ -> },
+    onCreatePlaylist: () -> Unit = {},
+    onOpenSoundSettings: () -> Unit = {},
+    onOpenTrackAbout: (Track) -> Unit = {},
+    onShareTrack: (Track) -> Unit = {},
+    onStartSleepTimer: (Int, Boolean) -> Unit = { _, _ -> },
+    onCancelSleepTimer: () -> Unit = {},
+    onFetchArtistBrief: suspend (String) -> ArtistFull? = { null },
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors
@@ -327,13 +341,16 @@ fun FullscreenPlayer(
         val containerMaxHeight = maxHeight
         Box(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
             if (narrow) {
-                MobileFullscreenContent(
+                MobileFullscreenPlayerView(
                     player = player,
                     bgColor = bgColor,
+                    coverScale = coverScale,
                     displayProgress = displayProgress,
                     displayPositionSec = displayPositionSec,
                     likedTrackIds = likedTrackIds,
                     dislikedTrackIds = dislikedTrackIds,
+                    likedArtistIds = likedArtistIds,
+                    ownPlaylists = ownPlaylists,
                     onDragProgress = { dragProgress = it },
                     onCommitSeek = {
                         dragProgress?.let(onSeek)
@@ -346,12 +363,22 @@ fun FullscreenPlayer(
                     onSeek = onSeek,
                     onToggleLike = onToggleLike,
                     onToggleDislike = onToggleDislike,
+                    onToggleLikeArtist = onToggleLikeArtist,
                     onToggleShuffle = onToggleShuffle,
                     onCycleRepeat = onCycleRepeat,
                     onSelectSidePanel = onSelectSidePanel,
                     onSelectQueueIndex = onSelectQueueIndex,
                     onOpenAlbum = onOpenAlbum,
                     onArtistClick = onArtistClick,
+                    onStartTrackWave = onStartTrackWave,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onCreatePlaylist = onCreatePlaylist,
+                    onOpenSoundSettings = onOpenSoundSettings,
+                    onOpenTrackAbout = onOpenTrackAbout,
+                    onShareTrack = onShareTrack,
+                    onStartSleepTimer = onStartSleepTimer,
+                    onCancelSleepTimer = onCancelSleepTimer,
+                    onFetchArtistBrief = onFetchArtistBrief,
                 )
             } else {
                 DesktopFullscreenContent(
@@ -851,7 +878,7 @@ private fun DesktopPoster(
 }
 
 @Composable
-private fun FullscreenSeekBar(
+internal fun FullscreenSeekBar(
     progress: Float,
     positionSec: Float,
     durationSec: Float,
@@ -972,7 +999,7 @@ private fun FullscreenSeekBar(
 }
 
 @Composable
-private fun FullscreenQueuePanel(
+internal fun FullscreenQueuePanel(
     player: PlayerUiState,
     likedTrackIds: Set<String>,
     onTogglePlay: () -> Unit,
@@ -1162,7 +1189,7 @@ private fun FullscreenQueueRow(
 }
 
 @Composable
-private fun SyncedLyricsPanel(
+internal fun SyncedLyricsPanel(
     lyrics: Lyrics?,
     lyricsLoading: Boolean,
     trackId: String?,
@@ -1471,7 +1498,7 @@ private fun LyricsDotsLoader(paused: Boolean) {
 }
 
 @Composable
-private fun PosterRoundButton(
+internal fun PosterRoundButton(
     icon: YaIconId,
     size: Dp,
     iconSize: Dp,

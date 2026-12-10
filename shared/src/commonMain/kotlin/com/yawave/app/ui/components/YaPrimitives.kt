@@ -21,19 +21,23 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -690,23 +694,29 @@ fun YaSubmenuPopup(
         onDismissRequest = onDismissRequest,
         properties = PopupProperties(focusable = false),
     ) {
-        Column(
-            modifier = Modifier
-                .graphicsLayer {
-                    alpha = alphaAnim.value
-                    scaleX = scaleAnim.value
-                    scaleY = scaleAnim.value
-                    transformOrigin = TransformOrigin(0f, 0.2f)
-                    translationX = -slideDistancePx * slideAnim.value
-                }
-                .widthIn(min = minWidth, max = maxWidth)
-                .shadow(elevation = 16.dp, shape = shape, ambientColor = Color(0x7A000000), spotColor = Color(0x7A000000))
-                .clip(shape)
-                .background(colors.backgroundColorPrimaryEnabledPopover)
-                .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
-                .padding(8.dp),
-            content = content,
-        )
+        BoxWithConstraints {
+            val effectiveMaxHeight = (maxHeight - 24.dp).coerceAtLeast(160.dp)
+            val effectiveMaxWidth = (maxWidth - 16.dp).coerceAtLeast(180.dp)
+            Column(
+                modifier = Modifier
+                    .graphicsLayer {
+                        alpha = alphaAnim.value
+                        scaleX = scaleAnim.value
+                        scaleY = scaleAnim.value
+                        transformOrigin = TransformOrigin(0f, 0.2f)
+                        translationX = -slideDistancePx * slideAnim.value
+                    }
+                    .widthIn(min = minWidth.coerceAtMost(effectiveMaxWidth), max = maxWidth.coerceAtMost(effectiveMaxWidth))
+                    .heightIn(max = effectiveMaxHeight)
+                    .shadow(elevation = 16.dp, shape = shape, ambientColor = Color(0x7A000000), spotColor = Color(0x7A000000))
+                    .clip(shape)
+                    .background(colors.backgroundColorPrimaryEnabledPopover)
+                    .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
+                    .verticalScroll(rememberScrollState())
+                    .padding(8.dp),
+                content = content,
+            )
+        }
     }
 }
 
@@ -734,16 +744,25 @@ fun YaDropdownPopover(
         horizontalAlignment = horizontalAlignment,
         gap = gap,
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(min = minWidth, max = maxWidth)
-                .shadow(elevation = 16.dp, shape = shape, ambientColor = Color(0x7A000000), spotColor = Color(0x7A000000))
-                .clip(shape)
-                .background(colors.backgroundColorPrimaryEnabledPopover)
-                .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
-                .padding(8.dp),
-            content = content,
-        )
+        BoxWithConstraints {
+            val effectiveMaxHeight = (maxHeight - 24.dp).coerceAtLeast(180.dp)
+            val effectiveMaxWidth = (maxWidth - 16.dp).coerceAtLeast(200.dp)
+            Column(
+                modifier = Modifier
+                    .widthIn(
+                        min = minWidth.coerceAtMost(effectiveMaxWidth),
+                        max = maxWidth.coerceAtMost(effectiveMaxWidth),
+                    )
+                    .heightIn(max = effectiveMaxHeight)
+                    .shadow(elevation = 16.dp, shape = shape, ambientColor = Color(0x7A000000), spotColor = Color(0x7A000000))
+                    .clip(shape)
+                    .background(colors.backgroundColorPrimaryEnabledPopover)
+                    .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
+                    .verticalScroll(rememberScrollState())
+                    .padding(8.dp),
+                content = content,
+            )
+        }
     }
 }
 

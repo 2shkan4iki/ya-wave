@@ -26,7 +26,10 @@ import platform.MediaPlayer.MPMediaItemPropertyPlaybackDuration
 import platform.MediaPlayer.MPMediaItemPropertyTitle
 import platform.MediaPlayer.MPNowPlayingInfoCenter
 import platform.MediaPlayer.MPNowPlayingInfoPropertyElapsedPlaybackTime
+import platform.MediaPlayer.MPNowPlayingInfoPropertyIsLiveStream
+import platform.MediaPlayer.MPNowPlayingInfoPropertyMediaType
 import platform.MediaPlayer.MPNowPlayingInfoPropertyPlaybackRate
+import platform.MediaPlayer.MPNowPlayingInfoMediaTypeAudio
 import platform.MediaPlayer.MPRemoteCommandCenter
 import platform.MediaPlayer.MPRemoteCommandHandlerStatusCommandFailed
 import platform.MediaPlayer.MPRemoteCommandHandlerStatusSuccess
@@ -40,9 +43,11 @@ internal actual fun PlatformMediaControlsEffect(
     metadata: PlatformMediaMetadata?,
     onAction: (SystemMediaAction, SystemMediaSource) -> Unit,
     onSeekToSec: (Float) -> Unit,
+    onToggleLike: () -> Unit,
 ) {
     val currentOnAction by rememberUpdatedState(onAction)
     val currentOnSeekToSec by rememberUpdatedState(onSeekToSec)
+    val currentOnToggleLike by rememberUpdatedState(onToggleLike)
 
     var loadedArtwork by remember { mutableStateOf<Pair<String, MPMediaItemArtwork>?>(null) }
     var seekSyncEpoch by remember { mutableIntStateOf(0) }
@@ -84,6 +89,8 @@ internal actual fun PlatformMediaControlsEffect(
         center.nextTrackCommand.enabled = true
         center.previousTrackCommand.enabled = true
         center.changePlaybackPositionCommand.enabled = true
+        center.likeCommand.enabled = true
+        center.likeCommand.active = false
 
         val playTarget = center.playCommand.addTargetWithHandler { _ ->
             currentOnAction(SystemMediaAction.Play, SystemMediaSource.OsMediaSession)
@@ -121,6 +128,10 @@ internal actual fun PlatformMediaControlsEffect(
             currentOnSeekToSec(targetSec)
             MPRemoteCommandHandlerStatusSuccess
         }
+        val likeTarget = center.likeCommand.addTargetWithHandler { _ ->
+            currentOnToggleLike()
+            MPRemoteCommandHandlerStatusSuccess
+        }
 
         onDispose {
             center.playCommand.removeTarget(playTarget)
@@ -130,6 +141,7 @@ internal actual fun PlatformMediaControlsEffect(
             center.nextTrackCommand.removeTarget(nextTarget)
             center.previousTrackCommand.removeTarget(prevTarget)
             center.changePlaybackPositionCommand.removeTarget(seekTarget)
+            center.likeCommand.removeTarget(likeTarget)
             MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo = null
         }
     }
@@ -165,6 +177,7 @@ internal actual fun PlatformMediaControlsEffect(
         metadata?.isPlaying,
         metadata?.canGoNext,
         metadata?.canGoPrevious,
+        metadata?.isLiked,
         loadedArtwork,
         seekSyncEpoch,
     ) {
@@ -172,6 +185,8 @@ internal actual fun PlatformMediaControlsEffect(
         center.nextTrackCommand.enabled = metadata?.canGoNext ?: false
         center.previousTrackCommand.enabled = metadata?.canGoPrevious ?: false
         center.changePlaybackPositionCommand.enabled = (metadata?.durationMs ?: 0L) > 0L
+        center.likeCommand.enabled = metadata != null
+        center.likeCommand.active = metadata?.isLiked ?: false
 
         val infoCenter = MPNowPlayingInfoCenter.defaultCenter()
         if (metadata == null) {
@@ -192,6 +207,8 @@ internal actual fun PlatformMediaControlsEffect(
                 MPMediaItemPropertyPlaybackDuration to (metadata.durationMs / 1000.0),
                 MPNowPlayingInfoPropertyElapsedPlaybackTime to (metadata.positionMs / 1000.0),
                 MPNowPlayingInfoPropertyPlaybackRate to (if (metadata.isPlaying) 1.0 else 0.0),
+                MPNowPlayingInfoPropertyMediaType to MPNowPlayingInfoMediaTypeAudio,
+                MPNowPlayingInfoPropertyIsLiveStream to false,
             )
             val artwork = loadedArtwork?.takeIf { it.first == metadata.coverUrl }?.second
             if (artwork != null) {

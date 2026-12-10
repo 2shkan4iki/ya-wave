@@ -338,59 +338,22 @@ fun MobileTopBar(
                     )
                 }
 
-                Box {
-                    MobileTopBarIconButton(
-                        onClick = { moreMenuOpen = !moreMenuOpen },
-                        backgroundColor = buttonBg,
-                    ) {
-                        YaIcon(
-                            icon = YaIconId.More,
-                            size = 20.dp,
-                            tint = iconTint,
-                            contentDescription = strings.more,
-                        )
-                    }
-
-                    val screenMenu = controller.contextMenu
-                    if (screenMenu != null) {
-                        screenMenu(moreMenuOpen) { moreMenuOpen = false }
-                    } else {
-                        YaDropdownPopover(
-                            expanded = moreMenuOpen,
-                            onDismissRequest = { moreMenuOpen = false },
-                            preferAbove = false,
-                            horizontalAlignment = Alignment.End,
-                            minWidth = 220.dp,
+                val screenMenu = controller.contextMenu
+                if (screenMenu != null) {
+                    Box {
+                        MobileTopBarIconButton(
+                            onClick = { moreMenuOpen = !moreMenuOpen },
+                            backgroundColor = buttonBg,
                         ) {
-                            YaDropdownMenuItem(
-                                text = strings.listeningHistory,
-                                onClick = {
-                                    moreMenuOpen = false
-                                    onOpenHistory()
-                                },
-                            )
-                            YaDropdownMenuItem(
-                                text = strings.settings,
-                                onClick = {
-                                    moreMenuOpen = false
-                                    onOpenSettings()
-                                },
-                            )
-                            YaDropdownMenuItem(
-                                text = if (state.lang == "en") strings.languageRussian else strings.languageEnglish,
-                                onClick = {
-                                    moreMenuOpen = false
-                                    onSelectLang(if (state.lang == "en") "ru" else "en")
-                                },
-                            )
-                            YaDropdownMenuItem(
-                                text = if (state.darkTheme) strings.themeLight else strings.themeDark,
-                                onClick = {
-                                    moreMenuOpen = false
-                                    onToggleTheme()
-                                },
+                            YaIcon(
+                                icon = YaIconId.More,
+                                size = 20.dp,
+                                tint = iconTint,
+                                contentDescription = strings.more,
                             )
                         }
+
+                        screenMenu(moreMenuOpen) { moreMenuOpen = false }
                     }
                 }
             }
