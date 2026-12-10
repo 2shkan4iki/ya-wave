@@ -180,6 +180,7 @@ fun AppShell(
     PlatformMediaControlsEffect(
         metadata = buildPlatformMediaMetadata(state.player),
         onAction = handleSystemMediaAction,
+        onSeekToSec = store::seekToPosition,
     )
 
     LaunchedEffect(state.activeModal, state.capturingHotkey) {

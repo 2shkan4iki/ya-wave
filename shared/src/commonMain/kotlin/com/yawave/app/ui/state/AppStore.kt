@@ -1112,7 +1112,7 @@ class AppStore(
         seekToPosition(p.positionSec + deltaSec)
     }
 
-    private fun seekToPosition(sec: Float) {
+    fun seekToPosition(sec: Float) {
         val p = _state.value.player
         val clamped = if (p.durationSec > 0f) sec.coerceIn(0f, p.durationSec) else sec.coerceAtLeast(0f)
         _state.update { it.copy(player = it.player.copy(positionSec = clamped)) }

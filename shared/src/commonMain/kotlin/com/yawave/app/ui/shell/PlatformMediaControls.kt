@@ -124,4 +124,5 @@ internal fun buildPlatformMediaMetadata(player: PlayerUiState): PlatformMediaMet
 internal expect fun PlatformMediaControlsEffect(
     metadata: PlatformMediaMetadata?,
     onAction: (SystemMediaAction, SystemMediaSource) -> Unit,
+    onSeekToSec: (Float) -> Unit = {},
 )

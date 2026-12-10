@@ -199,4 +199,28 @@ class SystemMediaShortcutsTest {
         now += 120L
         assertTrue(dedup.shouldHandle(SystemMediaAction.NextTrack, SystemMediaSource.ComposeKey))
     }
+
+    @Test
+    fun seekToPositionClampsBoundsForOsMediaSessionSeeking() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+
+        val track = sampleTrack("201", "Seekable Track") // durationMs = 180_000L (180s)
+        store.playQueue(listOf(track), startIndex = 0)
+
+        store.seekToPosition(42.5f)
+        assertEquals(42.5f, store.state.value.player.positionSec)
+
+        // Negative positions clamp to 0
+        store.seekToPosition(-15f)
+        assertEquals(0f, store.state.value.player.positionSec)
+
+        // Positions beyond duration clamp to track duration
+        store.seekToPosition(999f)
+        assertEquals(180f, store.state.value.player.positionSec)
+
+        scope.cancel()
+        api.close()
+    }
 }

@@ -45,6 +45,7 @@ internal fun classifyAwtMediaKeyCode(keyCode: Int, extendedKeyCode: Int): System
 internal actual fun PlatformMediaControlsEffect(
     metadata: PlatformMediaMetadata?,
     onAction: (SystemMediaAction, SystemMediaSource) -> Unit,
+    onSeekToSec: (Float) -> Unit,
 ) {
     val currentOnAction by rememberUpdatedState(onAction)
     val latestMetadata by rememberUpdatedState(metadata)

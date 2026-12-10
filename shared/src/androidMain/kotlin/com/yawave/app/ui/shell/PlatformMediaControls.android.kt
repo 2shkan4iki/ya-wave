@@ -18,9 +18,11 @@ import com.yawave.app.ui.state.SystemMediaAction
 internal actual fun PlatformMediaControlsEffect(
     metadata: PlatformMediaMetadata?,
     onAction: (SystemMediaAction, SystemMediaSource) -> Unit,
+    onSeekToSec: (Float) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val currentOnAction by rememberUpdatedState(onAction)
+    val currentOnSeekToSec by rememberUpdatedState(onSeekToSec)
 
     var session by remember { mutableStateOf<MediaSession?>(null) }
 
@@ -39,6 +41,7 @@ internal actual fun PlatformMediaControlsEffect(
                         override fun onStop() = currentOnAction(SystemMediaAction.Stop, SystemMediaSource.OsMediaSession)
                         override fun onSkipToNext() = currentOnAction(SystemMediaAction.NextTrack, SystemMediaSource.OsMediaSession)
                         override fun onSkipToPrevious() = currentOnAction(SystemMediaAction.PrevTrack, SystemMediaSource.OsMediaSession)
+                        override fun onSeekTo(pos: Long) = currentOnSeekToSec((pos.coerceAtLeast(0L) / 1000f))
                     },
                 )
                 isActive = true
@@ -70,6 +73,7 @@ internal actual fun PlatformMediaControlsEffect(
             PlaybackState.ACTION_PLAY or
             PlaybackState.ACTION_PAUSE or
             PlaybackState.ACTION_STOP or
+            (if ((metadata?.durationMs ?: 0L) > 0L) PlaybackState.ACTION_SEEK_TO else 0L) or
             (if (metadata?.canGoNext == true) PlaybackState.ACTION_SKIP_TO_NEXT else 0L) or
             (if (metadata?.canGoPrevious == true) PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L)
 
