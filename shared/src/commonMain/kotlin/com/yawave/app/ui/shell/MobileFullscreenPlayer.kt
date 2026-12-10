@@ -77,6 +77,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -101,6 +102,9 @@ import com.yawave.app.ui.components.PlatformLiquidGlassSurface
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
+import com.yawave.app.ui.components.YaMobileBottomSheetOverlay
+import com.yawave.app.ui.components.liquidGlassButtonIosFallback
+import com.yawave.app.ui.components.liquidGlassButtonTint
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.resolveCoverUrl
@@ -334,7 +338,13 @@ internal fun MobileFullscreenPlayerView(
     val trackArtists = remember(track?.id) {
         track?.allArtists()?.filter { it.id.isNotBlank() }.orEmpty()
     }
-    val artistCache = remember { mutableStateMapOf<String, ArtistFull>() }
+    val artistCache = remember(track?.id) {
+        mutableStateMapOf<String, ArtistFull>().apply {
+            trackArtists.take(4).forEach { artist ->
+                onGetCachedArtistBrief(artist.id)?.let { put(artist.id, it) }
+            }
+        }
+    }
     LaunchedEffect(track?.id, trackArtists) {
         trackArtists.take(4).forEach { artist ->
             if (artist.id !in artistCache) {
@@ -422,16 +432,19 @@ internal fun MobileFullscreenPlayerView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .pointerInput(dismissThresholdPx) {
+                        val velocityTracker = VelocityTracker()
                         detectVerticalDragGestures(
+                            onDragStart = { velocityTracker.resetTracking() },
                             onVerticalDrag = { change, dragAmount ->
                                 val cur = dismissOffsetY.value
                                 if (dragAmount > 0f || cur > 0f) {
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
                                     change.consume()
                                     val next = (cur + dragAmount).coerceAtLeast(0f)
                                     coroutineScope.launch { dismissOffsetY.snapTo(next) }
                                 }
                             },
-                            onDragEnd = { settleDismissDrag(0f) },
+                            onDragEnd = { settleDismissDrag(velocityTracker.calculateVelocity().y) },
                             onDragCancel = { settleDismissDrag(0f) },
                         )
                     }
@@ -808,35 +821,40 @@ internal fun MobileFullscreenPlayerView(
                                     targetValue = if (mobilePlayPressed) 0.92f else 1f,
                                     animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
                                 )
-                                Box(
+                                PlatformLiquidGlassSurface(
                                     modifier = Modifier
                                         .size(68.dp)
                                         .scale(mobilePlayScale)
-                                        .clip(CircleShape)
-                                        .background(colors.controlsColorPrimaryDefaultEnabled)
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .clickable(
                                             interactionSource = mobilePlayInteraction,
                                             indication = null,
                                             onClick = onTogglePlay,
                                         ),
-                                    contentAlignment = Alignment.Center,
+                                    shape = CircleShape,
+                                    cornerRadius = 34.dp,
+                                    tintColor = liquidGlassButtonTint(colors.controlsColorPrimaryDefaultEnabled, primary = true),
+                                    fallbackColor = colors.controlsColorPrimaryDefaultEnabled,
+                                    iosFallbackColor = liquidGlassButtonIosFallback(colors.controlsColorPrimaryDefaultEnabled, primary = true),
+                                    interactive = true,
                                 ) {
-                                    AnimatedContent(
-                                        targetState = player.isPlaying,
-                                        transitionSpec = {
-                                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
-                                                .togetherWith(
-                                                    fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
-                                                )
-                                        },
-                                        label = "mobileFullscreenPlayPauseIcon",
-                                    ) { playing ->
-                                        YaIcon(
-                                            icon = if (playing) YaIconId.PauseBig else YaIconId.PlayBig,
-                                            size = 30.dp,
-                                            tint = colors.controlsColorPrimaryOnDefaultEnabled,
-                                        )
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        AnimatedContent(
+                                            targetState = player.isPlaying,
+                                            transitionSpec = {
+                                                (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
+                                                    .togetherWith(
+                                                        fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
+                                                    )
+                                            },
+                                            label = "mobileFullscreenPlayPauseIcon",
+                                        ) { playing ->
+                                            YaIcon(
+                                                icon = if (playing) YaIconId.PauseBig else YaIconId.PlayBig,
+                                                size = 30.dp,
+                                                tint = colors.controlsColorPrimaryOnDefaultEnabled,
+                                            )
+                                        }
                                     }
                                 }
                                 PosterRoundButton(
@@ -1153,12 +1171,10 @@ internal fun MobileFullscreenPlayerView(
         ) {
             if (track != null) {
                 val stickySwipeController = rememberTrackSwipeController()
-                Row(
+                PlatformLiquidGlassSurface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(60.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(bgColor.copy(alpha = 0.86f))
                         .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
                         .horizontalTrackSwipe(
                             enabled = true,
@@ -1170,7 +1186,16 @@ internal fun MobileFullscreenPlayerView(
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable {
                             coroutineScope.launch { scrollState.animateScrollTo(0) }
-                        }
+                        },
+                    shape = RoundedCornerShape(16.dp),
+                    cornerRadius = 16.dp,
+                    tintColor = bgColor.copy(alpha = 0.56f),
+                    fallbackColor = bgColor.copy(alpha = 0.86f),
+                    interactive = true,
+                ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
                         .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1230,15 +1255,15 @@ internal fun MobileFullscreenPlayerView(
                         onClick = onTogglePlay,
                     )
                 }
+                }
             }
         }
 
         // Sleep Timer Bottom Sheet Overlay
-        AnimatedVisibility(
-            visible = sleepTimerSheetOpen,
-            enter = fadeIn(tween(240, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
-            modifier = Modifier.fillMaxSize(),
+        YaMobileBottomSheetOverlay(
+            expanded = sleepTimerSheetOpen,
+            onDismissRequest = { sleepTimerSheetOpen = false },
+            backgroundColor = Color(0xFF0A0A0C),
         ) {
             SleepTimerBottomSheet(
                 endOfTrackActive = player.sleepTimerEndOfTrack,
@@ -1253,10 +1278,6 @@ internal fun MobileFullscreenPlayerView(
                     sleepTimerSheetOpen = false
                 },
                 onDismiss = { sleepTimerSheetOpen = false },
-                sheetModifier = Modifier.animateEnterExit(
-                    enter = slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it },
-                    exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it },
-                ),
             )
         }
     }
@@ -1480,20 +1501,24 @@ private fun MobilePlayerArtistCard(
                     }
                 }
                 Spacer(Modifier.width(12.dp))
-                Box(
+                PlatformLiquidGlassSurface(
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.18f))
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable(onClick = onToggleLike),
-                    contentAlignment = Alignment.Center,
+                    shape = CircleShape,
+                    cornerRadius = 22.dp,
+                    tintColor = Color.White.copy(alpha = 0.18f),
+                    fallbackColor = Color.White.copy(alpha = 0.18f),
+                    interactive = true,
                 ) {
-                    YaIcon(
-                        icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
-                        size = 20.dp,
-                        tint = if (isLiked) Color(0xFFFF3B30) else Color.White,
-                    )
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        YaIcon(
+                            icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                            size = 20.dp,
+                            tint = if (isLiked) Color(0xFFFF3B30) else Color.White,
+                        )
+                    }
                 }
             }
         }
@@ -1508,7 +1533,6 @@ private fun SleepTimerBottomSheet(
     onStart: (minutes: Int, endOfTrack: Boolean) -> Unit,
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
-    sheetModifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -1521,101 +1545,35 @@ private fun SleepTimerBottomSheet(
         )
     }
     var edited by remember { mutableStateOf(false) }
-    val dragOffsetAnim = remember { Animatable(0f) }
-    val coroutineScope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val dismissThresholdPx = with(density) { 84.dp.toPx() }
     val buttonAction = resolveSleepTimerButtonAction(isActive = isActive, edited = edited)
 
-    Box(
+    Column(
         modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.65f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            ),
-        contentAlignment = Alignment.BottomCenter,
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 6.dp)
+            .padding(bottom = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(
-            modifier = sheetModifier
-                .fillMaxWidth()
-                .offset { IntOffset(0, dragOffsetAnim.value.roundToInt().coerceAtLeast(0)) }
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .background(Color(0xFF0A0A0C))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 14.dp)
-                .padding(bottom = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
+        // Close X row
+        Box(modifier = Modifier.fillMaxWidth()) {
+            PlatformLiquidGlassSurface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .pointerInput(dismissThresholdPx) {
-                        detectVerticalDragGestures(
-                            onVerticalDrag = { change, dragAmount ->
-                                val cur = dragOffsetAnim.value
-                                if (dragAmount > 0f || cur > 0f) {
-                                    change.consume()
-                                    val next = (cur + dragAmount).coerceAtLeast(0f)
-                                    coroutineScope.launch { dragOffsetAnim.snapTo(next) }
-                                }
-                            },
-                            onDragEnd = {
-                                if (dragOffsetAnim.value >= dismissThresholdPx) {
-                                    onDismiss()
-                                } else {
-                                    coroutineScope.launch {
-                                        dragOffsetAnim.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                                        )
-                                    }
-                                }
-                            },
-                            onDragCancel = {
-                                coroutineScope.launch {
-                                    dragOffsetAnim.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                                    )
-                                }
-                            },
-                        )
-                    }
-                    .padding(bottom = 6.dp),
-                contentAlignment = Alignment.Center,
+                    .align(Alignment.CenterEnd)
+                    .size(32.dp)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(onClick = onDismiss),
+                shape = CircleShape,
+                cornerRadius = 16.dp,
+                tintColor = Color.White.copy(alpha = 0.12f),
+                fallbackColor = Color.White.copy(alpha = 0.12f),
+                interactive = true,
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(42.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.24f)),
-                )
-            }
-
-            // Close X row
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
-                ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     YaIcon(icon = YaIconId.CloseSmall, size = 16.dp, tint = Color.White.copy(alpha = 0.85f))
                 }
             }
+        }
 
             Text(
                 text = strings.sleepTimer,
@@ -1676,12 +1634,10 @@ private fun SleepTimerBottomSheet(
             // Start / Stop button
             val buttonBg = colors.controlsColorPrimaryDefaultEnabled
             val buttonTextColor = colors.controlsColorPrimaryOnDefaultEnabled
-            Box(
+            PlatformLiquidGlassSurface(
                 modifier = Modifier
                     .widthIn(min = 200.dp, max = 260.dp)
                     .height(50.dp)
-                    .clip(CircleShape)
-                    .background(buttonBg)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable {
                         when (buttonAction) {
@@ -1689,16 +1645,22 @@ private fun SleepTimerBottomSheet(
                             SleepTimerSheetAction.Start -> onStart(selectedMinutes, endOfTrack)
                         }
                     },
-                contentAlignment = Alignment.Center,
+                shape = CircleShape,
+                cornerRadius = 25.dp,
+                tintColor = liquidGlassButtonTint(buttonBg, primary = true),
+                fallbackColor = buttonBg,
+                iosFallbackColor = liquidGlassButtonIosFallback(buttonBg, primary = true),
+                interactive = true,
             ) {
-                Text(
-                    text = if (buttonAction == SleepTimerSheetAction.Stop) strings.sleepTimerStop else strings.sleepTimerStart,
-                    color = buttonTextColor,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (buttonAction == SleepTimerSheetAction.Stop) strings.sleepTimerStop else strings.sleepTimerStart,
+                        color = buttonTextColor,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
-        }
     }
 }
 

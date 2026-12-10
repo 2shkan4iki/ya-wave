@@ -1375,8 +1375,19 @@ fun AccountDropdownMenu(
                         active = activeSubmenu == 0,
                         onClick = { activeSubmenu = if (activeSubmenu == 0) -1 else 0 },
                     )
-                    AnimatedVisibility(visible = activeSubmenu == 0) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(start = 12.dp)) {
+                    YaMobileBottomSheetOverlay(
+                        expanded = activeSubmenu == 0,
+                        onDismissRequest = { activeSubmenu = -1 },
+                        backgroundColor = bgSub,
+                        maxHeightFraction = 0.65f,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .padding(bottom = 16.dp),
+                        ) {
                             YandexIdPickRow(
                                 code = "ru",
                                 icon = null,
@@ -1422,8 +1433,19 @@ fun AccountDropdownMenu(
                         active = activeSubmenu == 1,
                         onClick = { activeSubmenu = if (activeSubmenu == 1) -1 else 1 },
                     )
-                    AnimatedVisibility(visible = activeSubmenu == 1) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(start = 12.dp)) {
+                    YaMobileBottomSheetOverlay(
+                        expanded = activeSubmenu == 1,
+                        onDismissRequest = { activeSubmenu = -1 },
+                        backgroundColor = bgSub,
+                        maxHeightFraction = 0.65f,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .padding(bottom = 16.dp),
+                        ) {
                             YandexIdPickRow(
                                 code = null,
                                 icon = YandexIdIcons.Sun,

@@ -40,6 +40,7 @@ actual fun PlatformLiquidGlassSurface(
     cornerRadius: Dp,
     tintColor: Color,
     fallbackColor: Color,
+    iosFallbackColor: Color,
     interactive: Boolean,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -48,7 +49,7 @@ actual fun PlatformLiquidGlassSurface(
         Box(
             modifier = modifier
                 .clip(shape)
-                .background(fallbackColor),
+                .background(iosFallbackColor),
             content = content,
         )
         return

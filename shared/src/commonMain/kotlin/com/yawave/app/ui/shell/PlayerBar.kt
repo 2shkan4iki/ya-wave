@@ -81,6 +81,8 @@ import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.PlatformLiquidGlassSurface
+import com.yawave.app.ui.components.liquidGlassButtonIosFallback
+import com.yawave.app.ui.components.liquidGlassButtonTint
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.SoundSettingsDropdown
@@ -966,8 +968,9 @@ fun MiniPlayer(
                     .clickable(interactionSource = miniPlayInteraction, indication = null, onClick = onTogglePlay),
                 shape = CircleShape,
                 cornerRadius = 18.dp,
-                tintColor = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.72f),
-                fallbackColor = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.92f),
+                tintColor = liquidGlassButtonTint(colors.controlsColorPrimaryDefaultEnabled, primary = true),
+                fallbackColor = colors.controlsColorPrimaryDefaultEnabled,
+                iosFallbackColor = liquidGlassButtonIosFallback(colors.controlsColorPrimaryDefaultEnabled, primary = true),
                 interactive = true,
             ) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

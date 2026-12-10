@@ -1,6 +1,8 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.ui.graphics.Color
+import com.yawave.app.ui.components.liquidGlassButtonIosFallback
+import com.yawave.app.ui.components.liquidGlassButtonTint
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.HttpClientFactory
@@ -592,6 +594,30 @@ class MobileLayoutLogicTest {
         assertFalse(shouldDismissFullscreenPlayerDrag(dragOffsetPx = 20f, velocityYPxPerSec = 1500f, dismissThresholdPx = threshold))
         assertTrue(shouldDismissFullscreenPlayerDrag(dragOffsetPx = 120f, velocityYPxPerSec = 0f, dismissThresholdPx = threshold))
         assertTrue(shouldDismissFullscreenPlayerDrag(dragOffsetPx = 50f, velocityYPxPerSec = 1000f, dismissThresholdPx = threshold))
+    }
+
+    @Test
+    fun liquidGlassButtonColorsPreserveLowAlphaSecondaryButtonsWithoutTurningWhite() {
+        val darkSecondary = Color(0x14FFFFFF) // ~0.078 alpha
+        val lightSecondary = Color(0x12000000) // ~0.071 alpha
+        val primaryAccent = Color(0xFFFED42B) // 1.0 alpha
+
+        val darkTint = liquidGlassButtonTint(darkSecondary, primary = false)
+        assertTrue(darkTint.alpha < 0.15f, "Dark secondary glass tint must stay subtle, was ${darkTint.alpha}")
+        val darkIosFallback = liquidGlassButtonIosFallback(darkSecondary, primary = false)
+        assertEquals(darkSecondary.alpha, darkIosFallback.alpha, 0.001f)
+
+        val lightTint = liquidGlassButtonTint(lightSecondary, primary = false)
+        assertTrue(lightTint.alpha < 0.15f, "Light secondary glass tint must stay subtle, was ${lightTint.alpha}")
+
+        val primaryTint = liquidGlassButtonTint(primaryAccent, primary = true)
+        assertEquals(primaryAccent.red, primaryTint.red, 0.001f)
+        assertEquals(primaryAccent.green, primaryTint.green, 0.001f)
+        assertEquals(primaryAccent.blue, primaryTint.blue, 0.001f)
+        assertEquals(0.72f, primaryTint.alpha, 0.01f)
+
+        assertEquals(Color.Transparent, liquidGlassButtonTint(Color.Transparent, primary = false))
+        assertEquals(Color.Transparent, liquidGlassButtonIosFallback(Color.Transparent, primary = true))
     }
 
     private fun mockApi(responseForPath: (String) -> String): YaMusicApi {

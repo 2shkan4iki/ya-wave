@@ -291,6 +291,11 @@ fun FullscreenPlayer(
     }
 
     val mobileDismissOffsetY = remember { Animatable(0f) }
+    LaunchedEffect(player.fullscreenOpen) {
+        if (player.fullscreenOpen && mobileDismissOffsetY.value != 0f) {
+            mobileDismissOffsetY.snapTo(0f)
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier

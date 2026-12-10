@@ -124,6 +124,8 @@ import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.PlatformLiquidGlassSurface
+import com.yawave.app.ui.components.liquidGlassButtonIosFallback
+import com.yawave.app.ui.components.liquidGlassButtonTint
 import com.yawave.app.ui.components.rememberAuraClock
 import com.yawave.app.ui.components.rememberBeatLevel
 import com.yawave.app.ui.components.resolveCoverUrl
@@ -480,8 +482,9 @@ fun WavePage(
                                     },
                                 shape = CircleShape,
                                 cornerRadius = stageMetrics.playButtonSize / 2,
-                                tintColor = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.72f),
-                                fallbackColor = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.92f),
+                                tintColor = liquidGlassButtonTint(colors.controlsColorPrimaryDefaultEnabled, primary = true),
+                                fallbackColor = colors.controlsColorPrimaryDefaultEnabled,
+                                iosFallbackColor = liquidGlassButtonIosFallback(colors.controlsColorPrimaryDefaultEnabled, primary = true),
                                 interactive = true,
                             ) {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -509,17 +512,24 @@ fun WavePage(
                             if (!isPlayingWave || shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover)) {
                                 Spacer(Modifier.height(stageMetrics.playToPillGap))
                             }
-                            Row(
+                            PlatformLiquidGlassSurface(
                                 modifier = Modifier
                                     .widthIn(max = 340.dp)
                                     .fillMaxWidth()
                                     .height(52.dp)
                                     .graphicsLayer { translationX = waveSwipeController.offsetX.value * 0.7f }
-                                    .clip(CircleShape)
-                                    .background(Color(0xB8141414))
                                     .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape)
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { store.setFullscreen(true) }
+                                    .clickable { store.setFullscreen(true) },
+                                shape = CircleShape,
+                                cornerRadius = 26.dp,
+                                tintColor = Color(0x52141414),
+                                fallbackColor = Color(0xB8141414),
+                                interactive = true,
+                            ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
                                     .padding(horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -597,6 +607,7 @@ fun WavePage(
                                     tint = if (isLiked) Color(0xFFFF3B30) else Color.White,
                                     contentDescription = if (isLiked) strings.unlike else strings.like,
                                 )
+                            }
                             }
                         }
                         Spacer(Modifier.height(stageMetrics.pillToTuneGap))

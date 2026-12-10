@@ -219,8 +219,9 @@ fun YaCircleButton(
             ),
         shape = CircleShape,
         cornerRadius = size / 2,
-        tintColor = bg.copy(alpha = if (primary) 0.72f else 0.38f),
-        fallbackColor = bg.copy(alpha = if (primary) 0.92f else 0.78f),
+        tintColor = liquidGlassButtonTint(bg, primary = primary),
+        fallbackColor = bg,
+        iosFallbackColor = liquidGlassButtonIosFallback(bg, primary = primary),
         interactive = enabled,
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -288,8 +289,9 @@ fun YaPillButton(
             ),
         shape = pillShape,
         cornerRadius = height / 2,
-        tintColor = bg.copy(alpha = if (primary) 0.72f else 0.38f),
-        fallbackColor = bg.copy(alpha = if (primary) 0.92f else 0.78f),
+        tintColor = liquidGlassButtonTint(bg, primary = primary),
+        fallbackColor = bg,
+        iosFallbackColor = liquidGlassButtonIosFallback(bg, primary = primary),
         interactive = enabled,
     ) {
         Row(
@@ -399,12 +401,10 @@ fun NavArrows(
                 animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
             )
 
-            Box(
+            PlatformLiquidGlassSurface(
                 modifier = Modifier
                     .size(32.dp)
                     .scale(backScale)
-                    .clip(CircleShape)
-                    .background(backBg)
                     .then(if (canBack) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
                     .clickable(
                         enabled = canBack,
@@ -412,15 +412,22 @@ fun NavArrows(
                         indication = null,
                         onClick = onBack,
                     ),
-                contentAlignment = Alignment.Center,
+                shape = CircleShape,
+                cornerRadius = 16.dp,
+                tintColor = liquidGlassButtonTint(backBg, primary = false),
+                fallbackColor = backBg,
+                iosFallbackColor = liquidGlassButtonIosFallback(backBg, primary = false),
+                interactive = canBack,
             ) {
-                YaIcon(
-                    icon = YaIconId.ArrowLeftSmall,
-                    size = 16.dp,
-                    tint = backFg,
-                    contentDescription = strings.back,
-                    modifier = Modifier.offset(x = arrowNudgeX),
-                )
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    YaIcon(
+                        icon = YaIconId.ArrowLeftSmall,
+                        size = 16.dp,
+                        tint = backFg,
+                        contentDescription = strings.back,
+                        modifier = Modifier.offset(x = arrowNudgeX),
+                    )
+                }
             }
         }
 

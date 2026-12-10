@@ -17,6 +17,7 @@ actual fun PlatformLiquidGlassSurface(
     cornerRadius: Dp,
     tintColor: Color,
     fallbackColor: Color,
+    iosFallbackColor: Color,
     interactive: Boolean,
     content: @Composable BoxScope.() -> Unit,
 ) {
