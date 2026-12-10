@@ -29,20 +29,15 @@ concurrency:
 jobs:
   build-ios-ipa:
     name: Build Unsigned iOS IPA (arm64)
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 45
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select Xcode 16+
-        run: |
-          BEST_XCODE=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -n "$BEST_XCODE" ]; then
-            sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
-          fi
-          xcodebuild -version
+      - name: Check Xcode version
+        run: xcodebuild -version
 
       - name: Set up JDK 21 (Zulu)
         uses: actions/setup-java@v4

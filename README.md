@@ -2,7 +2,7 @@
 
 ## Сборка iOS `.ipa` через GitHub Actions
 
-В репозитории настроен workflow [`.github/workflows/build-ios-ipa.yml`](.github/workflows/build-ios-ipa.yml), который собирает неподписанный `ya-wave-*-ios-unsigned.ipa` (`arm64`, iOS 16+) на раннере `macos-15` без платного Apple Developer аккаунта.
+В репозитории настроен workflow [`.github/workflows/build-ios-ipa.yml`](.github/workflows/build-ios-ipa.yml), который собирает неподписанный `ya-wave-*-ios-unsigned.ipa` (`arm64`, iOS 16+) на раннере `macos-latest` без платного Apple Developer аккаунта.
 
 ### Способ 1: Ручной запуск
 1. Откройте вкладку **Actions → Build iOS IPA** на GitHub.
