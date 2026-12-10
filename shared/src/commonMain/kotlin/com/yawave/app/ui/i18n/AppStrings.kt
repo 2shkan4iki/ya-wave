@@ -237,6 +237,32 @@ interface AppStrings {
     val sloplessSkippedToast: String
     val settingsUncensoredTracks: String
     val settingsUncensoredTracksDesc: String
+    val replaceTrackAudio: String
+    val removeLocalReplacement: String
+    val replaceAudioDialogTitle: String
+    val localReplacementApplied: String
+    val localReplacementRemoved: String
+    val settingsExportLocalReplacements: String
+    val settingsExportLocalReplacementsDesc: String
+    val settingsImportLocalReplacements: String
+    val settingsImportLocalReplacementsDesc: String
+    val exportLocalNone: String
+    fun exportLocalSuccess(count: Int): String
+    fun importLocalSuccess(count: Int, hasMetadata: Boolean): String
+    val settingsNetwork: String
+    val settingsNetworkBypass451: String
+    val settingsNetworkBypass451Desc: String
+    val settingsNetworkProxySource: String
+    val settingsNetworkProxyBuiltIn: String
+    val settingsNetworkProxyBuiltInDesc: String
+    val settingsNetworkProxyCustom: String
+    val settingsNetworkProxyCustomDesc: String
+    val settingsNetworkProxyPlaceholder: String
+    val settingsNetworkProxySaved: String
+    val settingsNetworkProxyInvalid: String
+    val settingsNetworkErrorLogs: String
+    val settingsNetworkErrorLogsDesc: String
+    val errorLogEmpty: String
     val settingsWaveMotion: String
     val settingsWaveMotionDesc: String
     val settingsSidebarSections: String

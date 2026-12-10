@@ -224,6 +224,8 @@ fun AppShell(
             onOpenAlbum = { target, title -> store.openTarget(target, title) },
             onOpenArtist = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
             onOpenTrackAbout = { track -> store.openTrackInfoPanel(track) },
+            onReplaceTrackAudio = { track -> store.replaceTrackAudio(track) },
+            onRemoveLocalAudio = { track -> store.removeLocalTrackAudio(track) },
             onTrackTitleClick = { track -> store.onTrackTitleClick(track) },
         )
     }

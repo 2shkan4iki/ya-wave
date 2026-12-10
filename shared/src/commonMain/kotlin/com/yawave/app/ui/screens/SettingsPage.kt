@@ -67,6 +67,7 @@ import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.Bypass451Mode
 import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.state.SloplessMode
 import com.yawave.app.ui.theme.YaWaveTheme
@@ -152,6 +153,11 @@ fun SettingsPage(
         )
 
         SettingItemRow(
+            title = strings.settingsNetwork,
+            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Network)) },
+        )
+
+        SettingItemRow(
             title = strings.settingsAutostart,
             description = strings.settingsAutostartDesc,
             toggle = true,
@@ -188,6 +194,7 @@ fun SettingsDetailPage(
         SettingsSection.Slopless -> strings.settingsSlopless
         SettingsSection.Censorship -> strings.settingsCensorship
         SettingsSection.SidebarSections -> strings.settingsSidebarSections
+        SettingsSection.Network -> strings.settingsNetwork
     }
 
     SettingsPageScaffold(
@@ -205,6 +212,7 @@ fun SettingsDetailPage(
             SettingsSection.Slopless -> SloplessSettingsContent(state, store)
             SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
             SettingsSection.SidebarSections -> SidebarSectionsSettingsContent(state, store)
+            SettingsSection.Network -> NetworkSettingsContent(state, store)
         }
     }
 }
@@ -469,6 +477,20 @@ private fun CensorshipSettingsContent(
         checked = state.uncensoredTracks,
         onClick = { store.setUncensoredTracks(!state.uncensoredTracks) },
     )
+
+    SettingItemRow(
+        title = strings.settingsExportLocalReplacements,
+        description = strings.settingsExportLocalReplacementsDesc,
+        enabled = state.uncensoredTracks,
+        onClick = store::exportLocalReplacements,
+    )
+
+    SettingItemRow(
+        title = strings.settingsImportLocalReplacements,
+        description = strings.settingsImportLocalReplacementsDesc,
+        enabled = state.uncensoredTracks,
+        onClick = store::importLocalReplacements,
+    )
 }
 
 @Composable
@@ -497,6 +519,109 @@ private fun SidebarSectionsSettingsContent(
         toggle = true,
         checked = !state.hideNavNonMusic,
         onClick = { store.setHideNavNonMusic(!state.hideNavNonMusic) },
+    )
+}
+
+@Composable
+private fun NetworkSettingsContent(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    var proxyInput by remember(state.bypass451CustomUrl) {
+        mutableStateOf(state.bypass451CustomUrl)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        SettingItemRow(
+            title = strings.settingsNetworkBypass451,
+            description = strings.settingsNetworkBypass451Desc,
+            toggle = true,
+            checked = state.bypass451,
+            onClick = { store.setBypass451(!state.bypass451) },
+        )
+
+        AnimatedVisibility(
+            visible = state.bypass451,
+            enter = expandVertically(tween(220)) + fadeIn(tween(220)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                SettingRadioGroup(
+                    title = strings.settingsNetworkProxySource,
+                    options = listOf(
+                        RadioOption(
+                            value = Bypass451Mode.BuiltIn,
+                            title = strings.settingsNetworkProxyBuiltIn,
+                            description = strings.settingsNetworkProxyBuiltInDesc,
+                        ),
+                        RadioOption(
+                            value = Bypass451Mode.Custom,
+                            title = strings.settingsNetworkProxyCustom,
+                            description = strings.settingsNetworkProxyCustomDesc,
+                        ),
+                    ),
+                    selected = state.bypass451Mode,
+                    onSelect = store::setBypass451Mode,
+                )
+
+                AnimatedVisibility(
+                    visible = state.bypass451Mode == Bypass451Mode.Custom,
+                    enter = expandVertically(tween(220)) + fadeIn(tween(220)),
+                    exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        YaTextField(
+                            value = proxyInput,
+                            onValueChange = { proxyInput = it },
+                            placeholder = strings.settingsNetworkProxyPlaceholder,
+                            leadingIcon = null,
+                            height = 38.dp,
+                            modifier = Modifier.weight(1f),
+                        )
+
+                        val applyInteraction = remember { MutableInteractionSource() }
+                        val applyHovered by applyInteraction.collectIsHoveredAsState()
+                        Box(
+                            modifier = Modifier
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(19.dp))
+                                .background(
+                                    if (applyHovered) colors.controlsColorSecondaryDefaultHovered
+                                    else colors.controlsColorSecondaryDefaultEnabled,
+                                )
+                                .hoverable(applyInteraction)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable(
+                                    interactionSource = applyInteraction,
+                                    indication = null,
+                                    onClick = { store.setBypass451CustomUrl(proxyInput) },
+                                )
+                                .padding(horizontal = 18.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = strings.settingsApply,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    SettingItemRow(
+        title = strings.settingsNetworkErrorLogs,
+        description = strings.settingsNetworkErrorLogsDesc,
+        onClick = store::openErrorLogs,
     )
 }
 

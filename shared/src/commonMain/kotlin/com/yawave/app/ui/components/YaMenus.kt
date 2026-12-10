@@ -76,6 +76,8 @@ data class TrackMenuCallbacks(
     val onOpenAlbum: (String, String) -> Unit,
     val onOpenArtist: (String) -> Unit,
     val onOpenTrackAbout: (Track) -> Unit,
+    val onReplaceTrackAudio: (Track) -> Unit = {},
+    val onRemoveLocalAudio: (Track) -> Unit = {},
     val onTrackTitleClick: (Track) -> Unit = {},
 )
 
@@ -297,6 +299,26 @@ fun TrackDropdownMenu(
                 callbacks.onOpenTrackAbout(track)
             },
         )
+
+        YaDropdownMenuItem(
+            text = strings.replaceTrackAudio,
+            icon = YaIconId.DownloadSmall,
+            onClick = {
+                onDismiss()
+                callbacks.onReplaceTrackAudio(track)
+            },
+        )
+
+        if (com.yawave.app.network.LocalAudioReplacements.hasLocalAudio(track.id)) {
+            YaDropdownMenuItem(
+                text = strings.removeLocalReplacement,
+                icon = YaIconId.Dislike,
+                onClick = {
+                    onDismiss()
+                    callbacks.onRemoveLocalAudio(track)
+                },
+            )
+        }
     }
 }
 
@@ -498,6 +520,26 @@ fun WaveVibeDropdownMenu(
                 onClick = {
                     callbacks.onOpenArtist(artists.first().id)
                     onDismiss()
+                },
+            )
+        }
+
+        YaDropdownMenuItem(
+            text = strings.replaceTrackAudio,
+            icon = YaIconId.DownloadSmall,
+            onClick = {
+                onDismiss()
+                callbacks.onReplaceTrackAudio(track)
+            },
+        )
+
+        if (com.yawave.app.network.LocalAudioReplacements.hasLocalAudio(track.id)) {
+            YaDropdownMenuItem(
+                text = strings.removeLocalReplacement,
+                icon = YaIconId.Dislike,
+                onClick = {
+                    onDismiss()
+                    callbacks.onRemoveLocalAudio(track)
                 },
             )
         }

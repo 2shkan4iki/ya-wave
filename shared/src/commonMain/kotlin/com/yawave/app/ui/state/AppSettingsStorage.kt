@@ -112,6 +112,9 @@ data class PersistedSettings(
     val sloplessMode: String = SloplessMode.Balanced.name,
     val sloplessArtistThreshold: Int = 10,
     val uncensoredTracks: Boolean = false,
+    val bypass451: Boolean = false,
+    val bypass451Mode: String = Bypass451Mode.BuiltIn.name,
+    val bypass451CustomUrl: String = "",
     val lang: String = "ru",
     val sidebarCollapsed: Boolean = false,
     val lastTrack: PersistedTrack? = null,
@@ -138,6 +141,8 @@ data class PersistedSettings(
         playerPulseSharpness = playerPulseSharpness.coerceIn(0, 100),
         sloplessMode = parsedSloplessMode().name,
         sloplessArtistThreshold = if (sloplessArtistThreshold in setOf(5, 10, 25, 50)) sloplessArtistThreshold else 10,
+        bypass451Mode = parsedBypass451Mode().name,
+        bypass451CustomUrl = bypass451CustomUrl.trim(),
         lang = lang.trim().ifEmpty { "ru" },
         lastPositionSec = if (lastPositionSec.isFinite() && lastPositionSec >= 0f) lastPositionSec else 0f,
         lastPlayedAtMs = lastPlayedAtMs.coerceAtLeast(0L),
@@ -157,6 +162,9 @@ data class PersistedSettings(
 
     fun parsedSloplessMode(): SloplessMode =
         SloplessMode.entries.firstOrNull { it.name == sloplessMode } ?: SloplessMode.Balanced
+
+    fun parsedBypass451Mode(): Bypass451Mode =
+        Bypass451Mode.entries.firstOrNull { it.name == bypass451Mode } ?: Bypass451Mode.BuiltIn
 
     companion object {
         val json = Json {

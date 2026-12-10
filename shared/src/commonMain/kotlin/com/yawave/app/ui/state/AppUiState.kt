@@ -32,6 +32,8 @@ enum class ThemeMode { System, Light, Dark }
 
 enum class SloplessMode { Balanced, Paranoid, TrackOnly }
 
+enum class Bypass451Mode { BuiltIn, Custom }
+
 data class PlayerUiState(
     val queue: List<Track> = emptyList(),
     val index: Int = -1,
@@ -226,6 +228,9 @@ data class AppUiState(
     val sloplessArtistThreshold: Int = 10,
     val sloplessAiTrackIds: Set<String> = emptySet(),
     val uncensoredTracks: Boolean = false,
+    val bypass451: Boolean = false,
+    val bypass451Mode: Bypass451Mode = Bypass451Mode.BuiltIn,
+    val bypass451CustomUrl: String = "",
     val lang: String = "ru",
     val audioQuality: Int = 0,
     val logVolume: Boolean = false,

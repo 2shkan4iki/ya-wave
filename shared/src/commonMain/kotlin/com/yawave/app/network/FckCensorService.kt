@@ -84,22 +84,26 @@ object FckCensorService {
     }
 
     fun replacementUrl(trackId: String): String? {
+        LocalAudioReplacements.localAudioPath(trackId)?.let { return it }
         if (!enabled) return null
         val cat = catalog
         cat.remoteAudio[trackId]?.let { return it }
         val srcId = cat.tracks[trackId]?.audioSourceId
         if (!srcId.isNullOrBlank() && srcId != trackId) {
+            LocalAudioReplacements.localAudioPath(srcId)?.let { return it }
             cat.remoteAudio[srcId]?.let { return it }
         }
         return null
     }
 
-    fun hasAudio(trackId: String): Boolean = replacementUrl(trackId) != null
+    fun hasAudio(trackId: String): Boolean =
+        LocalAudioReplacements.hasLocalAudio(trackId) || replacementUrl(trackId) != null
 
     fun trackOverride(trackId: String): TrackOverride? {
-        if (!enabled) return null
-        val ov = catalog.tracks[trackId]
-        val hasAudio = hasAudio(trackId)
+        val hasLocal = LocalAudioReplacements.hasLocalAudio(trackId)
+        if (!enabled && !hasLocal) return null
+        val ov = if (enabled) catalog.tracks[trackId] else null
+        val hasAudio = hasLocal || (enabled && replacementUrl(trackId) != null)
         if (ov == null && !hasAudio) return null
         return (ov ?: TrackOverride()).copy(hasAudio = hasAudio)
     }

@@ -375,6 +375,62 @@ internal class SettingsController(
         }
     }
 
+    fun applyBypass451ToApi() {
+        val st = store._state.value
+        if (!st.bypass451) {
+            store.api.setApiProxy(null)
+            return
+        }
+        when (st.bypass451Mode) {
+            Bypass451Mode.BuiltIn -> store.api.setBypass451(true)
+            Bypass451Mode.Custom -> {
+                val valid = YaMusicApi.normalizeApiProxy(st.bypass451CustomUrl)
+                store.api.setApiProxy(valid ?: YaMusicApi.BYPASS_451_PROXY_URL)
+            }
+        }
+    }
+
+    fun setBypass451(enabled: Boolean) {
+        store._state.update { it.copy(bypass451 = enabled) }
+        applyBypass451ToApi()
+        store.persistSettingsNow()
+    }
+
+    fun setBypass451Mode(mode: Bypass451Mode) {
+        store._state.update { it.copy(bypass451Mode = mode) }
+        applyBypass451ToApi()
+        store.persistSettingsNow()
+    }
+
+    fun setBypass451CustomUrl(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        val normalized = YaMusicApi.normalizeApiProxy(trimmed)
+        if (normalized == null || !normalized.startsWith("https://", ignoreCase = true)) {
+            showToast(store.strings.settingsNetworkProxyInvalid)
+            return
+        }
+        store._state.update {
+            it.copy(
+                bypass451CustomUrl = normalized,
+                bypass451Mode = Bypass451Mode.Custom,
+            )
+        }
+        applyBypass451ToApi()
+        store.persistSettingsNow()
+        showToast(store.strings.settingsNetworkProxySaved)
+    }
+
+    fun openErrorLogs() {
+        if (!com.yawave.app.network.ErrorLogStorage.hasErrors()) {
+            showToast(store.strings.errorLogEmpty)
+            return
+        }
+        com.yawave.app.network.ErrorLogStorage.openErrorLog()
+            .onFailure { err ->
+                showToast(err.message ?: store.strings.errorLogEmpty)
+            }
+    }
+
     fun clearCache() {
         store._state.update {
             it.copy(

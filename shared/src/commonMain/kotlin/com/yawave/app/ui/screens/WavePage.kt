@@ -264,14 +264,14 @@ fun WavePage(
     val activeStation = wave.activeStation
     val canPinWave = activeStation.isNotBlank() && activeStation != com.yawave.app.network.model.WAVE
     val isWavePinned = canPinWave && state.pins.any { it.target == "station:$activeStation" }
-    val topHeaderLabel = remember(state.player.sourceHeader, state.player.sourceTitle, sourceLabel, strings.langCode) {
-        val h = localizeWaveText(state.player.sourceHeader, strings.langCode)
-        val t = localizeWaveText(state.player.sourceTitle, strings.langCode)
-        when {
-            h.isNotBlank() && t.isNotBlank() && h != t -> "$h «$t»"
-            t.isNotBlank() -> t
-            else -> sourceLabel
-        }
+    val topHeaderLabel = remember(state.player.sourceTitle, sourceLabel, strings.langCode) {
+        val raw = localizeWaveText(state.player.sourceTitle, strings.langCode).trim()
+        val stripped = raw
+            .removePrefix("Моя волна по ")
+            .removePrefix("My Vibe by ")
+            .trim()
+            .removeSurrounding("«", "»")
+        stripped.ifBlank { sourceLabel }
     }
 
     val isLiked = currentTrack?.id in state.likedTrackIds
@@ -580,35 +580,36 @@ fun WavePage(
                     else -> 4.dp
                 }
 
-                // Top source label
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .offset(y = layout.headerY),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                // Top source label / ContextPill (matches yamusic-rs wave.slint ContextPill)
+                if (canPinWave) {
+                    WaveContextPill(
+                        text = topHeaderLabel,
+                        onReset = {
+                            store.playWave(
+                                seedOverride = listOf(com.yawave.app.network.model.WAVE),
+                                titleOverride = strings.myWave,
+                                headerOverride = strings.myWave,
+                            )
+                        },
+                        closeContentDescription = strings.backToMyWave,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = layout.headerY),
+                    )
+                } else {
                     Text(
                         text = topHeaderLabel,
                         fontFamily = typo.headlineFontFamily,
-                        color = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.85f),
+                        color = colors.logoColorPrimaryPlayer.copy(alpha = 0.85f),
                         fontSize = typo.fontSizeHeadlineXs,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 360.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = layout.headerY)
+                            .widthIn(max = 360.dp),
                     )
-                    if (canPinWave) {
-                        YaIconButton(
-                            icon = YaIconId.CloseSmall,
-                            onClick = { store.playWave(seedOverride = listOf(com.yawave.app.network.model.WAVE), titleOverride = strings.myWave, headerOverride = strings.myWave) },
-                            size = 24.dp,
-                            iconSize = 14.dp,
-                            tint = Color.White.copy(alpha = 0.7f),
-                            hoverTint = Color.White,
-                            contentDescription = strings.backToMyWave,
-                        )
-                    }
                 }
 
                 // Giant Wave Title centered between titleTop and coverY
@@ -1297,6 +1298,90 @@ internal fun FitWaveTitle(
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun WaveContextPill(
+    text: String,
+    onReset: () -> Unit,
+    closeContentDescription: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+
+    val pillInteraction = remember { MutableInteractionSource() }
+    val pillHovered by pillInteraction.collectIsHoveredAsState()
+    val pillBg by animateColorAsState(
+        targetValue = if (pillHovered) Color(0x66000000) else Color(0x4D000000),
+        animationSpec = tween(150),
+    )
+
+    val closeInteraction = remember { MutableInteractionSource() }
+    val closeHovered by closeInteraction.collectIsHoveredAsState()
+    val closeBg by animateColorAsState(
+        targetValue = if (closeHovered) Color(0x66000000) else Color(0x4D000000),
+        animationSpec = tween(150),
+    )
+    val closeTint by animateColorAsState(
+        targetValue = if (closeHovered) Color(0xE6FFFFFF) else Color(0x80FFFFFF),
+        animationSpec = tween(150),
+    )
+
+    Row(
+        modifier = modifier.height(48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .height(48.dp)
+                .widthIn(max = 360.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(pillBg)
+                .hoverable(pillInteraction)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(
+                    interactionSource = pillInteraction,
+                    indication = null,
+                    onClick = onReset,
+                )
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = text,
+                fontFamily = typo.headlineFontFamily,
+                color = colors.logoColorPrimaryPlayer,
+                fontSize = typo.fontSizeHeadlineXs,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(closeBg)
+                .hoverable(closeInteraction)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(
+                    interactionSource = closeInteraction,
+                    indication = null,
+                    onClick = onReset,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            YaIcon(
+                icon = YaIconId.CloseSmall,
+                size = 24.dp,
+                tint = closeTint,
+                contentDescription = closeContentDescription,
+            )
+        }
     }
 }
 

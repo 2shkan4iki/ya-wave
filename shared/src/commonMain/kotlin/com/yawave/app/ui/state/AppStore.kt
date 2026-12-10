@@ -146,6 +146,9 @@ class AppStore(
             sloplessMode = initialSettings.parsedSloplessMode(),
             sloplessArtistThreshold = initialSettings.sloplessArtistThreshold,
             uncensoredTracks = initialSettings.uncensoredTracks,
+            bypass451 = initialSettings.bypass451,
+            bypass451Mode = initialSettings.parsedBypass451Mode(),
+            bypass451CustomUrl = initialSettings.bypass451CustomUrl,
             lang = initialSettings.lang,
             audioQuality = initialSettings.audioQuality,
             logVolume = initialSettings.logVolume,
@@ -220,6 +223,13 @@ class AppStore(
         api.lessAi = initialSettings.lessAi
         com.yawave.app.network.FckCensorService.enabled = initialSettings.uncensoredTracks
         com.yawave.app.audio.BassMeterBus.setSharpnessPercent(initialSettings.playerPulseSharpness)
+        settingsController.applyBypass451ToApi()
+        api.onAutoBypass451 = {
+            if (!_state.value.bypass451) {
+                _state.update { it.copy(bypass451 = true) }
+                persistSettingsNow()
+            }
+        }
         if (initialSettings.uncensoredTracks) {
             preloadFckCensorCatalog()
         }
@@ -302,6 +312,9 @@ class AppStore(
             sloplessMode = st.sloplessMode.name,
             sloplessArtistThreshold = st.sloplessArtistThreshold,
             uncensoredTracks = st.uncensoredTracks,
+            bypass451 = st.bypass451,
+            bypass451Mode = st.bypass451Mode.name,
+            bypass451CustomUrl = st.bypass451CustomUrl,
             lang = st.lang,
             sidebarCollapsed = st.sidebarCollapsed,
             lastTrack = p.currentTrack?.let(PersistedTrack::fromTrack),
@@ -779,7 +792,17 @@ class AppStore(
     }
 
     fun back() {
-        router.back()?.let { applyRoute(it, NavDirection.Back) }
+        val prev = router.current
+        if (prev == AppRoute.Search && _state.value.search.query.isNotEmpty()) {
+            pagesController.updateSearchQuery("")
+            return
+        }
+        router.back()?.let { next ->
+            if (next == AppRoute.Search && _state.value.search.query.isNotEmpty()) {
+                pagesController.updateSearchQuery("")
+            }
+            applyRoute(next, NavDirection.Back)
+        }
     }
 
     fun forward() {
@@ -858,6 +881,88 @@ class AppStore(
     fun setSloplessMode(mode: SloplessMode) = settingsController.setSloplessMode(mode)
     fun setSloplessArtistThreshold(percent: Int) = settingsController.setSloplessArtistThreshold(percent)
     fun setUncensoredTracks(enabled: Boolean) = settingsController.setUncensoredTracks(enabled)
+    fun setBypass451(enabled: Boolean) = settingsController.setBypass451(enabled)
+    fun setBypass451Mode(mode: Bypass451Mode) = settingsController.setBypass451Mode(mode)
+    fun setBypass451CustomUrl(url: String) = settingsController.setBypass451CustomUrl(url)
+    fun openErrorLogs() = settingsController.openErrorLogs()
+
+    fun replaceTrackAudio(track: Track) {
+        com.yawave.app.network.LocalAudioReplacements.pickAudioFileAsync(
+            title = strings.replaceAudioDialogTitle,
+        ) { pickedPath ->
+            if (pickedPath.isNullOrBlank()) return@pickAudioFileAsync
+            scope.launch {
+                com.yawave.app.network.LocalAudioReplacements.replaceTrackAudio(track.id, pickedPath)
+                    .onSuccess {
+                        showToast(strings.localReplacementApplied)
+                        val cur = _state.value.player.currentTrack
+                        if (cur != null && cur.id == track.id) {
+                            startTrackPlayback(cur)
+                        }
+                    }
+                    .onFailure { err ->
+                        showToast(err.message ?: strings.audioLoadFailed)
+                    }
+            }
+        }
+    }
+
+    fun removeLocalTrackAudio(track: Track) {
+        scope.launch {
+            com.yawave.app.network.LocalAudioReplacements.removeLocalAudio(track.id)
+                .onSuccess { removed ->
+                    if (removed) {
+                        showToast(strings.localReplacementRemoved)
+                        val cur = _state.value.player.currentTrack
+                        if (cur != null && cur.id == track.id) {
+                            startTrackPlayback(cur)
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    showToast(err.message ?: strings.audioLoadFailed)
+                }
+        }
+    }
+
+    fun exportLocalReplacements() {
+        if (!com.yawave.app.network.LocalAudioReplacements.hasAnyLocalReplacements()) {
+            showToast(strings.exportLocalNone)
+            return
+        }
+        com.yawave.app.network.LocalAudioReplacements.pickZipSaveAsync(
+            title = strings.settingsExportLocalReplacements,
+            defaultFileName = "fckcensor-local.zip",
+        ) { pickedPath ->
+            if (pickedPath.isNullOrBlank()) return@pickZipSaveAsync
+            scope.launch {
+                com.yawave.app.network.LocalAudioReplacements.exportLocalZip(pickedPath)
+                    .onSuccess { stats ->
+                        showToast(strings.exportLocalSuccess(stats.tracks))
+                    }
+                    .onFailure { err ->
+                        showToast(err.message ?: strings.exportLocalNone)
+                    }
+            }
+        }
+    }
+
+    fun importLocalReplacements() {
+        com.yawave.app.network.LocalAudioReplacements.pickZipOpenAsync(
+            title = strings.settingsImportLocalReplacements,
+        ) { pickedPath ->
+            if (pickedPath.isNullOrBlank()) return@pickZipOpenAsync
+            scope.launch {
+                com.yawave.app.network.LocalAudioReplacements.importLocalZip(pickedPath)
+                    .onSuccess { stats ->
+                        showToast(strings.importLocalSuccess(stats.tracks, stats.hasMetadata))
+                    }
+                    .onFailure { err ->
+                        showToast(err.message ?: strings.audioLoadFailed)
+                    }
+            }
+        }
+    }
     fun clearCache() = settingsController.clearCache()
     fun setLang(lang: String) = settingsController.setLang(lang)
     fun requestLangChange(targetLang: String) = settingsController.requestLangChange(targetLang)
@@ -1432,7 +1537,10 @@ class AppStore(
         }
         checkTrackSlopless(track, gen)
         streamLoadJob = scope.launch {
-            val uncensoredUrl = if (_state.value.uncensoredTracks) {
+            val localPath = com.yawave.app.network.LocalAudioReplacements.localAudioPath(track.id)
+            val uncensoredUrl = if (localPath != null) {
+                localPath
+            } else if (_state.value.uncensoredTracks) {
                 runCatching { com.yawave.app.network.FckCensorService.ensureLoaded() }
                 com.yawave.app.network.FckCensorService.replacementUrl(track.id)
             } else {
@@ -1442,7 +1550,8 @@ class AppStore(
 
             if (uncensoredUrl != null) {
                 if (_state.value.player.currentTrack?.id == track.id) {
-                    _state.update { it.copy(player = it.player.copy(formatLabel = "UNCENSORED")) }
+                    val label = if (localPath != null) "LOCAL" else "UNCENSORED"
+                    _state.update { it.copy(player = it.player.copy(formatLabel = label)) }
                 }
                 if (audioPlayer != null) {
                     activeAudioGen = gen

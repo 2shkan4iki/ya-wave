@@ -600,6 +600,67 @@ class SettingsPageRenderTest {
         assertEquals("https://cdn.example.com/101.mp3", com.yawave.app.network.FckCensorService.resolveAudioUrl("101", "https://cdn.example.com/%%.mp3"))
         assertTrue(parsedCensor.toString().isNotEmpty())
 
+        // Verify local audio replacement + ZIP export/import roundtrip
+        val tmpRoot = java.nio.file.Files.createTempDirectory("yawave-local-censor-test")
+        try {
+            val srcDir = tmpRoot.resolve("src")
+            val dstDir = tmpRoot.resolve("dst")
+            val sampleMp3 = tmpRoot.resolve("sample.mp3")
+            val zipFile = tmpRoot.resolve("fckcensor-local.zip")
+            java.nio.file.Files.write(sampleMp3, byteArrayOf(0x49, 0x44, 0x33, 0x03, 0x00))
+
+            assertTrue(com.yawave.app.network.LocalAudioReplacements.replaceTrackAudioIn(srcDir, "777", sampleMp3).isSuccess)
+            assertTrue(com.yawave.app.network.LocalAudioReplacements.hasAnyLocalReplacementsIn(srcDir))
+
+            val exported = com.yawave.app.network.LocalAudioReplacements.exportLocalZipFrom(srcDir, zipFile).getOrThrow()
+            assertEquals(1, exported.tracks)
+
+            val imported = com.yawave.app.network.LocalAudioReplacements.importLocalZipInto(dstDir, zipFile).getOrThrow()
+            assertEquals(1, imported.tracks)
+            assertTrue(java.nio.file.Files.isRegularFile(dstDir.resolve("tracks").resolve("777.mp3")))
+
+            assertTrue(com.yawave.app.network.LocalAudioReplacements.removeLocalAudioIn(dstDir, "777").getOrThrow())
+            assertFalse(com.yawave.app.network.LocalAudioReplacements.hasAnyLocalReplacementsIn(dstDir))
+        } finally {
+            tmpRoot.toFile().deleteRecursively()
+        }
+
+        // Verify two-step back from Search: first clears query to Search home, second returns to previous route
+        store.navigate(AppRoute.Wave)
+        store.navigate(AppRoute.Search)
+        store.updateSearchQuery("queen")
+        assertEquals("queen", store.state.value.search.query)
+        store.back()
+        assertEquals(AppRoute.Search, store.state.value.route)
+        assertEquals("", store.state.value.search.query)
+        store.back()
+        assertEquals(AppRoute.Wave, store.state.value.route)
+
+        // Also verify returning back from a sub-page into Search clears the query
+        store.navigate(AppRoute.Search)
+        store.updateSearchQuery("muse")
+        store.navigate(AppRoute.Artist("123"))
+        store.back()
+        assertEquals(AppRoute.Search, store.state.value.route)
+        assertEquals("", store.state.value.search.query)
+
+        // Verify Network 451 bypass modes (built-in vs custom HTTPS proxy) & token redaction
+        store.setBypass451(true)
+        assertTrue(store.state.value.bypass451)
+        assertEquals(com.yawave.app.network.YaMusicApi.BYPASS_451_PROXY_URL, api.effectiveApiBase)
+        store.setBypass451CustomUrl("https://my-proxy.example.com/ym-api/")
+        assertEquals(com.yawave.app.ui.state.Bypass451Mode.Custom, store.state.value.bypass451Mode)
+        assertEquals("https://my-proxy.example.com/ym-api", store.state.value.bypass451CustomUrl)
+        assertEquals("https://my-proxy.example.com/ym-api", api.effectiveApiBase)
+        store.setBypass451Mode(com.yawave.app.ui.state.Bypass451Mode.BuiltIn)
+        assertEquals(com.yawave.app.network.YaMusicApi.BYPASS_451_PROXY_URL, api.effectiveApiBase)
+        store.setBypass451(false)
+        assertEquals(com.yawave.app.network.YaMusicApi.API_BASE, api.effectiveApiBase)
+        assertEquals(
+            "Authorization: OAuth <redacted>",
+            com.yawave.app.network.ErrorLogStorage.sanitize("Authorization: OAuth y0_secretToken123"),
+        )
+
         scope.cancel()
         api.close()
     }

@@ -8,6 +8,7 @@ enum class SettingsSection {
     Slopless,
     Censorship,
     SidebarSections,
+    Network,
 }
 
 sealed interface AppRoute {
