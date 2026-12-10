@@ -803,37 +803,48 @@ fun MiniPlayer(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val isDark = YaWaveTheme.isDark
     val track = player.currentTrack
+    val shape = RoundedCornerShape(14.dp)
+    val bgColor = colors.backgroundColorPrimaryEnabledPlayer.copy(alpha = if (isDark) 0.78f else 0.88f)
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(60.dp)
-            .background(colors.backgroundColorPrimaryEnabledPlayer)
-            .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-            .clickable(enabled = track != null, onClick = onOpenFullscreen),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(2.dp)
-                .background(colors.sliderColorPrimaryProgress),
+                .height(60.dp)
+                .clip(shape)
+                .background(bgColor)
+                .border(1.dp, borderColor, shape)
+                .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                .clickable(enabled = track != null, onClick = onOpenFullscreen),
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(player.progress)
-                    .fillMaxHeight()
-                    .background(colors.controlsColorPrimaryDefaultEnabled),
-            )
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(colors.sliderColorPrimaryProgress),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(player.progress)
+                        .fillMaxHeight()
+                        .background(colors.controlsColorPrimaryDefaultEnabled),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
             CoverImage(url = track?.cover, size = 40.dp, cornerRadius = 6.dp, requestPx = 100)
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -897,6 +908,7 @@ fun MiniPlayer(
                     )
                 }
             }
+        }
         }
     }
 }

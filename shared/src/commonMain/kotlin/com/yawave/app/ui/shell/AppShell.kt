@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -374,63 +375,132 @@ fun AppShell(
         val narrow = shellWidth < 680.dp
 
         if (narrow) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .then(
-                            if (isWave) {
-                                Modifier.background(Brush.verticalGradient(waveStops))
-                            } else {
-                                Modifier.background(colors.backgroundColorPrimaryEnabledContent)
-                            },
-                        )
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
-                ) {
-                    pageContent(true)
+            val mobileTopBarController = remember { MobileTopBarController() }
+            LaunchedEffect(state.route) {
+                mobileTopBarController.onRouteChanged(state.route)
+            }
+            val safePadding = WindowInsets.safeDrawing.asPaddingValues()
+            val showMiniPlayer = state.route !is AppRoute.Wave
+            val topOverlayPadding = MOBILE_TOP_BAR_HEIGHT + safePadding.calculateTopPadding()
+            val bottomOverlayPadding = 60.dp + (if (showMiniPlayer) 68.dp else 0.dp) + safePadding.calculateBottomPadding()
+            val canHandleMobileBack = state.activeModal != null ||
+                state.player.fullscreenOpen ||
+                state.trackInfoPanel != null ||
+                state.canBack ||
+                !isMobileTopLevelRoute(state.route)
+            val handleMobileBack: () -> Unit = {
+                val cur = store.state.value
+                when {
+                    cur.activeModal != null -> store.closeModal()
+                    cur.player.fullscreenOpen -> store.setFullscreen(false)
+                    cur.trackInfoPanel != null -> store.closeTrackInfoPanel()
+                    cur.canBack -> store.back()
+                    !isMobileTopLevelRoute(cur.route) -> store.navigate(AppRoute.Wave)
                 }
-                MiniPlayer(
-                    player = state.player,
-                    isLiked = state.player.currentTrack?.id in state.likedTrackIds,
-                    onTogglePlay = store::togglePlayPause,
-                    onToggleLike = { state.player.currentTrack?.let(store::toggleLike) },
-                    onOpenFullscreen = { store.setFullscreen(true) },
-                )
-                val renderMobileNavbar: @Composable () -> Unit = {
-                    MobileNavbar(
-                        currentRoute = state.route,
-                        accountName = state.accountName,
-                        accountLogin = state.accountLogin,
-                        avatarUrl = state.avatarUrl,
-                        hasPlus = state.hasPlus,
-                        darkTheme = state.darkTheme,
-                        themeMode = state.themeMode,
-                        lang = state.lang,
-                        onSelectRoute = store::navigate,
-                        onOpenHistory = { store.navigate(AppRoute.History) },
-                        onToggleTheme = store::toggleTheme,
-                        onSetDarkTheme = store::setDarkTheme,
-                        onSetThemeMode = store::setThemeMode,
-                        onSelectLang = store::requestLangChange,
-                        onOpenSettings = { store.navigate(AppRoute.Settings) },
-                        onOpenShortcuts = { store.openModal(ActiveModal.Shortcuts) },
-                        onLogout = onLogout,
-                        modifier = if (isWave) Modifier.background(Color.Black) else Modifier,
-                    )
-                }
-                if (isWave) {
-                    val typo = YaWaveTheme.typography
-                    YaWaveTheme(
-                        dark = true,
-                        customAccent = state.customAccent,
-                        bodyFontFamily = typo.bodyFontFamily,
-                        headlineFontFamily = typo.headlineFontFamily,
+            }
+
+            PlatformBackHandler(
+                enabled = canHandleMobileBack,
+                onBack = handleMobileBack,
+            )
+
+            CompositionLocalProvider(
+                LocalMobileTopOverlayPadding provides topOverlayPadding,
+                LocalMobileBottomOverlayPadding provides bottomOverlayPadding,
+                LocalMobileTopBarController provides mobileTopBarController,
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    MobileSwipeBackContainer(
+                        enabled = state.canBack || !isMobileTopLevelRoute(state.route),
+                        onBack = handleMobileBack,
+                        modifier = Modifier.fillMaxSize(),
                     ) {
-                        renderMobileNavbar()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (isWave) {
+                                        Modifier.background(Brush.verticalGradient(waveStops))
+                                    } else {
+                                        Modifier.background(colors.backgroundColorPrimaryEnabledContent)
+                                    },
+                                ),
+                        ) {
+                            pageContent(true)
+                        }
                     }
-                } else {
-                    renderMobileNavbar()
+
+                    if (!state.player.fullscreenOpen) {
+                        val renderMobileTopBar: @Composable () -> Unit = {
+                            MobileTopBar(
+                                state = state,
+                                controller = mobileTopBarController,
+                                onBack = handleMobileBack,
+                                onGoHome = { store.navigate(AppRoute.Wave) },
+                                onOpenSearch = { store.navigate(AppRoute.Search) },
+                                onOpenHistory = { store.navigate(AppRoute.History) },
+                                onToggleTheme = store::toggleTheme,
+                                onSetDarkTheme = store::setDarkTheme,
+                                onSetThemeMode = store::setThemeMode,
+                                onSelectLang = store::requestLangChange,
+                                onOpenSettings = { store.navigate(AppRoute.Settings) },
+                                onOpenShortcuts = { store.openModal(ActiveModal.Shortcuts) },
+                                onLogout = onLogout,
+                            )
+                        }
+                        Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                            if (isWave) {
+                                val typo = YaWaveTheme.typography
+                                YaWaveTheme(
+                                    dark = true,
+                                    customAccent = state.customAccent,
+                                    bodyFontFamily = typo.bodyFontFamily,
+                                    headlineFontFamily = typo.headlineFontFamily,
+                                ) {
+                                    renderMobileTopBar()
+                                }
+                            } else {
+                                renderMobileTopBar()
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(),
+                    ) {
+                        if (showMiniPlayer) {
+                            MiniPlayer(
+                                player = state.player,
+                                isLiked = state.player.currentTrack?.id in state.likedTrackIds,
+                                onTogglePlay = store::togglePlayPause,
+                                onToggleLike = { state.player.currentTrack?.let(store::toggleLike) },
+                                onOpenFullscreen = { store.setFullscreen(true) },
+                            )
+                        }
+                        val renderMobileNavbar: @Composable () -> Unit = {
+                            MobileNavbar(
+                                currentRoute = state.route,
+                                hideNavTrends = state.hideNavTrends,
+                                hideNavConcerts = state.hideNavConcerts,
+                                onSelectRoute = store::navigate,
+                            )
+                        }
+                        if (isWave) {
+                            val typo = YaWaveTheme.typography
+                            YaWaveTheme(
+                                dark = true,
+                                customAccent = state.customAccent,
+                                bodyFontFamily = typo.bodyFontFamily,
+                                headlineFontFamily = typo.headlineFontFamily,
+                            ) {
+                                renderMobileNavbar()
+                            }
+                        } else {
+                            renderMobileNavbar()
+                        }
+                    }
                 }
             }
         } else {
