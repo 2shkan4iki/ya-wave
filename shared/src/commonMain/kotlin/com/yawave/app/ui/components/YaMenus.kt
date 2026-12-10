@@ -1,0 +1,1522 @@
+package com.yawave.app.ui.components
+
+import androidx.compose.foundation.background
+import com.yawave.app.ui.i18n.LocalStrings
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.yawave.app.network.ApiLinks
+import com.yawave.app.network.ApiTarget
+import com.yawave.app.network.model.Playlist
+import com.yawave.app.network.model.Track
+import com.yawave.app.network.model.WaveSettingGroup
+import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.state.RepeatMode
+import com.yawave.app.ui.theme.YaWaveTheme
+
+data class TrackMenuCallbacks(
+    val likedTrackIds: Set<String>,
+    val dislikedTrackIds: Set<String> = emptySet(),
+    val currentTrackId: String? = null,
+    val ownPlaylists: List<Playlist> = emptyList(),
+    val onToggleLike: (Track) -> Unit,
+    val onToggleDislike: (Track) -> Unit = {},
+    val onStartTrackWave: (Track) -> Unit = {},
+    val onPlayNext: (Track) -> Unit,
+    val onAppendToQueue: (Track) -> Unit,
+    val onOpenQueue: () -> Unit = {},
+    val onOpenLyrics: () -> Unit = {},
+    val onAddToPlaylist: (Track, Playlist) -> Unit = { _, _ -> },
+    val onCreatePlaylist: () -> Unit = {},
+    val onCopyLink: (String) -> Unit = {},
+    val onCopyHtml: (String) -> Unit = {},
+    val onOpenAlbum: (String, String) -> Unit,
+    val onOpenArtist: (String) -> Unit,
+    val onOpenTrackAbout: (Track) -> Unit,
+    val onTrackTitleClick: (Track) -> Unit = {},
+)
+
+val LocalTrackMenuCallbacks = compositionLocalOf<TrackMenuCallbacks?> { null }
+
+/**
+ * Track context dropdown menu in the style of the original Yandex Music / yamusic-rs.
+ */
+@Composable
+fun TrackDropdownMenu(
+    track: Track,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    callbacks: TrackMenuCallbacks,
+    preferAbove: Boolean = false,
+    horizontalAlignment: Alignment.Horizontal = Alignment.End,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val liked = track.id in callbacks.likedTrackIds
+    val disliked = track.id in callbacks.dislikedTrackIds
+    val isCurrent = callbacks.currentTrackId == track.id
+    val artists = remember(track.id) { track.artistList.filter { it.id.isNotBlank() } }
+    // 0 = none, 1 = playlists, 2 = share, 3 = artists
+    var openSubmenu by remember(expanded, track.id) { mutableStateOf(0) }
+
+    YaDropdownPopover(
+        expanded = expanded,
+        onDismissRequest = {
+            openSubmenu = 0
+            onDismiss()
+        },
+        preferAbove = preferAbove,
+        horizontalAlignment = horizontalAlignment,
+        minWidth = 264.dp,
+        maxWidth = 300.dp,
+    ) {
+        YaDropdownMenuItem(
+            text = if (liked) strings.removeFromLiked else strings.like,
+            icon = if (liked) YaIconId.LikedSmall else YaIconId.LikeSmall,
+            onClick = {
+                callbacks.onToggleLike(track)
+                onDismiss()
+            },
+        )
+
+        YaDropdownMenuItem(
+            text = strings.myWaveByTrack,
+            icon = YaIconId.Vibe,
+            onClick = {
+                callbacks.onStartTrackWave(track)
+                onDismiss()
+            },
+        )
+
+        YaDropdownMenuItem(
+            text = strings.playNext,
+            icon = YaIconId.PlayNext,
+            onClick = {
+                callbacks.onPlayNext(track)
+                onDismiss()
+            },
+        )
+
+        YaDropdownMenuItem(
+            text = strings.addToQueueEnd,
+            icon = YaIconId.PlayLast,
+            onClick = {
+                callbacks.onAppendToQueue(track)
+                onDismiss()
+            },
+        )
+
+        YaDropdownMenuItem(
+            text = if (disliked) strings.removeFromDisliked else strings.dislike,
+            icon = if (disliked) YaIconId.Disliked else YaIconId.Dislike,
+            onClick = {
+                callbacks.onToggleDislike(track)
+                onDismiss()
+            },
+        )
+
+        if (isCurrent) {
+            YaDropdownMenuItem(
+                text = strings.openQueue,
+                icon = YaIconId.Queue,
+                onClick = {
+                    callbacks.onOpenQueue()
+                    onDismiss()
+                },
+            )
+        }
+
+        MenuSubmenuItem(
+            text = strings.addToPlaylist,
+            icon = YaIconId.AddToPlaylist,
+            expanded = openSubmenu == 1,
+            onToggle = { openSubmenu = if (openSubmenu == 1) 0 else 1 },
+            onHoverOpen = { openSubmenu = 1 },
+        ) {
+            YaDropdownMenuItem(
+                text = strings.createPlaylist,
+                icon = YaIconId.Add,
+                onClick = {
+                    onDismiss()
+                    callbacks.onCreatePlaylist()
+                },
+            )
+
+            callbacks.ownPlaylists.forEach { pl ->
+                YaDropdownMenuItem(
+                    text = pl.title,
+                    onClick = {
+                        callbacks.onAddToPlaylist(track, pl)
+                        onDismiss()
+                    },
+                )
+            }
+        }
+
+        if (isCurrent) {
+            YaDropdownMenuItem(
+                text = strings.showLyrics,
+                icon = YaIconId.Lyrics,
+                onClick = {
+                    callbacks.onOpenLyrics()
+                    onDismiss()
+                },
+            )
+        }
+
+        MenuSubmenuItem(
+            text = strings.share,
+            icon = YaIconId.Share,
+            expanded = openSubmenu == 2,
+            onToggle = { openSubmenu = if (openSubmenu == 2) 0 else 2 },
+            onHoverOpen = { openSubmenu = 2 },
+        ) {
+            YaDropdownMenuItem(
+                text = strings.copyLink,
+                icon = YaIconId.LinkArrow,
+                onClick = {
+                    callbacks.onCopyLink(ApiLinks.trackLink(track))
+                    onDismiss()
+                },
+            )
+
+            YaDropdownMenuItem(
+                text = strings.htmlCode,
+                icon = YaIconId.Code,
+                onClick = {
+                    callbacks.onCopyHtml(ApiLinks.trackIframe(track))
+                    onDismiss()
+                },
+            )
+        }
+
+        if (!track.albumId.isNullOrBlank()) {
+            YaDropdownMenuItem(
+                text = strings.goToAlbum,
+                icon = YaIconId.Album,
+                onClick = {
+                    callbacks.onOpenAlbum(ApiTarget.album(track.albumId), track.albumTitle)
+                    onDismiss()
+                },
+            )
+        }
+
+        if (artists.size > 1) {
+            MenuSubmenuItem(
+                text = strings.goToArtists,
+                icon = YaIconId.Artist,
+                expanded = openSubmenu == 3,
+                onToggle = { openSubmenu = if (openSubmenu == 3) 0 else 3 },
+                onHoverOpen = { openSubmenu = 3 },
+            ) {
+                artists.forEach { artist ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable {
+                                callbacks.onOpenArtist(artist.id)
+                                onDismiss()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CoverImage(url = artist.cover, size = 24.dp, round = true, requestPx = 100)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = artist.name,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                            fontSize = typo.fontSizeLabelS,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        } else if (artists.size == 1) {
+            YaDropdownMenuItem(
+                text = strings.goToArtist,
+                icon = YaIconId.Artist,
+                onClick = {
+                    callbacks.onOpenArtist(artists.first().id)
+                    onDismiss()
+                },
+            )
+        }
+
+        YaDropdownMenuItem(
+            text = strings.aboutTrack,
+            icon = YaIconId.Info,
+            onClick = {
+                onDismiss()
+                callbacks.onOpenTrackAbout(track)
+            },
+        )
+    }
+}
+
+/**
+ * Context menu on the 'My Wave' screen (as in the original Yandex Music / yamusic-rs).
+ */
+@Composable
+fun WaveVibeDropdownMenu(
+    track: Track,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    canPinWave: Boolean,
+    isWavePinned: Boolean,
+    repeatMode: RepeatMode,
+    callbacks: TrackMenuCallbacks,
+    onTogglePinWave: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onOpenSoundSettings: () -> Unit,
+    preferAbove: Boolean = true,
+    horizontalAlignment: Alignment.Horizontal = Alignment.End,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val artists = remember(track.id) { track.artistList.filter { it.id.isNotBlank() } }
+    var openSubmenu by remember(expanded, track.id) { mutableStateOf(0) }
+
+    YaDropdownPopover(
+        expanded = expanded,
+        onDismissRequest = {
+            openSubmenu = 0
+            onDismiss()
+        },
+        preferAbove = preferAbove,
+        horizontalAlignment = horizontalAlignment,
+        minWidth = 264.dp,
+        maxWidth = 300.dp,
+    ) {
+        if (canPinWave) {
+            YaDropdownMenuItem(
+                text = if (isWavePinned) strings.unpinWave else strings.pinWave,
+                icon = if (isWavePinned) YaIconId.PinFilledSmall else YaIconId.PinSmall,
+                onClick = {
+                    onTogglePinWave()
+                    onDismiss()
+                },
+            )
+        }
+
+        YaDropdownMenuItem(
+            text = strings.myWaveByTrack,
+            icon = YaIconId.Vibe,
+            onClick = {
+                callbacks.onStartTrackWave(track)
+                onDismiss()
+            },
+        )
+
+        YaMenuDivider()
+        YaDropdownMenuItem(
+            text = strings.repeatTrack,
+            icon = if (repeatMode == RepeatMode.One) YaIconId.RepeatOneSmall else YaIconId.RepeatSmall,
+            checked = repeatMode != RepeatMode.Off,
+            onClick = {
+                onCycleRepeat()
+                onDismiss()
+            },
+        )
+
+        YaDropdownMenuItem(
+            text = strings.showLyrics,
+            icon = YaIconId.Lyrics,
+            onClick = {
+                callbacks.onOpenLyrics()
+                onDismiss()
+            },
+        )
+
+        YaDropdownMenuItem(
+            text = strings.openQueue,
+            icon = YaIconId.Queue,
+            onClick = {
+                callbacks.onOpenQueue()
+                onDismiss()
+            },
+        )
+
+        YaDropdownMenuItem(
+            text = strings.soundSettings,
+            icon = YaIconId.Settings,
+            onClick = {
+                onDismiss()
+                onOpenSoundSettings()
+            },
+        )
+
+        YaMenuDivider()
+        MenuSubmenuItem(
+            text = strings.addToPlaylist,
+            icon = YaIconId.AddToPlaylist,
+            expanded = openSubmenu == 1,
+            onToggle = { openSubmenu = if (openSubmenu == 1) 0 else 1 },
+            onHoverOpen = { openSubmenu = 1 },
+        ) {
+            YaDropdownMenuItem(
+                text = strings.createPlaylist,
+                icon = YaIconId.Add,
+                onClick = {
+                    onDismiss()
+                    callbacks.onCreatePlaylist()
+                },
+            )
+
+            callbacks.ownPlaylists.forEach { pl ->
+                YaDropdownMenuItem(
+                    text = pl.title,
+                    onClick = {
+                        callbacks.onAddToPlaylist(track, pl)
+                        onDismiss()
+                    },
+                )
+            }
+        }
+
+        MenuSubmenuItem(
+            text = strings.share,
+            icon = YaIconId.Share,
+            expanded = openSubmenu == 2,
+            onToggle = { openSubmenu = if (openSubmenu == 2) 0 else 2 },
+            onHoverOpen = { openSubmenu = 2 },
+        ) {
+            YaDropdownMenuItem(
+                text = strings.copyLink,
+                icon = YaIconId.LinkArrow,
+                onClick = {
+                    callbacks.onCopyLink(ApiLinks.trackLink(track))
+                    onDismiss()
+                },
+            )
+
+            YaDropdownMenuItem(
+                text = strings.htmlCode,
+                icon = YaIconId.Code,
+                onClick = {
+                    callbacks.onCopyHtml(ApiLinks.trackIframe(track))
+                    onDismiss()
+                },
+            )
+        }
+
+        if (!track.albumId.isNullOrBlank()) {
+            YaDropdownMenuItem(
+                text = strings.goToAlbum,
+                icon = YaIconId.Album,
+                onClick = {
+                    callbacks.onOpenAlbum(ApiTarget.album(track.albumId), track.albumTitle)
+                    onDismiss()
+                },
+            )
+        }
+
+        if (artists.size > 1) {
+            MenuSubmenuItem(
+                text = strings.goToArtists,
+                icon = YaIconId.Artist,
+                expanded = openSubmenu == 3,
+                onToggle = { openSubmenu = if (openSubmenu == 3) 0 else 3 },
+                onHoverOpen = { openSubmenu = 3 },
+            ) {
+                artists.forEach { artist ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable {
+                                callbacks.onOpenArtist(artist.id)
+                                onDismiss()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CoverImage(url = artist.cover, size = 24.dp, round = true, requestPx = 100)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = artist.name,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                            fontSize = typo.fontSizeLabelS,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        } else if (artists.size == 1) {
+            YaDropdownMenuItem(
+                text = strings.goToArtist,
+                icon = YaIconId.Artist,
+                onClick = {
+                    callbacks.onOpenArtist(artists.first().id)
+                    onDismiss()
+                },
+            )
+        }
+    }
+}
+
+enum class ListEntityKind { Likes, Playlist, Album }
+
+/**
+ * Context menu in the header of the pages 'Like', 'Playlist', and 'Album'.
+ */
+@Composable
+fun ListEntityDropdownMenu(
+    kind: ListEntityKind,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    isPinned: Boolean,
+    isLiked: Boolean,
+    isOwnPlaylist: Boolean,
+    hasDescription: Boolean,
+    ownPlaylists: List<Playlist>,
+    shareLink: String,
+    shareHtml: String = "",
+    onTogglePin: () -> Unit,
+    onToggleLike: () -> Unit,
+    onPlayTrailer: () -> Unit,
+    onStartWave: () -> Unit,
+    onAddToPlaylist: (Playlist) -> Unit,
+    onCreatePlaylist: () -> Unit,
+    onDownload: () -> Unit,
+    onCopyLink: (String) -> Unit,
+    onCopyHtml: (String) -> Unit = {},
+    onEditTitle: () -> Unit,
+    onEditDescription: () -> Unit,
+    onEditCover: () -> Unit,
+    onDeletePlaylist: () -> Unit,
+    preferAbove: Boolean = false,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+) {
+    val strings = LocalStrings.current
+    // 0 = none, 1 = add to playlist, 2 = share
+    var openSubmenu by remember(expanded, kind) { mutableStateOf(0) }
+
+    YaDropdownPopover(
+        expanded = expanded,
+        onDismissRequest = {
+            openSubmenu = 0
+            onDismiss()
+        },
+        preferAbove = preferAbove,
+        horizontalAlignment = horizontalAlignment,
+        minWidth = 264.dp,
+        maxWidth = 300.dp,
+    ) {
+        YaDropdownMenuItem(
+            text = if (isPinned) strings.unpin else strings.pin,
+            icon = if (isPinned) YaIconId.UnpinSmall else YaIconId.PinSmall,
+            onClick = {
+                onTogglePin()
+                onDismiss()
+            },
+        )
+
+        if (kind == ListEntityKind.Album || (kind == ListEntityKind.Playlist && !isOwnPlaylist)) {
+            val likeLabel = when {
+                isLiked -> strings.removeFromCollection
+                kind == ListEntityKind.Album -> strings.addToCollection
+                else -> strings.like
+            }
+
+            YaDropdownMenuItem(
+                text = likeLabel,
+                icon = if (isLiked) YaIconId.LikedSmall else YaIconId.LikeSmall,
+                onClick = {
+                    onToggleLike()
+                    onDismiss()
+                },
+            )
+        }
+
+        if (kind == ListEntityKind.Playlist || kind == ListEntityKind.Album) {
+            YaDropdownMenuItem(
+                text = strings.trailer,
+                icon = YaIconId.TrailerSmall,
+                onClick = {
+                    onPlayTrailer()
+                    onDismiss()
+                },
+            )
+
+            YaDropdownMenuItem(
+                text = if (kind == ListEntityKind.Album) strings.myWaveByAlbum else strings.myWaveByPlaylist,
+                icon = YaIconId.Vibe,
+                onClick = {
+                    onStartWave()
+                    onDismiss()
+                },
+            )
+        }
+
+        MenuSubmenuItem(
+            text = strings.addToPlaylist,
+            icon = YaIconId.AddToPlaylist,
+            expanded = openSubmenu == 1,
+            onToggle = { openSubmenu = if (openSubmenu == 1) 0 else 1 },
+            onHoverOpen = { openSubmenu = 1 },
+        ) {
+            YaDropdownMenuItem(
+                text = strings.createPlaylist,
+                icon = YaIconId.Add,
+                onClick = {
+                    onDismiss()
+                    onCreatePlaylist()
+                },
+            )
+
+            ownPlaylists.forEach { pl ->
+                YaDropdownMenuItem(
+                    text = pl.title,
+                    onClick = {
+                        onAddToPlaylist(pl)
+                        onDismiss()
+                    },
+                )
+            }
+        }
+
+        if (kind == ListEntityKind.Playlist || kind == ListEntityKind.Album) {
+            YaDropdownMenuItem(
+                text = strings.download,
+                icon = YaIconId.DownloadSmall,
+                onClick = {
+                    onDownload()
+                    onDismiss()
+                },
+            )
+        }
+
+        if (shareLink.isNotBlank()) {
+            MenuSubmenuItem(
+                text = strings.share,
+                icon = YaIconId.Share,
+                expanded = openSubmenu == 2,
+                onToggle = { openSubmenu = if (openSubmenu == 2) 0 else 2 },
+                onHoverOpen = { openSubmenu = 2 },
+            ) {
+                YaDropdownMenuItem(
+                    text = strings.copyLink,
+                    icon = YaIconId.LinkArrow,
+                    onClick = {
+                        onCopyLink(shareLink)
+                        onDismiss()
+                    },
+                )
+
+                if (shareHtml.isNotBlank()) {
+                    YaDropdownMenuItem(
+                        text = strings.htmlCode,
+                        icon = YaIconId.Code,
+                        onClick = {
+                            onCopyHtml(shareHtml)
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+        }
+
+        if (kind == ListEntityKind.Playlist && isOwnPlaylist) {
+            YaDropdownMenuItem(
+                text = strings.editTitle,
+                icon = YaIconId.Pencil,
+                onClick = {
+                    onDismiss()
+                    onEditTitle()
+                },
+            )
+
+            YaDropdownMenuItem(
+                text = if (hasDescription) strings.editDescription else strings.addDescription,
+                icon = YaIconId.Pencil,
+                onClick = {
+                    onDismiss()
+                    onEditDescription()
+                },
+            )
+
+            YaDropdownMenuItem(
+                text = strings.changeCover,
+                icon = YaIconId.Upload,
+                onClick = {
+                    onDismiss()
+                    onEditCover()
+                },
+            )
+
+            YaDropdownMenuItem(
+                text = strings.deletePlaylist,
+                icon = YaIconId.BucketSmall,
+                onClick = {
+                    onDismiss()
+                    onDeletePlaylist()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MenuSubmenuItem(
+    text: String,
+    icon: YaIconId,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onHoverOpen: () -> Unit = {},
+    submenuContent: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+
+    LaunchedEffect(hovered) {
+        if (hovered) onHoverOpen()
+    }
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    if (hovered || expanded) colors.surfaceColorPrimaryEnabledList else Color.Transparent,
+                )
+                .hoverable(interaction)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(interactionSource = interaction, indication = null, onClick = onToggle)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            YaIcon(
+                icon = icon,
+                size = 18.dp,
+                tint = if (hovered || expanded) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
+            )
+
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = text,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = typo.fontSizeLabelM,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+
+            Spacer(Modifier.width(6.dp))
+            YaIcon(
+                icon = YaIconId.ArrowRightSmall,
+                size = 14.dp,
+                tint = colors.controlsColorPrimaryTextEnabled,
+            )
+        }
+        YaSubmenuPopup(
+            expanded = expanded,
+            content = submenuContent,
+        )
+    }
+}
+
+/**
+ * Account dropdown menu in the Yandex ID style (identical to `yamusic-rs/ui/account.slint` and the original).
+ */
+@Composable
+fun AccountDropdownMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    accountName: String,
+    accountLogin: String,
+    avatarUrl: String?,
+    darkTheme: Boolean,
+    themeMode: com.yawave.app.ui.state.ThemeMode = if (darkTheme) com.yawave.app.ui.state.ThemeMode.Dark else com.yawave.app.ui.state.ThemeMode.Light,
+    hasPlus: Boolean = false,
+    lang: String = "ru",
+    onOpenHistory: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onSetDarkTheme: ((Boolean) -> Unit)? = null,
+    onSetThemeMode: ((com.yawave.app.ui.state.ThemeMode) -> Unit)? = null,
+    onSelectLang: (String) -> Unit = {},
+    onOpenSettings: () -> Unit,
+    onOpenShortcuts: () -> Unit,
+    onLogout: () -> Unit,
+    preferAbove: Boolean = true,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+) {
+    val strings = LocalStrings.current
+    val isDark = YaWaveTheme.isDark
+    val ink = if (isDark) Color.White else Color(0xFF262633)
+    val bg = if (isDark) Color(0xFF1F1F24) else Color.White
+    val bgSub = if (isDark) Color(0xFF3A3A42) else Color.White
+    val hoverBg = if (isDark) Color(0x24FAFAFF) else Color(0x42B4B8CC)
+    val subHoverBg = if (isDark) Color(0x1AFAFAFF) else Color(0x33B4B8CC)
+    val dividerColor = Color(0x47B4B8CC)
+    val subtitleColor = Color(0xFF8F8FA3)
+
+    // -1 = закрыто, 0 = подменю языка, 1 = подменю внешнего вида
+    var activeSubmenu by remember(expanded) { mutableStateOf(-1) }
+    val langLabel = if (lang == "en") "English" else "Русский"
+    val cardShape = RoundedCornerShape(24.dp)
+    val subShape = RoundedCornerShape(20.dp)
+
+    YaAnchoredPopup(
+        expanded = expanded,
+        onDismissRequest = {
+            activeSubmenu = -1
+            onDismiss()
+        },
+        preferAbove = preferAbove,
+        horizontalAlignment = horizontalAlignment,
+        gap = 8.dp,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(320.dp)
+                .shadow(24.dp, cardShape, ambientColor = Color(0x55000000), spotColor = Color(0x55000000))
+                .clip(cardShape)
+                .background(bg)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { activeSubmenu = -1 },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 20.dp, bottom = 14.dp),
+            ) {
+                // Top panel: 'Ya ID' logo and close cross
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    YandexIdLogo(ink = ink)
+
+                    val closeInteraction = remember { MutableInteractionSource() }
+                    val closeHovered by closeInteraction.collectIsHoveredAsState()
+
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(if (closeHovered) hoverBg else Color.Transparent)
+                            .hoverable(closeInteraction)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(interactionSource = closeInteraction, indication = null) {
+                                activeSubmenu = -1
+                                onDismiss()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        YaIcon(icon = YaIconId.CloseSmall, size = 18.dp, tint = ink)
+                    }
+                }
+
+                Spacer(Modifier.height(20.dp))
+
+                // Account block: 48dp avatar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CoverImage(url = avatarUrl, size = 48.dp, round = true, requestPx = 100)
+                    Spacer(Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = accountName.ifEmpty { accountLogin.ifEmpty { strings.navProfile } },
+                            color = ink,
+                            fontSize = 18.sp,
+                            lineHeight = 24.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+
+                        val sub = if (accountLogin.isNotEmpty() && accountLogin != accountName) accountLogin else ""
+                        if (sub.isNotEmpty()) {
+                            Text(
+                                text = sub,
+                                color = subtitleColor,
+                                fontSize = 14.sp,
+                                lineHeight = 18.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(20.dp))
+
+                // Main menu items of Yandex ID
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                    YandexIdVectorRow(
+                        icon = YandexIdIcons.HistoryClock,
+                        text = strings.listeningHistory,
+                        ink = ink,
+                        hoverBg = hoverBg,
+                        onClick = {
+                            activeSubmenu = -1
+                            onDismiss()
+                            onOpenHistory()
+                        },
+                    )
+
+                    YandexIdVectorRow(
+                        icon = YandexIdIcons.SettingsGear,
+                        text = strings.settings,
+                        ink = ink,
+                        hoverBg = hoverBg,
+                        onClick = {
+                            activeSubmenu = -1
+                            onDismiss()
+                            onOpenSettings()
+                        },
+                    )
+
+                    YandexIdVectorRow(
+                        icon = YandexIdIcons.Keyboard,
+                        text = strings.hotkeys,
+                        ink = ink,
+                        hoverBg = hoverBg,
+                        onClick = {
+                            activeSubmenu = -1
+                            onDismiss()
+                            onOpenShortcuts()
+                        },
+                    )
+
+                    YandexIdVectorRow(
+                        icon = YandexIdIcons.Language,
+                        text = langLabel,
+                        ink = ink,
+                        hoverBg = hoverBg,
+                        active = activeSubmenu == 0,
+                        onClick = { activeSubmenu = if (activeSubmenu == 0) -1 else 0 },
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 8.dp)
+                        .height(1.dp)
+                        .background(dividerColor),
+                )
+
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                    YandexIdVectorRow(
+                        icon = YandexIdIcons.Sun,
+                        text = strings.appearance,
+                        ink = ink,
+                        hoverBg = hoverBg,
+                        active = activeSubmenu == 1,
+                        onClick = { activeSubmenu = if (activeSubmenu == 1) -1 else 1 },
+                    )
+
+                    YandexIdVectorRow(
+                        icon = YandexIdIcons.Logout,
+                        text = strings.logout,
+                        ink = ink,
+                        hoverBg = hoverBg,
+                        onClick = {
+                            activeSubmenu = -1
+                            onDismiss()
+                            onLogout()
+                        },
+                    )
+                }
+            }
+
+            // Language pop-up submenu (above the language line, like in Yandex ID)
+            if (activeSubmenu == 0) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 12.dp, end = 12.dp, bottom = 171.dp)
+                        .fillMaxWidth()
+                        .shadow(16.dp, subShape, ambientColor = Color(0x44000000), spotColor = Color(0x44000000))
+                        .clip(subShape)
+                        .background(bgSub)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {},
+                ) {
+                    YandexIdPickRow(
+                        code = "ru",
+                        icon = null,
+                        text = "Русский",
+                        selected = lang != "en",
+                        ink = ink,
+                        hoverBg = subHoverBg,
+                        onClick = {
+                            activeSubmenu = -1
+                            onSelectLang("ru")
+                            onDismiss()
+                        },
+                    )
+
+                    YandexIdPickRow(
+                        code = "en",
+                        icon = null,
+                        text = "English",
+                        selected = lang == "en",
+                        ink = ink,
+                        hoverBg = subHoverBg,
+                        onClick = {
+                            activeSubmenu = -1
+                            onSelectLang("en")
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+
+            // Theme pop-up submenu (Always light / Always dark / As in system)
+            if (activeSubmenu == 1) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 12.dp, end = 12.dp, bottom = 104.dp)
+                        .fillMaxWidth()
+                        .shadow(16.dp, subShape, ambientColor = Color(0x44000000), spotColor = Color(0x44000000))
+                        .clip(subShape)
+                        .background(bgSub)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {},
+                ) {
+                    YandexIdPickRow(
+                        code = null,
+                        icon = YandexIdIcons.Sun,
+                        text = strings.themeLight,
+                        selected = themeMode == com.yawave.app.ui.state.ThemeMode.Light,
+                        ink = ink,
+                        hoverBg = subHoverBg,
+                        onClick = {
+                            activeSubmenu = -1
+                            if (onSetThemeMode != null) {
+                                onSetThemeMode(com.yawave.app.ui.state.ThemeMode.Light)
+                            } else if (onSetDarkTheme != null) {
+                                onSetDarkTheme(false)
+                            } else if (darkTheme) {
+                                onToggleTheme()
+                            }
+                            onDismiss()
+                        },
+                    )
+
+                    YandexIdPickRow(
+                        code = null,
+                        icon = YandexIdIcons.Moon,
+                        text = strings.themeDark,
+                        selected = themeMode == com.yawave.app.ui.state.ThemeMode.Dark,
+                        ink = ink,
+                        hoverBg = subHoverBg,
+                        onClick = {
+                            activeSubmenu = -1
+                            if (onSetThemeMode != null) {
+                                onSetThemeMode(com.yawave.app.ui.state.ThemeMode.Dark)
+                            } else if (onSetDarkTheme != null) {
+                                onSetDarkTheme(true)
+                            } else if (!darkTheme) {
+                                onToggleTheme()
+                            }
+                            onDismiss()
+                        },
+                    )
+
+                    YandexIdPickRow(
+                        code = null,
+                        icon = YandexIdIcons.System,
+                        text = strings.themeSystem,
+                        selected = themeMode == com.yawave.app.ui.state.ThemeMode.System,
+                        ink = ink,
+                        hoverBg = subHoverBg,
+                        onClick = {
+                            activeSubmenu = -1
+                            onSetThemeMode?.invoke(com.yawave.app.ui.state.ThemeMode.System)
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YandexIdSpriteRow(
+    icon: YaIconId,
+    text: String,
+    ink: Color,
+    hoverBg: Color,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (hovered || active) hoverBg else Color.Transparent)
+            .hoverable(interaction)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        YaIcon(icon = icon, size = 22.dp, tint = ink)
+        Spacer(Modifier.width(16.dp))
+
+        Text(
+            text = text,
+            color = ink,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun YandexIdVectorRow(
+    icon: ImageVector,
+    text: String,
+    ink: Color,
+    hoverBg: Color,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (hovered || active) hoverBg else Color.Transparent)
+            .hoverable(interaction)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = ink, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(16.dp))
+        Text(
+            text = text,
+            color = ink,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun YandexIdPickRow(
+    code: String?,
+    icon: ImageVector?,
+    text: String,
+    selected: Boolean,
+    ink: Color,
+    hoverBg: Color,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected || hovered) hoverBg else Color.Transparent)
+            .hoverable(interaction)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (code != null) {
+            Text(
+                text = code,
+                color = Color(0xFF8F8FA3),
+                fontSize = 15.sp,
+                modifier = Modifier.width(24.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+        } else if (icon != null) {
+            Icon(imageVector = icon, contentDescription = null, tint = ink, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(14.dp))
+        }
+
+        Text(
+            text = text,
+            color = ink,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+
+        if (selected) {
+            Spacer(Modifier.width(8.dp))
+            YaIcon(icon = YaIconId.Check, size = 18.dp, tint = ink)
+        }
+    }
+}
+
+/**
+ * The 'Sound Settings' dropdown panel above the button in the player.
+ */
+@Composable
+fun SoundSettingsDropdown(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    selectedQuality: Int,
+    onSelectQuality: (Int) -> Unit,
+    preferAbove: Boolean = true,
+    horizontalAlignment: Alignment.Horizontal = Alignment.End,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val shape = RoundedCornerShape(16.dp)
+    val options = listOf(
+        Triple(0, strings.qualitySuperb, strings.qualitySuperbMenuDesc),
+        Triple(1, strings.qualityOptimal, strings.qualityOptimalDesc),
+        Triple(2, strings.qualityEconomy, strings.qualityEconomyDesc),
+    )
+
+    YaAnchoredPopup(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        preferAbove = preferAbove,
+        horizontalAlignment = horizontalAlignment,
+        gap = 8.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(min = 260.dp, max = 340.dp)
+                .shadow(16.dp, shape, ambientColor = Color(0x7A000000), spotColor = Color(0x7A000000))
+                .clip(shape)
+                .background(colors.backgroundColorPrimaryEnabledPopover)
+                .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
+                .padding(vertical = 12.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = strings.soundSettings,
+                    fontFamily = typo.headlineFontFamily,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = typo.fontSizeHeadlineXs,
+                    fontWeight = FontWeight.Bold,
+                )
+
+                YaIconButton(
+                    icon = YaIconId.CloseSmall,
+                    onClick = onDismiss,
+                    size = 28.dp,
+                    iconSize = 16.dp,
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
+            options.forEach { (idx, title, desc) ->
+                val active = idx == selectedQuality
+                val interaction = remember { MutableInteractionSource() }
+                val hovered by interaction.collectIsHoveredAsState()
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (hovered) colors.surfaceColorPrimaryEnabledList else Color.Transparent)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(interactionSource = interaction, indication = null) {
+                            onSelectQuality(idx)
+                            onDismiss()
+                        }
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                            fontSize = typo.fontSizeLabelM,
+                            fontWeight = FontWeight.Medium,
+                        )
+
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = desc,
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = typo.fontSizeLabelXs,
+                            maxLines = 2,
+                        )
+                    }
+
+                    if (active) {
+                        Spacer(Modifier.width(10.dp))
+                        YaIcon(
+                            icon = YaIconId.Check,
+                            size = 18.dp,
+                            tint = colors.controlsColorPrimaryDefaultEnabled,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Dropdown popover 'Customize My Wave' (410 dp, as in the original Y.Music).
+ */
+@Composable
+fun WaveTuneDropdown(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    settingGroups: List<WaveSettingGroup>,
+    selectedSettings: Set<String>,
+    onToggleSetting: (String) -> Unit,
+    onApply: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onClear: () -> Unit,
+    onSelectOption: ((groupIndex: Int, optionIndex: Int) -> Unit)? = null,
+    loading: Boolean = false,
+    error: String? = null,
+    onRetry: (() -> Unit)? = null,
+    preferAbove: Boolean = true,
+    horizontalAlignment: Alignment.Horizontal = Alignment.CenterHorizontally,
+    openToRight: Boolean = false,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val shape = RoundedCornerShape(16.dp)
+    val popoverBg = Color(0xFF181818)
+    val popoverBorder = Color.White.copy(alpha = 0.08f)
+
+    YaAnchoredPopup(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        preferAbove = preferAbove,
+        horizontalAlignment = horizontalAlignment,
+        openToRight = openToRight,
+        gap = if (openToRight) 12.dp else 8.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(410.dp)
+                .heightIn(max = 480.dp)
+                .shadow(20.dp, shape, ambientColor = Color(0x88000000), spotColor = Color(0x88000000))
+                .clip(shape)
+                .background(popoverBg)
+                .border(1.dp, popoverBorder, shape)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = strings.tuneWave,
+                fontFamily = typo.headlineFontFamily,
+                color = Color.White,
+                fontSize = typo.fontSizeHeadlineXs,
+                fontWeight = FontWeight.Bold,
+            )
+
+            if (settingGroups.isEmpty()) {
+                Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
+                    if (error != null && !loading) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = error,
+                                color = colors.messageColorErrorTextEnabled,
+                                fontSize = typo.fontSizeLabelS,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+
+                            if (onRetry != null) {
+                                YaPillButton(
+                                    text = strings.retry,
+                                    height = 32.dp,
+                                    onClick = onRetry,
+                                )
+                            }
+                        }
+                    } else {
+                        YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    settingGroups.forEachIndexed { groupIdx, group ->
+                        val groupHasSelected = group.options.any { !it.any && it.seed in selectedSettings }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = group.name,
+                                color = Color.White.copy(alpha = 0.55f),
+                                fontSize = typo.fontSizeLabelS,
+                                fontWeight = FontWeight.Normal,
+                            )
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                group.options.chunked(2).forEachIndexed { rowIdx, rowOptions ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        rowOptions.forEachIndexed { colIdx, opt ->
+                                            val optionIdx = rowIdx * 2 + colIdx
+                                            val active = if (opt.any) !groupHasSelected else opt.seed in selectedSettings
+                                            val chipInteraction = remember { MutableInteractionSource() }
+                                            val chipHovered by chipInteraction.collectIsHoveredAsState()
+                                            val hasImg = !opt.image.isNullOrBlank()
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(36.dp)
+                                                    .clip(RoundedCornerShape(18.dp))
+                                                    .background(
+                                                        when {
+                                                            active -> Color.White
+                                                            chipHovered -> Color.White.copy(alpha = 0.15f)
+                                                            else -> Color.White.copy(alpha = 0.08f)
+                                                        },
+                                                    )
+                                                    .hoverable(chipInteraction)
+                                                    .pointerHoverIcon(PointerIcon.Hand)
+                                                    .clickable(
+                                                        interactionSource = chipInteraction,
+                                                        indication = null,
+                                                    ) {
+                                                        if (onSelectOption != null) {
+                                                            onSelectOption(groupIdx, optionIdx)
+                                                        } else {
+                                                            onToggleSetting(opt.seed)
+                                                            onApply()
+                                                        }
+                                                    }
+                                                    .padding(start = if (hasImg) 6.dp else 14.dp, end = 14.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                if (hasImg) {
+                                                    CoverImage(
+                                                        url = opt.image,
+                                                        size = 24.dp,
+                                                        round = true,
+                                                        requestPx = 100,
+                                                    )
+                                                }
+
+                                                Text(
+                                                    text = opt.name,
+                                                    color = if (active) Color.Black else Color.White.copy(alpha = 0.90f),
+                                                    fontSize = typo.fontSizeLabelM,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+
+                                        if (rowOptions.size == 1) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

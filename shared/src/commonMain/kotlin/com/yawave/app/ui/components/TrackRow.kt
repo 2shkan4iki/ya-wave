@@ -1,0 +1,466 @@
+package com.yawave.app.ui.components
+
+import androidx.compose.animation.AnimatedContent
+import com.yawave.app.ui.i18n.LocalStrings
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.yawave.app.network.Fmt
+import com.yawave.app.network.model.ChartTrack
+import com.yawave.app.network.model.Track
+import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.theme.YaWaveTheme
+
+@Composable
+fun TrackRow(
+    track: Track,
+    onPlay: () -> Unit,
+    modifier: Modifier = Modifier,
+    isCurrent: Boolean = false,
+    isPlaying: Boolean = false,
+    isLiked: Boolean = false,
+    isDisliked: Boolean = false,
+    compact: Boolean = false,
+    showBestMark: Boolean = false,
+    leadingNumber: Int? = null,
+    chartProgress: String? = null,
+    onLike: (() -> Unit)? = null,
+    onDislike: (() -> Unit)? = null,
+    onMore: (() -> Unit)? = null,
+    onArtistClick: ((String) -> Unit)? = null,
+    onTitleClick: ((Track) -> Unit)? = null,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val sizes = YaWaveTheme.sizes
+    val typo = YaWaveTheme.typography
+    val interaction = remember { MutableInteractionSource() }
+    val interactionHovered by interaction.collectIsHoveredAsState()
+    var pointerHovered by remember(track.id) { mutableStateOf(false) }
+    val hovered = interactionHovered || pointerHovered
+    var menuOpen by remember(track.id) { mutableStateOf(false) }
+
+    val rowHeight = if (compact) 64.dp else 56.dp
+    val coverSize = if (compact) 52.dp else 40.dp
+
+    val targetBg = when {
+        isCurrent -> colors.controlsColorSecondaryDefaultHovered
+        hovered || menuOpen -> colors.controlsColorSecondaryDefaultEnabled
+        else -> Color.Transparent
+    }
+
+    val bg by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+    )
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(rowHeight)
+            .clip(RoundedCornerShape(sizes.radiusSizeS))
+            .background(bg)
+            .pointerInput(track.id) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        when (event.type) {
+                            PointerEventType.Enter, PointerEventType.Move -> pointerHovered = true
+                            PointerEventType.Exit -> pointerHovered = false
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(interactionSource = interaction, indication = null, onClick = onPlay)
+            .padding(horizontal = sizes.spacerSizeXs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (leadingNumber != null) {
+            Column(
+                modifier = Modifier.width(34.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = leadingNumber.toString(),
+                    color = if (isCurrent) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorPrimaryTextEnabled,
+                    fontSize = typo.fontSizeLabelM,
+                    fontWeight = if (chartProgress != null) FontWeight.SemiBold else FontWeight.Normal,
+                    textAlign = TextAlign.Center,
+                )
+
+                if (!chartProgress.isNullOrEmpty()) {
+                    val trendIcon = when (chartProgress) {
+                        "up" -> YaIconId.ChartUp
+                        "down" -> YaIconId.ChartDown
+                        "new" -> YaIconId.ChartNew
+                        else -> YaIconId.ChartSame
+                    }
+
+                    val trendTint = when (chartProgress) {
+                        "up" -> colors.messageColorSuccessfulTextEnabled
+                        "down" -> colors.messageColorErrorTextEnabled
+                        "new" -> colors.controlsColorPrimaryDefaultEnabled
+                        else -> colors.controlsColorPrimaryTextEnabled
+                    }
+
+                    YaIcon(icon = trendIcon, size = 10.dp, tint = trendTint)
+                }
+            }
+
+            Spacer(Modifier.width(4.dp))
+        }
+
+        Box(modifier = Modifier.size(coverSize), contentAlignment = Alignment.Center) {
+            CoverImage(
+                url = track.cover,
+                size = coverSize,
+                cornerRadius = sizes.radiusSizeXs,
+                requestPx = 100,
+            )
+
+            val overlayAlpha by animateFloatAsState(
+                targetValue = if (hovered || isCurrent) 1f else 0f,
+                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+            )
+
+            if (overlayAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .size(coverSize)
+                        .alpha(overlayAlpha)
+                        .clip(RoundedCornerShape(sizes.radiusSizeXs))
+                        .background(colors.backgroundColorPrimaryEnabledOverlay),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isCurrent && isPlaying && !hovered) {
+                        val pulseTransition = rememberInfiniteTransition(label = "trackRowPlayingBubble")
+
+                        val bubbleScale by pulseTransition.animateFloat(
+                            initialValue = 1.0f,
+                            targetValue = 1.6f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+                                repeatMode = RepeatMode.Reverse,
+                            ),
+                            label = "trackRowBubbleScale",
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .scale(bubbleScale)
+                                .clip(CircleShape)
+                                .background(colors.controlsColorPrimaryDefaultEnabled),
+                        )
+                    } else {
+                        AnimatedContent(
+                            targetState = isCurrent && isPlaying,
+                            transitionSpec = {
+                                (fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.75f))
+                                    .togetherWith(fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.75f))
+                            },
+                            label = "trackRowPlayPause",
+                        ) { playing ->
+                            YaIcon(
+                                icon = if (playing) YaIconId.PauseSmall else YaIconId.PlaySmall,
+                                size = 18.dp,
+                                tint = if (isCurrent) colors.controlsColorPrimaryDefaultEnabled else Color.White,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.width(12.dp))
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val resolvedTitleClick = onTitleClick ?: LocalTrackMenuCallbacks.current?.onTrackTitleClick
+                val titleInteraction = remember { MutableInteractionSource() }
+                val titleHovered by titleInteraction.collectIsHoveredAsState()
+
+                Text(
+                    text = track.title,
+                    color = if (isCurrent) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = typo.fontSizeLabelM,
+                    lineHeight = typo.fontLineHeightLabelM,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textDecoration = if (resolvedTitleClick != null && titleHovered) TextDecoration.Underline else TextDecoration.None,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .then(
+                            if (resolvedTitleClick != null) {
+                                Modifier
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable(interactionSource = titleInteraction, indication = null) {
+                                        resolvedTitleClick(track)
+                                    }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                )
+
+                if (track.version.isNotEmpty()) {
+                    Text(
+                        text = track.version,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelM,
+                        lineHeight = typo.fontLineHeightLabelM,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (track.explicit) {
+                    ExplicitMark()
+                }
+
+                if (showBestMark && track.best) {
+                    BestMark()
+                }
+            }
+
+            if (track.artists.isNotEmpty()) {
+                val firstArtistId = track.artistList.firstOrNull()?.id?.takeIf { it.isNotEmpty() }
+                Text(
+                    text = track.artists,
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = typo.fontSizeLabelM,
+                    lineHeight = typo.fontLineHeightLabelM,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (onArtistClick != null && firstArtistId != null) {
+                        Modifier
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable { onArtistClick(firstArtistId) }
+                    } else {
+                        Modifier
+                    },
+                )
+            }
+        }
+
+        if (onLike != null) {
+            YaIconButton(
+                icon = if (isLiked) YaIconId.LikedSmall else YaIconId.LikeSmall,
+                onClick = onLike,
+                size = 32.dp,
+                iconSize = 20.dp,
+                tint = colors.controlsColorPrimaryTextEnabled,
+                hoverTint = colors.controlsColorPrimaryTextEnabledVariant,
+                contentDescription = strings.like,
+            )
+        }
+
+        if (onDislike != null && (hovered || isDisliked) && !compact) {
+            YaIconButton(
+                icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
+                onClick = onDislike,
+                size = 32.dp,
+                iconSize = 18.dp,
+                tint = if (isDisliked) colors.messageColorErrorTextEnabled else colors.controlsColorPrimaryTextEnabled,
+                contentDescription = strings.dislike,
+            )
+        }
+
+        if (!compact) {
+            val showMore = onMore != null && (hovered || menuOpen)
+
+            val moreAlpha by animateFloatAsState(
+                targetValue = if (showMore) 1f else 0f,
+                animationSpec = tween(durationMillis = 150),
+            )
+
+            val durationAlpha by animateFloatAsState(
+                targetValue = if (showMore) 0f else 1f,
+                animationSpec = tween(durationMillis = 150),
+            )
+
+            if (track.durationMs > 0L || onMore != null) {
+                val menuCallbacks = LocalTrackMenuCallbacks.current
+                Box(
+                    modifier = Modifier.width(44.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (track.durationMs > 0L && durationAlpha > 0.01f) {
+                        Text(
+                            text = Fmt.mmSs(track.durationMs),
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = typo.fontSizeLabelS,
+                            maxLines = 1,
+                            modifier = Modifier.alpha(durationAlpha),
+                        )
+                    }
+
+                    if (onMore != null && moreAlpha > 0.01f) {
+                        YaIconButton(
+                            icon = YaIconId.MoreSmall,
+                            onClick = {
+                                if (menuCallbacks != null) {
+                                    menuOpen = !menuOpen
+                                } else {
+                                    onMore()
+                                }
+                            },
+                            size = 32.dp,
+                            iconSize = 18.dp,
+                            contentDescription = strings.more,
+                            modifier = Modifier.alpha(moreAlpha),
+                        )
+                    }
+
+                    if (onMore != null && menuCallbacks != null) {
+                        TrackDropdownMenu(
+                            track = track,
+                            expanded = menuOpen,
+                            onDismiss = { menuOpen = false },
+                            callbacks = menuCallbacks,
+                            preferAbove = false,
+                            horizontalAlignment = Alignment.End,
+                        )
+                    }
+                }
+            }
+        } else if (onMore != null) {
+            val menuCallbacks = LocalTrackMenuCallbacks.current
+            Box {
+                YaIconButton(
+                    icon = YaIconId.MoreSmall,
+                    onClick = {
+                        if (menuCallbacks != null) {
+                            menuOpen = !menuOpen
+                        } else {
+                            onMore()
+                        }
+                    },
+                    size = 32.dp,
+                    iconSize = 18.dp,
+                    contentDescription = strings.more,
+                )
+
+                if (menuCallbacks != null) {
+                    TrackDropdownMenu(
+                        track = track,
+                        expanded = menuOpen,
+                        onDismiss = { menuOpen = false },
+                        callbacks = menuCallbacks,
+                        preferAbove = false,
+                        horizontalAlignment = Alignment.End,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AlbumTrackRow(
+    number: Int,
+    track: Track,
+    onPlay: () -> Unit,
+    modifier: Modifier = Modifier,
+    isCurrent: Boolean = false,
+    isPlaying: Boolean = false,
+    isLiked: Boolean = false,
+    onLike: (() -> Unit)? = null,
+    onMore: (() -> Unit)? = null,
+) {
+    TrackRow(
+        track = track,
+        onPlay = onPlay,
+        modifier = modifier,
+        isCurrent = isCurrent,
+        isPlaying = isPlaying,
+        isLiked = isLiked,
+        leadingNumber = number,
+        onLike = onLike,
+        onMore = onMore,
+    )
+}
+
+@Composable
+fun ChartRow(
+    chartTrack: ChartTrack,
+    onPlay: () -> Unit,
+    modifier: Modifier = Modifier,
+    isCurrent: Boolean = false,
+    isPlaying: Boolean = false,
+    isLiked: Boolean = false,
+    onLike: (() -> Unit)? = null,
+    onMore: (() -> Unit)? = null,
+    onArtistClick: ((String) -> Unit)? = null,
+) {
+    TrackRow(
+        track = chartTrack.track,
+        onPlay = onPlay,
+        modifier = modifier,
+        isCurrent = isCurrent,
+        isPlaying = isPlaying,
+        isLiked = isLiked,
+        leadingNumber = chartTrack.position,
+        chartProgress = chartTrack.progress,
+        onLike = onLike,
+        onMore = onMore,
+        onArtistClick = onArtistClick,
+    )
+}

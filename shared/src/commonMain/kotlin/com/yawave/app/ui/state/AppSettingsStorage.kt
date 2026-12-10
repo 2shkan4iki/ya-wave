@@ -1,0 +1,162 @@
+package com.yawave.app.ui.state
+
+import com.yawave.app.audio.AudioEqSettings
+import com.yawave.app.network.model.Named
+import com.yawave.app.network.model.RgbColor
+import com.yawave.app.network.model.Track
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class PersistedArtist(
+    val id: String = "",
+    val name: String = "",
+)
+
+@Serializable
+data class PersistedTrack(
+    val id: String = "",
+    val albumId: String? = null,
+    val title: String = "",
+    val version: String = "",
+    val artists: String = "",
+    val artistList: List<PersistedArtist> = emptyList(),
+    val durationMs: Long = 0L,
+    val cover: String? = null,
+    val explicit: Boolean = false,
+    val albumTitle: String = "",
+    val colorR: Int? = null,
+    val colorG: Int? = null,
+    val colorB: Int? = null,
+) {
+    fun toTrack(): Track? {
+        if (id.isBlank()) return null
+        val rgb = if (colorR != null && colorG != null && colorB != null) {
+            RgbColor(colorR, colorG, colorB)
+        } else {
+            null
+        }
+        return Track(
+            id = id,
+            albumId = albumId,
+            title = title,
+            version = version,
+            artists = artists,
+            artistList = artistList.map { Named(id = it.id, name = it.name) },
+            durationMs = durationMs,
+            cover = cover,
+            explicit = explicit,
+            albumTitle = albumTitle,
+            color = rgb,
+        )
+    }
+
+    companion object {
+        fun fromTrack(track: Track): PersistedTrack = PersistedTrack(
+            id = track.id,
+            albumId = track.albumId,
+            title = track.title,
+            version = track.version,
+            artists = track.artists,
+            artistList = track.artistList.map { PersistedArtist(id = it.id, name = it.name) },
+            durationMs = track.durationMs,
+            cover = track.cover,
+            explicit = track.explicit,
+            albumTitle = track.albumTitle,
+            colorR = track.color?.r,
+            colorG = track.color?.g,
+            colorB = track.color?.b,
+        )
+    }
+}
+
+@Serializable
+data class PersistedSettings(
+    val volume: Float = 0.8f,
+    val muted: Boolean = false,
+    val logVolume: Boolean = false,
+    val audioQuality: Int = 0,
+    val eq: AudioEqSettings = AudioEqSettings(),
+    val shuffle: Boolean = false,
+    val repeatMode: String = RepeatMode.Off.name,
+    val darkTheme: Boolean = true,
+    val themeMode: String = "",
+    val customAccent: Boolean = false,
+    val waveAnimationStyle: String = WaveAnimationStyle.Original.name,
+    val waveMotion: Boolean = true,
+    val smoothMotion: Boolean = true,
+    val hideNavTrends: Boolean = false,
+    val hideNavConcerts: Boolean = false,
+    val hideNavNonMusic: Boolean = false,
+    val normalizeVolume: Boolean = false,
+    val crossfade: Boolean = false,
+    val crossfadeSecs: Int = 5,
+    val addToEnd: Boolean = false,
+    val allowExplicit: Boolean = true,
+    val lessAi: Boolean = false,
+    val autostart: Boolean = false,
+    val lang: String = "ru",
+    val sidebarCollapsed: Boolean = false,
+    val lastTrack: PersistedTrack? = null,
+    val lastPositionSec: Float = 0f,
+    val lastPlayedAtMs: Long = 0L,
+    val lastSourceTitle: String = "",
+    val lastSourceHeader: String = "",
+    val lastSourceTarget: String = "",
+    val lastIsWaveQueue: Boolean = false,
+    val lastWaveStation: String = "",
+    val lastQueue: List<PersistedTrack> = emptyList(),
+    val lastQueueIndex: Int = 0,
+    val hotkeys: Map<String, List<String>> = emptyMap(),
+) {
+    fun normalized(): PersistedSettings = copy(
+        volume = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0.8f,
+        audioQuality = audioQuality.coerceIn(0, 2),
+        eq = eq.normalized(),
+        repeatMode = parsedRepeatMode().name,
+        themeMode = parsedThemeMode().name,
+        waveAnimationStyle = parsedWaveAnimationStyle().name,
+        crossfadeSecs = crossfadeSecs.coerceIn(1, 10),
+        lang = lang.trim().ifEmpty { "ru" },
+        lastPositionSec = if (lastPositionSec.isFinite() && lastPositionSec >= 0f) lastPositionSec else 0f,
+        lastPlayedAtMs = lastPlayedAtMs.coerceAtLeast(0L),
+        lastQueueIndex = lastQueueIndex.coerceAtLeast(0),
+        hotkeys = serializeHotkeyBindings(resolveHotkeyBindings(hotkeys)),
+    )
+
+    fun parsedRepeatMode(): RepeatMode =
+        RepeatMode.entries.firstOrNull { it.name == repeatMode } ?: RepeatMode.Off
+
+    fun parsedThemeMode(): ThemeMode =
+        ThemeMode.entries.firstOrNull { it.name == themeMode }
+            ?: if (darkTheme) ThemeMode.Dark else ThemeMode.Light
+
+    fun parsedWaveAnimationStyle(): WaveAnimationStyle =
+        WaveAnimationStyle.entries.firstOrNull { it.name == waveAnimationStyle } ?: WaveAnimationStyle.Original
+
+    companion object {
+        val json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+            prettyPrint = true
+            isLenient = true
+        }
+
+        fun decodeOrDefault(raw: String?): PersistedSettings {
+            if (raw.isNullOrBlank()) return PersistedSettings()
+            return runCatching {
+                json.decodeFromString(serializer(), raw).normalized()
+            }.getOrElse { PersistedSettings() }
+        }
+
+        fun encode(settings: PersistedSettings): String =
+            json.encodeToString(serializer(), settings.normalized())
+    }
+}
+
+interface AppSettingsStorage {
+    fun load(): PersistedSettings
+    fun save(settings: PersistedSettings)
+}
+
+expect fun createAppSettingsStorage(): AppSettingsStorage

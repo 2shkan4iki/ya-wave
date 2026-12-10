@@ -1,0 +1,699 @@
+package com.yawave.app.ui.state
+
+import com.yawave.app.audio.AudioEq
+import com.yawave.app.audio.AudioEqSettings
+import com.yawave.app.audio.AudioLoudness
+import com.yawave.app.audio.AudioPlaybackState
+import com.yawave.app.audio.AudioPlayer
+import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.auth.currentEpochMillis
+import com.yawave.app.auth.openBrowserUrl
+import com.yawave.app.network.ApiTarget
+import com.yawave.app.network.LandingParser
+import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.YnisonApi
+import com.yawave.app.network.YnisonPlaying
+import com.yawave.app.network.Fmt
+import com.yawave.app.network.album
+import com.yawave.app.network.artistBrief
+import com.yawave.app.network.artistFull
+import com.yawave.app.network.artistTracks
+import com.yawave.app.network.chartTracks
+import com.yawave.app.network.collection
+import com.yawave.app.network.collectionTabs
+import com.yawave.app.network.createPlaylist
+import com.yawave.app.network.deletePlaylist
+import com.yawave.app.network.dislike
+import com.yawave.app.network.dislikeArtist
+import com.yawave.app.network.dislikedArtists
+import com.yawave.app.network.dislikedIds
+import com.yawave.app.network.history
+import com.yawave.app.network.landingBlock
+import com.yawave.app.network.landingBlockEntities
+import com.yawave.app.network.landingSkeleton
+import com.yawave.app.network.like
+import com.yawave.app.network.likeEntity
+import com.yawave.app.network.likedAlbumIds
+import com.yawave.app.network.likedPlaylistKeys
+import com.yawave.app.network.addToPlaylist
+import com.yawave.app.network.createVibeRoom
+import com.yawave.app.network.exitVibeRoom
+import com.yawave.app.network.likedArtists
+import com.yawave.app.network.likedIds
+import com.yawave.app.network.likedTracks
+import com.yawave.app.network.likesCover
+import com.yawave.app.network.lyricsFor
+import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.Album
+import com.yawave.app.network.model.Card
+import com.yawave.app.network.model.Pin
+import com.yawave.app.network.model.Playlist
+import com.yawave.app.network.model.Track
+import com.yawave.app.network.model.VibeRoom
+import com.yawave.app.network.model.WAVE
+import com.yawave.app.network.model.WaveSession
+import com.yawave.app.network.pin
+import com.yawave.app.network.pins
+import com.yawave.app.network.playlist
+import com.yawave.app.network.playlists
+import com.yawave.app.network.search
+import com.yawave.app.network.searchHistory
+import com.yawave.app.network.searchLanding
+import com.yawave.app.network.searchSuggest
+import com.yawave.app.network.sendSearchFeedback
+import com.yawave.app.network.waveSettings
+import com.yawave.app.network.setPlaylistField
+import com.yawave.app.network.similarTracks
+import com.yawave.app.network.trackCredits
+import com.yawave.app.network.trackFullInfo
+import com.yawave.app.network.tracks
+import com.yawave.app.network.trailer
+import com.yawave.app.network.WaveHelpers
+import com.yawave.app.network.waveSession
+import com.yawave.app.network.waveSettingGroups
+import com.yawave.app.network.wheel
+import com.yawave.app.ui.components.isLikesTarget
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
+
+internal class PagesController(
+    private val store: AppStore,
+) {
+    private var searchJob: Job? = null
+    private var lastSearchFeedbackJob: Job? = null
+    private var listJob: Job? = null
+    private var artistJob: Job? = null
+
+    fun loadSearchLanding() {
+        store._state.update { it.copy(search = it.search.copy(loading = true, error = null)) }
+        store.scope.launch {
+            store.api.searchLanding().onSuccess { landing ->
+                store._state.update { it.copy(search = it.search.copy(landing = landing, loading = false)) }
+            }.onFailure { err ->
+                store._state.update { it.copy(search = it.search.copy(loading = false, error = err.message)) }
+            }
+        }
+        loadSearchHistory()
+    }
+
+    fun loadSearchHistory() {
+        val uid = store._state.value.uid
+        if (uid.isEmpty()) return
+        store._state.update { it.copy(search = it.search.copy(historyLoading = true)) }
+        store.scope.launch {
+            lastSearchFeedbackJob?.join()
+            store.api.searchHistory(uid).onSuccess { (tracks, cards) ->
+                store._state.update {
+                    it.copy(
+                        search = it.search.copy(
+                            historyTracks = tracks,
+                            historyCards = cards,
+                            historyLoading = false,
+                        ),
+                    )
+                }
+            }.onFailure {
+                store._state.update { it.copy(search = it.search.copy(historyLoading = false)) }
+            }
+        }
+    }
+
+    fun recordSearchClick(
+        blockType: String,
+        rawId: String,
+        clickType: String = "navigate",
+        blockPosition: Int = 0,
+        position: Int = 0,
+        track: Track? = null,
+        card: Card? = null,
+    ) {
+        val searchState = store._state.value.search
+        val query = searchState.query.trim()
+        val requestId = searchState.result?.searchRequestId.orEmpty()
+        if (track != null || card != null) {
+            store._state.update { st ->
+                val cur = st.search
+                val nextTracks = if (track != null) {
+                    (listOf(track) + cur.historyTracks.filterNot { it.id == track.id }).take(50)
+                } else {
+                    cur.historyTracks
+                }
+                val nextCards = if (card != null) {
+                    (listOf(card) + cur.historyCards.filterNot { it.target == card.target }).take(50)
+                } else {
+                    cur.historyCards
+                }
+                st.copy(search = cur.copy(historyTracks = nextTracks, historyCards = nextCards))
+            }
+        }
+        if (rawId.isNotBlank() && query.isNotBlank()) {
+            val entityId = if (rawId.startsWith("$blockType:")) rawId else "$blockType:$rawId"
+            lastSearchFeedbackJob = store.scope.launch {
+                store.api.sendSearchFeedback(
+                    blockType = blockType,
+                    entityId = entityId,
+                    query = query,
+                    searchRequestId = requestId,
+                    clickType = clickType,
+                    blockPosition = blockPosition,
+                    position = position,
+                )
+            }
+        }
+    }
+
+    fun selectSearchTab(index: Int) {
+        store._state.update { it.copy(search = it.search.copy(selectedTab = index)) }
+        if (index == 1) {
+            loadSearchHistory()
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        store._state.update { it.copy(search = it.search.copy(query = query)) }
+        searchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            store._state.update { it.copy(search = it.search.copy(result = null, suggestions = emptyList(), loading = false)) }
+            return
+        }
+        searchJob = store.scope.launch {
+            delay(250L)
+            store.api.searchSuggest(trimmed).onSuccess { (_, suggests) ->
+                store._state.update { it.copy(search = it.search.copy(suggestions = suggests)) }
+            }
+            store._state.update { it.copy(search = it.search.copy(loading = true)) }
+            store.api.search(trimmed).onSuccess { res ->
+                store._state.update { it.copy(search = it.search.copy(result = res, loading = false)) }
+            }.onFailure { err ->
+                store._state.update { it.copy(search = it.search.copy(loading = false, error = err.message)) }
+            }
+        }
+    }
+
+    // ---------- ListPage ----------
+
+    fun updateListFilter(query: String) {
+        store._state.update { it.copy(listPage = it.listPage.copy(filterQuery = query)) }
+    }
+
+    fun loadListPage(target: String, fallbackTitle: String) {
+        listJob?.cancel()
+        val isLikes = isLikesTarget(target)
+        val initialCovers = if (isLikes) listOfNotNull(store._state.value.resolvedLikesCover) else emptyList()
+        store._state.update {
+            it.copy(
+                listPage = ListPageUiState(
+                    target = target,
+                    title = fallbackTitle,
+                    covers = initialCovers,
+                    loading = true,
+                ),
+            )
+        }
+        val uid = store._state.value.uid
+        listJob = store.scope.launch {
+            when {
+                target == "likes" -> {
+                    if (uid.isEmpty()) {
+                        setListError(store.strings.authRequired, target)
+                        return@launch
+                    }
+                    val coverDeferred = async {
+                        store._state.value.resolvedLikesCover ?: store.api.likesCover(uid)
+                    }
+                    val tracksResult = store.api.likedTracks(uid)
+                    val likesCover = coverDeferred.await()
+                    if (likesCover != null) {
+                        store._state.update { it.copy(likesCover = likesCover) }
+                    }
+                    tracksResult.onSuccess { tracks ->
+                        if (store._state.value.listPage.target != target) return@onSuccess
+                        store._state.update {
+                            val resolvedCover = likesCover ?: it.resolvedLikesCover
+                            it.copy(
+                                likesCover = resolvedCover ?: it.likesCover,
+                                listPage = ListPageUiState(
+                                    target = target,
+                                    title = store.strings.likesTitle,
+                                    subtitle = store.strings.tracksCount(tracks.size),
+                                    covers = listOfNotNull(resolvedCover),
+                                    tracks = tracks,
+                                ),
+                            )
+                        }
+                    }.onFailure { setListError(it.message, target) }
+                }
+
+                target == "dislikes" -> {
+                    if (uid.isEmpty()) {
+                        setListError(store.strings.authRequired, target)
+                        return@launch
+                    }
+                    store.api.dislikedIds(uid).onSuccess { ids ->
+                        val loaded = if (ids.isEmpty()) emptyList() else store.api.tracks(ids.take(100)).getOrDefault(emptyList())
+                        if (store._state.value.listPage.target != target) return@onSuccess
+                        store._state.update {
+                            it.copy(
+                                listPage = ListPageUiState(
+                                    target = target,
+                                    title = store.strings.dislikesTitle,
+                                    subtitle = store.strings.tracksCount(loaded.size),
+                                    tracks = loaded,
+                                ),
+                            )
+                        }
+                    }.onFailure { setListError(it.message, target) }
+                }
+
+                target.startsWith("album:") -> {
+                    val id = target.removePrefix("album:")
+                    store.api.album(id).onSuccess { (alb, tracks) ->
+                        if (store._state.value.listPage.target != target) return@onSuccess
+                        store._state.update {
+                            it.copy(
+                                listPage = ListPageUiState(
+                                    target = target,
+                                    title = alb.title,
+                                    subtitle = listOfNotNull(alb.artists.takeIf { s -> s.isNotEmpty() }, alb.year?.toString()).joinToString(" • "),
+                                    covers = listOfNotNull(alb.cover),
+                                    tracks = tracks,
+                                    album = alb,
+                                ),
+                            )
+                        }
+                    }.onFailure { setListError(it.message, target) }
+                }
+
+                target.startsWith("playlist:") -> {
+                    val parts = target.removePrefix("playlist:").split(":")
+                    if (parts.size >= 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                        val pUid = parts[0]
+                        val pKind = parts[1]
+                        store.api.playlist(pUid, pKind).onSuccess { (pl, tracks) ->
+                            if (store._state.value.listPage.target != target) return@onSuccess
+                            val isLikesPlaylist = pKind == "3" || pl.kind == "3"
+                            store._state.update {
+                                val resolvedCovers = if (isLikesPlaylist) {
+                                    listOfNotNull(
+                                        pl.covers.firstOrNull { c -> c.isNotBlank() }
+                                            ?: it.resolvedLikesCover,
+                                    )
+                                } else {
+                                    pl.covers
+                                }
+                                it.copy(
+                                    likesCover = if (isLikesPlaylist && pUid == uid) {
+                                        resolvedCovers.firstOrNull() ?: it.likesCover
+                                    } else {
+                                        it.likesCover
+                                    },
+                                    listPage = ListPageUiState(
+                                        target = target,
+                                        title = pl.title,
+                                        subtitle = pl.description.ifEmpty { pl.owner },
+                                        covers = resolvedCovers,
+                                        tracks = tracks,
+                                        playlist = pl,
+                                        isOwnPlaylist = pUid == uid && !pl.generated && pKind != "3" && pl.kind != "3",
+                                    ),
+                                )
+                            }
+                        }.onFailure { setListError(it.message, target) }
+                    } else {
+                        setListError(store.strings.invalidPlaylistAddress(target), target)
+                    }
+                }
+
+                target.startsWith("artist-tracks:") -> {
+                    val id = target.removePrefix("artist-tracks:")
+                    val cachedArtist = store._state.value.artistPage.data?.takeIf { it.id == id }
+                    val artistInfo = if (cachedArtist?.cover != null && cachedArtist.name.isNotBlank()) {
+                        cachedArtist.name to cachedArtist.cover
+                    } else {
+                        store.api.artistBrief(id).getOrNull()?.first?.let { it.name to it.cover }
+                    }
+                    store.api.artistTracks(id).onSuccess { tracks ->
+                        if (store._state.value.listPage.target != target) return@onSuccess
+                        val resolvedTitle = fallbackTitle.ifBlank { artistInfo?.first.orEmpty() }.ifBlank { store.strings.artistTracksTitle }
+                        val resolvedCover = artistInfo?.second?.takeIf { it.isNotBlank() }
+                            ?: tracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
+                        store._state.update {
+                            it.copy(
+                                listPage = ListPageUiState(
+                                    target = target,
+                                    title = resolvedTitle,
+                                    subtitle = Fmt.tracksWord(tracks.size.toLong()),
+                                    covers = listOfNotNull(resolvedCover),
+                                    tracks = tracks,
+                                ),
+                            )
+                        }
+                    }.onFailure { setListError(it.message, target) }
+                }
+
+                else -> setListError(store.strings.unknownList(target), target)
+            }
+        }
+    }
+
+    private fun setListError(msg: String?, expectedTarget: String? = null) {
+        store._state.update {
+            if (expectedTarget != null && it.listPage.target != expectedTarget) return@update it
+            it.copy(listPage = it.listPage.copy(loading = false, error = msg ?: store.strings.loadingError))
+        }
+    }
+
+    // ---------- Artist & MyArtists ----------
+
+    fun playArtist(artistId: String, artistName: String = "") {
+        if (artistId.isBlank()) return
+        store.scope.launch {
+            store.api.artistTracks(artistId).onSuccess { tracks ->
+                if (tracks.isNotEmpty()) {
+                    store.playQueue(tracks, 0, artistName.ifBlank { store.strings.artist })
+                } else {
+                    store.showToast(store.strings.artistTracksNotFound)
+                }
+            }.onFailure { err ->
+                store.showToast(err.message ?: store.strings.artistTracksLoadFailed)
+            }
+        }
+    }
+
+    fun loadArtist(id: String) {
+        artistJob?.cancel()
+        store._state.update { it.copy(artistPage = ArtistPageUiState(id = id, loading = true)) }
+        artistJob = store.scope.launch {
+            store.api.artistFull(id).onSuccess { full ->
+                if (store._state.value.artistPage.id != id) return@onSuccess
+                store._state.update { it.copy(artistPage = ArtistPageUiState(id = id, data = full)) }
+            }.onFailure { err ->
+                if (store._state.value.artistPage.id != id) return@onFailure
+                store._state.update { it.copy(artistPage = ArtistPageUiState(id = id, error = err.message)) }
+            }
+        }
+    }
+
+    fun loadMyArtists() {
+        val uid = store._state.value.uid
+        if (uid.isEmpty()) return
+        store._state.update { it.copy(myArtists = it.myArtists.copy(loading = true, error = null)) }
+        store.scope.launch {
+            store.api.likedArtists(uid).onSuccess { list ->
+                store._state.update { it.copy(myArtists = MyArtistsUiState(artists = list)) }
+            }.onFailure { err ->
+                store._state.update { it.copy(myArtists = MyArtistsUiState(error = err.message)) }
+            }
+        }
+    }
+
+    // ---------- Landings, Chart, History ----------
+
+    fun loadLanding(skeletonId: String) {
+        val existing = store._state.value.landings[skeletonId]
+        if (existing?.skeleton != null || existing?.loading == true) return
+        store._state.update {
+            it.copy(landings = it.landings + (skeletonId to LandingPageUiState(skeletonId = skeletonId, loading = true)))
+        }
+        if (skeletonId == "concerts") {
+            store.scope.launch {
+                val skeleton = com.yawave.app.network.model.Skeleton(
+                    title = store.strings.navConcerts,
+                    head = listOf(
+                        com.yawave.app.network.model.BlockDef(
+                            id = "CONCERTS_BIG",
+                            kind = "CONCERTS_BIG",
+                            title = store.strings.topForYou,
+                            desc = "",
+                            uri = "/concerts/feed",
+                        ),
+                        com.yawave.app.network.model.BlockDef(
+                            id = "CONCERTS_GRID",
+                            kind = "CONCERTS_GRID",
+                            title = store.strings.concertsForYou,
+                            desc = "",
+                            uri = "/concerts/feed",
+                        ),
+                    ),
+                )
+                store.api.landingBlock("CONCERTS_BIG", "/concerts/feed").onSuccess { feed ->
+                    val blocks = mapOf(
+                        "CONCERTS_BIG" to feed.copy(cards = feed.cards.take(5)),
+                        "CONCERTS_GRID" to feed.copy(cards = feed.cards.drop(5)),
+                    )
+                    store._state.update {
+                        it.copy(
+                            landings = it.landings + (
+                                skeletonId to LandingPageUiState(
+                                    skeletonId = skeletonId,
+                                    skeleton = skeleton,
+                                    blocks = blocks,
+                                    loading = false,
+                                )
+                                ),
+                        )
+                    }
+                }.onFailure { err ->
+                    store._state.update {
+                        it.copy(
+                            landings = it.landings + (
+                                skeletonId to LandingPageUiState(
+                                    skeletonId = skeletonId,
+                                    loading = false,
+                                    error = err.message,
+                                )
+                                ),
+                        )
+                    }
+                }
+            }
+            return
+        }
+        if (skeletonId.startsWith("nm-category:")) {
+            val catId = skeletonId.removePrefix("nm-category:")
+            store.scope.launch {
+                val blockId = "nm_cat_$catId"
+                val skeleton = com.yawave.app.network.model.Skeleton(
+                    title = (store._state.value.route as? AppRoute.Landing)?.title?.ifBlank { store.strings.categoryFallback } ?: store.strings.categoryFallback,
+                    head = listOf(
+                        com.yawave.app.network.model.BlockDef(
+                            id = blockId,
+                            kind = "NON_MUSIC_CATEGORY",
+                            title = (store._state.value.route as? AppRoute.Landing)?.title.orEmpty(),
+                            desc = "",
+                            uri = "/non-music/category/$catId/albums",
+                        ),
+                    ),
+                )
+                store.api.landingBlock("NON_MUSIC_CATEGORY", "/non-music/category/$catId/albums").onSuccess { loaded ->
+                    store._state.update {
+                        it.copy(
+                            landings = it.landings + (
+                                skeletonId to LandingPageUiState(
+                                    skeletonId = skeletonId,
+                                    skeleton = skeleton,
+                                    blocks = mapOf(blockId to loaded),
+                                    loading = false,
+                                )
+                                ),
+                        )
+                    }
+                }.onFailure { err ->
+                    store._state.update {
+                        it.copy(
+                            landings = it.landings + (
+                                skeletonId to LandingPageUiState(
+                                    skeletonId = skeletonId,
+                                    loading = false,
+                                    error = err.message,
+                                )
+                                ),
+                        )
+                    }
+                }
+            }
+            return
+        }
+        store.scope.launch {
+            val skeletonResult = if (skeletonId.startsWith("tag:")) {
+                val tagId = skeletonId.removePrefix("tag:")
+                store.api.landingSkeleton("metatag_$tagId").recoverCatching {
+                    store.api.landingSkeleton(tagId).getOrThrow()
+                }
+            } else {
+                store.api.landingSkeleton(skeletonId)
+            }
+            skeletonResult.onSuccess { skeleton ->
+                val initialBlocks = skeleton.inline
+                store._state.update {
+                    it.copy(
+                        landings = it.landings + (
+                            skeletonId to LandingPageUiState(
+                                skeletonId = skeletonId,
+                                skeleton = skeleton,
+                                blocks = initialBlocks,
+                                selectedTab = skeleton.selected.coerceAtLeast(0),
+                                loading = false,
+                            )
+                            ),
+                    )
+                }
+                val allDefs = skeleton.head + skeleton.tabs.flatMap { tab -> tab.blocks }
+                for (def in allDefs) {
+                    if (def.id in initialBlocks) continue
+                    launch {
+                        val loaded = when {
+                            !def.uri.isNullOrBlank() -> store.api.landingBlock(def.kind, def.uri).getOrNull()
+                            else -> store.api.landingBlockEntities(def.kind, def.id).getOrNull()
+                        }
+                        if (loaded != null) {
+                            store._state.update { st ->
+                                val cur = st.landings[skeletonId] ?: return@update st
+                                st.copy(landings = st.landings + (skeletonId to cur.copy(blocks = cur.blocks + (def.id to loaded))))
+                            }
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                store._state.update {
+                    it.copy(
+                        landings = it.landings + (
+                            skeletonId to LandingPageUiState(
+                                skeletonId = skeletonId,
+                                loading = false,
+                                error = err.message,
+                            )
+                            ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectLandingTab(skeletonId: String, tabIndex: Int) {
+        store._state.update { st ->
+            val cur = st.landings[skeletonId] ?: return@update st
+            st.copy(landings = st.landings + (skeletonId to cur.copy(selectedTab = tabIndex)))
+        }
+    }
+
+    fun loadCollectionSection(block: String, title: String) {
+        val existing = store._state.value.collectionSection
+        if (existing.block == block && existing.tabs.isNotEmpty() && !existing.loading) return
+        val fallbackTabs: List<Pair<String, List<Card>>> = store._state.value.collection.data?.let { col ->
+            if (block.startsWith("albums")) {
+                col.albumTabs.map { (tabTitle, albums) ->
+                    tabTitle to albums.map { alb ->
+                        Card(
+                            title = alb.title,
+                            subtitle = alb.artists,
+                            year = alb.year?.toString().orEmpty(),
+                            covers = listOfNotNull(alb.cover),
+                            target = ApiTarget.album(alb.id),
+                            kind = alb.kind,
+                        )
+                    }
+                }
+            } else {
+                col.playlistTabs.map { (tabTitle, playlists) ->
+                    tabTitle to playlists.map { pl ->
+                        Card(
+                            title = pl.title,
+                            subtitle = if (pl.trackCount > 0) com.yawave.app.network.Fmt.tracksWord(pl.trackCount) else pl.owner,
+                            covers = pl.covers,
+                            target = ApiTarget.playlist(pl.uid, pl.kind),
+                            kind = "playlist",
+                        )
+                    }
+                }
+            }
+        }.orEmpty()
+        store._state.update {
+            it.copy(
+                collectionSection = CollectionSectionUiState(
+                    block = block,
+                    title = title,
+                    tabs = fallbackTabs,
+                    selectedTab = 0,
+                    loading = true,
+                    error = null,
+                ),
+            )
+        }
+        store.scope.launch {
+            store.api.collectionTabs(block).onSuccess { loadedTabs ->
+                store._state.update { st ->
+                    if (st.collectionSection.block != block) return@update st
+                    st.copy(
+                        collectionSection = st.collectionSection.copy(
+                            tabs = if (loadedTabs.isNotEmpty()) loadedTabs else st.collectionSection.tabs,
+                            loading = false,
+                            error = null,
+                        ),
+                    )
+                }
+            }.onFailure { err ->
+                store._state.update { st ->
+                    if (st.collectionSection.block != block) return@update st
+                    st.copy(
+                        collectionSection = st.collectionSection.copy(
+                            loading = false,
+                            error = if (st.collectionSection.tabs.isEmpty()) err.message ?: store.strings.sectionLoadFailed else null,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadChart() {
+        if (store._state.value.chart.tracks.size > 15 || store._state.value.chart.loading) return
+        val cached = store._state.value.search.landing?.chart.orEmpty()
+        store._state.update {
+            it.copy(
+                chart = it.chart.copy(
+                    tracks = if (it.chart.tracks.isEmpty()) cached else it.chart.tracks,
+                    loading = true,
+                    error = null,
+                ),
+            )
+        }
+        store.scope.launch {
+            store.api.chartTracks().onSuccess { tracks ->
+                store._state.update { it.copy(chart = ChartUiState(tracks = tracks)) }
+            }.onFailure { err ->
+                store._state.update { st ->
+                    if (st.chart.tracks.isNotEmpty()) {
+                        st.copy(chart = st.chart.copy(loading = false, error = null))
+                    } else {
+                        st.copy(chart = ChartUiState(error = err.message ?: store.strings.chartLoadFailed))
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadHistory() {
+        store._state.update { it.copy(history = it.history.copy(loading = true, error = null)) }
+        store.scope.launch {
+            store.api.history().onSuccess { days ->
+                store._state.update { it.copy(history = HistoryUiState(days = days)) }
+            }.onFailure { err ->
+                store._state.update { it.copy(history = HistoryUiState(error = err.message)) }
+            }
+        }
+    }
+
+    fun selectHistoryDay(index: Int) {
+        store._state.update { it.copy(history = it.history.copy(selectedDayIndex = index)) }
+    }
+}

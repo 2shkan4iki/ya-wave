@@ -1,0 +1,1625 @@
+package com.yawave.app.ui.state
+
+import com.yawave.app.audio.AudioEq
+import com.yawave.app.audio.AudioEqSettings
+import com.yawave.app.audio.AudioLoudness
+import com.yawave.app.audio.AudioPlaybackState
+import com.yawave.app.audio.AudioPlayer
+import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.auth.currentEpochMillis
+import com.yawave.app.auth.openBrowserUrl
+import com.yawave.app.network.ApiTarget
+import com.yawave.app.network.LandingParser
+import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.YnisonApi
+import com.yawave.app.network.YnisonPlaying
+import com.yawave.app.network.Fmt
+import com.yawave.app.network.album
+import com.yawave.app.network.artistBrief
+import com.yawave.app.network.artistFull
+import com.yawave.app.network.artistTracks
+import com.yawave.app.network.chartTracks
+import com.yawave.app.network.collection
+import com.yawave.app.network.collectionTabs
+import com.yawave.app.network.createPlaylist
+import com.yawave.app.network.deletePlaylist
+import com.yawave.app.network.dislike
+import com.yawave.app.network.dislikeArtist
+import com.yawave.app.network.dislikedArtists
+import com.yawave.app.network.dislikedIds
+import com.yawave.app.network.history
+import com.yawave.app.network.landingBlock
+import com.yawave.app.network.landingBlockEntities
+import com.yawave.app.network.landingSkeleton
+import com.yawave.app.network.like
+import com.yawave.app.network.likeEntity
+import com.yawave.app.network.likedAlbumIds
+import com.yawave.app.network.likedPlaylistKeys
+import com.yawave.app.network.addToPlaylist
+import com.yawave.app.network.createVibeRoom
+import com.yawave.app.network.exitVibeRoom
+import com.yawave.app.network.likedArtists
+import com.yawave.app.network.likedIds
+import com.yawave.app.network.likedTracks
+import com.yawave.app.network.likesCover
+import com.yawave.app.network.lyricsFor
+import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.Album
+import com.yawave.app.network.model.Card
+import com.yawave.app.network.model.Pin
+import com.yawave.app.network.model.Playlist
+import com.yawave.app.network.model.Track
+import com.yawave.app.network.model.VibeRoom
+import com.yawave.app.network.model.WAVE
+import com.yawave.app.network.model.WaveSession
+import com.yawave.app.network.pin
+import com.yawave.app.network.pins
+import com.yawave.app.network.playlist
+import com.yawave.app.network.playlists
+import com.yawave.app.network.search
+import com.yawave.app.network.searchHistory
+import com.yawave.app.network.searchLanding
+import com.yawave.app.network.searchSuggest
+import com.yawave.app.network.sendSearchFeedback
+import com.yawave.app.network.waveSettings
+import com.yawave.app.network.setPlaylistField
+import com.yawave.app.network.similarTracks
+import com.yawave.app.network.trackCredits
+import com.yawave.app.network.trackFullInfo
+import com.yawave.app.network.tracks
+import com.yawave.app.network.trailer
+import com.yawave.app.network.WaveHelpers
+import com.yawave.app.network.waveSession
+import com.yawave.app.network.waveSettingGroups
+import com.yawave.app.network.wheel
+import com.yawave.app.ui.components.isLikesTarget
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
+
+class AppStore(
+    val api: YaMusicApi,
+    internal val scope: CoroutineScope,
+    initialAccount: AccountStatusResult? = null,
+    internal val audioPlayer: AudioPlayer? = null,
+    private val settingsStorage: AppSettingsStorage? = null,
+    private val ynisonFetcher: (suspend () -> YnisonPlaying?)? = null,
+    private val urlOpener: (String) -> Boolean = ::openBrowserUrl,
+) {
+    private val router = AppRouter(AppRoute.Wave)
+
+    private val initialSettings: PersistedSettings =
+        settingsStorage?.load()?.normalized() ?: PersistedSettings()
+
+    private val initialRestoredQueue: List<Track> = initialSettings.lastQueue
+        .mapNotNull { it.toTrack() }
+        .ifEmpty { listOfNotNull(initialSettings.lastTrack?.toTrack()) }
+    private val initialRestoredIndex: Int = if (initialRestoredQueue.isNotEmpty()) {
+        initialSettings.lastQueueIndex.coerceIn(0, initialRestoredQueue.lastIndex)
+    } else {
+        -1
+    }
+    private val initialRestoredTrack: Track? = initialRestoredQueue.getOrNull(initialRestoredIndex)
+    private var lastPlayedAtMs: Long = initialSettings.lastPlayedAtMs
+    private var lastPeriodicPersistAtMs: Long = 0L
+
+    internal val _state = MutableStateFlow(
+        AppUiState(
+            darkTheme = initialSettings.darkTheme,
+            themeMode = initialSettings.parsedThemeMode(),
+            customAccent = initialSettings.customAccent,
+            waveAnimationStyle = initialSettings.parsedWaveAnimationStyle(),
+            waveMotion = initialSettings.waveMotion,
+            smoothMotion = initialSettings.smoothMotion,
+            hideNavTrends = initialSettings.hideNavTrends,
+            hideNavConcerts = initialSettings.hideNavConcerts,
+            hideNavNonMusic = initialSettings.hideNavNonMusic,
+            normalizeVolume = initialSettings.normalizeVolume,
+            crossfade = initialSettings.crossfade,
+            crossfadeSecs = initialSettings.crossfadeSecs,
+            addToEnd = initialSettings.addToEnd,
+            allowExplicit = initialSettings.allowExplicit,
+            lessAi = initialSettings.lessAi,
+            autostart = initialSettings.autostart,
+            lang = initialSettings.lang,
+            audioQuality = initialSettings.audioQuality,
+            logVolume = initialSettings.logVolume,
+            eq = initialSettings.eq,
+            sidebarCollapsed = initialSettings.sidebarCollapsed,
+            hotkeys = resolveHotkeyBindings(initialSettings.hotkeys),
+            uid = initialAccount?.account?.uid?.toString().orEmpty(),
+            accountName = initialAccount?.account?.displayName?.takeIf { it.isNotBlank() }
+                ?: initialAccount?.account?.login.orEmpty(),
+            accountLogin = initialAccount?.account?.login.orEmpty(),
+            hasPlus = initialAccount?.plus?.hasPlus == true,
+            player = PlayerUiState(
+                queue = initialRestoredQueue,
+                index = if (initialRestoredQueue.isNotEmpty()) initialRestoredIndex else 0,
+                isPlaying = false,
+                positionSec = if (initialRestoredTrack != null && initialRestoredTrack.durationMs > 0L) {
+                    initialSettings.lastPositionSec.coerceIn(0f, initialRestoredTrack.durationMs / 1000f)
+                } else {
+                    0f
+                },
+                sourceTitle = initialSettings.lastSourceTitle,
+                sourceHeader = initialSettings.lastSourceHeader,
+                sourceTarget = initialSettings.lastSourceTarget,
+                isWaveQueue = initialSettings.lastIsWaveQueue,
+                volume = initialSettings.volume,
+                muted = initialSettings.muted,
+                shuffle = if (initialSettings.lastIsWaveQueue) false else initialSettings.shuffle,
+                repeatMode = initialSettings.parsedRepeatMode(),
+            ),
+            wave = WaveUiState(
+                activeStation = if (initialSettings.lastIsWaveQueue) initialSettings.lastWaveStation else "",
+            ),
+        ),
+    )
+    val state: StateFlow<AppUiState> = _state.asStateFlow()
+    internal val strings: com.yawave.app.ui.i18n.AppStrings
+        get() = com.yawave.app.ui.i18n.stringsForLang(_state.value.lang)
+
+    private val settingsController = SettingsController(this)
+    private val waveController = WaveController(this)
+    private val libraryController = LibraryController(this)
+    private val pagesController = PagesController(this)
+
+    private var tickerJob: Job? = null
+    private var audioObserverJob: Job? = null
+    private var streamLoadJob: Job? = null
+    internal var wavePlayJob: Job? = null
+    internal var waveMoreJob: Job? = null
+    internal var waveSettingsJob: Job? = null
+    private var settingsSaveJob: Job? = null
+
+    private var playbackGeneration: Long = 0L
+    internal var waveGeneration: Long = 0L
+    internal var activeWaveSessionId: String = ""
+    internal var activeWaveStation: String = if (initialSettings.lastIsWaveQueue) initialSettings.lastWaveStation else ""
+    internal var pendingWaveAdvance: Boolean = false
+    internal val pendingWaveFeedbacks = mutableListOf<JsonElement>()
+    private var activeAudioGen: Long = -1L
+    private var trackEndedHandledForGen: Long = -1L
+    private var currentStreamExpectsFlac: Boolean = false
+    private var flacFallbackAttemptedForGen: Long = -1L
+    private var pendingSeekSec: Float? = null
+    internal var shuffleOrder: List<Int> = emptyList()
+
+    init {
+        api.quality = initialSettings.audioQuality
+        api.setLang(initialSettings.lang)
+        api.addToEnd = initialSettings.addToEnd
+        api.allowExplicit = initialSettings.allowExplicit
+        api.lessAi = initialSettings.lessAi
+        if (initialAccount != null) {
+            api.setHasPlus(initialAccount.plus?.hasPlus == true)
+        }
+        if (audioPlayer != null) {
+            val st = _state.value
+            val p = st.player
+            audioPlayer.setLoudness(if (st.logVolume) AudioLoudness.Decibels else AudioLoudness.Square)
+            audioPlayer.setEqualizer(st.eq)
+            audioPlayer.setVolume(p.volume)
+            audioPlayer.setMuted(p.muted)
+            audioObserverJob = scope.launch {
+                audioPlayer.state.collect(::onAudioStateChanged)
+            }
+        }
+    }
+
+    fun release() {
+        tickerJob?.cancel()
+        streamLoadJob?.cancel()
+        waveMoreJob?.cancel()
+        audioObserverJob?.cancel()
+        settingsSaveJob?.cancel()
+        persistSettingsNow()
+        audioPlayer?.stop()
+    }
+
+    private fun currentPersistedSettings(): PersistedSettings {
+        val st = _state.value
+        val p = st.player
+        val queueWindowStart = (p.index - 10).coerceAtLeast(0)
+        val queueWindowEnd = (queueWindowStart + 40).coerceAtMost(p.queue.size)
+        val savedQueue = if (p.queue.isNotEmpty() && p.index in p.queue.indices) {
+            p.queue.subList(queueWindowStart, queueWindowEnd).map(PersistedTrack::fromTrack)
+        } else {
+            emptyList()
+        }
+        val savedQueueIndex = if (savedQueue.isNotEmpty()) (p.index - queueWindowStart).coerceIn(0, savedQueue.lastIndex) else 0
+        return PersistedSettings(
+            volume = p.volume,
+            muted = p.muted,
+            logVolume = st.logVolume,
+            audioQuality = st.audioQuality,
+            eq = st.eq,
+            shuffle = p.shuffle,
+            repeatMode = p.repeatMode.name,
+            darkTheme = st.darkTheme,
+            themeMode = st.themeMode.name,
+            customAccent = st.customAccent,
+            waveAnimationStyle = st.waveAnimationStyle.name,
+            waveMotion = st.waveMotion,
+            smoothMotion = st.smoothMotion,
+            hideNavTrends = st.hideNavTrends,
+            hideNavConcerts = st.hideNavConcerts,
+            hideNavNonMusic = st.hideNavNonMusic,
+            normalizeVolume = st.normalizeVolume,
+            crossfade = st.crossfade,
+            crossfadeSecs = st.crossfadeSecs,
+            addToEnd = st.addToEnd,
+            allowExplicit = st.allowExplicit,
+            lessAi = st.lessAi,
+            autostart = st.autostart,
+            lang = st.lang,
+            sidebarCollapsed = st.sidebarCollapsed,
+            lastTrack = p.currentTrack?.let(PersistedTrack::fromTrack),
+            lastPositionSec = p.positionSec,
+            lastPlayedAtMs = lastPlayedAtMs,
+            lastSourceTitle = p.sourceTitle,
+            lastSourceHeader = p.sourceHeader,
+            lastSourceTarget = p.sourceTarget,
+            lastIsWaveQueue = p.isWaveQueue,
+            lastWaveStation = if (p.isWaveQueue) activeWaveStation.ifBlank { st.wave.activeStation } else "",
+            lastQueue = savedQueue,
+            lastQueueIndex = savedQueueIndex,
+            hotkeys = serializeHotkeyBindings(st.hotkeys),
+        )
+    }
+
+    internal fun persistSettingsNow() {
+        settingsStorage?.save(currentPersistedSettings())
+    }
+
+    internal fun persistSettingsDebounced() {
+        val storage = settingsStorage ?: return
+        settingsSaveJob?.cancel()
+        settingsSaveJob = scope.launch {
+            delay(200L)
+            storage.save(currentPersistedSettings())
+        }
+    }
+
+    fun bootstrap() {
+        scope.launch {
+            api.about().onSuccess { (name, avatar) ->
+                _state.update {
+                    it.copy(
+                        accountName = name.ifEmpty { it.accountName },
+                        avatarUrl = avatar ?: it.avatarUrl,
+                    )
+                }
+            }
+        }
+        scope.launch {
+            api.pins().onSuccess { pins ->
+                _state.update { it.copy(pins = pins) }
+            }
+        }
+        val uid = _state.value.uid
+        if (uid.isNotEmpty()) {
+            scope.launch {
+                api.likedIds(uid).onSuccess { ids ->
+                    _state.update { it.copy(likedTrackIds = ids.toSet()) }
+                }
+            }
+            scope.launch {
+                api.dislikedIds(uid).onSuccess { ids ->
+                    _state.update { it.copy(dislikedTrackIds = ids.toSet()) }
+                }
+            }
+            scope.launch {
+                api.likesCover(uid)?.let { cover ->
+                    _state.update { it.copy(likesCover = cover) }
+                }
+            }
+            scope.launch {
+                api.likedAlbumIds(uid).onSuccess { ids ->
+                    _state.update { it.copy(likedAlbumIds = ids.toSet()) }
+                }
+            }
+            scope.launch {
+                api.likedPlaylistKeys(uid).onSuccess { keys ->
+                    _state.update { it.copy(likedPlaylistKeys = keys.toSet()) }
+                }
+            }
+            scope.launch {
+                api.likedArtists(uid).onSuccess { artists ->
+                    _state.update { it.copy(likedArtistIds = artists.mapTo(mutableSetOf()) { a -> a.id }) }
+                }
+            }
+            scope.launch {
+                api.dislikedArtists(uid).onSuccess { artists ->
+                    _state.update { it.copy(dislikedArtistIds = artists.mapTo(mutableSetOf()) { a -> a.id }) }
+                }
+            }
+            refreshUserPlaylists()
+        }
+        loadWave()
+        _state.value.player.currentTrack?.let { loadTrackMetadata(it) }
+        restoreLastPlayedFromServer()
+    }
+
+    private fun restoreLastPlayedFromServer() {
+        scope.launch {
+            var restoredFromYnison = false
+            val ynison = if (ynisonFetcher != null) {
+                runCatching { ynisonFetcher.invoke() }.getOrNull()
+            } else {
+                val token = api.token
+                if (token.isNotBlank()) {
+                    YnisonApi(api.client).playing(token, api.deviceId()).getOrNull()
+                } else {
+                    null
+                }
+            }
+            val hasLocalTrack = _state.value.player.currentTrack != null
+            val ynisonIsNewer = !hasLocalTrack || (ynison != null && ynison.timestampMs > 0L && ynison.timestampMs > lastPlayedAtMs)
+            if (ynison != null && ynisonIsNewer && ynison.trackIds.isNotEmpty() && ynison.index in ynison.trackIds.indices) {
+                val windowStart = (ynison.index - 10).coerceAtLeast(0)
+                val windowEnd = (windowStart + 40).coerceAtMost(ynison.trackIds.size)
+                val windowIds = ynison.trackIds.subList(windowStart, windowEnd)
+                val targetId = ynison.trackIds[ynison.index]
+                val fetched = api.tracks(windowIds).getOrNull().orEmpty()
+                if (fetched.isNotEmpty() && playbackGeneration == 0L && !_state.value.player.isPlaying) {
+                    val idx = fetched.indexOfFirst { it.id == targetId }.takeIf { it >= 0 } ?: 0
+                    val current = fetched[idx]
+                    val durSec = current.durationMs / 1000f
+                    val posSec = if (durSec > 0f) {
+                        (ynison.progressMs / 1000f).coerceIn(0f, durSec)
+                    } else {
+                        0f
+                    }
+                    if (ynison.timestampMs > 0L) {
+                        lastPlayedAtMs = ynison.timestampMs
+                    }
+                    val entityType = ynison.entityType.uppercase()
+                    val entityId = ynison.entityId.trim()
+                    var restoredIsWave = false
+                    var restoredStation = ""
+                    var restoredSourceHeader = ""
+                    var restoredSourceTitle = ""
+                    var restoredSourceTarget = ""
+                    when {
+                        entityType == "RADIO" || entityId.startsWith("user:") || entityId.startsWith("mood:") || entityId.startsWith("activity:") || entityId.startsWith("genre:") -> {
+                            restoredIsWave = true
+                            restoredStation = entityId.ifBlank { WAVE }
+                            restoredSourceHeader = strings.myWave
+                            val wheelMatch = _state.value.wave.wheel.firstOrNull { item ->
+                                restoredStation in item.seeds || item.station() == restoredStation
+                            }
+                            restoredSourceTitle = wheelMatch?.name?.ifBlank { null } ?: strings.myWave
+                            restoredSourceTarget = "station:$restoredStation"
+                        }
+                        entityType == "ALBUM" && entityId.isNotBlank() -> {
+                            restoredSourceHeader = strings.album
+                            restoredSourceTarget = ApiTarget.album(entityId)
+                            restoredSourceTitle = current.albumTitle.ifBlank {
+                                api.album(entityId).getOrNull()?.first?.title.orEmpty()
+                            }
+                        }
+                        entityType == "PLAYLIST" && entityId.isNotBlank() -> {
+                            restoredSourceHeader = strings.playlist
+                            val parts = entityId.split(':')
+                            if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                                restoredSourceTarget = ApiTarget.playlist(parts[0], parts[1])
+                                restoredSourceTitle = if (parts[1] == "3" && parts[0] == _state.value.uid) {
+                                    strings.likesTitle
+                                } else {
+                                    api.playlist(parts[0], parts[1]).getOrNull()?.first?.title.orEmpty()
+                                }
+                            }
+                        }
+                        entityType == "ARTIST" && entityId.isNotBlank() -> {
+                            restoredSourceHeader = strings.artist
+                            restoredSourceTarget = ApiTarget.artist(entityId)
+                            restoredSourceTitle = current.artists
+                        }
+                    }
+                    if (restoredIsWave) {
+                        activeWaveStation = restoredStation
+                    }
+                    _state.update { st ->
+                        val nextWheelIdx = if (restoredIsWave && st.wave.wheel.isNotEmpty()) {
+                            st.wave.wheel.indexOfFirst { item ->
+                                restoredStation in item.seeds || item.station() == restoredStation
+                            }.takeIf { it >= 0 } ?: st.wave.selectedWheelIndex
+                        } else {
+                            st.wave.selectedWheelIndex
+                        }
+                        st.copy(
+                            wave = if (restoredIsWave) {
+                                st.wave.copy(activeStation = restoredStation, selectedWheelIndex = nextWheelIdx)
+                            } else {
+                                st.wave
+                            },
+                            player = st.player.copy(
+                                queue = fetched,
+                                index = idx,
+                                isPlaying = false,
+                                positionSec = posSec,
+                                sourceTitle = restoredSourceTitle,
+                                sourceHeader = restoredSourceHeader,
+                                sourceTarget = restoredSourceTarget,
+                                isWaveQueue = restoredIsWave,
+                                shuffle = if (restoredIsWave) false else st.player.shuffle,
+                                formatLabel = "",
+                                lyrics = null,
+                            ),
+                        )
+                    }
+                    loadTrackMetadata(current)
+                    persistSettingsDebounced()
+                    restoredFromYnison = true
+                }
+            }
+            if (!restoredFromYnison && _state.value.player.currentTrack == null && playbackGeneration == 0L) {
+                val days = api.history().getOrNull().orEmpty()
+                val latestGroup = days.firstOrNull { day -> day.groups.any { it.tracks.isNotEmpty() } }
+                    ?.groups
+                    ?.firstOrNull { it.tracks.isNotEmpty() }
+                val tracks = latestGroup?.tracks.orEmpty()
+                if (tracks.isNotEmpty() && _state.value.player.currentTrack == null && playbackGeneration == 0L && !_state.value.player.isPlaying) {
+                    val current = tracks.first()
+                    val isWaveHistory = latestGroup?.kind == com.yawave.app.network.model.HistoryKind.Wave
+                    val station = if (isWaveHistory) latestGroup?.target?.ifBlank { WAVE } ?: WAVE else ""
+
+                    val header = when (latestGroup?.kind) {
+                        com.yawave.app.network.model.HistoryKind.Wave -> latestGroup.subtitle.ifBlank { strings.myWave }
+                        com.yawave.app.network.model.HistoryKind.Album -> strings.album
+                        com.yawave.app.network.model.HistoryKind.Playlist -> strings.playlist
+                        com.yawave.app.network.model.HistoryKind.Artist -> strings.artist
+                        else -> ""
+                    }
+                    val target = if (isWaveHistory) "station:$station" else latestGroup?.target.orEmpty()
+                    if (isWaveHistory) {
+                        activeWaveStation = station
+                    }
+                    _state.update { st ->
+                        st.copy(
+                            wave = if (isWaveHistory) st.wave.copy(activeStation = station) else st.wave,
+                            player = st.player.copy(
+                                queue = tracks,
+                                index = 0,
+                                isPlaying = false,
+                                positionSec = 0f,
+                                sourceTitle = latestGroup?.title.orEmpty(),
+                                sourceHeader = header,
+                                sourceTarget = target,
+                                isWaveQueue = isWaveHistory,
+                                shuffle = if (isWaveHistory) false else st.player.shuffle,
+                                formatLabel = "",
+                                lyrics = null,
+                            ),
+                        )
+                    }
+                    loadTrackMetadata(current)
+                    persistSettingsDebounced()
+                }
+            }
+        }
+    }
+
+    internal fun refreshUserPlaylists() {
+        val uid = _state.value.uid
+        if (uid.isEmpty()) return
+        scope.launch {
+            api.playlists(uid).onSuccess { list ->
+                val own = list.filter { it.kind != "3" }
+                _state.update { it.copy(userPlaylists = own) }
+            }
+        }
+    }
+
+    // ---------- Navigation ----------
+
+    fun navigate(route: AppRoute) {
+        val prev = router.current
+        val next = router.navigate(route)
+        val direction = if (isTopLevelNavRoute(next) && isTopLevelNavRoute(prev)) {
+            NavDirection.Tab
+        } else {
+            NavDirection.Forward
+        }
+        applyRoute(next, direction)
+    }
+
+    private fun isTopLevelNavRoute(route: AppRoute): Boolean = when (route) {
+        AppRoute.Wave,
+        AppRoute.Search,
+        AppRoute.Trends,
+        AppRoute.Concerts,
+        AppRoute.NonMusic,
+        AppRoute.Collection,
+        -> true
+        else -> false
+    }
+
+    fun openPin(pin: Pin) {
+        val t = pin.target.trim()
+        if (t.startsWith("station:") || t.startsWith("wave:")) {
+            val raw = t.removePrefix("station:").removePrefix("wave:")
+            val seeds = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            navigate(AppRoute.Wave)
+            if (seeds.isNotEmpty()) {
+                playWave(
+                    seedOverride = seeds,
+                    titleOverride = pin.title.ifBlank { null },
+                    headerOverride = pin.subtitle.ifBlank { strings.myWave },
+                )
+            }
+            return
+        }
+        openTarget(t, pin.title)
+    }
+
+    fun openVibeRoom(room: VibeRoom) {
+        navigate(AppRoute.Wave)
+        playWave(
+            seedOverride = room.seeds,
+            titleOverride = room.name.ifBlank { strings.myWaveForTwo },
+            headerOverride = strings.myWaveForTwo,
+        )
+    }
+
+    fun createVibeRoom() {
+        scope.launch {
+            api.createVibeRoom().onSuccess { id ->
+                showToast(strings.waveForTwoInvite(id))
+                loadCollection()
+            }.onFailure { err ->
+                showToast(err.message ?: strings.waveForTwoCreateFailed)
+            }
+        }
+    }
+
+    fun openTarget(target: String, title: String = "") {
+        val t = target.trim()
+        if (t.isEmpty()) return
+        if (t.startsWith("url:") || t.startsWith("http://") || t.startsWith("https://")) {
+            val rawUrl = t.removePrefix("url:").trim()
+            if (rawUrl.isEmpty()) return
+            val mapped = LandingParser.webTarget(rawUrl)
+            if (!mapped.startsWith("url:") && mapped != t) {
+                openTarget(mapped, title)
+                return
+            }
+            val opened = runCatching { urlOpener(rawUrl) }.getOrDefault(false)
+            showToast(if (opened) strings.openedInBrowser else strings.openPageFailed)
+            return
+        }
+        if (t.startsWith("post:")) {
+            val id = t.removePrefix("post:").trim()
+            if (id.isNotEmpty()) {
+                val opened = runCatching { urlOpener("https://music.yandex.ru/post/$id") }.getOrDefault(false)
+                showToast(if (opened) strings.openedInBrowser else strings.openPageFailed)
+            }
+            return
+        }
+        if (t.startsWith("concert:")) {
+            val id = t.removePrefix("concert:").trim()
+            if (id.isNotEmpty()) {
+                val opened = runCatching { urlOpener("https://music.yandex.ru/concert/$id") }.getOrDefault(false)
+                showToast(if (opened) strings.openedInBrowser else strings.openPageFailed)
+            }
+            return
+        }
+        if (t.startsWith("track:")) {
+            val id = t.removePrefix("track:").substringBefore(':')
+            if (id.isNotEmpty()) {
+                scope.launch {
+                    api.tracks(listOf(id)).onSuccess { list ->
+                        if (list.isNotEmpty()) {
+                            playQueue(list, 0, title.ifBlank { list.first().title })
+                        }
+                    }
+                }
+            }
+            return
+        }
+        if (t.startsWith("wave:") || t.startsWith("station:")) {
+            val raw = t.removePrefix("wave:").removePrefix("station:")
+            val seeds = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            navigate(AppRoute.Wave)
+            if (seeds.isNotEmpty()) {
+                playWave(
+                    seedOverride = seeds,
+                    titleOverride = title.ifBlank { null },
+                    headerOverride = strings.myWave,
+                )
+            }
+            return
+        }
+        navigate(AppRouter.routeForTarget(t, title))
+    }
+
+    fun playTarget(target: String, title: String = "") {
+        val t = target.trim()
+        when {
+            isLikesTarget(t) -> {
+                val uid = _state.value.uid
+                if (uid.isEmpty()) return
+                scope.launch {
+                    api.likedTracks(uid).onSuccess { tracks ->
+                        if (tracks.isNotEmpty()) {
+                            playQueue(
+                                tracks = tracks,
+                                startIndex = 0,
+                                sourceTitle = title.ifBlank { strings.likesTitle },
+                                sourceHeader = strings.playlist,
+                                sourceTarget = "likes",
+                            )
+                        } else {
+                            showToast(strings.playlistEmpty)
+                        }
+                    }.onFailure { err ->
+                        showToast(err.message ?: strings.tracksLoadFailed)
+                    }
+                }
+            }
+            t.startsWith("playlist:") -> {
+                val parts = t.removePrefix("playlist:").split(':')
+                if (parts.size != 2) {
+                    openTarget(t, title)
+                    return
+                }
+                scope.launch {
+                    api.playlist(parts[0], parts[1]).onSuccess { (pl, tracks) ->
+                        if (tracks.isNotEmpty()) {
+                            playQueue(
+                                tracks = tracks,
+                                startIndex = 0,
+                                sourceTitle = title.ifBlank { pl.title },
+                                sourceHeader = strings.playlist,
+                                sourceTarget = t,
+                            )
+                        } else {
+                            showToast(strings.playlistEmpty)
+                        }
+                    }.onFailure { err ->
+                        showToast(err.message ?: strings.playlistLoadFailed)
+                    }
+                }
+            }
+            t.startsWith("album:") -> {
+                val id = t.removePrefix("album:")
+                scope.launch {
+                    api.album(id).onSuccess { (alb, tracks) ->
+                        if (tracks.isNotEmpty()) {
+                            playQueue(
+                                tracks = tracks,
+                                startIndex = 0,
+                                sourceTitle = title.ifBlank { alb.title },
+                                sourceHeader = strings.album,
+                                sourceTarget = t,
+                            )
+                        } else {
+                            showToast(strings.albumEmpty)
+                        }
+                    }.onFailure { err ->
+                        showToast(err.message ?: strings.albumLoadFailed)
+                    }
+                }
+            }
+            else -> openTarget(t, title)
+        }
+    }
+
+    fun startPlaylistWave(target: String, title: String = "") {
+        val seed = ApiTarget.playlistWaveSeed(target)
+        navigate(AppRoute.Wave)
+        playWave(
+            seedOverride = listOf(seed),
+            titleOverride = title.ifBlank { null },
+            headerOverride = strings.myWave,
+        )
+    }
+
+    fun openGrid(title: String, cards: List<Card>, target: String = "") {
+        navigate(AppRoute.Grid(title = title, cards = cards, target = target))
+    }
+
+    fun openCollectionSection(block: String, title: String) {
+        navigate(AppRoute.CollectionSection(block = block, title = title))
+    }
+
+    fun selectCollectionSectionTab(index: Int) {
+        _state.update { it.copy(collectionSection = it.collectionSection.copy(selectedTab = index)) }
+    }
+
+    fun back() {
+        router.back()?.let { applyRoute(it, NavDirection.Back) }
+    }
+
+    fun forward() {
+        router.forward()?.let { applyRoute(it, NavDirection.Forward) }
+    }
+
+    private fun applyRoute(route: AppRoute, direction: NavDirection = NavDirection.Tab) {
+        _state.update {
+            it.copy(
+                route = route,
+                navDirection = direction,
+                canBack = router.canBack,
+                canForward = router.canForward,
+                activeModal = null,
+                player = if (it.player.fullscreenOpen) {
+                    it.player.copy(fullscreenOpen = false, sidePanel = PlayerSidePanel.None)
+                } else {
+                    it.player
+                },
+            )
+        }
+        when (route) {
+            AppRoute.Wave -> if (_state.value.wave.wheel.isEmpty()) loadWave()
+            AppRoute.Search -> if (_state.value.search.landing == null) loadSearchLanding()
+            AppRoute.Trends -> loadLanding("main")
+            AppRoute.Concerts -> loadLanding("concerts")
+            AppRoute.NonMusic -> loadLanding("non_music")
+            AppRoute.Collection -> if (_state.value.collection.data == null) loadCollection()
+            is AppRoute.CollectionSection -> loadCollectionSection(route.block, route.title)
+            is AppRoute.ListPage -> loadListPage(route.target, route.title)
+            is AppRoute.Artist -> loadArtist(route.id)
+            AppRoute.Artists -> loadMyArtists()
+            AppRoute.Chart -> loadChart()
+            AppRoute.History -> loadHistory()
+            is AppRoute.Landing -> loadLanding(route.skeletonId)
+            AppRoute.Settings, is AppRoute.Grid -> Unit
+        }
+    }
+
+    // ---------- UI Preferences & Modals ----------
+
+    // ---------- UI Preferences & Modals (delegated to SettingsController) ----------
+
+    fun toggleSidebar() = settingsController.toggleSidebar()
+    fun toggleTheme() = settingsController.toggleTheme()
+    fun setDarkTheme(dark: Boolean) = settingsController.setDarkTheme(dark)
+    fun setThemeMode(mode: ThemeMode) = settingsController.setThemeMode(mode)
+    fun setCustomAccent(enabled: Boolean) = settingsController.setCustomAccent(enabled)
+    fun setWaveAnimationStyle(style: WaveAnimationStyle) = settingsController.setWaveAnimationStyle(style)
+    fun setWaveMotion(enabled: Boolean) = settingsController.setWaveMotion(enabled)
+    fun setSmoothMotion(enabled: Boolean) = settingsController.setSmoothMotion(enabled)
+    fun setHideNavTrends(hidden: Boolean) = settingsController.setHideNavTrends(hidden)
+    fun setHideNavConcerts(hidden: Boolean) = settingsController.setHideNavConcerts(hidden)
+    fun setHideNavNonMusic(hidden: Boolean) = settingsController.setHideNavNonMusic(hidden)
+    fun setNormalizeVolume(enabled: Boolean) = settingsController.setNormalizeVolume(enabled)
+    fun setCrossfade(enabled: Boolean) = settingsController.setCrossfade(enabled)
+    fun setCrossfadeSecs(secs: Int) = settingsController.setCrossfadeSecs(secs)
+    fun setAddToEnd(enabled: Boolean) = settingsController.setAddToEnd(enabled)
+    fun setAllowExplicit(enabled: Boolean) = settingsController.setAllowExplicit(enabled)
+    fun setLessAi(enabled: Boolean) = settingsController.setLessAi(enabled)
+    fun setAutostart(enabled: Boolean) = settingsController.setAutostart(enabled)
+    fun clearCache() = settingsController.clearCache()
+    fun setLang(lang: String) = settingsController.setLang(lang)
+    fun setLogVolume(enabled: Boolean) = settingsController.setLogVolume(enabled)
+    fun setEqEnabled(enabled: Boolean) = settingsController.setEqEnabled(enabled)
+    fun selectEqPreset(presetIndex: Int) = settingsController.selectEqPreset(presetIndex)
+    fun setEqPreamp(preamp: Float) = settingsController.setEqPreamp(preamp)
+    fun setEqBandGain(bandIndex: Int, gainDb: Float) = settingsController.setEqBandGain(bandIndex, gainDb)
+    fun resetEq() = settingsController.resetEq()
+    fun setQuality(quality: Int) = settingsController.setQuality(quality)
+    fun openModal(modal: ActiveModal) = settingsController.openModal(modal)
+    fun closeModal() = settingsController.closeModal()
+    fun startHotkeyCapture(action: HotkeyAction, slot: Int = 0) = settingsController.startHotkeyCapture(action, slot)
+    fun cancelHotkeyCapture() = settingsController.cancelHotkeyCapture()
+    fun assignHotkey(action: HotkeyAction, slot: Int, keyName: String) = settingsController.assignHotkey(action, slot, keyName)
+    fun resetHotkeys() = settingsController.resetHotkeys()
+    fun showToast(message: String) = settingsController.showToast(message)
+
+    // ---------- Wave (delegated to WaveController) ----------
+
+    fun loadWave() = waveController.loadWave()
+    fun selectWheelItem(index: Int) = waveController.selectWheelItem(index)
+    fun playWave(
+        seedOverride: List<String>? = null,
+        titleOverride: String? = null,
+        headerOverride: String? = null,
+    ) = waveController.playWave(seedOverride, titleOverride, headerOverride)
+    internal fun recordWaveFeedback(kind: String, track: Track?, playedSec: Float? = null) =
+        waveController.recordWaveFeedback(kind, track, playedSec)
+    internal fun remainingWaveTracks(p: PlayerUiState): Int = waveController.remainingWaveTracks(p)
+    internal fun maybeFetchMoreWaveTracks(advanceOnArrival: Boolean = false) =
+        waveController.maybeFetchMoreWaveTracks(advanceOnArrival)
+    fun loadWaveSettings() = waveController.loadWaveSettings()
+    fun selectWaveSettingOption(groupIndex: Int, optionIndex: Int) =
+        waveController.selectWaveSettingOption(groupIndex, optionIndex)
+    fun toggleWaveSetting(seed: String) = waveController.toggleWaveSetting(seed)
+    fun clearWaveSettings() = waveController.clearWaveSettings()
+
+    fun playQueue(
+        tracks: List<Track>,
+        startIndex: Int = 0,
+        sourceTitle: String = "",
+        sourceHeader: String = "",
+        sourceTarget: String = "",
+    ) {
+        playQueueInternal(
+            tracks = tracks,
+            startIndex = startIndex,
+            sourceTitle = sourceTitle,
+            sourceHeader = sourceHeader,
+            sourceTarget = sourceTarget,
+            isWave = false,
+        )
+    }
+
+    fun playOrToggleQueueTrack(
+        tracks: List<Track>,
+        startIndex: Int = 0,
+        sourceTitle: String = "",
+        sourceHeader: String = "",
+        sourceTarget: String = "",
+    ) {
+        if (tracks.isEmpty()) return
+        val idx = startIndex.coerceIn(0, tracks.lastIndex)
+        if (_state.value.player.currentTrack?.id == tracks[idx].id) {
+            togglePlayPause()
+            return
+        }
+        playQueue(
+            tracks = tracks,
+            startIndex = idx,
+            sourceTitle = sourceTitle,
+            sourceHeader = sourceHeader,
+            sourceTarget = sourceTarget,
+        )
+    }
+
+    internal fun playQueueInternal(
+        tracks: List<Track>,
+        startIndex: Int = 0,
+        sourceTitle: String = "",
+        sourceHeader: String = "",
+        sourceTarget: String = "",
+        isWave: Boolean = false,
+    ) {
+        if (tracks.isEmpty()) return
+        if (!isWave) {
+            wavePlayJob?.cancel()
+            waveMoreJob?.cancel()
+            waveGeneration++
+            activeWaveSessionId = ""
+            activeWaveStation = ""
+            pendingWaveAdvance = false
+            pendingWaveFeedbacks.clear()
+        }
+        val idx = startIndex.coerceIn(0, tracks.lastIndex)
+        val current = tracks[idx]
+        val shuffleEnabled = if (isWave) false else _state.value.player.shuffle
+        shuffleOrder = if (shuffleEnabled) buildShuffleOrder(tracks.size, idx) else emptyList()
+        _state.update {
+            it.copy(
+                player = it.player.copy(
+                    queue = tracks,
+                    index = idx,
+                    isPlaying = true,
+                    positionSec = 0f,
+                    formatLabel = "",
+                    sourceTitle = sourceTitle,
+                    sourceHeader = sourceHeader,
+                    sourceTarget = sourceTarget,
+                    isWaveQueue = isWave,
+                    shuffle = shuffleEnabled,
+                    lyrics = null,
+                    similarTracks = emptyList(),
+                ),
+            )
+        }
+        startTrackPlayback(current)
+        loadTrackMetadata(current)
+    }
+
+    fun playNextInQueue(track: Track) {
+        if (_state.value.player.queue.isEmpty()) {
+            playQueue(listOf(track), 0)
+            showToast(strings.trackAddedNext)
+            return
+        }
+        _state.update { st ->
+            val p = st.player
+            val insertAt = (p.index + 1).coerceAtMost(p.queue.size)
+            val nextQueue = p.queue.toMutableList().apply { add(insertAt, track) }
+            if (p.shuffle && shuffleOrder.isNotEmpty()) {
+                val shifted = shuffleOrder.map { i -> if (i >= insertAt) i + 1 else i }.toMutableList()
+                val curPos = shifted.indexOf(p.index)
+                val insertShufflePos = if (curPos >= 0) curPos + 1 else shifted.size
+                shifted.add(insertShufflePos, insertAt)
+                shuffleOrder = shifted
+            }
+            st.copy(player = p.copy(queue = nextQueue))
+        }
+        showToast(strings.trackAddedNext)
+    }
+
+    fun appendToQueue(track: Track) {
+        _state.update { st ->
+            val p = st.player
+            val newIdx = p.queue.size
+            val nextQueue = p.queue + track
+            val nextIdx = if (p.index < 0) 0 else p.index
+            if (p.shuffle) {
+                shuffleOrder = if (shuffleOrder.isEmpty()) {
+                    buildShuffleOrder(nextQueue.size, nextIdx)
+                } else {
+                    shuffleOrder + newIdx
+                }
+            }
+            st.copy(player = p.copy(queue = nextQueue, index = nextIdx))
+        }
+        showToast(strings.trackAddedToEnd)
+    }
+
+    fun play() {
+        val p = _state.value.player
+        if (p.currentTrack == null || !p.isPlaying) {
+            togglePlayPause()
+        }
+    }
+
+    fun pause() {
+        val p = _state.value.player
+        if (p.currentTrack != null && p.isPlaying) {
+            togglePlayPause()
+        }
+    }
+
+    fun togglePlayPause() {
+        val p = _state.value.player
+        val current = p.currentTrack
+        if (current == null) {
+            playWave()
+            return
+        }
+        if (p.isPlaying) {
+            _state.update { it.copy(player = it.player.copy(isPlaying = false)) }
+            if (audioPlayer != null) {
+                audioPlayer.pause()
+            } else {
+                tickerJob?.cancel()
+            }
+            lastPlayedAtMs = currentEpochMillis()
+            persistSettingsDebounced()
+        } else {
+            if (audioPlayer != null) {
+                val audioStatus = audioPlayer.state.value.status
+                val atEnd = audioStatus == PlaybackStatus.Ended ||
+                    (p.durationSec > 0f && p.positionSec >= p.durationSec)
+                when {
+                    activeAudioGen != playbackGeneration ||
+                        audioStatus == PlaybackStatus.Idle ||
+                        audioStatus == PlaybackStatus.Error -> {
+                        val startPos = if (atEnd) 0f else p.positionSec
+                        _state.update {
+                            it.copy(player = it.player.copy(isPlaying = true, positionSec = startPos))
+                        }
+                        startTrackPlayback(current, startPositionSec = startPos)
+                    }
+                    atEnd -> restartCurrentTrack()
+                    else -> {
+                        _state.update { it.copy(player = it.player.copy(isPlaying = true)) }
+                        audioPlayer.play()
+                    }
+                }
+            } else {
+                val atEnd = p.durationSec > 0f && p.positionSec >= p.durationSec
+                _state.update {
+                    it.copy(
+                        player = it.player.copy(
+                            isPlaying = true,
+                            positionSec = if (atEnd) 0f else it.player.positionSec,
+                        ),
+                    )
+                }
+                startTicker()
+            }
+        }
+    }
+
+    fun nextTrack() {
+        val p = _state.value.player
+        if (p.queue.isEmpty()) return
+        if (p.repeatMode == RepeatMode.One) {
+            restartCurrentTrack()
+            return
+        }
+        val nextIdx = computeNextIndex(p, reshuffleOnWrap = true)
+        if (nextIdx != null) {
+            if (p.isWaveQueue) {
+                recordWaveFeedback("skip", p.currentTrack, p.positionSec)
+            }
+            selectQueueIndexInternal(nextIdx, recordFeedback = false)
+        } else if (p.isWaveQueue) {
+            recordWaveFeedback("skip", p.currentTrack, p.positionSec)
+            maybeFetchMoreWaveTracks(advanceOnArrival = true)
+        }
+    }
+
+    fun prevTrack() {
+        val p = _state.value.player
+        if (p.queue.isEmpty()) return
+        if (p.positionSec > 3f) {
+            seekTo(0f)
+            return
+        }
+        val prevIdx = computePrevIndex(p)
+        if (prevIdx == null || prevIdx == p.index) {
+            seekTo(0f)
+            return
+        }
+        selectQueueIndex(prevIdx)
+    }
+
+    fun selectQueueIndex(index: Int) {
+        if (index == _state.value.player.index && _state.value.player.currentTrack != null) {
+            togglePlayPause()
+            return
+        }
+        selectQueueIndexInternal(index, recordFeedback = true)
+    }
+
+    private fun selectQueueIndexInternal(index: Int, recordFeedback: Boolean) {
+        val p = _state.value.player
+        if (index !in p.queue.indices) return
+        val prevTrack = p.currentTrack
+        val track = p.queue[index]
+        if (p.isWaveQueue) {
+            if (recordFeedback && prevTrack != null && index != p.index) {
+                val finished = p.durationSec > 0f && p.positionSec >= (p.durationSec - 2f).coerceAtLeast(0f)
+                recordWaveFeedback(if (finished) "trackFinished" else "skip", prevTrack, p.positionSec)
+            }
+            recordWaveFeedback("trackStarted", track)
+        }
+        if (p.shuffle && (shuffleOrder.size != p.queue.size || index !in shuffleOrder)) {
+            shuffleOrder = buildShuffleOrder(p.queue.size, index)
+        }
+        _state.update {
+            it.copy(
+                player = it.player.copy(
+                    index = index,
+                    isPlaying = true,
+                    positionSec = 0f,
+                    formatLabel = "",
+                    lyrics = null,
+                    similarTracks = emptyList(),
+                ),
+            )
+        }
+        startTrackPlayback(track)
+        loadTrackMetadata(track)
+        if (p.isWaveQueue) {
+            maybeFetchMoreWaveTracks()
+        }
+    }
+
+    fun seekTo(fraction: Float) {
+        val p = _state.value.player
+        val sec = fraction.coerceIn(0f, 1f) * p.durationSec
+        seekToPosition(sec)
+    }
+
+    fun seekBy(deltaSec: Float) {
+        val p = _state.value.player
+        if (p.currentTrack == null) return
+        seekToPosition(p.positionSec + deltaSec)
+    }
+
+    private fun seekToPosition(sec: Float) {
+        val p = _state.value.player
+        val clamped = if (p.durationSec > 0f) sec.coerceIn(0f, p.durationSec) else sec.coerceAtLeast(0f)
+        _state.update { it.copy(player = it.player.copy(positionSec = clamped)) }
+        if (audioPlayer != null) {
+            if (activeAudioGen == playbackGeneration) {
+                trackEndedHandledForGen = -1L
+                audioPlayer.seekTo(clamped)
+            } else {
+                pendingSeekSec = clamped
+            }
+        }
+        lastPlayedAtMs = currentEpochMillis()
+        persistSettingsDebounced()
+    }
+
+    fun setVolume(volume: Float) {
+        val v = volume.coerceIn(0f, 1f)
+        val muted = v == 0f
+        _state.update { it.copy(player = it.player.copy(volume = v, muted = muted)) }
+        audioPlayer?.setVolume(v)
+        audioPlayer?.setMuted(muted)
+        persistSettingsDebounced()
+    }
+
+    fun toggleMute() {
+        val p = _state.value.player
+        val nextMuted = !p.muted
+        val nextVolume = if (!nextMuted && p.volume == 0f) 0.5f else p.volume
+        _state.update { it.copy(player = it.player.copy(volume = nextVolume, muted = nextMuted)) }
+        audioPlayer?.setVolume(nextVolume)
+        audioPlayer?.setMuted(nextMuted)
+        persistSettingsNow()
+    }
+
+    fun toggleShuffle() {
+        val p = _state.value.player
+        if (p.isWaveQueue) return
+        val nextShuffle = !p.shuffle
+        shuffleOrder = if (nextShuffle && p.queue.isNotEmpty()) {
+            val cur = p.index.coerceIn(0, p.queue.lastIndex)
+            buildShuffleOrder(p.queue.size, cur)
+        } else {
+            emptyList()
+        }
+        _state.update { it.copy(player = it.player.copy(shuffle = nextShuffle)) }
+        persistSettingsNow()
+    }
+
+    fun cycleRepeat() {
+        _state.update { st ->
+
+            val next = when (st.player.repeatMode) {
+                RepeatMode.Off -> RepeatMode.All
+                RepeatMode.All -> RepeatMode.One
+                RepeatMode.One -> RepeatMode.Off
+            }
+            st.copy(player = st.player.copy(repeatMode = next))
+        }
+        persistSettingsNow()
+    }
+
+    fun setFullscreen(open: Boolean) {
+        _state.update {
+            it.copy(
+                player = it.player.copy(
+                    fullscreenOpen = open,
+                    sidePanel = if (open) it.player.sidePanel else PlayerSidePanel.None,
+                ),
+            )
+        }
+    }
+
+    fun toggleSidePanel(panel: PlayerSidePanel) {
+        var shouldFetchLyrics: Track? = null
+        _state.update { st ->
+            shouldFetchLyrics = null
+            val next = if (!st.player.fullscreenOpen) {
+                panel
+            } else if (st.player.sidePanel == panel) {
+                PlayerSidePanel.None
+            } else {
+                panel
+            }
+            if (next == PlayerSidePanel.Lyrics && st.player.lyrics == null && !st.player.lyricsLoading) {
+                shouldFetchLyrics = st.player.currentTrack
+            }
+            st.copy(
+                player = st.player.copy(
+                    sidePanel = next,
+                    fullscreenOpen = if (next != PlayerSidePanel.None) true else st.player.fullscreenOpen,
+                ),
+            )
+        }
+        shouldFetchLyrics?.let { track ->
+            scope.launch {
+                _state.update { it.copy(player = it.player.copy(lyricsLoading = true)) }
+                val lyrics = api.lyricsFor(track).getOrNull()
+                if (_state.value.player.currentTrack?.id == track.id) {
+                    _state.update { it.copy(player = it.player.copy(lyrics = lyrics, lyricsLoading = false)) }
+                }
+            }
+        }
+    }
+
+    private fun buildShuffleOrder(size: Int, currentIndex: Int): List<Int> {
+        if (size <= 0) return emptyList()
+        val cur = currentIndex.coerceIn(0, size - 1)
+        val rest = (0 until size).filter { it != cur }.shuffled()
+        return listOf(cur) + rest
+    }
+
+    private fun computeNextIndex(p: PlayerUiState, reshuffleOnWrap: Boolean): Int? {
+        if (p.queue.isEmpty()) return null
+        if (p.shuffle) {
+            if (shuffleOrder.size != p.queue.size || p.index !in shuffleOrder) {
+                shuffleOrder = buildShuffleOrder(p.queue.size, p.index.coerceIn(0, p.queue.lastIndex))
+            }
+            val pos = shuffleOrder.indexOf(p.index)
+            if (pos in 0 until shuffleOrder.lastIndex) {
+                return shuffleOrder[pos + 1]
+            }
+            if (p.repeatMode == RepeatMode.All && !p.isWaveQueue) {
+                if (reshuffleOnWrap && p.queue.size > 1) {
+                    val fresh = p.queue.indices.shuffled().toMutableList()
+                    if (fresh.first() == p.index) {
+                        val swap = fresh[1]
+                        fresh[1] = fresh[0]
+                        fresh[0] = swap
+                    }
+                    shuffleOrder = fresh
+                }
+                return shuffleOrder.firstOrNull()
+            }
+            return null
+        }
+        return when {
+            p.index + 1 < p.queue.size -> p.index + 1
+            p.repeatMode == RepeatMode.All && !p.isWaveQueue -> 0
+            else -> null
+        }
+    }
+
+    private fun computePrevIndex(p: PlayerUiState): Int? {
+        if (p.queue.isEmpty()) return null
+        if (p.shuffle) {
+            if (shuffleOrder.size != p.queue.size || p.index !in shuffleOrder) {
+                shuffleOrder = buildShuffleOrder(p.queue.size, p.index.coerceIn(0, p.queue.lastIndex))
+            }
+            val pos = shuffleOrder.indexOf(p.index)
+            return when {
+                pos > 0 -> shuffleOrder[pos - 1]
+                p.repeatMode == RepeatMode.All && shuffleOrder.isNotEmpty() -> shuffleOrder.last()
+                else -> null
+            }
+        }
+        return when {
+            p.index > 0 -> p.index - 1
+            p.repeatMode == RepeatMode.All -> p.queue.lastIndex
+            else -> null
+        }
+    }
+
+    private fun restartCurrentTrack() {
+        val p = _state.value.player
+        val current = p.currentTrack ?: return
+        _state.update { it.copy(player = it.player.copy(positionSec = 0f, isPlaying = true)) }
+        if (audioPlayer != null) {
+            val st = audioPlayer.state.value.status
+            if (activeAudioGen == playbackGeneration && st != PlaybackStatus.Idle && st != PlaybackStatus.Error) {
+                trackEndedHandledForGen = -1L
+                audioPlayer.seekTo(0f)
+                audioPlayer.play()
+            } else {
+                startTrackPlayback(current, startPositionSec = 0f)
+            }
+        } else {
+            startTicker()
+        }
+    }
+
+    internal fun startTrackPlayback(track: Track, startPositionSec: Float = 0f) {
+        val gen = ++playbackGeneration
+        trackEndedHandledForGen = -1L
+        currentStreamExpectsFlac = false
+        flacFallbackAttemptedForGen = -1L
+        pendingSeekSec = startPositionSec.takeIf { it > 0f }
+        streamLoadJob?.cancel()
+        audioPlayer?.stop()
+        lastPlayedAtMs = currentEpochMillis()
+        lastPeriodicPersistAtMs = lastPlayedAtMs
+        persistSettingsDebounced()
+        if (audioPlayer == null) {
+            startTicker()
+        }
+        streamLoadJob = scope.launch {
+            api.streamUrl(track.id).onSuccess { stream ->
+                if (gen != playbackGeneration) return@onSuccess
+                val expectsFlac = stream.expectsFlac()
+                currentStreamExpectsFlac = expectsFlac
+                if (_state.value.player.currentTrack?.id == track.id) {
+                    _state.update { it.copy(player = it.player.copy(formatLabel = stream.format)) }
+                }
+                if (audioPlayer != null) {
+                    activeAudioGen = gen
+                    val shouldPlay = _state.value.player.isPlaying
+                    audioPlayer.load(
+                        url = stream.url,
+                        userAgent = api.userAgent(),
+                        autoPlay = shouldPlay,
+                        expectFlac = expectsFlac,
+                    )
+                }
+            }.onFailure { err ->
+                if (gen != playbackGeneration) return@onFailure
+                if (audioPlayer != null) {
+                    _state.update { it.copy(player = it.player.copy(isPlaying = false)) }
+                    showToast(err.message ?: strings.audioLoadFailed)
+                }
+            }
+        }
+    }
+
+    private fun fallbackFromFlacToMp3(gen: Long) {
+        val track = _state.value.player.currentTrack ?: return
+        flacFallbackAttemptedForGen = gen
+        currentStreamExpectsFlac = false
+        streamLoadJob?.cancel()
+        streamLoadJob = scope.launch {
+            api.mp3Url(track.id, api.quality).onSuccess { mp3Stream ->
+                if (gen != playbackGeneration) return@onSuccess
+                if (_state.value.player.currentTrack?.id == track.id) {
+                    _state.update { it.copy(player = it.player.copy(formatLabel = mp3Stream.format)) }
+                }
+                if (audioPlayer != null) {
+                    activeAudioGen = gen
+                    trackEndedHandledForGen = -1L
+                    val shouldPlay = _state.value.player.isPlaying
+                    audioPlayer.load(
+                        url = mp3Stream.url,
+                        userAgent = api.userAgent(),
+                        autoPlay = shouldPlay,
+                        expectFlac = false,
+                    )
+                }
+            }.onFailure { err ->
+                if (gen != playbackGeneration) return@onFailure
+                _state.update { it.copy(player = it.player.copy(isPlaying = false)) }
+                showToast(err.message ?: strings.audioLoadFailed)
+            }
+        }
+    }
+
+    private fun onAudioStateChanged(audio: AudioPlaybackState) {
+        if (activeAudioGen != playbackGeneration) return
+        val gen = playbackGeneration
+        if (currentStreamExpectsFlac &&
+            audio.audioCodec.isNotEmpty() &&
+            !audio.audioCodec.equals("flac", ignoreCase = true) &&
+            flacFallbackAttemptedForGen != gen
+        ) {
+            fallbackFromFlacToMp3(gen)
+            return
+        }
+        when (audio.status) {
+            PlaybackStatus.Playing, PlaybackStatus.Paused -> {
+                val pending = pendingSeekSec
+                if (pending != null && audio.status == PlaybackStatus.Playing) {
+                    pendingSeekSec = null
+                    audioPlayer?.seekTo(pending)
+                    _state.update { it.copy(player = it.player.copy(positionSec = pending)) }
+                    return
+                }
+                if (audio.positionSec >= 0f) {
+                    _state.update { it.copy(player = it.player.copy(positionSec = audio.positionSec)) }
+                    if (audio.status == PlaybackStatus.Playing) {
+                        val now = currentEpochMillis()
+                        if (now - lastPeriodicPersistAtMs >= 10_000L) {
+                            lastPeriodicPersistAtMs = now
+                            lastPlayedAtMs = now
+                            persistSettingsDebounced()
+                        }
+                    }
+                }
+            }
+
+            PlaybackStatus.Ended -> {
+                if (trackEndedHandledForGen != gen) {
+                    trackEndedHandledForGen = gen
+                    handleTrackEnded()
+                }
+            }
+
+            PlaybackStatus.Error -> {
+                if (currentStreamExpectsFlac && flacFallbackAttemptedForGen != gen) {
+                    fallbackFromFlacToMp3(gen)
+                    return
+                }
+                if (trackEndedHandledForGen != gen) {
+                    trackEndedHandledForGen = gen
+                    _state.update { it.copy(player = it.player.copy(isPlaying = false)) }
+                    audio.error?.takeIf { it.isNotBlank() }?.let(::showToast)
+                }
+            }
+
+            PlaybackStatus.Idle, PlaybackStatus.Loading -> Unit
+        }
+    }
+
+    private fun handleTrackEnded() {
+        val p = _state.value.player
+        if (p.queue.isEmpty()) return
+        if (p.repeatMode == RepeatMode.One) {
+            restartCurrentTrack()
+            return
+        }
+        if (p.isWaveQueue) {
+            recordWaveFeedback("trackFinished", p.currentTrack, p.durationSec)
+        }
+        val nextIdx = computeNextIndex(p, reshuffleOnWrap = true)
+        if (nextIdx != null) {
+            selectQueueIndexInternal(nextIdx, recordFeedback = false)
+        } else if (p.isWaveQueue) {
+            maybeFetchMoreWaveTracks(advanceOnArrival = true)
+        } else {
+            _state.update { it.copy(player = it.player.copy(positionSec = p.durationSec, isPlaying = false)) }
+        }
+    }
+
+    private fun startTicker() {
+        tickerJob?.cancel()
+        tickerJob = scope.launch {
+            while (true) {
+                delay(500L)
+                val p = _state.value.player
+                if (!p.isPlaying || p.currentTrack == null) break
+                val dur = p.durationSec
+                val nextPos = p.positionSec + 0.5f
+                if (dur > 0f && nextPos >= dur) {
+                    handleTrackEnded()
+                    if (!_state.value.player.isPlaying) break
+                } else {
+                    _state.update { it.copy(player = it.player.copy(positionSec = nextPos)) }
+                }
+            }
+        }
+    }
+
+    private fun loadTrackMetadata(track: Track) {
+        scope.launch {
+            _state.update { it.copy(player = it.player.copy(lyricsLoading = true)) }
+            val lyrics = api.lyricsFor(track).getOrNull()
+            if (_state.value.player.currentTrack?.id == track.id) {
+                _state.update { it.copy(player = it.player.copy(lyrics = lyrics, lyricsLoading = false)) }
+            }
+        }
+        scope.launch {
+            val similar = api.similarTracks(track.id).getOrNull().orEmpty()
+            if (_state.value.player.currentTrack?.id == track.id) {
+                _state.update { it.copy(player = it.player.copy(similarTracks = similar)) }
+            }
+        }
+    }
+
+    fun openTrackInfoPanel(track: Track) {
+        val currentPlayer = _state.value.player
+        val existingLyrics = if (currentPlayer.currentTrack?.id == track.id) currentPlayer.lyrics else null
+        val existingSimilar = if (currentPlayer.currentTrack?.id == track.id) currentPlayer.similarTracks else emptyList()
+        _state.update {
+            it.copy(
+                player = it.player.copy(fullscreenOpen = false, sidePanel = PlayerSidePanel.None),
+                trackInfoPanel = TrackInfoPanelUiState(
+                    track = track,
+                    lyrics = existingLyrics,
+                    similarTracks = existingSimilar,
+                    loading = true,
+                ),
+            )
+        }
+        loadTrackInfoPanelData(track)
+    }
+
+    fun closeTrackInfoPanel() {
+        _state.update { it.copy(trackInfoPanel = null) }
+    }
+
+    fun onTrackTitleClick(track: Track) {
+        val albumId = track.albumId?.takeIf { it.isNotBlank() }
+        if (albumId == null) {
+            openTrackInfoPanel(track)
+            return
+        }
+        val albumTarget = ApiTarget.album(albumId)
+        val curRoute = _state.value.route
+        val isAlbumAlreadyOpen = curRoute is AppRoute.ListPage && curRoute.target == albumTarget
+        if (isAlbumAlreadyOpen) {
+            openTrackInfoPanel(track)
+        } else {
+            _state.update { it.copy(player = it.player.copy(fullscreenOpen = false, sidePanel = PlayerSidePanel.None)) }
+            openTarget(albumTarget, track.albumTitle)
+        }
+    }
+
+    private fun loadTrackInfoPanelData(track: Track) {
+        scope.launch {
+            val albumDeferred = async {
+                track.albumId?.takeIf { it.isNotBlank() }?.let { api.album(it).getOrNull() }
+            }
+            val lyricsDeferred = async {
+                val cur = _state.value.player
+                if (cur.currentTrack?.id == track.id && cur.lyrics != null) cur.lyrics else api.lyricsFor(track).getOrNull()
+            }
+            val similarDeferred = async {
+                val cur = _state.value.player
+                if (cur.currentTrack?.id == track.id && cur.similarTracks.isNotEmpty()) cur.similarTracks else api.similarTracks(track.id).getOrNull().orEmpty()
+            }
+            val infoDeferred = async { api.trackFullInfo(track.id, track.albumId).getOrNull() }
+            val creditsDeferred = async { api.trackCredits(track.id).getOrNull().orEmpty() }
+
+            val albumPair = albumDeferred.await()
+            val lyrics = lyricsDeferred.await()
+            val similar = similarDeferred.await()
+            val info = infoDeferred.await()
+            val credits = creditsDeferred.await()
+
+            _state.update { st ->
+                val panel = st.trackInfoPanel
+                if (panel != null && panel.track.id == track.id) {
+                    st.copy(
+                        trackInfoPanel = panel.copy(
+                            album = albumPair?.first,
+                            albumTrackCount = albumPair?.second?.size ?: 0,
+                            lyrics = lyrics,
+                            similarTracks = similar,
+                            info = info,
+                            credits = credits,
+                            loading = false,
+                        ),
+                    )
+                } else {
+                    st
+                }
+            }
+        }
+    }
+
+    internal fun loadTrackAbout(track: Track) {
+        scope.launch {
+            val info = api.trackFullInfo(track.id, track.albumId).getOrNull()
+            val credits = api.trackCredits(track.id).getOrNull().orEmpty()
+            _state.update { st ->
+                val modal = st.activeModal
+                if (modal is ActiveModal.TrackAbout && modal.track.id == track.id) {
+                    st.copy(activeModal = modal.copy(info = info, credits = credits, loading = false))
+                } else {
+                    st
+                }
+            }
+        }
+    }
+
+    // ---------- Likes, Dislikes, Pins ----------
+
+    // ---------- Likes, Dislikes, Pins & Collection (delegated to LibraryController) ----------
+
+    fun toggleLike(track: Track) = libraryController.toggleLike(track)
+    fun toggleDislike(track: Track) = libraryController.toggleDislike(track)
+    fun togglePin(target: String) = libraryController.togglePin(target)
+    fun toggleLikeAlbum(album: Album) = libraryController.toggleLikeAlbum(album)
+    fun toggleLikePlaylist(playlist: Playlist) = libraryController.toggleLikePlaylist(playlist)
+    fun toggleLikeArtist(artistId: String, artistName: String = "") = libraryController.toggleLikeArtist(artistId, artistName)
+    fun toggleDislikeArtist(artistId: String, artistName: String = "") = libraryController.toggleDislikeArtist(artistId, artistName)
+    fun playTrailer(path: String, fallbackTitle: String = strings.trailer) = libraryController.playTrailer(path, fallbackTitle)
+    fun loadCollection() = libraryController.loadCollection()
+    fun selectCollectionPlaylistTab(index: Int) = libraryController.selectCollectionPlaylistTab(index)
+    fun selectCollectionAlbumTab(index: Int) = libraryController.selectCollectionAlbumTab(index)
+    fun startTrackWave(track: Track) = libraryController.startTrackWave(track)
+    fun addTrackToPlaylist(track: Track, playlist: Playlist) = libraryController.addTrackToPlaylist(track, playlist)
+    fun addTracksToPlaylist(tracks: List<Track>, playlist: Playlist) = libraryController.addTracksToPlaylist(tracks, playlist)
+    fun createNewPlaylist(title: String) = libraryController.createNewPlaylist(title)
+    fun editPlaylist(uid: String, kind: String, title: String, description: String) =
+        libraryController.editPlaylist(uid, kind, title, description)
+    fun deleteUserPlaylist(uid: String, kind: String) = libraryController.deleteUserPlaylist(uid, kind)
+
+    // ---------- Pages & Search (delegated to PagesController) ----------
+
+    fun loadSearchLanding() = pagesController.loadSearchLanding()
+    fun loadSearchHistory() = pagesController.loadSearchHistory()
+    fun recordSearchClick(
+        blockType: String,
+        rawId: String,
+        clickType: String = "navigate",
+        blockPosition: Int = 0,
+        position: Int = 0,
+        track: Track? = null,
+        card: Card? = null,
+    ) = pagesController.recordSearchClick(blockType, rawId, clickType, blockPosition, position, track, card)
+    fun selectSearchTab(index: Int) = pagesController.selectSearchTab(index)
+    fun updateSearchQuery(query: String) = pagesController.updateSearchQuery(query)
+    fun updateListFilter(query: String) = pagesController.updateListFilter(query)
+    internal fun loadListPage(target: String, fallbackTitle: String) = pagesController.loadListPage(target, fallbackTitle)
+    fun playArtist(artistId: String, artistName: String = "") = pagesController.playArtist(artistId, artistName)
+    internal fun loadArtist(id: String) = pagesController.loadArtist(id)
+    internal fun loadMyArtists() = pagesController.loadMyArtists()
+    fun loadLanding(skeletonId: String) = pagesController.loadLanding(skeletonId)
+    fun selectLandingTab(skeletonId: String, tabIndex: Int) = pagesController.selectLandingTab(skeletonId, tabIndex)
+    internal fun loadCollectionSection(block: String, title: String) = pagesController.loadCollectionSection(block, title)
+    internal fun loadChart() = pagesController.loadChart()
+    internal fun loadHistory() = pagesController.loadHistory()
+    fun selectHistoryDay(index: Int) = pagesController.selectHistoryDay(index)
+}

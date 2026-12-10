@@ -1,0 +1,305 @@
+package com.yawave.app.ui.i18n
+
+import androidx.compose.runtime.staticCompositionLocalOf
+import com.yawave.app.ui.state.HotkeyAction
+import com.yawave.app.ui.state.ThemeMode
+
+/**
+ * Strongly-typed UI string table for YaWave.
+ * Provided to the Compose tree via [LocalStrings] based on [com.yawave.app.ui.state.AppUiState.lang].
+ */
+interface AppStrings {
+    val langCode: String
+
+    // Navigation & sections
+    val navWave: String
+    val navWaveShort: String
+    val navSearch: String
+    val navTrends: String
+    val navTrendsShort: String
+    val navConcerts: String
+    val navNonMusic: String
+    val navCollection: String
+    val navProfile: String
+    val navSectionFallback: String
+    val navWaveForTwoSuffix: String
+    val back: String
+    val close: String
+    val cancel: String
+    val apply: String
+    val save: String
+    val create: String
+    val delete: String
+    val deletePlaylist: String
+    val orWord: String
+    val reset: String
+    val clear: String
+    val more: String
+    val open: String
+    val openInBrowser: String
+    val retry: String
+    val collapse: String
+    val readMore: String
+    val emptyHere: String
+    val loadingError: String
+    val authRequired: String
+
+    // Common media & actions
+    val play: String
+    val listen: String
+    val pause: String
+    val previous: String
+    val next: String
+    val shuffle: String
+    val repeat: String
+    val volume: String
+    val like: String
+    val unlike: String
+    val dislike: String
+    val removeFromCollection: String
+    val addToCollection: String
+    val removeFromLikes: String
+    val removeFromLiked: String
+    val removeFromDisliked: String
+    val repeatTrack: String
+    val pin: String
+    val unpin: String
+    val pinWave: String
+    val unpinWave: String
+    val share: String
+    val copyLink: String
+    val linkCopied: String
+    val htmlCode: String
+    val htmlCodeCopied: String
+    val download: String
+    val downloadUnavailable: String
+    val trailer: String
+    val trailerUnavailable: String
+    val track: String
+    val album: String
+    val artist: String
+    val playlist: String
+    val likesTitle: String
+    val dislikesTitle: String
+    val explicitAgeRestriction: String
+
+    // Player & Fullscreen & TrackInfoPanel
+    val nothingPlaying: String
+    val nowPlaying: String
+    fun nowPlayingSource(source: String): String
+    fun sourceLabel(source: String): String
+    val queue: String
+    val nextInQueue: String
+    val openQueue: String
+    val lyrics: String
+    val lyricsTab: String
+    val showLyrics: String
+    val noLyricsYet: String
+    fun lyricsWriters(writers: String): String
+    val similarTracks: String
+    val similarArtists: String
+    val trackMenu: String
+    val aboutTrack: String
+    val soundSettings: String
+    val playNext: String
+    val addToQueueEnd: String
+    val addToPlaylist: String
+    val goToAlbum: String
+    val goToArtist: String
+    val goToArtists: String
+    val trackAddedNext: String
+    val trackAddedToEnd: String
+    val audioLoadFailed: String
+
+    // Wave
+    val myWave: String
+    val myWaveForTwo: String
+    val myWaveByTrack: String
+    val myWaveByAlbum: String
+    val myWaveByPlaylist: String
+    val myWaveByArtist: String
+    val tuneWave: String
+    val tuneWaveShort: String
+    fun tuneWaveWithCount(count: Int): String
+    val backToMyWave: String
+    val waveSettingsTitle: String
+    val waveSettingsLoadFailed: String
+    val waveStartFailed: String
+    val waveNextLoadFailed: String
+    val waveForTwoCreateFailed: String
+    fun waveForTwoInvite(id: String): String
+
+    // Auth
+    val authSubtitle: String
+    val authButton: String
+    fun authEnterCodeAt(url: String): String
+    fun authOpenUrl(url: String): String
+    val authWaitingBrowser: String
+    fun authPlatform(platformName: String): String
+    val logout: String
+    val userFallback: String
+
+    // Account menu & Modals
+    val appearance: String
+    val themeSystem: String
+    val themeLight: String
+    val themeDark: String
+    fun themeWithMode(mode: ThemeMode): String
+    val language: String
+    val languageRussian: String
+    val languageEnglish: String
+    val settings: String
+    val hotkeys: String
+    val listeningHistory: String
+    val aboutApp: String
+    val unofficialClient: String
+    val aboutClientBanner: String
+    val aboutDisclaimer: String
+    val aboutUserAgreement: String
+    val aboutRecommendationRules: String
+    val aboutCopyrightHolders: String
+    val aboutHelp: String
+    val newPlaylist: String
+    val createPlaylist: String
+    val editPlaylist: String
+    val playlistTitleLabel: String
+    val playlistTitlePlaceholder: String
+    val playlistDescriptionLabel: String
+    val editTitle: String
+    val editDescription: String
+    val addDescription: String
+    val changeCover: String
+    val changeCoverUnavailable: String
+    val openPlaylist: String
+
+    // Sound quality & Equalizer
+    val audioQuality: String
+    val qualitySuperb: String
+    val qualitySuperbDesc: String
+    val qualitySuperbMenuDesc: String
+    val qualityOptimal: String
+    val qualityOptimalDesc: String
+    val qualityEconomy: String
+    val qualityEconomyDesc: String
+    fun qualityToast(quality: Int): String
+    val equalizer: String
+    val eqPreamp: String
+    val enabledLabel: String
+    val disabledLabel: String
+    fun eqPresetName(index: Int): String
+
+    // Settings page
+    val settingsWaveMotion: String
+    val settingsWaveMotionDesc: String
+    val settingsSidebarSections: String
+    val settingsNormalizeVolume: String
+    val settingsNormalizeVolumeDesc: String
+    val settingsCrossfade: String
+    val settingsCrossfadeDesc: String
+    fun secondsShort(seconds: Int): String
+    val settingsLogVolume: String
+    val settingsLogVolumeDesc: String
+    val settingsAddToEnd: String
+    val settingsAllowExplicit: String
+    val settingsAllowExplicitDesc: String
+    val settingsLessAi: String
+    val settingsLessAiDesc: String
+    val settingsAutostart: String
+    val settingsAutostartDesc: String
+    val settingsInterfaceLanguage: String
+    val settingsClearCache: String
+    val cacheCleared: String
+
+    // Hotkeys
+    fun hotkeyLabel(action: HotkeyAction): String
+    val spaceKeyName: String
+
+    // Collection & Playlists & Library
+    val myPlaylists: String
+    val favoriteAlbums: String
+    val favoriteArtists: String
+    val noFavoriteArtists: String
+    val podcastsAndBooks: String
+    val collectionLoadFailed: String
+    val pinnedToSidebar: String
+    val unpinnedFromSidebar: String
+    val pinUpdateFailed: String
+    val albumAddedToCollection: String
+    val albumRemovedFromCollection: String
+    val albumLikeUpdateFailed: String
+    val playlistAddedToCollection: String
+    val playlistRemovedFromCollection: String
+    val playlistLikeUpdateFailed: String
+    fun artistAddedToCollection(name: String): String
+    fun artistRemovedFromCollection(name: String): String
+    val artistLikeUpdateFailed: String
+    fun artistDisliked(name: String): String
+    fun artistUndisliked(name: String): String
+    val artistDislikeUpdateFailed: String
+    fun addedToPlaylist(title: String): String
+    val addToPlaylistFailed: String
+    fun playlistCreated(title: String): String
+    val createPlaylistFailed: String
+    val playlistUpdated: String
+    val playlistDeleted: String
+
+    // Search
+    val searchPlaceholder: String
+    fun searchTitle(query: String): String
+    val searchTabPopular: String
+    val searchTabHistory: String
+    val searchHistoryTitle: String
+    val searchHistoryEmpty: String
+    val searchRecentlySearched: String
+    val searchNothingFound: String
+    val searchNewPlaylists: String
+    val searchCollections: String
+    val tracks: String
+    val albums: String
+    val artists: String
+    val playlists: String
+    val chart: String
+    val chartEmpty: String
+
+    // Artist, List, Landing, History
+    val artistLoadFailed: String
+    val popularTracks: String
+    val newRelease: String
+    val popularReleases: String
+    val compilations: String
+    fun artistAlbumsTitle(name: String): String
+    fun artistReleasesTitle(name: String): String
+    val searchTrackPlaceholder: String
+    val trackListFallback: String
+    fun diskHeader(disk: Int): String
+    fun tracksCount(count: Int): String
+    val concertsForYou: String
+    val concertsNotFound: String
+    val historyShort: String
+    val recentlyPlayed: String
+    val favoriteTracks: String
+    val supportArtist: String
+    val historyEmpty: String
+    val listeningSessionFallback: String
+    val categoryFallback: String
+    val topForYou: String
+    val artistTracksTitle: String
+    val artistTracksNotFound: String
+    val artistTracksLoadFailed: String
+    val chartLoadFailed: String
+    val sectionLoadFailed: String
+    val albumEmpty: String
+    val albumLoadFailed: String
+    val playlistEmpty: String
+    val playlistLoadFailed: String
+    val tracksLoadFailed: String
+    val openPageFailed: String
+    val openedInBrowser: String
+    fun unknownList(target: String): String
+    fun invalidPlaylistAddress(target: String): String
+}
+
+fun stringsForLang(lang: String): AppStrings =
+    if (lang.equals("en", ignoreCase = true)) EnStrings else RuStrings
+
+val LocalStrings = staticCompositionLocalOf<AppStrings> { RuStrings }

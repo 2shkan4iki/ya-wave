@@ -1,0 +1,251 @@
+package com.yawave.app.ui.state
+
+import com.yawave.app.audio.AudioEqSettings
+import com.yawave.app.network.model.Album
+import com.yawave.app.network.model.Artist
+import com.yawave.app.network.model.ArtistFull
+import com.yawave.app.network.model.Card
+import com.yawave.app.network.model.ChartTrack
+import com.yawave.app.network.model.HistoryDay
+import com.yawave.app.network.model.LBlock
+import com.yawave.app.network.model.Lyrics
+import com.yawave.app.network.model.Pin
+import com.yawave.app.network.model.Playlist
+import com.yawave.app.network.model.RgbColor
+import com.yawave.app.network.model.SearchLanding
+import com.yawave.app.network.model.SearchResult
+import com.yawave.app.network.model.Skeleton
+import com.yawave.app.network.model.Track
+import com.yawave.app.network.model.TrackInfo
+import com.yawave.app.network.model.UserCollection
+import com.yawave.app.network.model.WaveSettingGroup
+import com.yawave.app.network.model.WheelItem
+import com.yawave.app.ui.components.isLikesTarget
+
+enum class RepeatMode { Off, All, One }
+
+enum class PlayerSidePanel { None, Queue, Lyrics, Similar }
+
+enum class WaveAnimationStyle { Original, Aura }
+
+enum class ThemeMode { System, Light, Dark }
+
+data class PlayerUiState(
+    val queue: List<Track> = emptyList(),
+    val index: Int = -1,
+    val isPlaying: Boolean = false,
+    val positionSec: Float = 0f,
+    val formatLabel: String = "",
+    val volume: Float = 0.8f,
+    val muted: Boolean = false,
+    val shuffle: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.Off,
+    val fullscreenOpen: Boolean = false,
+    val sidePanel: PlayerSidePanel = PlayerSidePanel.None,
+    val lyrics: Lyrics? = null,
+    val lyricsLoading: Boolean = false,
+    val similarTracks: List<Track> = emptyList(),
+    val sourceTitle: String = "",
+    val sourceHeader: String = "",
+    val sourceTarget: String = "",
+    val isWaveQueue: Boolean = false,
+) {
+    val currentTrack: Track? get() = queue.getOrNull(index)
+    val durationSec: Float get() = ((currentTrack?.durationMs ?: 0L) / 1000f).coerceAtLeast(0f)
+    val progress: Float get() = if (durationSec > 0f) (positionSec / durationSec).coerceIn(0f, 1f) else 0f
+}
+
+data class WaveUiState(
+    val wheel: List<WheelItem> = emptyList(),
+    val selectedWheelIndex: Int = 0,
+    val settingGroups: List<WaveSettingGroup> = emptyList(),
+    val settingsLoading: Boolean = false,
+    val settingsError: String? = null,
+    val selectedSettings: Set<String> = emptySet(),
+    val sessionId: String = "",
+    val activeStation: String = "",
+    val tracks: List<Track> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+) {
+    val selectedItem: WheelItem? get() = wheel.getOrNull(selectedWheelIndex)
+}
+
+data class CollectionUiState(
+    val data: UserCollection? = null,
+    val selectedPlaylistTab: Int = 0,
+    val selectedAlbumTab: Int = 0,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class CollectionSectionUiState(
+    val block: String = "",
+    val title: String = "",
+    val tabs: List<Pair<String, List<Card>>> = emptyList(),
+    val selectedTab: Int = 0,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class SearchUiState(
+    val query: String = "",
+    val selectedTab: Int = 0,
+    val landing: SearchLanding? = null,
+    val historyTracks: List<Track> = emptyList(),
+    val historyCards: List<Card> = emptyList(),
+    val historyLoading: Boolean = false,
+    val suggestions: List<String> = emptyList(),
+    val result: SearchResult? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class ListPageUiState(
+    val target: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val covers: List<String> = emptyList(),
+    val tracks: List<Track> = emptyList(),
+    val filterQuery: String = "",
+    val album: Album? = null,
+    val playlist: Playlist? = null,
+    val isOwnPlaylist: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class ArtistPageUiState(
+    val id: String = "",
+    val data: ArtistFull? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class MyArtistsUiState(
+    val artists: List<Artist> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class LandingPageUiState(
+    val skeletonId: String = "",
+    val skeleton: Skeleton? = null,
+    val blocks: Map<String, LBlock> = emptyMap(),
+    val selectedTab: Int = 0,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class HistoryUiState(
+    val days: List<HistoryDay> = emptyList(),
+    val selectedDayIndex: Int = 0,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class ChartUiState(
+    val tracks: List<ChartTrack> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class TrackInfoPanelUiState(
+    val track: Track,
+    val album: Album? = null,
+    val albumTrackCount: Int = 0,
+    val lyrics: Lyrics? = null,
+    val similarTracks: List<Track> = emptyList(),
+    val info: TrackInfo? = null,
+    val credits: List<Pair<String, String>> = emptyList(),
+    val loading: Boolean = true,
+)
+
+sealed interface ActiveModal {
+    data object AccountMenu : ActiveModal
+    data class TrackMenu(val track: Track) : ActiveModal
+    data class TrackAbout(
+        val track: Track,
+        val info: TrackInfo? = null,
+        val credits: List<Pair<String, String>> = emptyList(),
+        val loading: Boolean = true,
+    ) : ActiveModal
+    data object WaveTune : ActiveModal
+    data object SoundSettings : ActiveModal
+    data object Shortcuts : ActiveModal
+    data object About : ActiveModal
+    data object CreatePlaylist : ActiveModal
+    data class EditPlaylist(val playlist: Playlist) : ActiveModal
+}
+
+enum class NavDirection {
+    Tab,
+    Forward,
+    Back,
+}
+
+data class AppUiState(
+    val route: AppRoute = AppRoute.Wave,
+    val navDirection: NavDirection = NavDirection.Tab,
+    val canBack: Boolean = false,
+    val canForward: Boolean = false,
+    val darkTheme: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.Dark,
+    val customAccent: Boolean = false,
+    val waveAnimationStyle: WaveAnimationStyle = WaveAnimationStyle.Original,
+    val waveMotion: Boolean = true,
+    val smoothMotion: Boolean = true,
+    val hideNavTrends: Boolean = false,
+    val hideNavConcerts: Boolean = false,
+    val hideNavNonMusic: Boolean = false,
+    val normalizeVolume: Boolean = false,
+    val crossfade: Boolean = false,
+    val crossfadeSecs: Int = 5,
+    val addToEnd: Boolean = false,
+    val allowExplicit: Boolean = true,
+    val lessAi: Boolean = false,
+    val autostart: Boolean = false,
+    val lang: String = "ru",
+    val audioQuality: Int = 0,
+    val logVolume: Boolean = false,
+    val eq: AudioEqSettings = AudioEqSettings(),
+    val sidebarCollapsed: Boolean = false,
+    val uid: String = "",
+    val accountName: String = "",
+    val accountLogin: String = "",
+    val avatarUrl: String? = null,
+    val likesCover: String? = null,
+    val hasPlus: Boolean = false,
+    val pins: List<Pin> = emptyList(),
+    val likedTrackIds: Set<String> = emptySet(),
+    val dislikedTrackIds: Set<String> = emptySet(),
+    val likedAlbumIds: Set<String> = emptySet(),
+    val likedPlaylistKeys: Set<String> = emptySet(),
+    val likedArtistIds: Set<String> = emptySet(),
+    val dislikedArtistIds: Set<String> = emptySet(),
+    val userPlaylists: List<Playlist> = emptyList(),
+    val player: PlayerUiState = PlayerUiState(),
+    val wave: WaveUiState = WaveUiState(),
+    val collection: CollectionUiState = CollectionUiState(),
+    val collectionSection: CollectionSectionUiState = CollectionSectionUiState(),
+    val search: SearchUiState = SearchUiState(),
+    val listPage: ListPageUiState = ListPageUiState(),
+    val artistPage: ArtistPageUiState = ArtistPageUiState(),
+    val myArtists: MyArtistsUiState = MyArtistsUiState(),
+    val landings: Map<String, LandingPageUiState> = emptyMap(),
+    val history: HistoryUiState = HistoryUiState(),
+    val chart: ChartUiState = ChartUiState(),
+    val activeModal: ActiveModal? = null,
+    val trackInfoPanel: TrackInfoPanelUiState? = null,
+    val hotkeys: Map<HotkeyAction, List<String?>> = defaultHotkeyBindings(),
+    val capturingHotkey: Pair<HotkeyAction, Int>? = null,
+    val toast: String? = null,
+) {
+    val activeWaveColor: RgbColor?
+        get() = player.currentTrack?.color ?: wave.selectedItem?.color
+
+    val resolvedLikesCover: String?
+        get() = pins.firstOrNull { isLikesTarget(it.target) && !it.cover.isNullOrBlank() }?.cover
+            ?: likesCover?.takeIf { it.isNotBlank() }
+            ?: collection.data?.likesCover?.takeIf { it.isNotBlank() }
+}
