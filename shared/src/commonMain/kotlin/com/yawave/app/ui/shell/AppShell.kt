@@ -18,12 +18,19 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -375,7 +382,8 @@ fun AppShell(
                             } else {
                                 Modifier.background(colors.backgroundColorPrimaryEnabledContent)
                             },
-                        ),
+                        )
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
                 ) {
                     pageContent(true)
                 }
@@ -424,7 +432,11 @@ fun AppShell(
             }
         } else {
             val typo = YaWaveTheme.typography
-            Row(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding(),
+            ) {
                 val renderNavbar: @Composable () -> Unit = {
                     DesktopNavbar(
                         currentRoute = state.route,
@@ -658,6 +670,7 @@ fun AppShell(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color.Black.copy(alpha = 0.5f))
+                        .safeDrawingPadding()
                         .padding(12.dp),
                 ) {
                     TrackInfoSidePanel(
@@ -709,6 +722,7 @@ fun AppShell(
             exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 2 },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
                 .padding(bottom = if (narrow) 132.dp else 96.dp),
         ) {
             val msg = state.toast ?: lastToast.orEmpty()
