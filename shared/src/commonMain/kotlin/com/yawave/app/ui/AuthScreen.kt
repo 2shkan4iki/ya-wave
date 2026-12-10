@@ -1,11 +1,13 @@
 package com.yawave.app.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import com.yawave.app.ui.i18n.LocalStrings
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,12 +21,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import com.yawave.app.ui.components.YaDivider
-import com.yawave.app.ui.components.YaSpinner
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -32,9 +42,12 @@ import androidx.compose.ui.unit.sp
 import com.yawave.app.auth.AuthUiState
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.DeviceCodeResponse
-import com.yawave.app.ui.assets.YaIconId
-import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.YaDivider
+import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.YaWaveLogoMark
+import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlinx.coroutines.delay
 
 @Composable
 fun LoginScreen(
@@ -71,10 +84,8 @@ fun LoginScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(sizes.spacerSizeM),
             ) {
-                YaIcon(
-                    icon = YaIconId.LogoMark,
-                    size = 32.dp,
-                    tint = colors.controlsColorPrimaryDefaultEnabled,
+                YaWaveLogoMark(
+                    size = 34.dp,
                 )
                 Text(
                     text = "YaWave",
@@ -155,8 +166,44 @@ private fun DeviceCodeBlock(
     val colors = YaWaveTheme.colors
     val sizes = YaWaveTheme.sizes
     val typo = YaWaveTheme.typography
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
     val codeBoxShape = RoundedCornerShape(sizes.radiusSizeL)
     val pillShape = RoundedCornerShape(sizes.radiusSizeXxxl)
+
+    val codeInteraction = remember { MutableInteractionSource() }
+    val codeHovered by codeInteraction.collectIsHoveredAsState()
+    var copied by remember(deviceCode.userCode) { mutableStateOf(false) }
+    var copyNonce by remember(deviceCode.userCode) { mutableIntStateOf(0) }
+    LaunchedEffect(copyNonce) {
+        if (copyNonce > 0) {
+            copied = true
+            delay(2_000L)
+            copied = false
+        }
+    }
+
+    val initialSeconds = minOf(deviceCode.expiresIn.coerceAtLeast(1), 300)
+    var remainingSec by remember(deviceCode.deviceCode) { mutableIntStateOf(initialSeconds) }
+    LaunchedEffect(deviceCode.deviceCode) {
+        remainingSec = initialSeconds
+        while (remainingSec > 0) {
+            delay(1_000L)
+            remainingSec = (remainingSec - 1).coerceAtLeast(0)
+        }
+    }
+    val mm = remainingSec / 60
+    val ss = remainingSec % 60
+    val formattedTimer = "$mm:${ss.toString().padStart(2, '0')}"
+
+    val codeBorderColor by animateColorAsState(
+        targetValue = when {
+            copied -> colors.controlsColorPrimaryDefaultEnabled
+            codeHovered -> colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.6f)
+            else -> colors.outlineColorPrimaryDisabled
+        },
+        animationSpec = tween(160),
+    )
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -174,8 +221,21 @@ private fun DeviceCodeBlock(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(codeBoxShape)
-                .background(colors.backgroundColorPrimaryEnabledPopover)
-                .border(1.dp, colors.outlineColorPrimaryDisabled, codeBoxShape)
+                .background(
+                    if (codeHovered) colors.controlsColorSecondaryDefaultHovered
+                    else colors.backgroundColorPrimaryEnabledPopover,
+                )
+                .border(1.dp, codeBorderColor, codeBoxShape)
+                .hoverable(codeInteraction)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(
+                    interactionSource = codeInteraction,
+                    indication = null,
+                    onClick = {
+                        clipboard.setText(AnnotatedString(deviceCode.userCode))
+                        copyNonce++
+                    },
+                )
                 .padding(vertical = sizes.spacerSizeL, horizontal = sizes.spacerSizeXl),
             contentAlignment = Alignment.Center,
         ) {
@@ -188,6 +248,13 @@ private fun DeviceCodeBlock(
                 color = colors.controlsColorPrimaryDefaultEnabled,
             )
         }
+
+        Text(
+            text = if (copied) strings.authCodeCopied else strings.authCodeValidFor(formattedTimer),
+            fontSize = typo.fontSizeLabelS,
+            color = if (copied) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorPrimaryTextEnabled,
+            textAlign = TextAlign.Center,
+        )
 
         Row(
             verticalAlignment = Alignment.CenterVertically,

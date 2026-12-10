@@ -13,7 +13,7 @@ kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
 ktor = "3.6.2"
 material3 = "1.13.0"
-coil = "3.3.0"
+coil = "3.7.0"
 
 [libraries]
 androidx-lifecycle-viewmodelCompose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "androidx-lifecycle" }

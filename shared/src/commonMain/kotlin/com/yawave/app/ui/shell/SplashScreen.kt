@@ -20,20 +20,22 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.zIndex
 import kotlin.math.PI
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
@@ -49,28 +51,27 @@ internal const val SPLASH_FADE_OUT_DURATION_MS = 200
 internal const val SPLASH_MAX_FRAME_DELTA_MS = 50f
 
 /**
- * Unified, continuous frame state for the 3.0-second Yandex Music startup animation.
+ * Unified, continuous frame state for the 3.0-second YaWave startup animation.
  *
- * A single 12-ray Yandex Music logo morphs smoothly through every phase without switching shapes:
- * 1. `0.00..0.06`: brief dark/light lead-in before the spark ignites.
- * 2. `0.06..0.34`: blooms outward from a spark into a large volumetric golden-amber starburst.
- * 3. `0.34..0.58`: rays tighten into sharp golden needles and contract smoothly into the final 1x logo mark.
- * 4. `0.58..0.92`: crisp Yandex Music starburst mark holds steadily in the center.
- * 5. `0.92..1.00`: mark softly dissolves right before the 200ms overlay fade-out.
+ * A single continuous lilac soundwave pulse morphs smoothly through every phase:
+ * 1. `0.00..0.04`: brief dark/light lead-in before ignition.
+ * 2. `0.04..0.34`: Sonic Bloom — waveform unfolds symmetrically from center with lilac aura,
+ *    harmonic ghost echo trails, and expanding acoustic rings.
+ * 3. `0.34..0.58`: Crystallize — expanded wave contracts smoothly into the crisp 1x YaWave mark.
+ * 4. `0.58..0.92`: Hold — crisp mark holds with subtle breath settle, landing ring, and specular sheen.
+ * 5. `0.92..1.00`: Dissolve — soft scale-down and fade-out before the 200ms overlay fade.
  */
 internal data class SplashFrameState(
-    /** Scale of the unified 12-ray logo relative to its settled 1.0x size. */
     val logoScale: Float,
-    /** Overall opacity of the animated logo (0..1). */
     val logoAlpha: Float,
-    /** Volumetric golden-amber glow & feathered ray extension intensity (0..1). */
     val glowIntensity: Float,
-    /** How wide/soft vs needle-sharp the extended light rays are (0 = soft wide bloom, 1 = sharp needles). */
-    val raySharpness: Float,
-    /** Extra radial stretch of the glowing light streaks beyond the solid logo tips (0..1). */
-    val rayStretch: Float,
-    /** Continuous rotation in degrees, settling cleanly at 0° for the final logo mark. */
+    val unfold: Float,
+    val waveAmp: Float,
+    val ripple: Float,
+    val ringAlpha: Float,
+    val shimmerPos: Float,
     val rotationDeg: Float,
+    val isHoldPhase: Boolean,
 )
 
 internal fun evaluateSplashFrame(progress: Float): SplashFrameState {
@@ -81,72 +82,101 @@ internal fun evaluateSplashFrame(progress: Float): SplashFrameState {
             logoScale = 0f,
             logoAlpha = 0f,
             glowIntensity = 0f,
-            raySharpness = 1f,
-            rayStretch = 0f,
+            unfold = 0f,
+            waveAmp = 0f,
+            ripple = 0f,
+            ringAlpha = 0f,
+            shimmerPos = -1f,
             rotationDeg = 0f,
+            isHoldPhase = false,
         )
     }
 
     return when {
-        // Phase 1: Ignition & volumetric bloom (0.04 .. 0.34)
+        // Phase 1: Ignition & Sonic Bloom (0.04 .. 0.34)
         t < 0.34f -> {
             val u = (t - 0.04f) / 0.30f
-            val easeOut = 1f - (1f - u).pow(3)
-            val alphaIn = (u / 0.14f).coerceIn(0f, 1f)
+            val eo = easeOutCubic(u)
+            val alphaIn = (u / 0.16f).coerceIn(0f, 1f)
             SplashFrameState(
-                logoScale = lerp(0.18f, 4.6f, easeOut),
+                logoScale = lerp(0.28f, 2.35f, eo),
                 logoAlpha = alphaIn,
-                glowIntensity = lerp(0.35f, 1.0f, easeOut) * alphaIn,
-                raySharpness = lerp(0.28f, 0.12f, easeOut),
-                rayStretch = lerp(0.35f, 1.0f, easeOut),
-                rotationDeg = lerp(-24f, -6f, easeOut),
+                glowIntensity = lerp(0.30f, 1.0f, eo) * alphaIn,
+                unfold = easeOutQuart((u / 0.85f).coerceIn(0f, 1f)),
+                waveAmp = lerp(0.32f, 0.14f, eo),
+                ripple = eo,
+                ringAlpha = sin(u * PI.toFloat()) * 0.55f,
+                shimmerPos = -1f,
+                rotationDeg = lerp(-5.5f, -1.2f, eo),
+                isHoldPhase = false,
             )
         }
 
-        // Phase 2: Continuous contraction & needle-sharp crystallization into the 1x mark (0.34 .. 0.58)
+        // Phase 2: Contraction & Crystallization into 1x mark (0.34 .. 0.58)
         t < 0.58f -> {
             val u = (t - 0.34f) / 0.24f
-            val easeInOut = easeInOutCubic(u)
-            val sharpCurve = easeInOutQuad(u)
-            val glowFade = (1f - u).pow(1.75f)
+            val eio = easeInOutCubic(u)
             SplashFrameState(
-                logoScale = lerp(4.6f, 1.0f, easeInOut),
+                logoScale = lerp(2.35f, 1.0f, eio),
                 logoAlpha = 1f,
-                glowIntensity = glowFade,
-                raySharpness = lerp(0.12f, 1.0f, sharpCurve),
-                rayStretch = (1f - easeInOut).pow(1.15f),
-                rotationDeg = lerp(-6f, 0f, easeInOut),
+                glowIntensity = (1f - u).pow(1.65f),
+                unfold = 1f,
+                waveAmp = lerp(0.14f, 0f, eio),
+                ripple = lerp(1.0f, 1.6f, eio),
+                ringAlpha = (1f - eio) * 0.28f,
+                shimmerPos = -1f,
+                rotationDeg = lerp(-1.2f, 0f, eio),
+                isHoldPhase = false,
             )
         }
 
-        // Phase 3: Crisp Yandex Music logo mark hold (0.58 .. 0.92)
+        // Phase 3: Crisp YaWave Hold (0.58 .. 0.92)
         t < 0.92f -> {
             val u = (t - 0.58f) / 0.34f
-            // Gentle micro-settle as the logo lands
             val settle = 1f - 0.015f * sin(u * PI.toFloat())
+            val landU = (u / 0.38f).coerceIn(0f, 1f)
+            val shimmerPos = if (u < 0.72f) lerp(-0.2f, 1.2f, easeInOutCubic(u / 0.72f)) else -1f
             SplashFrameState(
                 logoScale = settle,
                 logoAlpha = 1f,
                 glowIntensity = 0f,
-                raySharpness = 1f,
-                rayStretch = 0f,
+                unfold = 1f,
+                waveAmp = 0f,
+                ripple = landU,
+                ringAlpha = (1f - landU) * (1f - landU) * 0.32f,
+                shimmerPos = shimmerPos,
                 rotationDeg = 0f,
+                isHoldPhase = true,
             )
         }
 
-        // Phase 4: Soft dissolve before overlay fade-out (0.92 .. 1.00)
+        // Phase 4: Soft Dissolve (0.92 .. 1.00)
         else -> {
             val u = ((t - 0.92f) / 0.08f).coerceIn(0f, 1f)
             SplashFrameState(
                 logoScale = lerp(1.0f, 0.92f, u),
                 logoAlpha = (1f - u).coerceIn(0f, 1f),
                 glowIntensity = 0f,
-                raySharpness = 1f,
-                rayStretch = 0f,
+                unfold = 1f,
+                waveAmp = 0f,
+                ripple = 1f,
+                ringAlpha = 0f,
+                shimmerPos = -1f,
                 rotationDeg = 0f,
+                isHoldPhase = false,
             )
         }
     }
+}
+
+private fun easeOutCubic(x: Float): Float {
+    val t = x.coerceIn(0f, 1f)
+    return 1f - (1f - t).pow(3)
+}
+
+private fun easeOutQuart(x: Float): Float {
+    val t = x.coerceIn(0f, 1f)
+    return 1f - (1f - t).pow(4)
 }
 
 private fun easeInOutCubic(x: Float): Float {
@@ -154,89 +184,83 @@ private fun easeInOutCubic(x: Float): Float {
     return if (t < 0.5f) 4f * t * t * t else 1f - (-2f * t + 2f).pow(3) / 2f
 }
 
-private fun easeInOutQuad(x: Float): Float {
-    val t = x.coerceIn(0f, 1f)
-    return if (t < 0.5f) 2f * t * t else 1f - (-2f * t + 2f).pow(2) / 2f
-}
-
 private fun lerp(start: Float, end: Float, fraction: Float): Float =
     start + (end - start) * fraction
 
-/**
- * Exact 12-ray asymmetric Yandex Music starburst mark from `sprite.svg#musicLogo` (48x48 viewBox).
- * 36 vertices = 12 rays x (tipEdge1, tipEdge2, innerValley).
- */
-private val MusicLogoMarkPoints: FloatArray = floatArrayOf(
-    42.3995f, 19.3967f,
-    42.2975f, 18.6445f,
-    36.1353f, 17.2059f,
-    39.3184f, 12.4823f,
-    38.9423f, 11.9702f,
-    33.9785f, 14.3989f,
-    34.5267f, 7.7926f,
-    33.9785f, 7.52062f,
-    30.8974f, 12.8244f,
-    27.2702f, 4.84961f,
-    26.586f, 4.84961f,
-    27.4742f, 12.6544f,
-    18.403f, 5.43183f,
-    17.6167f, 5.63795f,
-    24.5992f, 14.3989f,
-    10.7363f, 9.77939f,
-    10.0861f, 10.4976f,
-    22.4764f, 17.514f,
-    5.4304f, 18.9526f,
-    5.25829f, 19.9789f,
-    22.9906f, 21.8956f,
-    8.16941f, 34.0139f,
-    8.85363f, 34.9383f,
-    26.4139f, 25.3528f,
-    22.9566f, 42.1608f,
-    24.017f, 42.1608f,
-    30.7954f, 26.3473f,
-    34.9028f, 38.7036f,
-    35.6211f, 38.1554f,
-    34.0805f, 25.7651f,
-    40.3447f, 32.8495f,
-    40.723f, 32.1313f,
-    36.0673f, 23.3682f,
-    42.6736f, 25.6971f,
-    42.7416f, 24.9767f,
-    37.2317f, 20.5612f,
+private class PreSampledWave(
+    val x: FloatArray,
+    val y: FloatArray,
+    val cumLen: FloatArray,
+    val totalLen: Float,
 )
 
-private data class LogoRayPolar(
-    val angleRad: Float,
-    val baseLength48: Float,
-    val warmth: Float,
-)
-
-/** Hub center of `MusicLogoMarkPoints` (mean of the 12 inner valley points) in 48x48 coordinates. */
-private const val LOGO_HUB_X = 30.26f
-private const val LOGO_HUB_Y = 19.36f
-
 /**
- * Polar descriptors derived directly from the 12 exact tips of `MusicLogoMarkPoints`.
- * Because the glowing light streaks share the exact 12 ray angles of the logo, the bloom
- * contracts seamlessly into the final mark with zero shape-switching.
+ * Exact pre-sampled YaWave continuous rounded-loop soundwave path in 512x512 coordinates,
+ * enabling symmetric center-outward unfolding and organic wave modulation with zero allocations per frame.
  */
-private val LogoRays: List<LogoRayPolar> = List(12) { idx ->
-    val i = idx * 6
-    val tipX = (MusicLogoMarkPoints[i] + MusicLogoMarkPoints[i + 2]) * 0.5f
-    val tipY = (MusicLogoMarkPoints[i + 1] + MusicLogoMarkPoints[i + 3]) * 0.5f
-    val dx = tipX - LOGO_HUB_X
-    val dy = tipY - LOGO_HUB_Y
-    LogoRayPolar(
-        angleRad = atan2(dy.toDouble(), dx.toDouble()).toFloat(),
-        baseLength48 = hypot(dx.toDouble(), dy.toDouble()).toFloat(),
-        warmth = if (idx % 2 == 0) 0.55f else 0.72f,
-    )
+private val YaWaveSplashPath: PreSampledWave = run {
+    val xs = ArrayList<Float>(300)
+    val ys = ArrayList<Float>(300)
+
+    fun addLine(x0: Float, y0: Float, x1: Float, y1: Float, steps: Int = 12) {
+        for (i in 1..steps) {
+            val t = i.toFloat() / steps.toFloat()
+            xs.add(lerp(x0, x1, t))
+            ys.add(lerp(y0, y1, t))
+        }
+    }
+
+    fun addArc(cx: Float, cy: Float, r: Float, a0Deg: Float, a1Deg: Float, steps: Int = 16) {
+        val a0 = a0Deg * PI.toFloat() / 180f
+        val a1 = a1Deg * PI.toFloat() / 180f
+        for (i in 1..steps) {
+            val a = lerp(a0, a1, i.toFloat() / steps.toFloat())
+            xs.add(cx + cos(a) * r)
+            ys.add(cy + sin(a) * r)
+        }
+    }
+
+    xs.add(64f); ys.add(256f)
+    addLine(64f, 256f, 104f, 256f, 8)
+    addArc(104f, 276f, 20f, -90f, 0f, 10)
+    addLine(124f, 276f, 124f, 292f, 6)
+    addArc(144f, 292f, 20f, 180f, 0f, 16)
+    addLine(164f, 292f, 164f, 196f, 16)
+    addArc(184f, 196f, 20f, 180f, 360f, 16)
+    addLine(204f, 196f, 204f, 376f, 24)
+    addArc(224f, 376f, 20f, 180f, 0f, 16)
+    addLine(244f, 376f, 244f, 120f, 30)
+    addArc(264f, 120f, 20f, 180f, 360f, 16)
+    addLine(284f, 120f, 284f, 336f, 26)
+    addArc(304f, 336f, 20f, 180f, 0f, 16)
+    addLine(324f, 336f, 324f, 184f, 20)
+    addArc(344f, 184f, 20f, 180f, 360f, 16)
+    addLine(364f, 184f, 364f, 284f, 16)
+    addArc(384f, 284f, 20f, 180f, 0f, 16)
+    addLine(404f, 284f, 404f, 276f, 4)
+    addArc(424f, 276f, 20f, 180f, 270f, 10)
+    addLine(424f, 256f, 448f, 256f, 8)
+
+    val count = xs.size
+    val xArr = FloatArray(count)
+    val yArr = FloatArray(count)
+    val cum = FloatArray(count)
+    var total = 0f
+    for (i in 0 until count) {
+        xArr[i] = xs[i]
+        yArr[i] = ys[i]
+        if (i > 0) {
+            total += hypot((xArr[i] - xArr[i - 1]).toDouble(), (yArr[i] - yArr[i - 1]).toDouble()).toFloat()
+        }
+        cum[i] = total
+    }
+    PreSampledWave(x = xArr, y = yArr, cumLen = cum, totalLen = total)
 }
 
 /**
- * Full-screen startup splash screen mirroring the original Yandex Music desktop app:
+ * Full-screen startup splash screen:
  * - Renders `content` immediately underneath so session restore, asset loading, and bootstrap run in parallel.
- * - Overlays a `#000000` (dark) or `#FFFFFF` (light) layer with the 3.0s starburst-to-logo animation.
+ * - Overlays a `#000000` (dark) or `#FFFFFF` (light) layer with the 3.0s YaWave soundwave animation.
  * - Fades out over `200ms` (`0ms` when `smoothMotion` is disabled) and unmounts cleanly.
  */
 @Composable
@@ -342,8 +366,7 @@ private fun SplashScreenVisual(
     modifier: Modifier = Modifier,
 ) {
     val bgColor = if (dark) Color.Black else Color.White
-    val logoPath = remember { Path() }
-    val rayPath = remember { Path() }
+    val wavePath = remember { Path() }
 
     BoxWithConstraints(
         modifier = modifier
@@ -356,281 +379,342 @@ private fun SplashScreenVisual(
             },
         contentAlignment = Alignment.Center,
     ) {
-        // Matches original CSS: `.SplashScreen_video { aspect-ratio: 1; width: 65% }`
         val stageSize = min(maxWidth * 0.65f, maxHeight * 0.92f)
 
         Canvas(modifier = Modifier.size(stageSize)) {
-            val frame = evaluateSplashFrame(progressProvider())
-            if (frame.logoAlpha <= 0.001f || frame.logoScale <= 0.001f) return@Canvas
+            val progress = progressProvider().coerceIn(0f, 1f)
+            val f = evaluateSplashFrame(progress)
+            if (f.logoAlpha <= 0.001f || f.logoScale <= 0.001f) return@Canvas
 
-            val center = Offset(size.width * 0.5f, size.height * 0.5f)
+            val cx = size.width * 0.5f
+            val cy = size.height * 0.5f
             val stageMin = min(size.width, size.height)
-            // Settled 1x logo spans ~11.5% of the stage, matching the 2436x2436 original video.
-            val baseMarkSizePx = stageMin * 0.115f
-            val currentMarkSizePx = baseMarkSizePx * frame.logoScale
-            val scale48 = currentMarkSizePx / 48f
-
-            // Hub offset relative to visual center so the starburst rays radiate from the exact logo hub
-            val hubOffset = Offset(
-                x = center.x + (LOGO_HUB_X - 24f) * scale48,
-                y = center.y + (LOGO_HUB_Y - 24f) * scale48,
-            )
+            val baseMarkPx = stageMin * 0.24f
+            val markPx = baseMarkPx * f.logoScale
+            val s = markPx / 512f
 
             withTransform({
-                rotate(degrees = frame.rotationDeg, pivot = center)
+                translate(left = cx, top = cy)
+                rotate(degrees = f.rotationDeg, pivot = Offset.Zero)
             }) {
-                // 1. Soft volumetric golden-amber halo & feathered ray extensions (no expensive blur pass)
-                if (frame.glowIntensity > 0.004f || frame.rayStretch > 0.004f) {
-                    drawUnifiedStarburstGlow(
-                        hub = hubOffset,
-                        scale48 = scale48,
-                        stageMaxRadius = stageMin * 0.48f,
-                        frame = frame,
-                        dark = dark,
-                        rayPath = rayPath,
+                drawBloomAura(
+                    stageMin = stageMin,
+                    baseMarkPx = baseMarkPx,
+                    frame = f,
+                    dark = dark,
+                )
+                drawAcousticRings(
+                    baseMarkPx = baseMarkPx,
+                    frame = f,
+                    dark = dark,
+                )
+                drawEchoTrails(
+                    path = wavePath,
+                    s = s,
+                    frame = f,
+                    dark = dark,
+                    progress = progress,
+                )
+                drawMainWaveform(
+                    path = wavePath,
+                    s = s,
+                    frame = f,
+                    dark = dark,
+                    progress = progress,
+                )
+                if (f.shimmerPos in -0.15f..1.15f) {
+                    drawShimmerPass(
+                        path = wavePath,
+                        s = s,
+                        shimmerPos = f.shimmerPos,
+                        alpha = f.logoAlpha,
                     )
                 }
-
-                // 2. Unified exact 12-ray Yandex Music logo polygon (continuously morphs from bloom to settled 1x mark)
-                drawUnifiedLogoPolygon(
-                    center = center,
-                    scale48 = scale48,
-                    frame = frame,
-                    dark = dark,
-                    path = logoPath,
-                )
             }
         }
     }
 }
 
-private fun DrawScope.drawUnifiedStarburstGlow(
-    hub: Offset,
-    scale48: Float,
-    stageMaxRadius: Float,
+private fun DrawScope.drawBloomAura(
+    stageMin: Float,
+    baseMarkPx: Float,
     frame: SplashFrameState,
     dark: Boolean,
-    rayPath: Path,
 ) {
-    val alpha = frame.logoAlpha.coerceIn(0f, 1f)
-    val glow = frame.glowIntensity.coerceIn(0f, 1f)
-    val stretch = frame.rayStretch.coerceIn(0f, 1f)
-    val sharpness = frame.raySharpness.coerceIn(0f, 1f)
-
-    val coreYellow = Color(0xFFFFE135)
-    val warmGold = if (dark) Color(0xFFFFA600) else Color(0xFFFF9B00)
-    val deepAmber = if (dark) Color(0xFFD65E00) else Color(0xFFDF6A00)
-    val rayBlend = if (dark) BlendMode.Screen else BlendMode.SrcOver
-
-    // Ambient radial halo around the hub (3 layered radial stops emulate soft Gaussian falloff at 0ms cost)
-    if (glow > 0.005f) {
-        val haloRadius = (stageMaxRadius * (0.28f + 0.56f * stretch)).coerceAtLeast(1f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.00f to coreYellow.copy(alpha = (0.62f * glow * alpha).coerceIn(0f, 1f)),
-                0.26f to warmGold.copy(alpha = (0.36f * glow * alpha).coerceIn(0f, 1f)),
-                0.56f to deepAmber.copy(alpha = (0.14f * glow * alpha).coerceIn(0f, 1f)),
-                0.82f to deepAmber.copy(alpha = (0.04f * glow * alpha).coerceIn(0f, 1f)),
+    if (frame.glowIntensity > 0.004f) {
+        val haloR = (stageMin * (0.24f + 0.38f * frame.glowIntensity)).coerceAtLeast(1f)
+        val haloBrush = if (dark) {
+            Brush.radialGradient(
+                0.00f to Color(0xFFD4B5FF).copy(alpha = (0.34f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
+                0.32f to Color(0xFF9B6BFF).copy(alpha = (0.18f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
+                0.68f to Color(0xFF6B35D9).copy(alpha = (0.06f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
                 1.00f to Color.Transparent,
-                center = hub,
-                radius = haloRadius,
-            ),
-            radius = haloRadius,
-            center = hub,
-            blendMode = rayBlend,
-        )
-    }
-
-    // Feathered light streaks extending directly along the exact 12 rays of the Yandex Music logo.
-    // Drawing 3 nested widths with decreasing alpha produces silky soft glow edges without Modifier.blur.
-    val baseHalfAngleRad = lerp(0.185f, 0.042f, sharpness)
-    for (ray in LogoRays) {
-        val solidTipLen = ray.baseLength48 * scale48
-        val extraStreak = stageMaxRadius * (0.38f + 0.28f * (ray.baseLength48 / 26.5f)) * stretch
-        val totalLen = (solidTipLen + extraStreak).coerceAtMost(stageMaxRadius)
-        if (totalLen <= 2f) continue
-
-        val midColor = lerpColor(warmGold, deepAmber, ray.warmth)
-
-        // Wide soft outer feather
-        if (glow > 0.01f) {
-            drawFeatheredRay(
-                hub = hub,
-                length = totalLen * 1.12f,
-                angleRad = ray.angleRad,
-                halfAngleRad = baseHalfAngleRad * 2.25f,
-                innerColor = warmGold.copy(alpha = (0.30f * glow * alpha).coerceIn(0f, 1f)),
-                midColor = deepAmber.copy(alpha = (0.16f * glow * alpha).coerceIn(0f, 1f)),
-                blendMode = rayBlend,
-                path = rayPath,
+                center = Offset.Zero,
+                radius = haloR,
             )
-
-            // Medium warm amber sheath
-            drawFeatheredRay(
-                hub = hub,
-                length = totalLen * 1.04f,
-                angleRad = ray.angleRad,
-                halfAngleRad = baseHalfAngleRad * 1.40f,
-                innerColor = coreYellow.copy(alpha = (0.54f * glow * alpha).coerceIn(0f, 1f)),
-                midColor = midColor.copy(alpha = (0.32f * glow * alpha).coerceIn(0f, 1f)),
-                blendMode = rayBlend,
-                path = rayPath,
+        } else {
+            Brush.radialGradient(
+                0.00f to Color(0xFF9B6BFF).copy(alpha = (0.24f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
+                0.45f to Color(0xFF7C4DFF).copy(alpha = (0.10f * frame.glowIntensity * frame.logoAlpha).coerceIn(0f, 1f)),
+                1.00f to Color.Transparent,
+                center = Offset.Zero,
+                radius = haloR,
             )
         }
-
-        // Bright sharp inner light needle (persists through collapse until the rays settle into the 1x logo)
-        val needleAlpha = ((0.55f * glow + 0.40f * stretch) * alpha).coerceIn(0f, 1f)
-        if (needleAlpha > 0.01f) {
-            drawFeatheredRay(
-                hub = hub,
-                length = totalLen * 0.94f,
-                angleRad = ray.angleRad,
-                halfAngleRad = baseHalfAngleRad * 0.58f,
-                innerColor = coreYellow.copy(alpha = needleAlpha),
-                midColor = warmGold.copy(alpha = (needleAlpha * 0.58f).coerceIn(0f, 1f)),
-                blendMode = rayBlend,
-                path = rayPath,
-            )
-        }
-    }
-
-    // Soft bright sun-core over the hub during peak bloom (fades out cleanly as the logo sharpens)
-    if (glow > 0.01f) {
-        val coreRadius = (16.5f * scale48 * lerp(0.85f, 1.35f, glow)).coerceAtLeast(1f)
+        drawCircle(brush = haloBrush, radius = haloR, center = Offset.Zero)
+    } else if (dark) {
+        val haloR = (baseMarkPx * 0.85f).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
-                0.0f to Color(0xFFFFEE55).copy(alpha = (0.95f * glow * alpha).coerceIn(0f, 1f)),
-                0.55f to coreYellow.copy(alpha = (0.78f * glow * alpha).coerceIn(0f, 1f)),
-                1.0f to Color.Transparent,
-                center = hub,
-                radius = coreRadius,
+                0.00f to Color(0xFF9B6BFF).copy(alpha = (0.13f * frame.logoAlpha).coerceIn(0f, 1f)),
+                0.65f to Color(0xFF7C4DFF).copy(alpha = (0.03f * frame.logoAlpha).coerceIn(0f, 1f)),
+                1.00f to Color.Transparent,
+                center = Offset.Zero,
+                radius = haloR,
             ),
-            radius = coreRadius,
-            center = hub,
+            radius = haloR,
+            center = Offset.Zero,
         )
     }
 }
 
-private fun DrawScope.drawFeatheredRay(
-    hub: Offset,
-    length: Float,
-    angleRad: Float,
-    halfAngleRad: Float,
-    innerColor: Color,
-    midColor: Color,
-    blendMode: BlendMode,
-    path: Path,
+private fun DrawScope.drawAcousticRings(
+    baseMarkPx: Float,
+    frame: SplashFrameState,
+    dark: Boolean,
 ) {
-    val tipX = hub.x + cos(angleRad) * length
-    val tipY = hub.y + sin(angleRad) * length
-    val baseRadius = length * 0.22f
-    val leftBaseX = hub.x + cos(angleRad - halfAngleRad) * baseRadius
-    val leftBaseY = hub.y + sin(angleRad - halfAngleRad) * baseRadius
-    val rightBaseX = hub.x + cos(angleRad + halfAngleRad) * baseRadius
-    val rightBaseY = hub.y + sin(angleRad + halfAngleRad) * baseRadius
+    if (frame.ringAlpha <= 0.005f) return
+    val ringCount = if (frame.isHoldPhase) 1 else 2
+    for (idx in 0 until ringCount) {
+        val rScale = if (frame.isHoldPhase) {
+            lerp(0.55f, 1.35f, frame.ripple)
+        } else {
+            lerp(0.32f, 1.18f, (frame.ripple - idx * 0.16f).coerceIn(0f, 1f))
+        }
+        val rad = (baseMarkPx * rScale).coerceAtLeast(1f)
+        val ringColor = if (dark) {
+            Color(0xFFBA94FF).copy(
+                alpha = (frame.ringAlpha * (if (idx == 0) 0.65f else 0.45f) * frame.logoAlpha).coerceIn(0f, 1f),
+            )
+        } else {
+            Color(0xFF7C4DFF).copy(
+                alpha = (frame.ringAlpha * 0.55f * frame.logoAlpha).coerceIn(0f, 1f),
+            )
+        }
+        drawCircle(
+            color = ringColor,
+            radius = rad,
+            center = Offset.Zero,
+            style = Stroke(width = 1.5f * density),
+        )
+    }
+}
 
-    val ctrlRadius = length * 0.48f
-    val leftCtrlX = hub.x + cos(angleRad - halfAngleRad * 0.32f) * ctrlRadius
-    val leftCtrlY = hub.y + sin(angleRad - halfAngleRad * 0.32f) * ctrlRadius
-    val rightCtrlX = hub.x + cos(angleRad + halfAngleRad * 0.32f) * ctrlRadius
-    val rightCtrlY = hub.y + sin(angleRad + halfAngleRad * 0.32f) * ctrlRadius
+private fun DrawScope.drawEchoTrails(
+    path: Path,
+    s: Float,
+    frame: SplashFrameState,
+    dark: Boolean,
+    progress: Float,
+) {
+    if (frame.glowIntensity <= 0.02f) return
+    drawWaveStroke(
+        path = path,
+        s = s,
+        unfold = frame.unfold,
+        waveAmp = frame.waveAmp * 1.35f,
+        scaleX = 1.18f,
+        scaleY = 1.24f,
+        alpha = 0.16f * frame.glowIntensity * frame.logoAlpha,
+        lineWidth = 24f * s,
+        useGrad = false,
+        dark = dark,
+        progress = progress,
+    )
+    drawWaveStroke(
+        path = path,
+        s = s,
+        unfold = frame.unfold,
+        waveAmp = frame.waveAmp * 1.35f,
+        scaleX = 1.09f,
+        scaleY = 1.12f,
+        alpha = 0.24f * frame.glowIntensity * frame.logoAlpha,
+        lineWidth = 24f * s,
+        useGrad = false,
+        dark = dark,
+        progress = progress,
+    )
+}
+
+private fun DrawScope.drawMainWaveform(
+    path: Path,
+    s: Float,
+    frame: SplashFrameState,
+    dark: Boolean,
+    progress: Float,
+) {
+    val glowStrokeAlpha = if (frame.glowIntensity > 0.01f) {
+        (if (dark) 0.24f else 0.14f) * frame.glowIntensity * frame.logoAlpha
+    } else {
+        (if (dark) 0.10f else 0.05f) * frame.logoAlpha
+    }
+    val glowStrokeWidth = if (frame.glowIntensity > 0.01f) {
+        (30f + 22f * frame.glowIntensity) * s
+    } else {
+        40f * s
+    }
+    drawWaveStroke(
+        path = path,
+        s = s,
+        unfold = frame.unfold,
+        waveAmp = frame.waveAmp,
+        scaleX = 1f,
+        scaleY = 1f,
+        alpha = glowStrokeAlpha,
+        lineWidth = glowStrokeWidth,
+        useGrad = false,
+        dark = dark,
+        progress = progress,
+    )
+    drawWaveStroke(
+        path = path,
+        s = s,
+        unfold = frame.unfold,
+        waveAmp = frame.waveAmp,
+        scaleX = 1f,
+        scaleY = 1f,
+        alpha = frame.logoAlpha,
+        lineWidth = 30f * s,
+        useGrad = true,
+        dark = dark,
+        progress = progress,
+    )
+}
+
+private fun DrawScope.drawWaveStroke(
+    path: Path,
+    s: Float,
+    unfold: Float,
+    waveAmp: Float,
+    scaleX: Float,
+    scaleY: Float,
+    alpha: Float,
+    lineWidth: Float,
+    useGrad: Boolean,
+    dark: Boolean,
+    progress: Float,
+) {
+    val clampedAlpha = alpha.coerceIn(0f, 1f)
+    if (clampedAlpha <= 0.002f) return
+
+    val wave = YaWaveSplashPath
+    val mid = wave.totalLen * 0.5f
+    val halfSpan = mid * unfold.coerceIn(0.01f, 1f)
+    val minLen = mid - halfSpan
+    val maxLen = mid + halfSpan
 
     path.reset()
-    path.moveTo(hub.x, hub.y)
-    path.lineTo(leftBaseX, leftBaseY)
-    path.quadraticTo(leftCtrlX, leftCtrlY, tipX, tipY)
-    path.quadraticTo(rightCtrlX, rightCtrlY, rightBaseX, rightBaseY)
-    path.close()
+    var started = false
+    val xArr = wave.x
+    val yArr = wave.y
+    val cum = wave.cumLen
+    val phaseBase = progress * 18f
+    val piThree = (PI * 3.0).toFloat()
+
+    for (i in xArr.indices) {
+        val d = cum[i]
+        if (d < minLen || d > maxLen) continue
+        val rawX = xArr[i]
+        val px = (rawX - 256f) * s
+        val yRaw = yArr[i] - 256f
+        val boost = if (waveAmp > 0.0005f) {
+            1f + waveAmp * sin(phaseBase + (rawX / 512f) * piThree)
+        } else {
+            1f
+        }
+        val py = yRaw * boost * s
+        if (!started) {
+            path.moveTo(px, py)
+            started = true
+        } else {
+            path.lineTo(px, py)
+        }
+    }
+    if (!started) return
+
+    val stroke = Stroke(
+        width = max(1.5f, lineWidth),
+        cap = StrokeCap.Round,
+        join = StrokeJoin.Round,
+    )
+
+    withTransform({
+        scale(scaleX = scaleX, scaleY = scaleY, pivot = Offset.Zero)
+    }) {
+        if (useGrad) {
+            val colors = if (dark) {
+                listOf(
+                    Color(0xFFDFC4FF).copy(alpha = clampedAlpha),
+                    Color(0xFFA875FF).copy(alpha = clampedAlpha),
+                    Color(0xFF7C4DFF).copy(alpha = clampedAlpha),
+                )
+            } else {
+                listOf(
+                    Color(0xFFB589FF).copy(alpha = clampedAlpha),
+                    Color(0xFF8A56F5).copy(alpha = clampedAlpha),
+                    Color(0xFF622FE0).copy(alpha = clampedAlpha),
+                )
+            }
+            drawPath(
+                path = path,
+                brush = Brush.linearGradient(
+                    colors = colors,
+                    start = Offset(0f, -160f * s),
+                    end = Offset(0f, 160f * s),
+                ),
+                style = stroke,
+            )
+        } else {
+            val solid = (if (dark) Color(0xFFB88CFF) else Color(0xFF8A56F5)).copy(alpha = clampedAlpha)
+            drawPath(path = path, color = solid, style = stroke)
+        }
+    }
+}
+
+private fun DrawScope.drawShimmerPass(
+    path: Path,
+    s: Float,
+    shimmerPos: Float,
+    alpha: Float,
+) {
+    val wave = YaWaveSplashPath
+    val xArr = wave.x
+    val yArr = wave.y
+
+    path.reset()
+    for (i in xArr.indices) {
+        val px = (xArr[i] - 256f) * s
+        val py = (yArr[i] - 256f) * s
+        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+    }
+
+    val xCenter = lerp(-210f * s, 210f * s, shimmerPos)
+    val band = 75f * s
+    val peakAlpha = (0.55f * alpha).coerceIn(0f, 1f)
 
     drawPath(
         path = path,
         brush = Brush.linearGradient(
-            0.0f to innerColor,
-            0.42f to midColor,
+            0.0f to Color.Transparent,
+            0.5f to Color.White.copy(alpha = peakAlpha),
             1.0f to Color.Transparent,
-            start = hub,
-            end = Offset(tipX, tipY),
+            start = Offset(xCenter - band, 0f),
+            end = Offset(xCenter + band, 0f),
         ),
-        blendMode = blendMode,
-    )
-}
-
-private fun DrawScope.drawUnifiedLogoPolygon(
-    center: Offset,
-    scale48: Float,
-    frame: SplashFrameState,
-    dark: Boolean,
-    path: Path,
-) {
-    val originX = center.x - 24f * scale48
-    val originY = center.y - 24f * scale48
-
-    path.reset()
-    val pts = MusicLogoMarkPoints
-    path.moveTo(originX + pts[0] * scale48, originY + pts[1] * scale48)
-    var i = 2
-    while (i + 1 < pts.size) {
-        path.lineTo(originX + pts[i] * scale48, originY + pts[i + 1] * scale48)
-        i += 2
-    }
-    path.close()
-
-    val alpha = frame.logoAlpha.coerceIn(0f, 1f)
-    val glow = frame.glowIntensity.coerceIn(0f, 1f)
-
-    // Subtle warm halo behind the settled mark on dark theme
-    if (dark && glow < 0.2f) {
-        val settleGlow = (1f - glow / 0.2f) * alpha
-        val glowRadius = (34f * scale48).coerceAtLeast(1f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.0f to Color(0xFFFFDC00).copy(alpha = (0.18f * settleGlow).coerceIn(0f, 1f)),
-                1.0f to Color.Transparent,
-                center = center,
-                radius = glowRadius,
-            ),
-            radius = glowRadius,
-            center = center,
-        )
-    }
-
-    val settledColor = if (dark) Color(0xFFFFEC00) else Color(0xFFFED42B)
-    val bloomCore = Color(0xFFFFE53B)
-    val bloomTip = if (dark) Color(0xFFFFAA00) else Color(0xFFFFA000)
-
-    if (glow > 0.02f) {
-        val hub = Offset(
-            x = center.x + (LOGO_HUB_X - 24f) * scale48,
-            y = center.y + (LOGO_HUB_Y - 24f) * scale48,
-        )
-        val gradientRadius = (26.5f * scale48).coerceAtLeast(1f)
-        val innerCol = lerpColor(settledColor, bloomCore, glow)
-        val outerCol = lerpColor(settledColor, bloomTip, glow)
-        val tipAlpha = lerp(alpha, alpha * 0.55f, glow)
-        drawPath(
-            path = path,
-            brush = Brush.radialGradient(
-                0.0f to innerCol.copy(alpha = alpha),
-                0.55f to innerCol.copy(alpha = lerp(alpha, alpha * 0.92f, glow)),
-                1.0f to outerCol.copy(alpha = tipAlpha),
-                center = hub,
-                radius = gradientRadius,
-            ),
-        )
-    } else {
-        drawPath(
-            path = path,
-            color = settledColor.copy(alpha = alpha),
-        )
-    }
-}
-
-private fun lerpColor(start: Color, end: Color, fraction: Float): Color {
-    val t = fraction.coerceIn(0f, 1f)
-    return Color(
-        red = lerp(start.red, end.red, t),
-        green = lerp(start.green, end.green, t),
-        blue = lerp(start.blue, end.blue, t),
-        alpha = lerp(start.alpha, end.alpha, t),
+        style = Stroke(
+            width = max(1.5f, 28f * s),
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+        ),
     )
 }

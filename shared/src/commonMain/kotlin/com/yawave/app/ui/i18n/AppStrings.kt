@@ -136,6 +136,9 @@ interface AppStrings {
     fun authEnterCodeAt(url: String): String
     fun authOpenUrl(url: String): String
     val authWaitingBrowser: String
+    val authClickToCopy: String
+    val authCodeCopied: String
+    fun authCodeValidFor(mmss: String): String
     fun authPlatform(platformName: String): String
     val logout: String
     val userFallback: String

@@ -104,9 +104,10 @@ class AuthController(
             _state.value = AuthUiState.LoggedOut(deviceCode = code)
 
             var intervalSec = code.interval.coerceAtLeast(3).toLong()
+            val maxValidSec = minOf(code.expiresIn.toLong().coerceAtLeast(1L), 300L)
             var elapsedSec = 0L
 
-            while (elapsedSec < code.expiresIn) {
+            while (elapsedSec < maxValidSec) {
                 delay(intervalSec * 1_000L)
                 elapsedSec += intervalSec
                 when (val poll = api.pollDeviceToken(code.deviceCode)) {

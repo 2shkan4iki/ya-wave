@@ -12,7 +12,8 @@ import kotlin.math.roundToInt
  * Ported from FckYMusic `yamusic-rs/crates/core/src/blur.rs`.
  */
 object ColorExtractor {
-    const val DEFAULT_ACCENT_HEX = "#FFDB4D"
+    const val DEFAULT_ACCENT_HEX = "#9B6BFF"
+    const val LEGACY_DEFAULT_ACCENT_HEX = "#FFDB4D"
 
     fun parseHexRgb(hex: String): RgbColor? {
         val cleaned = hex.trim().removePrefix("#")

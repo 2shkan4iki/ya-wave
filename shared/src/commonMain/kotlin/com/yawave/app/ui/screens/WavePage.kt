@@ -598,7 +598,7 @@ fun WavePage(
                     )
                 } else {
                     Text(
-                        text = topHeaderLabel,
+                        text = strings.myWave,
                         fontFamily = typo.headlineFontFamily,
                         color = colors.logoColorPrimaryPlayer.copy(alpha = 0.85f),
                         fontSize = typo.fontSizeHeadlineXs,
@@ -1405,11 +1405,10 @@ private fun WaveBackgroundLayers(
         val stageWidthDp = (maxWidth - stageStartDp).coerceAtLeast(1.dp)
         val fadeWidthDp = minOf(260.dp, stageWidthDp * 0.45f)
 
-        val showClip = state.waveVideoClips && clipFrame != null
-        val showCover = !showClip && state.waveTrackCover && coverUrl != null
+        val showCover = !(state.waveVideoClips && clipFrame != null) && state.waveTrackCover && coverUrl != null
 
         when {
-            showClip && clipFrame != null -> {
+            state.waveVideoClips && clipFrame != null -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

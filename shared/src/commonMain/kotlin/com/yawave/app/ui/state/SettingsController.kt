@@ -2,6 +2,7 @@ package com.yawave.app.ui.state
 
 import com.yawave.app.audio.AudioEq
 import com.yawave.app.audio.AudioEqSettings
+import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.audio.AudioLoudness
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
@@ -227,7 +228,7 @@ internal class SettingsController(
         store._state.update {
             it.copy(
                 trackColorAccent = enabled,
-                customAccent = enabled || !it.accentColorHex.equals("#FFDB4D", ignoreCase = true),
+                customAccent = enabled || !it.accentColorHex.equals(ColorExtractor.DEFAULT_ACCENT_HEX, ignoreCase = true),
             )
         }
         store.persistSettingsNow()
@@ -237,7 +238,7 @@ internal class SettingsController(
         val cleaned = hex.trim().uppercase()
         val normalized = if (cleaned.startsWith("#")) cleaned else "#$cleaned"
         if (!Regex("^#[0-9A-F]{6}$").matches(normalized)) return
-        val isDefault = normalized.equals("#FFDB4D", ignoreCase = true)
+        val isDefault = normalized.equals(ColorExtractor.DEFAULT_ACCENT_HEX, ignoreCase = true)
         store._state.update {
             it.copy(
                 trackColorAccent = false,

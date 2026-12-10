@@ -26,22 +26,23 @@ class SplashScreenTest {
         assertEquals(0f, start.logoScale)
 
         val peak = evaluateSplashFrame(0.32f)
-        assertTrue(peak.logoScale > 4.0f, "Expected starburst near full bloom, got ${peak.logoScale}")
+        assertTrue(peak.logoScale > 2.0f, "Expected waveform near full bloom, got ${peak.logoScale}")
         assertTrue(peak.logoAlpha > 0.95f)
         assertTrue(peak.glowIntensity > 0.9f)
-        assertTrue(peak.rayStretch > 0.9f)
+        assertTrue(peak.unfold > 0.95f)
 
         val midCollapse = evaluateSplashFrame(0.46f)
-        assertTrue(midCollapse.logoScale in 1.5f..4.2f, "Expected smooth contraction, got ${midCollapse.logoScale}")
+        assertTrue(midCollapse.logoScale in 1.2f..2.2f, "Expected smooth contraction, got ${midCollapse.logoScale}")
         assertEquals(1f, midCollapse.logoAlpha)
-        assertTrue(midCollapse.raySharpness > peak.raySharpness)
+        assertEquals(1f, midCollapse.unfold)
         assertTrue(midCollapse.glowIntensity < peak.glowIntensity)
 
         val settledMark = evaluateSplashFrame(0.75f)
         assertEquals(1f, settledMark.logoAlpha)
         assertEquals(0f, settledMark.glowIntensity)
-        assertEquals(0f, settledMark.rayStretch)
+        assertEquals(1f, settledMark.unfold)
         assertEquals(0f, settledMark.rotationDeg)
+        assertTrue(settledMark.isHoldPhase)
         assertTrue(settledMark.logoScale in 0.95f..1.05f)
 
         val end = evaluateSplashFrame(1f)

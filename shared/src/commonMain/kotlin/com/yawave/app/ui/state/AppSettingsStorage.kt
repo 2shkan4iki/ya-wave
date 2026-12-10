@@ -4,6 +4,7 @@ import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
+import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -98,7 +99,7 @@ data class PersistedSettings(
     val disableAds: Boolean = false,
     val djMix: Boolean = false,
     val trackColorAccent: Boolean = false,
-    val accentColorHex: String = "#FFDB4D",
+    val accentColorHex: String = ColorExtractor.DEFAULT_ACCENT_HEX,
     val playerBlurredBg: Boolean = true,
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,
@@ -137,7 +138,14 @@ data class PersistedSettings(
         themeMode = parsedThemeMode().name,
         waveAnimationStyle = parsedWaveAnimationStyle().name,
         crossfadeSecs = crossfadeSecs.coerceIn(1, 10),
-        accentColorHex = accentColorHex.trim().ifEmpty { "#FFDB4D" },
+        accentColorHex = accentColorHex.trim().let { hex ->
+            when {
+                hex.isEmpty() -> ColorExtractor.DEFAULT_ACCENT_HEX
+                !customAccent && !trackColorAccent && hex.equals(ColorExtractor.LEGACY_DEFAULT_ACCENT_HEX, ignoreCase = true) ->
+                    ColorExtractor.DEFAULT_ACCENT_HEX
+                else -> hex
+            }
+        },
         playerPulseSharpness = playerPulseSharpness.coerceIn(0, 100),
         sloplessMode = parsedSloplessMode().name,
         sloplessArtistThreshold = if (sloplessArtistThreshold in setOf(5, 10, 25, 50)) sloplessArtistThreshold else 10,

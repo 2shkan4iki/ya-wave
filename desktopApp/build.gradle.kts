@@ -21,8 +21,15 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
-            packageName = "com.yawave.app"
+            packageName = "YaWave"
             packageVersion = "1.0.0"
+
+            linux {
+                iconFile.set(project.file("src/main/resources/yawave-icon.png"))
+            }
+            windows {
+                iconFile.set(project.file("src/main/resources/yawave.ico"))
+            }
         }
     }
 }

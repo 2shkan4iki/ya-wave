@@ -70,12 +70,13 @@ import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.Bypass451Mode
 import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.state.SloplessMode
+import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
 
 private val AccentColorPresets: List<Pair<String, Color>> = listOf(
-    "#FFDB4D" to Color(0xFFFFDB4D),
-    "#8B62F7" to Color(0xFF8B62F7),
+    ColorExtractor.DEFAULT_ACCENT_HEX to Color(0xFF9B6BFF),
+    ColorExtractor.LEGACY_DEFAULT_ACCENT_HEX to Color(0xFFFFDB4D),
     "#1C8EFF" to Color(0xFF1C8EFF),
     "#F73164" to Color(0xFFF73164),
     "#14C9B8" to Color(0xFF14C9B8),
