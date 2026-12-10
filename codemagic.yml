@@ -1,0 +1,94 @@
+workflows:
+  ios-unsigned-ipa:
+    name: Build Unsigned iOS IPA (arm64)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+
+    environment:
+      java: 21
+      xcode: latest
+      vars:
+        CONFIGURATION: "Release"
+        DEFAULT_VERSION_NAME: "1.0"
+
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+        - $HOME/.gradle/wrapper
+        - $HOME/.konan
+
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: "v*"
+          include: true
+
+    scripts:
+      - name: Check build environment
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          java -version
+          chmod +x gradlew
+
+      - name: Build unsigned iOS app
+        script: |
+          set -euo pipefail
+          if [ -n "${CM_TAG:-}" ]; then
+            VERSION_NAME="${CM_TAG#v}"
+          else
+            VERSION_NAME="${DEFAULT_VERSION_NAME}"
+          fi
+          BUILD_NUM="${BUILD_NUMBER:-1}"
+
+          echo "Building ya-wave ${VERSION_NAME} (${BUILD_NUM}) [${CONFIGURATION}]"
+
+          xcodebuild build \
+            -project iosApp/iosApp.xcodeproj \
+            -target iosApp \
+            -configuration "$CONFIGURATION" \
+            -sdk iphoneos \
+            -arch arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            MARKETING_VERSION="$VERSION_NAME" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUM" \
+            CONFIGURATION_BUILD_DIR="$CM_BUILD_DIR/build/ios-output"
+
+      - name: Package and verify unsigned IPA
+        script: |
+          set -euo pipefail
+          if [ -n "${CM_TAG:-}" ]; then
+            VERSION_NAME="${CM_TAG#v}"
+          else
+            VERSION_NAME="${DEFAULT_VERSION_NAME}"
+          fi
+          SAFE_VERSION=$(printf '%s' "$VERSION_NAME" | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-*//; s/-*$//')
+          SAFE_VERSION="${SAFE_VERSION:-1.0}"
+          IPA_NAME="ya-wave-${SAFE_VERSION}-ios-unsigned.ipa"
+
+          APP_PATH="$CM_BUILD_DIR/build/ios-output/ya-wave.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Expected app bundle not found at $APP_PATH"
+            ls -la "$CM_BUILD_DIR/build/ios-output" || true
+            exit 1
+          fi
+
+          rm -rf build/ipa "build/$IPA_NAME"
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/
+          (cd build/ipa && zip -r -y "../$IPA_NAME" Payload)
+          ls -lh "build/$IPA_NAME"
+
+          APP_BUNDLE="build/ipa/Payload/ya-wave.app"
+          test -f "$APP_BUNDLE/ya-wave"
+          lipo -info "$APP_BUNDLE/ya-wave" | grep -q "arm64"
+          plutil -p "$APP_BUNDLE/Info.plist" | grep -q '"audio"'
+          echo "Verified arm64 binary and audio background mode in $IPA_NAME"
+
+    artifacts:
+      - build/*.ipa
