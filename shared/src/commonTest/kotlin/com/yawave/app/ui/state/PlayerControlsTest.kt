@@ -1,0 +1,556 @@
+package com.yawave.app.ui.state
+
+import com.yawave.app.audio.AudioEq
+import com.yawave.app.audio.AudioEqProcessor
+import com.yawave.app.audio.AudioEqSettings
+import com.yawave.app.audio.AudioLoudness
+import com.yawave.app.audio.AudioPlaybackState
+import com.yawave.app.audio.AudioPlayer
+import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.model.Track
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlayerControlsTest {
+
+    private class FakeAudioPlayer : AudioPlayer {
+        private val _state = MutableStateFlow(AudioPlaybackState())
+        override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
+
+        val loadedUrls = mutableListOf<String>()
+        val seeks = mutableListOf<Float>()
+        var playCalls = 0
+        var pauseCalls = 0
+        var stopCalls = 0
+        var lastVolume = 0.8f
+        var lastLoudness = AudioLoudness.Square
+        var lastEq = AudioEqSettings()
+        var lastMuted = false
+
+        var simulateFakeFlacCodec: String? = null
+
+        override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
+            loadedUrls += url
+            val fakeCodec = simulateFakeFlacCodec
+            if (expectFlac && fakeCodec != null) {
+                _state.value = AudioPlaybackState(
+                    status = PlaybackStatus.Error,
+                    audioCodec = fakeCodec,
+                    error = "Вместо FLAC получен кодек $fakeCodec",
+                )
+                return
+            }
+            _state.value = AudioPlaybackState(
+                status = if (autoPlay) PlaybackStatus.Playing else PlaybackStatus.Paused,
+                positionSec = 0f,
+                durationSec = 100f,
+                audioCodec = if (expectFlac) "flac" else "mp3",
+            )
+        }
+
+        override fun play() {
+            playCalls++
+            _state.update { it.copy(status = PlaybackStatus.Playing) }
+        }
+
+        override fun pause() {
+            pauseCalls++
+            _state.update { it.copy(status = PlaybackStatus.Paused) }
+        }
+
+        override fun stop() {
+            stopCalls++
+            _state.value = AudioPlaybackState(status = PlaybackStatus.Idle)
+        }
+
+        override fun seekTo(positionSec: Float) {
+            seeks += positionSec
+            _state.update { it.copy(positionSec = positionSec) }
+        }
+
+        override fun setVolume(volume: Float) {
+            lastVolume = volume
+        }
+
+        override fun setLoudness(loudness: AudioLoudness) {
+            lastLoudness = loudness
+        }
+
+        override fun setEqualizer(settings: AudioEqSettings) {
+            lastEq = settings
+        }
+
+        override fun setMuted(muted: Boolean) {
+            lastMuted = muted
+        }
+
+        override fun release() = Unit
+
+        fun emitPosition(sec: Float) {
+            _state.update { it.copy(positionSec = sec) }
+        }
+
+        fun emitEnded() {
+            _state.update { it.copy(status = PlaybackStatus.Ended, positionSec = it.durationSec) }
+        }
+    }
+
+    private fun mockStreamApi(): YaMusicApi {
+        val engine = MockEngine { req ->
+            val path = req.url.encodedPath
+
+            val body = when {
+                path.endsWith("/get-file-info") -> {
+                    val trackId = req.url.parameters["trackId"] ?: "0"
+                    """{"result":{"downloadInfo":{"trackId":"$trackId","codec":"flac-mp4","url":"https://cdn.example/track-$trackId.flac"}}}"""
+                }
+                path.contains("/download-info") -> {
+                    """{"result":[]}"""
+                }
+                else -> """{"result":{}}"""
+            }
+            respond(
+                content = body,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        return YaMusicApi(HttpClient(engine))
+    }
+
+    private fun sampleTrack(id: String, durationMs: Long = 100_000L): Track =
+        Track(id = id, title = "Track $id", artists = "Artist $id", durationMs = durationMs)
+
+    private suspend fun waitForCondition(predicate: () -> Boolean) {
+        repeat(50) {
+            if (predicate()) return
+            withContext(Dispatchers.Default) { delay(10L) }
+        }
+    }
+
+    @Test
+    fun playPauseSeekVolumeAndMuteDriveAudioPlayer() = runTest {
+        val api = mockStreamApi()
+        val fake = FakeAudioPlayer()
+        val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
+        val t1 = sampleTrack("10", durationMs = 100_000L)
+
+        store.playQueue(listOf(t1), 0)
+        runCurrent()
+        waitForCondition { fake.loadedUrls.isNotEmpty() }
+        runCurrent()
+
+        assertEquals(listOf("https://cdn.example/track-10.flac"), fake.loadedUrls)
+        assertEquals("FLAC", store.state.value.player.formatLabel)
+        assertTrue(store.state.value.player.isPlaying)
+
+        // Pause and resume
+        store.togglePlayPause()
+        runCurrent()
+        assertFalse(store.state.value.player.isPlaying)
+        assertEquals(1, fake.pauseCalls)
+
+        store.togglePlayPause()
+        runCurrent()
+        assertTrue(store.state.value.player.isPlaying)
+        assertEquals(1, fake.playCalls)
+
+        // Seek by fraction and delta
+        store.seekTo(0.5f)
+        runCurrent()
+        assertEquals(50f, store.state.value.player.positionSec)
+        assertEquals(50f, fake.seeks.last())
+
+        store.seekBy(-5f)
+        runCurrent()
+        assertEquals(45f, store.state.value.player.positionSec)
+        assertEquals(45f, fake.seeks.last())
+
+        // Volume and mute
+        store.setVolume(0.35f)
+        assertEquals(0.35f, fake.lastVolume)
+        assertFalse(fake.lastMuted)
+
+        store.toggleMute()
+        assertTrue(fake.lastMuted)
+
+        store.setVolume(0f)
+        assertTrue(fake.lastMuted)
+        store.toggleMute()
+        assertFalse(fake.lastMuted)
+        assertEquals(0.5f, fake.lastVolume)
+
+        store.release()
+        api.close()
+    }
+
+    @Test
+    fun repeatModesAndAutoEndWorkWithAudioPlayer() = runTest {
+        val api = mockStreamApi()
+        val fake = FakeAudioPlayer()
+        val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
+        val tracks = listOf(sampleTrack("1"), sampleTrack("2"))
+
+        store.playQueue(tracks, 0)
+        runCurrent()
+        waitForCondition { fake.loadedUrls.size >= 1 }
+        runCurrent()
+        assertEquals(0, store.state.value.player.index)
+
+        // RepeatMode.Off: end of track 0 advances to track 1
+        fake.emitEnded()
+        runCurrent()
+        waitForCondition { fake.loadedUrls.size >= 2 }
+        runCurrent()
+        assertEquals(1, store.state.value.player.index)
+        assertEquals("https://cdn.example/track-2.flac", fake.loadedUrls.last())
+
+        // RepeatMode.Off: end of last track stops playback
+        fake.emitEnded()
+        runCurrent()
+        assertEquals(1, store.state.value.player.index)
+        assertFalse(store.state.value.player.isPlaying)
+
+        // RepeatMode.All: pressing play restarts, then ending wraps to 0
+        store.cycleRepeat() // Off -> All
+        assertEquals(RepeatMode.All, store.state.value.player.repeatMode)
+        store.togglePlayPause()
+        runCurrent()
+        assertTrue(store.state.value.player.isPlaying)
+
+        fake.emitEnded()
+        runCurrent()
+        waitForCondition { fake.loadedUrls.size >= 3 }
+        runCurrent()
+        assertEquals(0, store.state.value.player.index)
+        assertTrue(store.state.value.player.isPlaying)
+
+        // RepeatMode.One: ending replays track 0 from 0 without switching index
+        store.cycleRepeat() // All -> One
+        assertEquals(RepeatMode.One, store.state.value.player.repeatMode)
+        val seeksBefore = fake.seeks.size
+        fake.emitEnded()
+        runCurrent()
+        assertEquals(0, store.state.value.player.index)
+        assertTrue(store.state.value.player.isPlaying)
+        assertTrue(fake.seeks.size > seeksBefore)
+        assertEquals(0f, fake.seeks.last())
+
+        store.release()
+        api.close()
+    }
+
+    @Test
+    fun shuffleVisitsEveryTrackAndSupportsPrevNavigation() = runTest {
+        val api = mockStreamApi()
+        val fake = FakeAudioPlayer()
+        val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
+        val tracks = (1..4).map { sampleTrack("$it") }
+
+        store.playQueue(tracks, 0)
+        runCurrent()
+        store.toggleShuffle()
+        assertTrue(store.state.value.player.shuffle)
+
+        val visited = mutableListOf(store.state.value.player.index)
+        repeat(3) {
+            store.nextTrack()
+            runCurrent()
+            visited += store.state.value.player.index
+        }
+        assertEquals(setOf(0, 1, 2, 3), visited.toSet())
+
+        // Prev at position <= 3s goes back along the exact shuffle order
+        val expectedPrev = visited[2]
+        store.prevTrack()
+        runCurrent()
+        assertEquals(expectedPrev, store.state.value.player.index)
+
+        // Prev at position > 3s restarts current track instead of switching
+        fake.emitPosition(12f)
+        runCurrent()
+        store.prevTrack()
+        runCurrent()
+        assertEquals(expectedPrev, store.state.value.player.index)
+        assertEquals(0f, store.state.value.player.positionSec)
+
+        store.release()
+        api.close()
+    }
+
+    @Test
+    fun loudnessCurvesMatchRustReference() {
+        assertEquals(0.0f, AudioLoudness.Square.gainFor(0f), 0.0001f)
+        assertEquals(0.36f, AudioLoudness.Square.gainFor(0.6f), 0.0001f)
+        assertEquals(0.64f, AudioLoudness.Square.gainFor(0.8f), 0.0001f)
+        assertEquals(1.0f, AudioLoudness.Square.gainFor(1.0f), 0.0001f)
+
+        assertEquals(0.0f, AudioLoudness.Decibels.gainFor(0f), 0.0001f)
+        assertEquals(1.0f, AudioLoudness.Decibels.gainFor(1.0f), 0.0001f)
+        assertEquals(0.0, AudioLoudness.Square.gainDbFor(1.0f), 0.0001)
+        assertEquals(-25.0, AudioLoudness.Decibels.gainDbFor(0.5f), 0.05)
+    }
+
+    @Test
+    fun settingsPersistAndRestoreAcrossAppStoreRestarts() = runTest {
+        var savedJson: String? = null
+        val memStorage = object : AppSettingsStorage {
+            override fun load(): PersistedSettings = PersistedSettings.decodeOrDefault(savedJson)
+            override fun save(settings: PersistedSettings) {
+                savedJson = PersistedSettings.encode(settings)
+            }
+        }
+
+        val api1 = mockStreamApi()
+        val fake1 = FakeAudioPlayer()
+        val store1 = AppStore(api = api1, scope = backgroundScope, audioPlayer = fake1, settingsStorage = memStorage)
+
+        store1.setVolume(0.42f)
+        store1.setLogVolume(true)
+        store1.setEqEnabled(true)
+        store1.selectEqPreset(14) // Rock
+        store1.setEqPreamp(1.2f)
+        store1.setQuality(1)
+        store1.toggleShuffle()
+        store1.cycleRepeat() // Off -> All
+        store1.setDarkTheme(false)
+        store1.setCustomAccent(true)
+        store1.setLang("en")
+        store1.toggleSidebar()
+        store1.release()
+        api1.close()
+
+        // New AppStore instance simulates app restart
+        val api2 = mockStreamApi()
+        val fake2 = FakeAudioPlayer()
+        val store2 = AppStore(api = api2, scope = backgroundScope, audioPlayer = fake2, settingsStorage = memStorage)
+        val restored = store2.state.value
+
+        assertEquals(0.42f, restored.player.volume, 0.0001f)
+        assertEquals(0.42f, fake2.lastVolume, 0.0001f)
+        assertTrue(restored.logVolume)
+        assertEquals(AudioLoudness.Decibels, fake2.lastLoudness)
+        assertTrue(restored.eq.enabled)
+        assertEquals(14, restored.eq.presetIndex)
+        assertEquals(1.2f, restored.eq.preamp, 0.0001f)
+        assertEquals(AudioEq.PRESETS[14].gains, restored.eq.gains)
+        assertEquals(restored.eq, fake2.lastEq)
+        assertEquals(1, restored.audioQuality)
+        assertEquals(1, api2.quality)
+        assertTrue(restored.player.shuffle)
+        assertEquals(RepeatMode.All, restored.player.repeatMode)
+        assertFalse(restored.darkTheme)
+        assertTrue(restored.customAccent)
+        assertEquals("en", restored.lang)
+        assertTrue(restored.sidebarCollapsed)
+
+        store2.release()
+        api2.close()
+    }
+
+    @Test
+    fun eqSoftLimitAndProcessorBehaveLikeRustReference() {
+        // Below knee (0.9) is untouched
+        assertEquals(0.5f, AudioEq.softLimit(0.5f), 0.0001f)
+        assertEquals(-0.9f, AudioEq.softLimit(-0.9f), 0.0001f)
+        // Above knee smoothly approaches +-1 without hard clipping above 1
+        val limitedPos = AudioEq.softLimit(1.0f)
+        assertTrue(limitedPos > 0.9f && limitedPos < 1.0f, "Expected soft limit in (0.9, 1.0), got $limitedPos")
+        val limitedNeg = AudioEq.softLimit(-1.0f)
+        assertTrue(limitedNeg < -0.9f && limitedNeg > -1.0f, "Expected soft limit in (-1.0, -0.9), got $limitedNeg")
+        assertTrue(AudioEq.softLimit(2.5f) <= 1.0f)
+        assertTrue(AudioEq.softLimit(-2.5f) >= -1.0f)
+
+        // Disabled EQ passes samples unchanged
+        val proc = AudioEqProcessor(sampleRate = 48_000f, channels = 2)
+        assertEquals(0.25f, proc.processSample(0.25f, 0), 0.0001f)
+
+        // Flat enabled EQ with preamp 1.0 passes samples cleanly
+        proc.update(AudioEqSettings(enabled = true, preamp = 1.0f, gains = List(10) { 0f }))
+        assertEquals(0.25f, proc.processSample(0.25f, 0), 0.001f)
+    }
+
+    @Test
+    fun fakeFlacFallsBackAutomaticallyToMp3320() = runTest {
+        val engine = MockEngine { req ->
+            val path = req.url.encodedPath
+            when {
+                path.endsWith("/get-file-info") -> respond(
+                    content = """{"result":{"downloadInfo":{"trackId":"77","codec":"flac-mp4","url":"https://cdn.example/fake-77.mp4"}}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                path.endsWith("/tracks/77/download-info") -> respond(
+                    content = """{"result":[{"codec":"mp3","bitrateInKbps":320,"preview":false,"downloadInfoUrl":"https://storage.mds.yandex.net/info/77"}]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                req.url.toString() == "https://storage.mds.yandex.net/info/77" -> respond(
+                    content = "<download-info><host>s1.yandex.net</host><path>/a/77.mp3</path><ts>999</ts><s>sig</s></download-info>",
+                    status = HttpStatusCode.OK,
+                )
+                else -> respond(
+                    content = """{"result":{}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine))
+        val fake = FakeAudioPlayer().apply { simulateFakeFlacCodec = "aac" }
+        val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
+
+        store.playQueue(listOf(sampleTrack("77")), 0)
+        runCurrent()
+        waitForCondition { fake.loadedUrls.size >= 2 }
+        runCurrent()
+
+        assertEquals("https://cdn.example/fake-77.mp4", fake.loadedUrls[0])
+        assertTrue(fake.loadedUrls[1].contains("/a/77.mp3"), "Expected MP3 fallback URL, got ${fake.loadedUrls[1]}")
+        assertEquals("MP3 320", store.state.value.player.formatLabel)
+        assertTrue(store.state.value.player.isPlaying)
+
+        store.release()
+        api.close()
+    }
+
+    @Test
+    fun playOrToggleQueueTrackTogglesCurrentTrackAndSwitchesOnDifferentTrack() = runTest {
+        val api = YaMusicApi(HttpClient(MockEngine {
+            respond(
+                content = """{"result":{}}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }))
+        val store = AppStore(api = api, scope = backgroundScope)
+        val t1 = sampleTrack("t1")
+        val t2 = sampleTrack("t2")
+        val tracks = listOf(t1, t2)
+
+        // Empty list is a no-op
+        store.playOrToggleQueueTrack(emptyList(), 0, "Empty")
+        assertEquals(null, store.state.value.player.currentTrack)
+
+        // Clicking a track when nothing is playing starts playback
+        store.playOrToggleQueueTrack(tracks, 0, "Мой плейлист")
+        assertEquals("t1", store.state.value.player.currentTrack?.id)
+        assertTrue(store.state.value.player.isPlaying)
+
+        // Seek forward and click the same playing track -> pauses and preserves position
+        store.seekTo(0.25f)
+        val posBeforePause = store.state.value.player.positionSec
+        assertTrue(posBeforePause > 0f)
+        store.playOrToggleQueueTrack(tracks, 0, "Мой плейлист")
+        assertFalse(store.state.value.player.isPlaying)
+        assertEquals(posBeforePause, store.state.value.player.positionSec)
+
+        // Clicking the same paused track again -> resumes from preserved position
+        store.playOrToggleQueueTrack(listOf(t1), 0, "Другой список")
+        assertTrue(store.state.value.player.isPlaying)
+        assertEquals(posBeforePause, store.state.value.player.positionSec)
+
+        // Clicking a different track -> switches to it from 0f
+        store.playOrToggleQueueTrack(tracks, 1, "Мой плейлист")
+        assertEquals("t2", store.state.value.player.currentTrack?.id)
+        assertTrue(store.state.value.player.isPlaying)
+        assertEquals(0f, store.state.value.player.positionSec)
+
+        // Out-of-bounds index is coerced safely to last track (t2, currently playing) -> pauses
+        store.playOrToggleQueueTrack(tracks, 99, "Мой плейлист")
+        assertEquals("t2", store.state.value.player.currentTrack?.id)
+        assertFalse(store.state.value.player.isPlaying)
+
+        // selectQueueIndex on current index toggles play/pause while preserving position
+        store.selectQueueIndex(1)
+        assertTrue(store.state.value.player.isPlaying)
+        store.seekTo(0.5f)
+        val posOnT2 = store.state.value.player.positionSec
+        store.selectQueueIndex(1)
+        assertFalse(store.state.value.player.isPlaying)
+        assertEquals(posOnT2, store.state.value.player.positionSec)
+
+        // selectQueueIndex on another index switches track
+        store.selectQueueIndex(0)
+        assertEquals("t1", store.state.value.player.currentTrack?.id)
+        assertTrue(store.state.value.player.isPlaying)
+        assertEquals(0f, store.state.value.player.positionSec)
+
+        store.release()
+        api.close()
+    }
+
+    @Test
+    fun playOrToggleQueueTrackWithAudioPlayerPausesResumesAndRestartsAfterEnded() = runTest {
+        val api = mockStreamApi()
+        val fake = FakeAudioPlayer()
+        val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
+        val t1 = sampleTrack("101")
+        val t2 = sampleTrack("102")
+        val tracks = listOf(t1, t2)
+
+        // Initial click starts playback and loads stream once
+        store.playOrToggleQueueTrack(tracks, 0, "Плейлист")
+        runCurrent()
+        waitForCondition { fake.loadedUrls.size == 1 }
+        runCurrent()
+        assertEquals("101", store.state.value.player.currentTrack?.id)
+        assertTrue(store.state.value.player.isPlaying)
+        assertEquals(1, fake.loadedUrls.size)
+
+        // Advance position and click the same playing track -> pauses without reloading stream
+        fake.emitPosition(37f)
+        runCurrent()
+        waitForCondition { store.state.value.player.positionSec == 37f }
+        store.playOrToggleQueueTrack(tracks, 0, "Плейлист")
+        assertFalse(store.state.value.player.isPlaying)
+        assertEquals(1, fake.pauseCalls)
+        assertEquals(1, fake.loadedUrls.size)
+        assertEquals(37f, store.state.value.player.positionSec)
+
+        // Click the same paused track again -> resumes without reloading stream
+        store.playOrToggleQueueTrack(listOf(t1), 0, "Другой список")
+        assertTrue(store.state.value.player.isPlaying)
+        assertEquals(1, fake.playCalls)
+        assertEquals(1, fake.loadedUrls.size)
+        assertEquals(37f, store.state.value.player.positionSec)
+
+        // When a single-track queue reaches PlaybackStatus.Ended, clicking it restarts from 0f
+        store.playQueue(listOf(t2), 0, "Трек")
+        runCurrent()
+        waitForCondition { fake.loadedUrls.size == 2 }
+        runCurrent()
+        fake.emitEnded()
+        runCurrent()
+        waitForCondition { !store.state.value.player.isPlaying }
+        store.playOrToggleQueueTrack(listOf(t2), 0, "Трек")
+        assertTrue(store.state.value.player.isPlaying)
+        assertEquals(0f, store.state.value.player.positionSec)
+        assertEquals(0f, fake.seeks.last())
+        assertEquals(2, fake.playCalls)
+        assertEquals(2, fake.loadedUrls.size)
+
+        store.release()
+        api.close()
+    }
+}

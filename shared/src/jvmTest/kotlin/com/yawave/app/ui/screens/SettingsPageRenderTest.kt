@@ -1,0 +1,467 @@
+package com.yawave.app.ui.screens
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.unit.Density
+import com.yawave.app.audio.AudioEqSettings
+import com.yawave.app.network.YaMusicApi
+import com.yawave.app.ui.assets.LocalSpriteSheet
+import com.yawave.app.ui.assets.PlatformAssetStorage
+import com.yawave.app.ui.assets.SpriteSheet
+import com.yawave.app.ui.shell.AppShell
+import com.yawave.app.ui.state.ActiveModal
+import com.yawave.app.ui.state.AppRoute
+import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.HotkeyAction
+import com.yawave.app.ui.state.ThemeMode
+import com.yawave.app.ui.state.WaveAnimationStyle
+import com.yawave.app.ui.theme.YaWaveTheme
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalComposeUiApi::class)
+class SettingsPageRenderTest {
+
+    private fun loadRealSprite(): SpriteSheet? =
+        PlatformAssetStorage.readFromLocalBundle("app/icons/sprite.svg")
+            ?.decodeToString()
+            ?.let(::SpriteSheet)
+
+    private fun dummyApi(): YaMusicApi = YaMusicApi(
+        HttpClient(MockEngine {
+            respond(
+                content = """{"result":{}}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }),
+    )
+
+    @Test
+    fun settingsPageRendersInWideNarrowDarkLightAndBoundaryStates() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+
+        val states = listOf(
+            // Wide dark with crossfade slider, EQ enabled, canBack = true
+            Triple(
+                AppUiState(
+                    route = AppRoute.Settings,
+                    canBack = true,
+                    darkTheme = true,
+                    themeMode = ThemeMode.Dark,
+                    customAccent = true,
+                    waveAnimationStyle = WaveAnimationStyle.Aura,
+                    waveMotion = true,
+                    smoothMotion = true,
+                    crossfade = true,
+                    crossfadeSecs = 6,
+                    autostart = true,
+                    lessAi = true,
+                    audioQuality = 0,
+                    eq = AudioEqSettings(enabled = true),
+                    accountName = "Test User",
+                    accountLogin = "testuser",
+                ),
+                1280 to 900,
+                false to true,
+            ),
+            // Wide light with empty account, crossfade off, lite mode, EQ disabled, canBack = false
+            Triple(
+                AppUiState(
+                    route = AppRoute.Settings,
+                    canBack = false,
+                    darkTheme = false,
+                    themeMode = ThemeMode.Light,
+                    smoothMotion = false,
+                    crossfade = false,
+                    audioQuality = 2,
+                    eq = AudioEqSettings(enabled = false),
+                    accountName = "",
+                    accountLogin = "",
+                ),
+                1024 to 768,
+                false to false,
+            ),
+            // Narrow dark with crossfade boundary = 1s
+            Triple(
+                AppUiState(
+                    route = AppRoute.Settings,
+                    canBack = true,
+                    darkTheme = true,
+                    themeMode = ThemeMode.System,
+                    crossfade = true,
+                    crossfadeSecs = 1,
+                    audioQuality = 1,
+                    lang = "en",
+                    accountLogin = "mobile_user",
+                ),
+                420 to 800,
+                true to true,
+            ),
+            // Narrow light with crossfade boundary = 10s
+            Triple(
+                AppUiState(
+                    route = AppRoute.Settings,
+                    canBack = true,
+                    darkTheme = false,
+                    crossfade = true,
+                    crossfadeSecs = 10,
+                ),
+                390 to 844,
+                true to false,
+            ),
+        )
+
+        for ((uiState, dims, layout) in states) {
+            val (narrow, dark) = layout
+            val scene = ImageComposeScene(width = dims.first, height = dims.second, density = Density(1f)) {
+                YaWaveTheme(dark = dark) {
+                    CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                        SettingsPage(
+                            state = uiState,
+                            store = store,
+                            narrow = narrow,
+                            onLogout = {},
+                        )
+                    }
+                }
+            }
+            try {
+                val img = scene.render()
+                assertEquals(dims.first, img.width)
+                assertEquals(dims.second, img.height)
+            } finally {
+                scene.close()
+            }
+        }
+
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun settingsModalsRenderCleanlyInDarkAndLightThemes() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+        val baseState = AppUiState(
+            route = AppRoute.Settings,
+            eq = AudioEqSettings(enabled = true),
+            accountName = "Test User",
+            accountLogin = "testuser",
+            capturingHotkey = com.yawave.app.ui.state.HotkeyAction.TogglePlay to 0,
+        )
+
+        val modals = listOf(
+            ActiveModal.Shortcuts,
+            ActiveModal.About,
+            ActiveModal.SoundSettings,
+        )
+
+        val viewports = listOf(960 to 720, 390 to 480)
+        for (modal in modals) {
+            for (dark in listOf(true, false)) {
+                for ((w, h) in viewports) {
+                    val scene = ImageComposeScene(width = w, height = h, density = Density(1f)) {
+                        YaWaveTheme(dark = dark) {
+                            CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                                ModalOverlay(
+                                    modal = modal,
+                                    state = baseState.copy(darkTheme = dark, activeModal = modal),
+                                    store = store,
+                                    onLogout = {},
+                                )
+                            }
+                        }
+                    }
+                    try {
+                        val img = scene.render()
+                        assertEquals(w, img.width)
+                        assertEquals(h, img.height)
+                    } finally {
+                        scene.close()
+                    }
+                }
+            }
+        }
+
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun settingsStoreTransitionsWorkForModalsAndToggles() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+
+        store.openModal(ActiveModal.About)
+        assertEquals(ActiveModal.About, store.state.value.activeModal)
+        store.closeModal()
+        assertNull(store.state.value.activeModal)
+
+        store.openModal(ActiveModal.Shortcuts)
+        assertEquals(ActiveModal.Shortcuts, store.state.value.activeModal)
+        store.closeModal()
+
+        store.setSmoothMotion(false)
+        assertFalse(store.state.value.smoothMotion)
+        store.setSmoothMotion(true)
+        assertTrue(store.state.value.smoothMotion)
+
+        store.setCrossfade(true)
+        assertTrue(store.state.value.crossfade)
+        store.setCrossfadeSecs(0)
+        assertEquals(1, store.state.value.crossfadeSecs)
+        store.setCrossfadeSecs(99)
+        assertEquals(10, store.state.value.crossfadeSecs)
+        store.setCrossfadeSecs(7)
+        assertEquals(7, store.state.value.crossfadeSecs)
+
+        store.setAutostart(true)
+        assertTrue(store.state.value.autostart)
+        store.setLogVolume(true)
+        assertTrue(store.state.value.logVolume)
+        store.setNormalizeVolume(true)
+        assertTrue(store.state.value.normalizeVolume)
+
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun crossfadeSecondsSliderRespondsToTapAndDragPointerEvents() {
+        var current by mutableStateOf(5)
+        // Total width 348dp = 300dp track + 48dp label; thumb 16dp => usable = 284px, start center = 8px, end center = 292px
+        val scene = ImageComposeScene(width = 348, height = 40, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CrossfadeSecondsSlider(
+                    value = current,
+                    onValueChange = { current = it },
+                )
+            }
+        }
+        try {
+            scene.render(0L)
+            // Tap near right end of track (x = 292f) -> should pick maxValue (10)
+            scene.sendPointerEvent(PointerEventType.Press, Offset(292f, 12f), timeMillis = 10L)
+            scene.sendPointerEvent(PointerEventType.Release, Offset(292f, 12f), timeMillis = 20L)
+            scene.render(30_000_000L)
+            assertEquals(10, current)
+
+            // Drag from right end to left end (x = 8f) -> should pick minValue (1)
+            scene.sendPointerEvent(PointerEventType.Press, Offset(292f, 12f), timeMillis = 100L)
+            scene.sendPointerEvent(PointerEventType.Move, Offset(150f, 12f), timeMillis = 120L)
+            scene.sendPointerEvent(PointerEventType.Move, Offset(8f, 12f), timeMillis = 140L)
+            scene.sendPointerEvent(PointerEventType.Release, Offset(8f, 12f), timeMillis = 160L)
+            scene.render(200_000_000L)
+            assertEquals(1, current)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun settingsPageListWidthIsCappedAt482DpOnWideViewport() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+        val uiState = AppUiState(
+            route = AppRoute.Settings,
+            canBack = true,
+            darkTheme = true,
+            crossfade = true,
+            crossfadeSecs = 5,
+            eq = AudioEqSettings(enabled = true),
+            accountLogin = "testuser",
+        )
+
+        val scene = ImageComposeScene(width = 1280, height = 900, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                    SettingsPage(
+                        state = uiState,
+                        store = store,
+                        narrow = false,
+                        onLogout = {},
+                    )
+                }
+            }
+        }
+        try {
+            val img = scene.render()
+            val bitmap = img.toBitmap()
+            // Settings list starts at x=24dp and is capped at 482dp (right edge = 506px).
+            // Verify no content (switches, arrows, sliders) is drawn past x=520px.
+            var nonTransparentPixelsPastCap = 0
+            for (y in 100 until 850 step 4) {
+                for (x in 520 until 1260 step 4) {
+                    val alpha = (bitmap.getColor(x, y) ushr 24) and 0xFF
+                    if (alpha > 0) nonTransparentPixelsPastCap++
+                }
+            }
+            assertEquals(0, nonTransparentPixelsPastCap, "Settings content should be capped at 482dp width")
+        } finally {
+            scene.close()
+        }
+
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun soundSettingsModalHasNoDimmingBackdropWhileOtherModalsDim() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+        val baseState = AppUiState(
+            route = AppRoute.Settings,
+            darkTheme = true,
+            eq = AudioEqSettings(enabled = true),
+        )
+
+        fun topLeftBackdropAlpha(modal: ActiveModal): Int {
+            val scene = ImageComposeScene(width = 960, height = 720, density = Density(1f)) {
+                YaWaveTheme(dark = true) {
+                    CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                        ModalOverlay(
+                            modal = modal,
+                            state = baseState.copy(activeModal = modal),
+                            store = store,
+                            onLogout = {},
+                        )
+                    }
+                }
+            }
+            return try {
+                val bitmap = scene.render().toBitmap()
+                (bitmap.getColor(10, 10) ushr 24) and 0xFF
+            } finally {
+                scene.close()
+            }
+        }
+
+        assertEquals(0, topLeftBackdropAlpha(ActiveModal.SoundSettings), "Equalizer/SoundSettings must not dim the backdrop")
+        assertTrue(topLeftBackdropAlpha(ActiveModal.Shortcuts) > 0, "Regular modals should still dim the backdrop")
+
+        scope.cancel()
+        api.close()
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test
+    fun appShellCapturesReboundHotkeyViaRealKeyEventsAndExecutesNewBinding() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+
+        val scene = ImageComposeScene(width = 960, height = 720, density = Density(1f)) {
+            val st by store.state.collectAsState()
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                    AppShell(
+                        state = st,
+                        store = store,
+                        onLogout = {},
+                        pageContent = {},
+                        modalOverlay = { modal, onLogout ->
+                            ModalOverlay(
+                                modal = modal,
+                                state = st,
+                                store = store,
+                                onLogout = onLogout,
+                            )
+                        },
+                    )
+                }
+            }
+        }
+        try {
+            scene.render()
+
+            // Open Shortcuts modal and begin capturing ToggleMute
+            store.openModal(ActiveModal.Shortcuts)
+            store.startHotkeyCapture(HotkeyAction.ToggleMute, 0)
+            scene.render()
+
+            // Press K -> should rebind ToggleMute from M to KeyK
+            scene.sendKeyEvent(KeyEvent(Key.K, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.K, KeyEventType.KeyUp))
+            scene.render()
+
+            assertNull(store.state.value.capturingHotkey, "Capture should finish after pressing K")
+            assertEquals(listOf("KeyK"), store.state.value.hotkeys[HotkeyAction.ToggleMute])
+
+            // Start capture again, press Escape -> cancels capture without closing modal
+            store.startHotkeyCapture(HotkeyAction.ToggleMute, 0)
+            scene.render()
+            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
+            scene.render()
+            assertNull(store.state.value.capturingHotkey, "Escape should cancel capture")
+            assertEquals(ActiveModal.Shortcuts, store.state.value.activeModal, "First Escape should keep Shortcuts modal open")
+
+            // Press Escape again -> closes modal
+            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
+            scene.render()
+            assertNull(store.state.value.activeModal, "Second Escape should close Shortcuts modal")
+
+            // Old key M should no longer toggle mute
+            assertFalse(store.state.value.player.muted)
+            scene.sendKeyEvent(KeyEvent(Key.M, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.M, KeyEventType.KeyUp))
+            scene.render()
+            assertFalse(store.state.value.player.muted, "Old key M must not trigger mute after rebind")
+
+            // New key K should toggle mute
+            scene.sendKeyEvent(KeyEvent(Key.K, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.K, KeyEventType.KeyUp))
+            scene.render()
+            assertTrue(store.state.value.player.muted, "Rebound key K must trigger ToggleMute")
+        } finally {
+            scene.close()
+        }
+
+        scope.cancel()
+        api.close()
+    }
+
+    private fun org.jetbrains.skia.Image.toBitmap(): org.jetbrains.skia.Bitmap {
+        val bitmap = org.jetbrains.skia.Bitmap()
+        bitmap.allocN32Pixels(width, height)
+        readPixels(bitmap)
+        return bitmap
+    }
+}
