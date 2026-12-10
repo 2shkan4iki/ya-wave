@@ -111,6 +111,7 @@ class AppStore(
     private val initialRestoredTrack: Track? = initialRestoredQueue.getOrNull(initialRestoredIndex)
     private var lastPlayedAtMs: Long = initialSettings.lastPlayedAtMs
     private var lastPeriodicPersistAtMs: Long = 0L
+    private val artistBriefCache = mutableMapOf<String, ArtistFull>()
 
     internal val _state = MutableStateFlow(
         AppUiState(
@@ -1805,6 +1806,12 @@ class AppStore(
                 _state.update { it.copy(player = it.player.copy(similarTracks = similar)) }
             }
         }
+        scope.launch {
+            track.allArtists()
+                .filter { it.id.isNotBlank() }
+                .take(4)
+                .forEach { artist -> fetchArtistBrief(artist.id) }
+        }
     }
 
     fun openTrackInfoPanel(track: Track) {
@@ -1990,8 +1997,29 @@ class AppStore(
         }
     }
 
-    suspend fun fetchArtistBrief(artistId: String): ArtistFull? =
-        runCatching { api.artistFull(artistId).getOrNull() }.getOrNull()
+    fun cachedArtistBrief(artistId: String): ArtistFull? =
+        if (artistId.isBlank()) null else artistBriefCache[artistId]
+
+    suspend fun fetchArtistBrief(artistId: String): ArtistFull? {
+        if (artistId.isBlank()) return null
+        artistBriefCache[artistId]?.let { return it }
+        val loaded = runCatching {
+            api.artistBrief(artistId).getOrNull()?.let { (artist, listeners) ->
+                ArtistFull(
+                    id = artist.id,
+                    name = artist.name,
+                    cover = artist.cover,
+                    color = artist.color,
+                    listeners = listeners,
+                )
+            }
+        }.getOrNull()
+        if (loaded != null) {
+            if (artistBriefCache.size >= 256) artistBriefCache.clear()
+            artistBriefCache[artistId] = loaded
+        }
+        return loaded
+    }
 
     // ---------- Pages & Search (delegated to PagesController) ----------
 

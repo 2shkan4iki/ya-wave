@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -204,12 +206,10 @@ fun YaCircleButton(
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
     )
 
-    Box(
+    PlatformLiquidGlassSurface(
         modifier = modifier
             .size(size)
             .scale(btnScale)
-            .clip(CircleShape)
-            .background(bg)
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .clickable(
                 enabled = enabled,
@@ -217,9 +217,15 @@ fun YaCircleButton(
                 indication = null,
                 onClick = onClick,
             ),
-        contentAlignment = Alignment.Center,
+        shape = CircleShape,
+        cornerRadius = size / 2,
+        tintColor = bg.copy(alpha = if (primary) 0.72f else 0.38f),
+        fallbackColor = bg.copy(alpha = if (primary) 0.92f else 0.78f),
+        interactive = enabled,
     ) {
-        YaIcon(icon = icon, size = iconSize, tint = fg, contentDescription = contentDescription)
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            YaIcon(icon = icon, size = iconSize, tint = fg, contentDescription = contentDescription)
+        }
     }
 }
 
@@ -268,36 +274,45 @@ fun YaPillButton(
         animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
     )
 
-    Row(
+    val pillShape = RoundedCornerShape(100.dp)
+    PlatformLiquidGlassSurface(
         modifier = modifier
             .height(height)
             .scale(pillScale)
-            .clip(RoundedCornerShape(100.dp))
-            .background(bg)
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .clickable(
                 enabled = enabled,
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick,
-            )
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+            ),
+        shape = pillShape,
+        cornerRadius = height / 2,
+        tintColor = bg.copy(alpha = if (primary) 0.72f else 0.38f),
+        fallbackColor = bg.copy(alpha = if (primary) 0.92f else 0.78f),
+        interactive = enabled,
     ) {
-        if (icon != null) {
-            YaIcon(icon = icon, size = 18.dp, tint = fg)
-            Spacer(Modifier.width(8.dp))
-        }
+        Row(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            if (icon != null) {
+                YaIcon(icon = icon, size = 18.dp, tint = fg)
+                Spacer(Modifier.width(8.dp))
+            }
 
-        Text(
-            text = text,
-            color = fg,
-            fontSize = typo.fontSizeLabelM,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+            Text(
+                text = text,
+                color = fg,
+                fontSize = typo.fontSizeLabelM,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

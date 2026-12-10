@@ -12,7 +12,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import com.yawave.app.network.YaMusicApi
+import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.SystemMediaAction
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 internal actual fun PlatformMediaControlsEffect(
@@ -20,6 +23,8 @@ internal actual fun PlatformMediaControlsEffect(
     onAction: (SystemMediaAction, SystemMediaSource) -> Unit,
     onSeekToSec: (Float) -> Unit,
     onToggleLike: () -> Unit,
+    stateFlow: StateFlow<AppUiState>?,
+    api: YaMusicApi?,
 ) {
     val context = LocalContext.current.applicationContext
     val currentOnAction by rememberUpdatedState(onAction)

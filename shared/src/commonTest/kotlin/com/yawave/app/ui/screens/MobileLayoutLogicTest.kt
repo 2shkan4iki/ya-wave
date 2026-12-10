@@ -21,6 +21,7 @@ import com.yawave.app.ui.shell.MobileTopBarSearchConfig
 import com.yawave.app.ui.shell.SLEEP_TIMER_MAX_MINUTES
 import com.yawave.app.ui.shell.SleepTimerSheetAction
 import com.yawave.app.ui.shell.TrackSwipeDirection
+import com.yawave.app.ui.shell.shouldDismissFullscreenPlayerDrag
 import com.yawave.app.ui.shell.buildPlatformMediaMetadata
 import com.yawave.app.ui.shell.computeSleepTimerDialGeometry
 import com.yawave.app.ui.shell.computeSplashStageSize
@@ -581,6 +582,16 @@ class MobileLayoutLogicTest {
         assertFalse(shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = true))
         assertFalse(shouldShowWaveStageCover(hasTrack = false, waveTrackCoverEnabled = false))
         assertFalse(shouldShowWaveStageCover(hasTrack = false, waveTrackCoverEnabled = true))
+    }
+
+    @Test
+    fun fullscreenPlayerSwipeDismissRequiresDistanceOrFastFlick() {
+        val threshold = 120f
+        assertFalse(shouldDismissFullscreenPlayerDrag(dragOffsetPx = 0f, velocityYPxPerSec = 0f, dismissThresholdPx = threshold))
+        assertFalse(shouldDismissFullscreenPlayerDrag(dragOffsetPx = 60f, velocityYPxPerSec = 200f, dismissThresholdPx = threshold))
+        assertFalse(shouldDismissFullscreenPlayerDrag(dragOffsetPx = 20f, velocityYPxPerSec = 1500f, dismissThresholdPx = threshold))
+        assertTrue(shouldDismissFullscreenPlayerDrag(dragOffsetPx = 120f, velocityYPxPerSec = 0f, dismissThresholdPx = threshold))
+        assertTrue(shouldDismissFullscreenPlayerDrag(dragOffsetPx = 50f, velocityYPxPerSec = 1000f, dismissThresholdPx = threshold))
     }
 
     private fun mockApi(responseForPath: (String) -> String): YaMusicApi {

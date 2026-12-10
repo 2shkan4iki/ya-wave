@@ -117,6 +117,12 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
 
 val LocalMobileTopBarController = compositionLocalOf<MobileTopBarController?> { null }
 
+/**
+ * True whenever AppShell is rendering in narrow/mobile layout, including overlays
+ * such as FullscreenPlayer, TrackInfoSidePanel, and modals.
+ */
+val LocalIsMobileLayout = compositionLocalOf { false }
+
 @Composable
 fun RegisterMobileTopBar(
     enabled: Boolean,

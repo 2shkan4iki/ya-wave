@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -79,6 +80,7 @@ import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.PlatformLiquidGlassSurface
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.SoundSettingsDropdown
@@ -864,12 +866,10 @@ fun MiniPlayer(
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
-        Column(
+        PlatformLiquidGlassSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(60.dp)
-                .clip(shape)
-                .background(bgColor)
                 .border(1.dp, borderColor, shape)
                 .horizontalTrackSwipe(
                     enabled = track != null,
@@ -880,7 +880,13 @@ fun MiniPlayer(
                 )
                 .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
                 .clickable(enabled = track != null, onClick = onOpenFullscreen),
+            shape = shape,
+            cornerRadius = 14.dp,
+            tintColor = bgColor.copy(alpha = 0.52f),
+            fallbackColor = bgColor.copy(alpha = 0.86f),
+            interactive = track != null,
         ) {
+        Column(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -952,34 +958,39 @@ fun MiniPlayer(
                 targetValue = if (miniPlayPressed) 0.92f else 1f,
                 animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
             )
-            Box(
+            PlatformLiquidGlassSurface(
                 modifier = Modifier
                     .size(36.dp)
                     .scale(miniPlayScale)
-                    .clip(CircleShape)
-                    .background(colors.controlsColorPrimaryDefaultEnabled)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(interactionSource = miniPlayInteraction, indication = null, onClick = onTogglePlay),
-                contentAlignment = Alignment.Center,
+                shape = CircleShape,
+                cornerRadius = 18.dp,
+                tintColor = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.72f),
+                fallbackColor = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.92f),
+                interactive = true,
             ) {
-                AnimatedContent(
-                    targetState = player.isPlaying,
-                    transitionSpec = {
-                        (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
-                            .togetherWith(
-                                fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
-                            )
-                    },
-                    label = "miniPlayPauseIcon",
-                ) { playing ->
-                    YaIcon(
-                        icon = if (playing) YaIconId.Pause else YaIconId.Play,
-                        size = 18.dp,
-                        tint = colors.controlsColorPrimaryOnDefaultEnabled,
-                        contentDescription = if (playing) strings.pause else strings.play,
-                    )
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    AnimatedContent(
+                        targetState = player.isPlaying,
+                        transitionSpec = {
+                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
+                                .togetherWith(
+                                    fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
+                                )
+                        },
+                        label = "miniPlayPauseIcon",
+                    ) { playing ->
+                        YaIcon(
+                            icon = if (playing) YaIconId.Pause else YaIconId.Play,
+                            size = 18.dp,
+                            tint = colors.controlsColorPrimaryOnDefaultEnabled,
+                            contentDescription = if (playing) strings.pause else strings.play,
+                        )
+                    }
                 }
             }
+        }
         }
         }
     }

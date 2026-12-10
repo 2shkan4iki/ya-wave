@@ -10,6 +10,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.localizeWaveText
+import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileTopBarController
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -116,7 +117,7 @@ fun TrackDropdownMenu(
     val artists = remember(track.id) { track.artistList.filter { it.id.isNotBlank() } }
     // 0 = none, 1 = playlists, 2 = share, 3 = artists
     var openSubmenu by remember(expanded, track.id) { mutableStateOf(0) }
-    val isMobile = LocalMobileTopBarController.current != null
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
 
     if (isMobile) {
         YaMobileBottomSheetOverlay(
@@ -1128,7 +1129,7 @@ private fun MenuSubmenuItem(
 ) {
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
-    val isMobile = LocalMobileTopBarController.current != null
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
 
@@ -1171,7 +1172,7 @@ private fun MenuSubmenuItem(
 
                 Spacer(Modifier.width(6.dp))
                 YaIcon(
-                    icon = if (isMobile && expanded) YaIconId.ArrowDown else YaIconId.ArrowRightSmall,
+                    icon = YaIconId.ArrowRightSmall,
                     size = 14.dp,
                     tint = colors.controlsColorPrimaryTextEnabled,
                 )
@@ -1184,17 +1185,46 @@ private fun MenuSubmenuItem(
             }
         }
         if (isMobile) {
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically(tween(180, easing = FastOutSlowInEasing)) + fadeIn(tween(160)),
-                exit = shrinkVertically(tween(140, easing = FastOutSlowInEasing)) + fadeOut(tween(110)),
+            YaMobileBottomSheetOverlay(
+                expanded = expanded,
+                onDismissRequest = onToggle,
+                backgroundColor = Color(0xFF1A1A1E),
+                maxHeightFraction = 0.78f,
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, top = 2.dp, bottom = 4.dp),
-                    content = submenuContent,
-                )
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .padding(bottom = 18.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = text,
+                            fontFamily = typo.headlineFontFamily,
+                            color = Color.White,
+                            fontSize = typo.fontSizeHeadlineXs,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        YaIconButton(
+                            icon = YaIconId.CloseSmall,
+                            onClick = onToggle,
+                            size = 28.dp,
+                            iconSize = 16.dp,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    submenuContent()
+                }
             }
         }
     }
@@ -1240,7 +1270,7 @@ fun AccountDropdownMenu(
     val langLabel = if (lang == "en") "English" else "Русский"
     val cardShape = RoundedCornerShape(24.dp)
     val subShape = RoundedCornerShape(20.dp)
-    val isMobile = LocalMobileTopBarController.current != null
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
 
     if (isMobile) {
         YaMobileBottomSheetOverlay(
@@ -1905,11 +1935,101 @@ fun SoundSettingsDropdown(
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val shape = RoundedCornerShape(16.dp)
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
     val options = listOf(
         Triple(0, strings.qualitySuperb, strings.qualitySuperbMenuDesc),
         Triple(1, strings.qualityOptimal, strings.qualityOptimalDesc),
         Triple(2, strings.qualityEconomy, strings.qualityEconomyDesc),
     )
+
+    val soundSettingsBody: @Composable ColumnScope.() -> Unit = {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = strings.soundSettings,
+                fontFamily = typo.headlineFontFamily,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = typo.fontSizeHeadlineXs,
+                fontWeight = FontWeight.Bold,
+            )
+
+            YaIconButton(
+                icon = YaIconId.CloseSmall,
+                onClick = onDismiss,
+                size = 28.dp,
+                iconSize = 16.dp,
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+        options.forEach { (idx, title, desc) ->
+            val active = idx == selectedQuality
+            val interaction = remember { MutableInteractionSource() }
+            val hovered by interaction.collectIsHoveredAsState()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (hovered) colors.surfaceColorPrimaryEnabledList else Color.Transparent)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(interactionSource = interaction, indication = null) {
+                        onSelectQuality(idx)
+                        onDismiss()
+                    }
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = typo.fontSizeLabelM,
+                        fontWeight = FontWeight.Medium,
+                    )
+
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = desc,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelXs,
+                        maxLines = 2,
+                    )
+                }
+
+                if (active) {
+                    Spacer(Modifier.width(10.dp))
+                    YaIcon(
+                        icon = YaIconId.Check,
+                        size = 18.dp,
+                        tint = colors.controlsColorPrimaryDefaultEnabled,
+                    )
+                }
+            }
+        }
+    }
+
+    if (isMobile) {
+        YaMobileBottomSheetOverlay(
+            expanded = expanded,
+            onDismissRequest = onDismiss,
+            backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 8.dp)
+                    .padding(bottom = 14.dp),
+                content = soundSettingsBody,
+            )
+        }
+        return
+    }
 
     YaAnchoredPopup(
         expanded = expanded,
@@ -1926,76 +2046,8 @@ fun SoundSettingsDropdown(
                 .background(colors.backgroundColorPrimaryEnabledPopover)
                 .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
                 .padding(vertical = 12.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = strings.soundSettings,
-                    fontFamily = typo.headlineFontFamily,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = typo.fontSizeHeadlineXs,
-                    fontWeight = FontWeight.Bold,
-                )
-
-                YaIconButton(
-                    icon = YaIconId.CloseSmall,
-                    onClick = onDismiss,
-                    size = 28.dp,
-                    iconSize = 16.dp,
-                )
-            }
-
-            Spacer(Modifier.height(6.dp))
-            options.forEach { (idx, title, desc) ->
-                val active = idx == selectedQuality
-                val interaction = remember { MutableInteractionSource() }
-                val hovered by interaction.collectIsHoveredAsState()
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(if (hovered) colors.surfaceColorPrimaryEnabledList else Color.Transparent)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(interactionSource = interaction, indication = null) {
-                            onSelectQuality(idx)
-                            onDismiss()
-                        }
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            color = colors.controlsColorPrimaryTextEnabledVariant,
-                            fontSize = typo.fontSizeLabelM,
-                            fontWeight = FontWeight.Medium,
-                        )
-
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = desc,
-                            color = colors.controlsColorPrimaryTextEnabled,
-                            fontSize = typo.fontSizeLabelXs,
-                            maxLines = 2,
-                        )
-                    }
-
-                    if (active) {
-                        Spacer(Modifier.width(10.dp))
-                        YaIcon(
-                            icon = YaIconId.Check,
-                            size = 18.dp,
-                            tint = colors.controlsColorPrimaryDefaultEnabled,
-                        )
-                    }
-                }
-            }
-        }
+            content = soundSettingsBody,
+        )
     }
 }
 
@@ -2025,7 +2077,7 @@ fun WaveTuneDropdown(
     val shape = RoundedCornerShape(16.dp)
     val popoverBg = Color(0xFF181818)
     val popoverBorder = Color.White.copy(alpha = 0.08f)
-    val isMobile = LocalMobileTopBarController.current != null
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
 
     if (isMobile) {
         YaMobileBottomSheetOverlay(

@@ -1,10 +1,14 @@
 package com.yawave.app.ui.shell
 
 import androidx.compose.runtime.Composable
+import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.pic
+import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlin.time.TimeSource
 
@@ -123,6 +127,119 @@ internal fun buildPlatformMediaMetadata(
 }
 
 /**
+ * Tracks published Now Playing metadata and detects meaningful changes or seek drift
+ * without spamming OS media center updates on regular playback position ticks.
+ */
+internal class NowPlayingSyncTracker(
+    private val driftThresholdMs: Long = 1500L,
+    private val clockMs: () -> Long = defaultMonotonicClockMs(),
+) {
+    internal data class PublishKey(
+        val trackId: String,
+        val title: String,
+        val artists: List<String>,
+        val album: String,
+        val coverUrl: String?,
+        val durationMs: Long,
+        val isPlaying: Boolean,
+        val canGoNext: Boolean,
+        val canGoPrevious: Boolean,
+        val isLiked: Boolean,
+    )
+
+    private var lastKey: PublishKey? = null
+    private var lastPositionMs: Long = 0L
+    private var lastMarkMs: Long = 0L
+    private var wasPlaying: Boolean = false
+    private var forceNextSync: Boolean = false
+    private var hasPublishedNull: Boolean = false
+
+    fun requestForceSync() {
+        forceNextSync = true
+    }
+
+    fun shouldPublish(metadata: PlatformMediaMetadata?): Boolean {
+        if (metadata == null) {
+            val changed = lastKey != null || !hasPublishedNull
+            lastKey = null
+            wasPlaying = false
+            forceNextSync = false
+            hasPublishedNull = true
+            return changed
+        }
+
+        hasPublishedNull = false
+        val nowMs = clockMs()
+        val key = PublishKey(
+            trackId = metadata.trackId,
+            title = metadata.title,
+            artists = metadata.artists,
+            album = metadata.album,
+            coverUrl = metadata.coverUrl,
+            durationMs = metadata.durationMs,
+            isPlaying = metadata.isPlaying,
+            canGoNext = metadata.canGoNext,
+            canGoPrevious = metadata.canGoPrevious,
+            isLiked = metadata.isLiked,
+        )
+
+        if (key != lastKey) {
+            lastKey = key
+            lastPositionMs = metadata.positionMs
+            lastMarkMs = nowMs
+            wasPlaying = metadata.isPlaying
+            forceNextSync = false
+            return true
+        }
+
+        val elapsedSinceLastMs = if (wasPlaying) (nowMs - lastMarkMs).coerceAtLeast(0L) else 0L
+        val expectedMs = lastPositionMs + elapsedSinceLastMs
+        if (forceNextSync || abs(metadata.positionMs - expectedMs) > driftThresholdMs) {
+            forceNextSync = false
+            lastPositionMs = metadata.positionMs
+            lastMarkMs = nowMs
+            return true
+        }
+
+        return false
+    }
+
+    fun recordPublished(metadata: PlatformMediaMetadata?) {
+        if (metadata == null) {
+            lastKey = null
+            wasPlaying = false
+            forceNextSync = false
+            hasPublishedNull = true
+        } else {
+            lastKey = PublishKey(
+                trackId = metadata.trackId,
+                title = metadata.title,
+                artists = metadata.artists,
+                album = metadata.album,
+                coverUrl = metadata.coverUrl,
+                durationMs = metadata.durationMs,
+                isPlaying = metadata.isPlaying,
+                canGoNext = metadata.canGoNext,
+                canGoPrevious = metadata.canGoPrevious,
+                isLiked = metadata.isLiked,
+            )
+            lastPositionMs = metadata.positionMs
+            lastMarkMs = clockMs()
+            wasPlaying = metadata.isPlaying
+            forceNextSync = false
+            hasPublishedNull = false
+        }
+    }
+
+    companion object {
+        private fun defaultMonotonicClockMs(): () -> Long {
+            val origin = TimeSource.Monotonic.markNow()
+            return { origin.elapsedNow().inWholeMilliseconds }
+        }
+    }
+}
+
+/**
  * System media controls and OS global media key bindings.
  */
 @Composable
@@ -131,4 +248,6 @@ internal expect fun PlatformMediaControlsEffect(
     onAction: (SystemMediaAction, SystemMediaSource) -> Unit,
     onSeekToSec: (Float) -> Unit = {},
     onToggleLike: () -> Unit = {},
+    stateFlow: StateFlow<AppUiState>? = null,
+    api: YaMusicApi? = null,
 )

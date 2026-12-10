@@ -71,6 +71,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -81,6 +84,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -93,6 +97,7 @@ import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.components.PlatformLiquidGlassSurface
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
@@ -248,6 +253,14 @@ internal fun formatSpacedNumber(value: Long): String {
     return sb.toString()
 }
 
+internal fun shouldDismissFullscreenPlayerDrag(
+    dragOffsetPx: Float,
+    velocityYPxPerSec: Float,
+    dismissThresholdPx: Float,
+    velocityThresholdPxPerSec: Float = 900f,
+): Boolean = dragOffsetPx >= dismissThresholdPx ||
+    (dragOffsetPx > dismissThresholdPx * 0.35f && velocityYPxPerSec >= velocityThresholdPxPerSec)
+
 @Composable
 internal fun MobileFullscreenPlayerView(
     player: PlayerUiState,
@@ -283,7 +296,9 @@ internal fun MobileFullscreenPlayerView(
     onShareTrack: (Track) -> Unit,
     onStartSleepTimer: (Int, Boolean) -> Unit,
     onCancelSleepTimer: () -> Unit,
+    onGetCachedArtistBrief: (String) -> ArtistFull? = { null },
     onFetchArtistBrief: suspend (String) -> ArtistFull?,
+    dismissOffsetY: Animatable<Float, *> = remember { Animatable(0f) },
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -323,22 +338,103 @@ internal fun MobileFullscreenPlayerView(
     LaunchedEffect(track?.id, trackArtists) {
         trackArtists.take(4).forEach { artist ->
             if (artist.id !in artistCache) {
-                val loaded = onFetchArtistBrief(artist.id)
-                if (loaded != null) {
-                    artistCache[artist.id] = loaded
+                val cached = onGetCachedArtistBrief(artist.id)
+                if (cached != null) {
+                    artistCache[artist.id] = cached
+                } else {
+                    val loaded = onFetchArtistBrief(artist.id)
+                    if (loaded != null) {
+                        artistCache[artist.id] = loaded
+                    }
                 }
             }
         }
     }
 
     val isSleepTimerActive = player.sleepTimerEndOfTrack || player.sleepTimerRemainingSec != null
+    val dismissThresholdPx = with(density) { 120.dp.toPx() }
+    val currentOnClose by rememberUpdatedState(onClose)
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val settleDismissDrag: (Float) -> Unit = { velocityY ->
+        if (shouldDismissFullscreenPlayerDrag(dismissOffsetY.value, velocityY, dismissThresholdPx)) {
+            currentOnClose()
+        } else {
+            coroutineScope.launch {
+                dismissOffsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                )
+            }
+        }
+    }
+
+    val dismissNestedScrollConnection = remember(dismissOffsetY, dismissThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val cur = dismissOffsetY.value
+                if (source == NestedScrollSource.UserInput && cur > 0f && available.y < 0f) {
+                    val next = (cur + available.y).coerceAtLeast(0f)
+                    val consumedY = next - cur
+                    coroutineScope.launch { dismissOffsetY.snapTo(next) }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                    val next = (dismissOffsetY.value + available.y).coerceAtLeast(0f)
+                    coroutineScope.launch { dismissOffsetY.snapTo(next) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dismissOffsetY.value > 0f) {
+                    settleDismissDrag(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (dismissOffsetY.value > 0f) {
+                    settleDismissDrag(available.y)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(dismissNestedScrollConnection),
+    ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Sticky Top Bar: Chevron Down | Source Context Title | Queue
+            // Sticky Top Bar: Chevron Down | Source Context Title | Queue (drag down to dismiss)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pointerInput(dismissThresholdPx) {
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { change, dragAmount ->
+                                val cur = dismissOffsetY.value
+                                if (dragAmount > 0f || cur > 0f) {
+                                    change.consume()
+                                    val next = (cur + dragAmount).coerceAtLeast(0f)
+                                    coroutineScope.launch { dismissOffsetY.snapTo(next) }
+                                }
+                            },
+                            onDragEnd = { settleDismissDrag(0f) },
+                            onDragCancel = { settleDismissDrag(0f) },
+                        )
+                    }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -584,6 +680,7 @@ internal fun MobileFullscreenPlayerView(
                                     OverlappingArtistAvatars(
                                         artists = trackArtists.take(2),
                                         artistCache = artistCache,
+                                        onGetCachedArtistBrief = onGetCachedArtistBrief,
                                         onArtistClick = { artistId ->
                                             onClose()
                                             onArtistClick(artistId)
@@ -818,25 +915,42 @@ internal fun MobileFullscreenPlayerView(
                                 )
                             }
 
-                            // 7. Artist Cards Horizontal Carousel
+                            // 7. Artist Cards (full-width single card or full-width horizontal carousel)
                             if (trackArtists.isNotEmpty()) {
                                 Spacer(Modifier.height(22.dp))
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    items(trackArtists, key = { it.id }) { artist ->
-                                        val full = artistCache[artist.id]
-                                        MobilePlayerArtistCard(
-                                            artist = artist,
-                                            full = full,
-                                            isLiked = artist.id in likedArtistIds,
-                                            onToggleLike = { onToggleLikeArtist(artist.id, artist.name) },
-                                            onOpenArtist = {
-                                                onClose()
-                                                onArtistClick(artist.id)
-                                            },
-                                        )
+                                if (trackArtists.size == 1) {
+                                    val artist = trackArtists.first()
+                                    val full = artistCache[artist.id] ?: onGetCachedArtistBrief(artist.id)
+                                    MobilePlayerArtistCard(
+                                        artist = artist,
+                                        full = full,
+                                        isLiked = artist.id in likedArtistIds,
+                                        onToggleLike = { onToggleLikeArtist(artist.id, artist.name) },
+                                        onOpenArtist = {
+                                            onClose()
+                                            onArtistClick(artist.id)
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                } else {
+                                    LazyRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        items(trackArtists, key = { it.id }) { artist ->
+                                            val full = artistCache[artist.id] ?: onGetCachedArtistBrief(artist.id)
+                                            MobilePlayerArtistCard(
+                                                artist = artist,
+                                                full = full,
+                                                isLiked = artist.id in likedArtistIds,
+                                                onToggleLike = { onToggleLikeArtist(artist.id, artist.name) },
+                                                onOpenArtist = {
+                                                    onClose()
+                                                    onArtistClick(artist.id)
+                                                },
+                                                modifier = Modifier.fillParentMaxWidth(),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1152,6 +1266,7 @@ internal fun MobileFullscreenPlayerView(
 private fun OverlappingArtistAvatars(
     artists: List<Named>,
     artistCache: Map<String, ArtistFull>,
+    onGetCachedArtistBrief: (String) -> ArtistFull? = { null },
     onArtistClick: (String) -> Unit,
 ) {
     val avatarSize = 40.dp
@@ -1163,14 +1278,15 @@ private fun OverlappingArtistAvatars(
             .height(avatarSize),
     ) {
         artists.forEachIndexed { idx, artist ->
-            val coverUrl = artist.cover?.takeIf { it.isNotBlank() } ?: artistCache[artist.id]?.cover
+            val coverUrl = artist.cover?.takeIf { it.isNotBlank() }
+                ?: artistCache[artist.id]?.cover
+                ?: onGetCachedArtistBrief(artist.id)?.cover
             Box(
                 modifier = Modifier
                     .offset(x = (avatarSize - overlap) * idx)
                     .size(avatarSize)
                     .clip(CircleShape)
                     .background(Color(0xFF2C2C2E))
-                    .border(1.5.dp, Color(0xFF141414), CircleShape)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable { onArtistClick(artist.id) },
                 contentAlignment = Alignment.Center,
@@ -1206,12 +1322,10 @@ private fun MobilePlayerPillButton(
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(height / 2)
-    Box(
+    PlatformLiquidGlassSurface(
         modifier = Modifier
             .width(width)
             .height(height)
-            .clip(shape)
-            .background(Color.White.copy(alpha = if (active) 0.18f else 0.08f))
             .then(
                 if (enabled) {
                     Modifier
@@ -1221,9 +1335,15 @@ private fun MobilePlayerPillButton(
                     Modifier
                 },
             ),
-        contentAlignment = Alignment.Center,
+        shape = shape,
+        cornerRadius = height / 2,
+        tintColor = Color.White.copy(alpha = if (active) 0.22f else 0.08f),
+        fallbackColor = Color.White.copy(alpha = if (active) 0.18f else 0.08f),
+        interactive = enabled,
     ) {
-        content()
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            content()
+        }
     }
 }
 
@@ -1292,6 +1412,7 @@ private fun MobilePlayerArtistCard(
     isLiked: Boolean,
     onToggleLike: () -> Unit,
     onOpenArtist: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
@@ -1299,8 +1420,7 @@ private fun MobilePlayerArtistCard(
     val coverUrl = resolveCoverUrl(full?.cover ?: artist.cover, 600)
 
     Box(
-        modifier = Modifier
-            .width(300.dp)
+        modifier = modifier
             .height(330.dp)
             .clip(shape)
             .background(Color(0xFF242428))

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import com.yawave.app.ui.i18n.LocalStrings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
@@ -246,6 +247,7 @@ fun FullscreenPlayer(
     onShareTrack: (Track) -> Unit = {},
     onStartSleepTimer: (Int, Boolean) -> Unit = { _, _ -> },
     onCancelSleepTimer: () -> Unit = {},
+    onGetCachedArtistBrief: (String) -> ArtistFull? = { null },
     onFetchArtistBrief: suspend (String) -> ArtistFull? = { null },
     modifier: Modifier = Modifier,
 ) {
@@ -288,9 +290,14 @@ fun FullscreenPlayer(
         }
     }
 
+    val mobileDismissOffsetY = remember { Animatable(0f) }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .graphicsLayer {
+                translationY = if (narrow) mobileDismissOffsetY.value.coerceAtLeast(0f) else 0f
+            }
             .background(if (blurredBg) Color.Black else bgColor)
             .pointerInput(player.sidePanel) {
                 if (player.sidePanel == PlayerSidePanel.Lyrics) {
@@ -378,7 +385,9 @@ fun FullscreenPlayer(
                     onShareTrack = onShareTrack,
                     onStartSleepTimer = onStartSleepTimer,
                     onCancelSleepTimer = onCancelSleepTimer,
+                    onGetCachedArtistBrief = onGetCachedArtistBrief,
                     onFetchArtistBrief = onFetchArtistBrief,
+                    dismissOffsetY = mobileDismissOffsetY,
                 )
             } else {
                 DesktopFullscreenContent(

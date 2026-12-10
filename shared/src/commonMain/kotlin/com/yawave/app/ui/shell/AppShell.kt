@@ -6,6 +6,8 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -167,7 +169,9 @@ fun AppShell(
         ),
         onAction = handleSystemMediaAction,
         onSeekToSec = store::seekToPosition,
-        onToggleLike = { state.player.currentTrack?.let(store::toggleLike) },
+        onToggleLike = { store.state.value.player.currentTrack?.let(store::toggleLike) },
+        stateFlow = store.state,
+        api = store.api,
     )
 
     LaunchedEffect(state.activeModal, state.capturingHotkey) {
@@ -356,6 +360,7 @@ fun AppShell(
         val shellWidth = maxWidth
         val narrow = shellWidth < 680.dp
 
+        CompositionLocalProvider(LocalIsMobileLayout provides narrow) {
         if (narrow) {
             val mobileTopBarController = remember { MobileTopBarController(initialRoute = state.route) }
             mobileTopBarController.syncRoute(state.route)
@@ -682,9 +687,11 @@ fun AppShell(
         AnimatedVisibility(
             visible = state.player.fullscreenOpen,
             enter = fadeIn(tween(if (narrow) 240 else 220, easing = FastOutSlowInEasing)) +
-                slideInVertically(tween(if (narrow) 280 else 240, easing = FastOutSlowInEasing)) { if (narrow) it / 3 else it / 18 },
+                slideInVertically(tween(if (narrow) 300 else 240, easing = FastOutSlowInEasing)) { if (narrow) it / 3 else it / 18 } +
+                scaleIn(tween(if (narrow) 300 else 240, easing = FastOutSlowInEasing), initialScale = if (narrow) 0.92f else 1f),
             exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutVertically(tween(if (narrow) 220 else 180, easing = FastOutSlowInEasing)) { if (narrow) it / 3 else it / 18 },
+                slideOutVertically(tween(if (narrow) 220 else 180, easing = FastOutSlowInEasing)) { if (narrow) it / 3 else it / 18 } +
+                scaleOut(tween(if (narrow) 220 else 180, easing = FastOutSlowInEasing), targetScale = if (narrow) 0.92f else 1f),
         ) {
             FullscreenPlayer(
                 player = state.player,
@@ -734,6 +741,7 @@ fun AppShell(
                 },
                 onStartSleepTimer = store::startSleepTimer,
                 onCancelSleepTimer = store::cancelSleepTimer,
+                onGetCachedArtistBrief = store::cachedArtistBrief,
                 onFetchArtistBrief = store::fetchArtistBrief,
             )
         }
@@ -745,9 +753,11 @@ fun AppShell(
         AnimatedVisibility(
             visible = narrow && state.trackInfoPanel != null,
             enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
-                slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 4 },
+                slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 4 } +
+                scaleIn(tween(280, easing = FastOutSlowInEasing), initialScale = 0.92f),
             exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it / 4 },
+                slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it / 4 } +
+                scaleOut(tween(200, easing = FastOutSlowInEasing), targetScale = 0.92f),
         ) {
             val activeNarrowPanel = state.trackInfoPanel ?: lastNarrowTrackPanel
             if (activeNarrowPanel != null) {
@@ -835,6 +845,7 @@ fun AppShell(
                     fontSize = YaWaveTheme.typography.fontSizeLabelM,
                 )
             }
+        }
         }
     }
     }

@@ -44,7 +44,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +83,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileTopBarController
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.launch
@@ -729,12 +732,15 @@ fun YaSubmenuPopup(
     }
 }
 
+private val LocalMobileSheetDepth = compositionLocalOf { 0 }
+
 internal fun shouldDismissBottomSheetDrag(dragOffsetPx: Float, dismissThresholdPx: Float): Boolean =
     dragOffsetPx >= dismissThresholdPx
 
 /**
  * Full-screen mobile bottom-sheet overlay with backdrop scrim, rounded top corners,
- * top drag-handle with swipe-down-to-dismiss, and safe navigation bar padding.
+ * top drag-handle with swipe-down-to-dismiss, safe navigation bar padding, and
+ * nested sheet stacking support.
  */
 @Composable
 fun YaMobileBottomSheetOverlay(
@@ -744,6 +750,7 @@ fun YaMobileBottomSheetOverlay(
     maxHeightFraction: Float = 0.88f,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val sheetDepth = LocalMobileSheetDepth.current
     var mounted by remember { mutableStateOf(expanded) }
     val progressAnim = remember { Animatable(0f) }
     val dragOffsetAnim = remember { Animatable(0f) }
@@ -756,7 +763,10 @@ fun YaMobileBottomSheetOverlay(
             mounted = true
             dragOffsetAnim.snapTo(0f)
             progressAnim.snapTo(0f)
-            progressAnim.animateTo(1f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
+            progressAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+            )
         } else if (mounted) {
             progressAnim.animateTo(0f, tween(durationMillis = 200, easing = FastOutSlowInEasing))
             dragOffsetAnim.snapTo(0f)
@@ -770,6 +780,8 @@ fun YaMobileBottomSheetOverlay(
     val dismissThresholdPx = with(density) { 84.dp.toPx() }
     val fallbackSlidePx = with(density) { 320.dp.toPx() }
     val sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    val effectiveMaxHeightFraction = (maxHeightFraction - 0.04f * sheetDepth).coerceAtLeast(0.50f)
+    val baseScrimAlpha = if (sheetDepth > 0) 0.42f else 0.58f
 
     Popup(
         alignment = Alignment.BottomCenter,
@@ -777,11 +789,11 @@ fun YaMobileBottomSheetOverlay(
         properties = PopupProperties(focusable = true),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val sheetMaxHeight = (maxHeight * maxHeightFraction).coerceAtLeast(240.dp)
+            val sheetMaxHeight = (maxHeight * effectiveMaxHeightFraction).coerceAtLeast(240.dp)
             val progress = progressAnim.value.coerceIn(0f, 1f)
             val dragOffsetPx = dragOffsetAnim.value.coerceAtLeast(0f)
             val slideBasePx = if (sheetHeightPx > 1f) sheetHeightPx else fallbackSlidePx
-            val scrimAlpha = (0.58f * progress * (1f - (dragOffsetPx / (dismissThresholdPx * 3f)).coerceIn(0f, 0.7f))).coerceIn(0f, 0.6f)
+            val scrimAlpha = (baseScrimAlpha * progress * (1f - (dragOffsetPx / (dismissThresholdPx * 3f)).coerceIn(0f, 0.7f))).coerceIn(0f, 0.6f)
 
             Box(
                 modifier = Modifier
@@ -793,28 +805,39 @@ fun YaMobileBottomSheetOverlay(
                     ) { currentOnDismiss() },
             )
 
-            Column(
+            val morphScale = 0.90f + 0.10f * progress
+            PlatformLiquidGlassSurface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .heightIn(max = sheetMaxHeight)
                     .onSizeChanged { sheetHeightPx = it.height.toFloat() }
-                    .offset {
-                        val animSlide = ((1f - progress) * slideBasePx).roundToInt()
-                        IntOffset(0, animSlide + dragOffsetPx.roundToInt())
+                    .graphicsLayer {
+                        val animSlide = (1f - progress) * slideBasePx
+                        translationY = animSlide + dragOffsetPx
+                        scaleX = morphScale
+                        scaleY = morphScale
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                        alpha = progress.coerceIn(0f, 1f)
                     }
                     .shadow(24.dp, sheetShape, ambientColor = Color(0x88000000), spotColor = Color(0x88000000))
-                    .clip(sheetShape)
-                    .background(backgroundColor)
                     .border(
                         width = 1.dp,
-                        color = Color.White.copy(alpha = 0.08f),
+                        color = Color.White.copy(alpha = 0.10f),
                         shape = sheetShape,
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                    ) {}
+                    ) {},
+                shape = sheetShape,
+                cornerRadius = 24.dp,
+                tintColor = backgroundColor.copy(alpha = 0.62f),
+                fallbackColor = backgroundColor.copy(alpha = 0.92f),
+            ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
                     .navigationBarsPadding(),
             ) {
                 Box(
@@ -864,7 +887,10 @@ fun YaMobileBottomSheetOverlay(
                     )
                 }
 
-                content()
+                CompositionLocalProvider(LocalMobileSheetDepth provides (sheetDepth + 1)) {
+                    content()
+                }
+            }
             }
         }
     }
@@ -885,7 +911,7 @@ fun YaDropdownPopover(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = YaWaveTheme.colors
-    val isMobile = LocalMobileTopBarController.current != null
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
 
     if (isMobile) {
         YaMobileBottomSheetOverlay(
