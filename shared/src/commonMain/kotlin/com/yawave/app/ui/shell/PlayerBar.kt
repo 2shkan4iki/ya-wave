@@ -43,6 +43,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import com.yawave.app.ui.components.YaAnchoredPopup
 import com.yawave.app.ui.components.YaVerticalVolumeSlider
 import androidx.compose.runtime.Composable
@@ -88,7 +89,11 @@ import com.yawave.app.ui.components.YaIconButton
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
+import com.yawave.app.ui.theme.RgbColor
+import com.yawave.app.ui.theme.WavePalette
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlin.math.max
+import kotlin.math.min
 
 @Composable
 fun DesktopPlayerBar(
@@ -791,6 +796,33 @@ fun DesktopPlayerBar(
     }
 }
 
+internal fun miniPlayerTintColor(
+    rgb: RgbColor?,
+    fallback: Color,
+    isDark: Boolean,
+): Color {
+    val alpha = if (isDark) 0.78f else 0.84f
+    if (rgb == null) return fallback.copy(alpha = alpha)
+    val (h, s, _) = WavePalette.rgbToHsl(rgb)
+    val clampedS = if (isDark) {
+        (s * 0.55f).coerceIn(12f, 52f) / 100f
+    } else {
+        (s * 0.45f).coerceIn(12f, 45f) / 100f
+    }
+    val l = if (isDark) 0.24f else 0.88f
+    val a = clampedS * min(l, 1f - l)
+    fun channel(n: Float): Float {
+        val k = (n + h / 30f) % 12f
+        return l - a * max(-1f, min(k - 3f, min(9f - k, 1f)))
+    }
+    return Color(
+        red = channel(0f).coerceIn(0f, 1f),
+        green = channel(8f).coerceIn(0f, 1f),
+        blue = channel(4f).coerceIn(0f, 1f),
+        alpha = alpha,
+    )
+}
+
 @Composable
 fun MiniPlayer(
     player: PlayerUiState,
@@ -798,6 +830,8 @@ fun MiniPlayer(
     onTogglePlay: () -> Unit,
     onToggleLike: () -> Unit,
     onOpenFullscreen: () -> Unit,
+    onPrev: () -> Unit = {},
+    onNext: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -806,8 +840,21 @@ fun MiniPlayer(
     val isDark = YaWaveTheme.isDark
     val track = player.currentTrack
     val shape = RoundedCornerShape(14.dp)
-    val bgColor = colors.backgroundColorPrimaryEnabledPlayer.copy(alpha = if (isDark) 0.78f else 0.88f)
-    val borderColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
+    val trackRgb = track?.color?.let { RgbColor(it.r, it.g, it.b) }
+    val targetBgColor = remember(trackRgb, colors.backgroundColorPrimaryEnabledPlayer, isDark) {
+        miniPlayerTintColor(
+            rgb = trackRgb,
+            fallback = colors.backgroundColorPrimaryEnabledPlayer,
+            isDark = isDark,
+        )
+    }
+    val bgColor by animateColorAsState(
+        targetValue = targetBgColor,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "miniPlayerBgTint",
+    )
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
+    val swipeController = rememberTrackSwipeController()
 
     Box(
         modifier = modifier
@@ -822,6 +869,13 @@ fun MiniPlayer(
                 .clip(shape)
                 .background(bgColor)
                 .border(1.dp, borderColor, shape)
+                .horizontalTrackSwipe(
+                    enabled = track != null,
+                    controller = swipeController,
+                    onPrev = onPrev,
+                    onNext = onNext,
+                    maxVisualOffsetDp = 56f,
+                )
                 .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
                 .clickable(enabled = track != null, onClick = onOpenFullscreen),
         ) {
@@ -845,34 +899,41 @@ fun MiniPlayer(
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-            CoverImage(url = track?.cover, size = 40.dp, cornerRadius = 6.dp, requestPx = 100)
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Text(
-                        text = track?.title ?: strings.myWave,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = typo.fontSizeLabelM,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (track?.explicit == true) {
-                        ExplicitMark(tint = colors.controlsColorPrimaryTextEnabled)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .graphicsLayer { translationX = swipeController.offsetX.value },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CoverImage(url = track?.cover, size = 40.dp, cornerRadius = 6.dp, requestPx = 100)
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = track?.title ?: strings.myWave,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                            fontSize = typo.fontSizeLabelM,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (track?.explicit == true) {
+                            ExplicitMark(tint = colors.controlsColorPrimaryTextEnabled)
+                        }
                     }
-                }
-                if (!track?.artists.isNullOrEmpty()) {
-                    Text(
-                        text = track.artists,
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = typo.fontSizeLabelXs,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (!track?.artists.isNullOrEmpty()) {
+                        Text(
+                            text = track.artists,
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = typo.fontSizeLabelXs,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             if (track != null) {

@@ -430,12 +430,13 @@ fun AppShell(
                         }
                         Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
                             if (isWave) {
-                                val typo = YaWaveTheme.typography
+                                val currentTheme = YaWaveTheme.state
                                 YaWaveTheme(
                                     dark = true,
-                                    customAccent = state.customAccent,
-                                    bodyFontFamily = typo.bodyFontFamily,
-                                    headlineFontFamily = typo.headlineFontFamily,
+                                    customAccent = currentTheme.customAccent,
+                                    accent = currentTheme.accent,
+                                    bodyFontFamily = currentTheme.typography.bodyFontFamily,
+                                    headlineFontFamily = currentTheme.typography.headlineFontFamily,
                                 ) {
                                     renderMobileTopBar()
                                 }
@@ -457,6 +458,8 @@ fun AppShell(
                                 onTogglePlay = store::togglePlayPause,
                                 onToggleLike = { state.player.currentTrack?.let(store::toggleLike) },
                                 onOpenFullscreen = { store.setFullscreen(true) },
+                                onPrev = store::prevTrack,
+                                onNext = store::nextTrack,
                             )
                         }
                         val renderMobileNavbar: @Composable () -> Unit = {
@@ -469,12 +472,13 @@ fun AppShell(
                             )
                         }
                         if (isWave) {
-                            val typo = YaWaveTheme.typography
+                            val currentTheme = YaWaveTheme.state
                             YaWaveTheme(
                                 dark = true,
-                                customAccent = state.customAccent,
-                                bodyFontFamily = typo.bodyFontFamily,
-                                headlineFontFamily = typo.headlineFontFamily,
+                                customAccent = currentTheme.customAccent,
+                                accent = currentTheme.accent,
+                                bodyFontFamily = currentTheme.typography.bodyFontFamily,
+                                headlineFontFamily = currentTheme.typography.headlineFontFamily,
                             ) {
                                 renderMobileNavbar()
                             }
@@ -525,11 +529,13 @@ fun AppShell(
                     )
                 }
                 if (isWave) {
+                    val currentTheme = YaWaveTheme.state
                     YaWaveTheme(
                         dark = true,
-                        customAccent = state.customAccent,
-                        bodyFontFamily = typo.bodyFontFamily,
-                        headlineFontFamily = typo.headlineFontFamily,
+                        customAccent = currentTheme.customAccent,
+                        accent = currentTheme.accent,
+                        bodyFontFamily = currentTheme.typography.bodyFontFamily,
+                        headlineFontFamily = currentTheme.typography.headlineFontFamily,
                     ) {
                         renderNavbar()
                     }
@@ -675,10 +681,10 @@ fun AppShell(
 
         AnimatedVisibility(
             visible = state.player.fullscreenOpen,
-            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 18 },
+            enter = fadeIn(tween(if (narrow) 240 else 220, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(if (narrow) 280 else 240, easing = FastOutSlowInEasing)) { if (narrow) it / 3 else it / 18 },
             exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 18 },
+                slideOutVertically(tween(if (narrow) 220 else 180, easing = FastOutSlowInEasing)) { if (narrow) it / 3 else it / 18 },
         ) {
             FullscreenPlayer(
                 player = state.player,
@@ -738,10 +744,10 @@ fun AppShell(
         }
         AnimatedVisibility(
             visible = narrow && state.trackInfoPanel != null,
-            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 10 },
-            exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
-                slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { it / 12 },
+            enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 4 },
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it / 4 },
         ) {
             val activeNarrowPanel = state.trackInfoPanel ?: lastNarrowTrackPanel
             if (activeNarrowPanel != null) {

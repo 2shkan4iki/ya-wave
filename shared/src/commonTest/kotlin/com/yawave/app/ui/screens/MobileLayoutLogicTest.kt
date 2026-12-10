@@ -1,5 +1,6 @@
 package com.yawave.app.ui.screens
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.HttpClientFactory
@@ -14,22 +15,34 @@ import com.yawave.app.ui.components.chunkIntoMobileColumns
 import com.yawave.app.ui.components.extractQuickArtistFilters
 import com.yawave.app.ui.components.matchesQuickArtistFilter
 import com.yawave.app.ui.components.shouldDismissBottomSheetDrag
+import com.yawave.app.ui.shell.MobileLyricsDisplayMode
 import com.yawave.app.ui.shell.MobileTopBarController
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
+import com.yawave.app.ui.shell.SLEEP_TIMER_MAX_MINUTES
 import com.yawave.app.ui.shell.SleepTimerSheetAction
+import com.yawave.app.ui.shell.TrackSwipeDirection
 import com.yawave.app.ui.shell.buildPlatformMediaMetadata
+import com.yawave.app.ui.shell.computeSleepTimerDialGeometry
 import com.yawave.app.ui.shell.computeSplashStageSize
 import com.yawave.app.ui.shell.formatSleepTimerCountdown
+import com.yawave.app.ui.shell.formatSleepTimerDialText
+import com.yawave.app.ui.shell.formatSleepTimerEndOfTrack
 import com.yawave.app.ui.shell.formatSpacedNumber
 import com.yawave.app.ui.shell.isHorizontalRightSwipe
 import com.yawave.app.ui.shell.isMobileTopLevelRoute
 import com.yawave.app.ui.shell.isSwipeBackEdgeHit
+import com.yawave.app.ui.shell.miniPlayerTintColor
+import com.yawave.app.ui.shell.resolveMobileLyricsDisplayMode
 import com.yawave.app.ui.shell.resolveSleepTimerButtonAction
+import com.yawave.app.ui.shell.resolveTrackSwipeDirection
 import com.yawave.app.ui.shell.shouldTriggerSwipeBack
+import com.yawave.app.ui.shell.sleepTimerAdvanceMinutes
 import com.yawave.app.ui.shell.sleepTimerMinutesFromAngle
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppRouter
+import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
+import com.yawave.app.ui.theme.RgbColor
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -421,6 +434,124 @@ class MobileLayoutLogicTest {
         assertTrue(tall.coverSize > tight.coverSize)
         assertTrue(tight.coverSize > veryTight.coverSize)
         assertTrue(veryTight.coverSize >= 80.dp)
+    }
+
+    @Test
+    fun resolveTrackSwipeDirectionHandlesDistanceVelocityAndGuards() {
+        // Swipe left -> Next
+        assertEquals(
+            TrackSwipeDirection.Next,
+            resolveTrackSwipeDirection(dragOffsetPx = -100f, velocityXPxPerSec = 0f, distanceThresholdPx = 80f, velocityThresholdPxPerSec = 500f),
+        )
+        // Swipe right -> Prev
+        assertEquals(
+            TrackSwipeDirection.Prev,
+            resolveTrackSwipeDirection(dragOffsetPx = 100f, velocityXPxPerSec = 0f, distanceThresholdPx = 80f, velocityThresholdPxPerSec = 500f),
+        )
+        // Fast flick left with enough drag (>30% of threshold) -> Next
+        assertEquals(
+            TrackSwipeDirection.Next,
+            resolveTrackSwipeDirection(dragOffsetPx = -30f, velocityXPxPerSec = -700f, distanceThresholdPx = 80f, velocityThresholdPxPerSec = 500f),
+        )
+        // Micro-jiggle with high velocity but <30% drag -> None
+        assertEquals(
+            TrackSwipeDirection.None,
+            resolveTrackSwipeDirection(dragOffsetPx = -10f, velocityXPxPerSec = -900f, distanceThresholdPx = 80f, velocityThresholdPxPerSec = 500f),
+        )
+        // Slow small drag -> None
+        assertEquals(
+            TrackSwipeDirection.None,
+            resolveTrackSwipeDirection(dragOffsetPx = 40f, velocityXPxPerSec = 100f, distanceThresholdPx = 80f, velocityThresholdPxPerSec = 500f),
+        )
+        // Respects canPrev / canNext guards
+        assertEquals(
+            TrackSwipeDirection.None,
+            resolveTrackSwipeDirection(dragOffsetPx = -120f, velocityXPxPerSec = -900f, distanceThresholdPx = 80f, velocityThresholdPxPerSec = 500f, canNext = false),
+        )
+        assertEquals(
+            TrackSwipeDirection.None,
+            resolveTrackSwipeDirection(dragOffsetPx = 120f, velocityXPxPerSec = 900f, distanceThresholdPx = 80f, velocityThresholdPxPerSec = 500f, canPrev = false),
+        )
+    }
+
+    @Test
+    fun mobileLyricsDisplayModeDistinguishesHiddenInlineAndFullscreen() {
+        assertEquals(MobileLyricsDisplayMode.Hidden, resolveMobileLyricsDisplayMode(PlayerSidePanel.None, lyricsFullscreen = false))
+        assertEquals(MobileLyricsDisplayMode.Hidden, resolveMobileLyricsDisplayMode(PlayerSidePanel.None, lyricsFullscreen = true))
+        assertEquals(MobileLyricsDisplayMode.Hidden, resolveMobileLyricsDisplayMode(PlayerSidePanel.Queue, lyricsFullscreen = true))
+        assertEquals(MobileLyricsDisplayMode.InlineInCover, resolveMobileLyricsDisplayMode(PlayerSidePanel.Lyrics, lyricsFullscreen = false))
+        assertEquals(MobileLyricsDisplayMode.Fullscreen, resolveMobileLyricsDisplayMode(PlayerSidePanel.Lyrics, lyricsFullscreen = true))
+    }
+
+    @Test
+    fun miniPlayerTintColorIsTranslucentAndTintedByTrackColor() {
+        val fallback = Color(0xFF1E1E20)
+        val noColorDark = miniPlayerTintColor(null, fallback, isDark = true)
+        assertEquals(0.78f, noColorDark.alpha, 0.001f)
+        val noColorLight = miniPlayerTintColor(null, fallback, isDark = false)
+        assertEquals(0.84f, noColorLight.alpha, 0.001f)
+
+        val redTrackDark = miniPlayerTintColor(RgbColor(220, 40, 40), fallback, isDark = true)
+        assertEquals(0.78f, redTrackDark.alpha, 0.001f)
+        assertTrue(redTrackDark.red > redTrackDark.blue && redTrackDark.red > redTrackDark.green)
+
+        val blueTrackLight = miniPlayerTintColor(RgbColor(30, 80, 230), fallback, isDark = false)
+        assertEquals(0.84f, blueTrackLight.alpha, 0.001f)
+        assertTrue(blueTrackLight.blue > blueTrackLight.red)
+        assertTrue(blueTrackLight.red > 0.7f, "Light theme tint should stay bright for dark text contrast")
+    }
+
+    @Test
+    fun sleepTimerSupportsThreeRevolutionsAndEndOfTrackDisplay() {
+        // Dial geometry across 3 revolutions
+        val zero = computeSleepTimerDialGeometry(0)
+        assertEquals(0, zero.completedInnerRings)
+        assertEquals(0f, zero.activeSweepDeg, 0.001f)
+
+        // End-of-track 1:28 (88 sec) -> 0 inner rings, ~8.8 deg
+        val endOfTrack88 = computeSleepTimerDialGeometry(88)
+        assertEquals(0, endOfTrack88.completedInnerRings)
+        assertEquals(8.8f, endOfTrack88.activeSweepDeg, 0.01f)
+
+        // Full 1st hour (60 min = 3600 sec) -> 0 inner rings, 360 deg
+        val oneHour = computeSleepTimerDialGeometry(3600)
+        assertEquals(0, oneHour.completedInnerRings)
+        assertEquals(360f, oneHour.activeSweepDeg, 0.01f)
+
+        // Into 2nd revolution (90 min = 5400 sec) -> 1 inner ring, 180 deg
+        val ninetyMin = computeSleepTimerDialGeometry(5400)
+        assertEquals(1, ninetyMin.completedInnerRings)
+        assertEquals(180f, ninetyMin.activeSweepDeg, 0.01f)
+
+        // Into 3rd revolution (180 min = 10800 sec) -> 2 inner rings, 360 deg
+        val threeHours = computeSleepTimerDialGeometry(SLEEP_TIMER_MAX_MINUTES * 60)
+        assertEquals(2, threeHours.completedInnerRings)
+        assertEquals(360f, threeHours.activeSweepDeg, 0.01f)
+
+        // Continuous multi-turn advance across 00 boundary
+        val crossedToSecondTurn = sleepTimerAdvanceMinutes(currentMinutesFloat = 58f, prevAngleDeg = 348f, newAngleDeg = 12f)
+        assertEquals(62f, crossedToSecondTurn, 0.01f)
+
+        // Unwinding counter-clockwise across 00 boundary
+        val unwoundToFirstTurn = sleepTimerAdvanceMinutes(currentMinutesFloat = 62f, prevAngleDeg = 12f, newAngleDeg = 348f)
+        assertEquals(58f, unwoundToFirstTurn, 0.01f)
+
+        // Clamps at 3 revolutions (180 min) and 1 min minimum
+        val clampedHigh = sleepTimerAdvanceMinutes(currentMinutesFloat = 179f, prevAngleDeg = 354f, newAngleDeg = 30f)
+        assertEquals(180f, clampedHigh, 0.01f)
+        val clampedLow = sleepTimerAdvanceMinutes(currentMinutesFloat = 2f, prevAngleDeg = 12f, newAngleDeg = 340f)
+        assertEquals(1f, clampedLow, 0.01f)
+
+        // Formatting: countdown, end-of-track, and 3-turn max
+        assertEquals("1:00:00", formatSleepTimerCountdown(3600))
+        assertEquals("2:59:59", formatSleepTimerCountdown(10799))
+        assertEquals("1:28", formatSleepTimerEndOfTrack(88))
+        assertEquals("0:05", formatSleepTimerEndOfTrack(5))
+        assertEquals("1:02:03", formatSleepTimerEndOfTrack(3723))
+        assertEquals("2:59:59", formatSleepTimerDialText(minutes = 180, remainingSec = null, endOfTrack = false, trackRemainingSec = 88))
+        assertEquals("1:28", formatSleepTimerDialText(minutes = 30, remainingSec = null, endOfTrack = true, trackRemainingSec = 88))
+        assertEquals("1:30:00", formatSleepTimerDialText(minutes = 90, remainingSec = null, endOfTrack = false, trackRemainingSec = 88))
+        assertEquals("30:00", formatSleepTimerDialText(minutes = 30, remainingSec = null, endOfTrack = false, trackRemainingSec = 88))
     }
 
     private fun mockApi(responseForPath: (String) -> String): YaMusicApi {

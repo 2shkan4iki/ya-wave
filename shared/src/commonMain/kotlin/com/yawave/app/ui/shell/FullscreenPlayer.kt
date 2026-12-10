@@ -1200,6 +1200,7 @@ internal fun SyncedLyricsPanel(
     upperVisible: Boolean,
     onSeekSec: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
@@ -1247,9 +1248,13 @@ internal fun SyncedLyricsPanel(
             },
     ) {
         val density = LocalDensity.current
-        val topInset = (maxHeight * 0.50f).coerceAtLeast(80.dp)
-        val bottomInset = (maxHeight * 0.50f).coerceAtLeast(80.dp)
-        val lyricFontSize = (maxWidth.value * 0.068f).coerceIn(28f, 44f).sp
+        val topInset = if (compact) (maxHeight * 0.42f).coerceAtLeast(48.dp) else (maxHeight * 0.50f).coerceAtLeast(80.dp)
+        val bottomInset = if (compact) (maxHeight * 0.42f).coerceAtLeast(48.dp) else (maxHeight * 0.50f).coerceAtLeast(80.dp)
+        val lyricFontSize = if (compact) {
+            (maxWidth.value * 0.058f).coerceIn(18f, 24f).sp
+        } else {
+            (maxWidth.value * 0.068f).coerceIn(28f, 44f).sp
+        }
         val lyricLineHeight = (lyricFontSize.value * 1.24f).sp
         val fallbackLinePx = with(density) { lyricLineHeight.toPx() }.toInt().coerceAtLeast(24)
 
@@ -1301,7 +1306,7 @@ internal fun SyncedLyricsPanel(
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(top = topInset, bottom = bottomInset, start = 16.dp, end = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(32.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.fillMaxSize(),
                 ) {

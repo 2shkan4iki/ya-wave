@@ -2,8 +2,11 @@ package com.yawave.app.ui.shell
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -54,6 +57,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +70,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -106,6 +111,23 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+internal enum class MobileLyricsDisplayMode {
+    Hidden,
+    InlineInCover,
+    Fullscreen,
+}
+
+internal fun resolveMobileLyricsDisplayMode(
+    sidePanel: PlayerSidePanel,
+    lyricsFullscreen: Boolean,
+): MobileLyricsDisplayMode = when {
+    sidePanel != PlayerSidePanel.Lyrics -> MobileLyricsDisplayMode.Hidden
+    lyricsFullscreen -> MobileLyricsDisplayMode.Fullscreen
+    else -> MobileLyricsDisplayMode.InlineInCover
+}
+
+internal const val SLEEP_TIMER_MAX_MINUTES = 180
+
 internal enum class SleepTimerSheetAction { Start, Stop }
 
 internal fun resolveSleepTimerButtonAction(
@@ -120,11 +142,72 @@ internal fun sleepTimerMinutesFromAngle(angleDegFromTop: Float): Int {
     return if (snapped == 60) 60 else snapped
 }
 
+internal fun sleepTimerAdvanceMinutes(
+    currentMinutesFloat: Float,
+    prevAngleDeg: Float,
+    newAngleDeg: Float,
+    maxMinutes: Int = SLEEP_TIMER_MAX_MINUTES,
+): Float {
+    val normPrev = ((prevAngleDeg % 360f) + 360f) % 360f
+    val normNew = ((newAngleDeg % 360f) + 360f) % 360f
+    var deltaDeg = normNew - normPrev
+    if (deltaDeg > 180f) deltaDeg -= 360f
+    if (deltaDeg < -180f) deltaDeg += 360f
+    return (currentMinutesFloat + deltaDeg / 6f).coerceIn(1f, maxMinutes.toFloat())
+}
+
+internal data class SleepTimerDialGeometry(
+    val completedInnerRings: Int,
+    val activeSweepDeg: Float,
+)
+
+internal fun computeSleepTimerDialGeometry(totalSec: Int): SleepTimerDialGeometry {
+    val clamped = totalSec.coerceIn(0, SLEEP_TIMER_MAX_MINUTES * 60)
+    if (clamped == 0) return SleepTimerDialGeometry(completedInnerRings = 0, activeSweepDeg = 0f)
+    val completedRings = ((clamped - 1) / 3600).coerceIn(0, 2)
+    val remInTurn = clamped - completedRings * 3600
+    val sweepDeg = (remInTurn / 3600f) * 360f
+    return SleepTimerDialGeometry(
+        completedInnerRings = completedRings,
+        activeSweepDeg = sweepDeg,
+    )
+}
+
 internal fun formatSleepTimerCountdown(remainingSec: Int): String {
     val clamped = remainingSec.coerceAtLeast(0)
-    val mins = clamped / 60
+    val hours = clamped / 3600
+    val mins = (clamped % 3600) / 60
     val secs = clamped % 60
-    return "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
+    return if (hours > 0) {
+        "$hours:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
+    } else {
+        "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
+    }
+}
+
+internal fun formatSleepTimerEndOfTrack(remainingSec: Int): String {
+    val clamped = remainingSec.coerceAtLeast(0)
+    val hours = clamped / 3600
+    val mins = (clamped % 3600) / 60
+    val secs = clamped % 60
+    return if (hours > 0) {
+        "$hours:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
+    } else {
+        "$mins:${secs.toString().padStart(2, '0')}"
+    }
+}
+
+internal fun formatSleepTimerDialText(
+    minutes: Int,
+    remainingSec: Int?,
+    endOfTrack: Boolean,
+    trackRemainingSec: Int,
+): String = when {
+    endOfTrack -> formatSleepTimerEndOfTrack(trackRemainingSec)
+    remainingSec != null -> formatSleepTimerCountdown(remainingSec)
+    minutes >= SLEEP_TIMER_MAX_MINUTES -> "2:59:59"
+    minutes >= 60 -> "${minutes / 60}:${(minutes % 60).toString().padStart(2, '0')}:00"
+    else -> "${minutes.toString().padStart(2, '0')}:00"
 }
 
 internal fun formatSpacedNumber(value: Long): String {
@@ -184,14 +267,22 @@ internal fun MobileFullscreenPlayerView(
     val isDisliked = track != null && track.id in dislikedTrackIds
     var trackMenuOpen by remember(track?.id) { mutableStateOf(false) }
     var sleepTimerSheetOpen by remember { mutableStateOf(false) }
+    var lyricsFullscreen by remember(track?.id) { mutableStateOf(false) }
+    LaunchedEffect(player.sidePanel) {
+        if (player.sidePanel != PlayerSidePanel.Lyrics) {
+            lyricsFullscreen = false
+        }
+    }
+    val lyricsMode = resolveMobileLyricsDisplayMode(player.sidePanel, lyricsFullscreen)
+    val trackRemainingSec = (player.durationSec - player.positionSec).coerceAtLeast(0f).roundToInt()
     val trackMenuCallbacks = LocalTrackMenuCallbacks.current
     val scrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
     val miniPlayerThresholdPx = with(density) { 420.dp.roundToPx() }
-    val showStickyMiniPlayer by remember(miniPlayerThresholdPx, player.sidePanel) {
+    val showStickyMiniPlayer by remember(miniPlayerThresholdPx, player.sidePanel, lyricsFullscreen) {
         derivedStateOf {
-            player.sidePanel == PlayerSidePanel.None && scrollState.value > miniPlayerThresholdPx
+            player.sidePanel != PlayerSidePanel.Queue && !lyricsFullscreen && scrollState.value > miniPlayerThresholdPx
         }
     }
 
@@ -228,10 +319,10 @@ internal fun MobileFullscreenPlayerView(
                         .clip(CircleShape)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable {
-                            if (player.sidePanel != PlayerSidePanel.None) {
-                                onSelectSidePanel(player.sidePanel)
-                            } else {
-                                onClose()
+                            when {
+                                lyricsFullscreen -> lyricsFullscreen = false
+                                player.sidePanel == PlayerSidePanel.Queue -> onSelectSidePanel(PlayerSidePanel.Queue)
+                                else -> onClose()
                             }
                         },
                     contentAlignment = Alignment.Center,
@@ -264,18 +355,23 @@ internal fun MobileFullscreenPlayerView(
                 }
             }
 
-            // Main Content: Queue / Lyrics / Scrollable Player
+            // Main Content: Queue / Fullscreen Lyrics / Scrollable Player (with inline lyrics in cover)
+            val mainViewState = when {
+                player.sidePanel == PlayerSidePanel.Queue -> 1
+                lyricsMode == MobileLyricsDisplayMode.Fullscreen -> 2
+                else -> 0
+            }
             AnimatedContent(
-                targetState = player.sidePanel,
+                targetState = mainViewState,
                 transitionSpec = {
                     (fadeIn(tween(220, easing = FastOutSlowInEasing)) + scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.97f))
                         .togetherWith(fadeOut(tween(140, easing = FastOutSlowInEasing)))
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 label = "mobileFullscreenSidePanel",
-            ) { side ->
-                when (side) {
-                    PlayerSidePanel.Queue -> {
+            ) { viewMode ->
+                when (viewMode) {
+                    1 -> {
                         FullscreenQueuePanel(
                             player = player,
                             likedTrackIds = likedTrackIds,
@@ -288,13 +384,20 @@ internal fun MobileFullscreenPlayerView(
                         )
                     }
 
-                    PlayerSidePanel.Lyrics -> {
+                    2 -> {
+                        val lyricsSwipeController = rememberTrackSwipeController()
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(horizontal = 16.dp, vertical = 4.dp)
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(Color.White.copy(alpha = 0.08f)),
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .horizontalTrackSwipe(
+                                    enabled = track != null,
+                                    controller = lyricsSwipeController,
+                                    onPrev = onPrev,
+                                    onNext = onNext,
+                                ),
                         ) {
                             SyncedLyricsPanel(
                                 lyrics = player.lyrics,
@@ -310,12 +413,33 @@ internal fun MobileFullscreenPlayerView(
                                         onSeek((targetSec / player.durationSec).coerceIn(0f, 1f))
                                     }
                                 },
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { translationX = lyricsSwipeController.offsetX.value },
                             )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(12.dp)
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.42f))
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable { lyricsFullscreen = false },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                YaIcon(
+                                    icon = YaIconId.Fullscreen,
+                                    size = 18.dp,
+                                    tint = Color.White.copy(alpha = 0.9f),
+                                )
+                            }
                         }
                     }
 
                     else -> {
+                        val coverSwipeController = rememberTrackSwipeController()
+                        val inlineLyricsActive = lyricsMode == MobileLyricsDisplayMode.InlineInCover
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -324,27 +448,98 @@ internal fun MobileFullscreenPlayerView(
                                 .padding(top = 6.dp, bottom = 96.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            // 1. Large square cover art
+                            // 1 & 2. Swipeable Cover / Inline Lyrics + Title/Artist block
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalTrackSwipe(
+                                        enabled = track != null,
+                                        controller = coverSwipeController,
+                                        onPrev = onPrev,
+                                        onNext = onNext,
+                                    ),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                            // 1. Large square cover art (or inline synced lyrics in place of cover)
                             Box(
                                 modifier = Modifier
                                     .widthIn(max = 360.dp)
                                     .fillMaxWidth()
                                     .aspectRatio(1f)
-                                    .scale(coverScale)
+                                    .graphicsLayer { translationX = coverSwipeController.offsetX.value }
+                                    .scale(if (inlineLyricsActive) 1f else coverScale)
                                     .clip(RoundedCornerShape(18.dp))
-                                    .background(Color.White.copy(alpha = 0.06f)),
+                                    .background(Color.White.copy(alpha = if (inlineLyricsActive) 0.09f else 0.06f)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                val coverUrl = resolveCoverUrl(track?.cover, 800)
-                                if (coverUrl != null) {
-                                    AsyncImage(
-                                        model = coverUrl,
-                                        contentDescription = track?.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    YaIcon(icon = YaIconId.Note, size = 64.dp, tint = Color.White.copy(alpha = 0.35f))
+                                AnimatedContent(
+                                    targetState = inlineLyricsActive,
+                                    transitionSpec = {
+                                        fadeIn(tween(220, easing = FastOutSlowInEasing))
+                                            .togetherWith(fadeOut(tween(150, easing = FastOutSlowInEasing)))
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                    label = "mobileCoverOrInlineLyrics",
+                                ) { showInlineLyrics ->
+                                    if (showInlineLyrics) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.24f)),
+                                        ) {
+                                            SyncedLyricsPanel(
+                                                lyrics = player.lyrics,
+                                                lyricsLoading = player.lyricsLoading,
+                                                trackId = track?.id,
+                                                positionSec = player.positionSec,
+                                                durationSec = player.durationSec,
+                                                isPlaying = player.isPlaying,
+                                                bgColor = bgColor,
+                                                upperVisible = true,
+                                                onSeekSec = { targetSec ->
+                                                    if (player.durationSec > 0f) {
+                                                        onSeek((targetSec / player.durationSec).coerceIn(0f, 1f))
+                                                    }
+                                                },
+                                                compact = true,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(10.dp)
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.45f))
+                                                    .pointerHoverIcon(PointerIcon.Hand)
+                                                    .clickable { lyricsFullscreen = true },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                YaIcon(
+                                                    icon = YaIconId.Fullscreen,
+                                                    size = 17.dp,
+                                                    tint = Color.White.copy(alpha = 0.92f),
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Box(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            val coverUrl = resolveCoverUrl(track?.cover, 800)
+                                            if (coverUrl != null) {
+                                                AsyncImage(
+                                                    model = coverUrl,
+                                                    contentDescription = track?.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else {
+                                                YaIcon(icon = YaIconId.Note, size = 64.dp, tint = Color.White.copy(alpha = 0.35f))
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -441,6 +636,7 @@ internal fun MobileFullscreenPlayerView(
                                         )
                                     }
                                 }
+                            }
                             }
 
                             Spacer(Modifier.height(16.dp))
@@ -557,7 +753,11 @@ internal fun MobileFullscreenPlayerView(
                                     YaIcon(
                                         icon = YaIconId.Lyrics,
                                         size = 22.dp,
-                                        tint = Color.White.copy(alpha = 0.85f),
+                                        tint = if (player.sidePanel == PlayerSidePanel.Lyrics) {
+                                            colors.controlsColorPrimaryDefaultEnabled
+                                        } else {
+                                            Color.White.copy(alpha = 0.85f)
+                                        },
                                     )
                                 }
                                 MobilePlayerPillButton(
@@ -733,9 +933,15 @@ internal fun MobileFullscreenPlayerView(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                val pillSleepRemSec = player.sleepTimerRemainingSec
+                                    ?: if (player.sleepTimerEndOfTrack) trackRemainingSec else null
                                 MobilePlayerPillButton(
                                     active = isSleepTimerActive,
-                                    width = if (player.sleepTimerRemainingSec != null) 96.dp else 80.dp,
+                                    width = when {
+                                        pillSleepRemSec != null && pillSleepRemSec >= 3600 -> 110.dp
+                                        pillSleepRemSec != null -> 96.dp
+                                        else -> 80.dp
+                                    },
                                     height = 46.dp,
                                     onClick = { sleepTimerSheetOpen = true },
                                 ) {
@@ -747,10 +953,13 @@ internal fun MobileFullscreenPlayerView(
                                             tint = if (isSleepTimerActive) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.8f),
                                             size = 20.dp,
                                         )
-                                        val rem = player.sleepTimerRemainingSec
-                                        if (rem != null) {
+                                        if (pillSleepRemSec != null) {
                                             Text(
-                                                text = formatSleepTimerCountdown(rem),
+                                                text = if (player.sleepTimerEndOfTrack) {
+                                                    formatSleepTimerEndOfTrack(pillSleepRemSec)
+                                                } else {
+                                                    formatSleepTimerCountdown(pillSleepRemSec)
+                                                },
                                                 color = colors.controlsColorPrimaryDefaultEnabled,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.SemiBold,
@@ -799,13 +1008,21 @@ internal fun MobileFullscreenPlayerView(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             if (track != null) {
+                val stickySwipeController = rememberTrackSwipeController()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(60.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xEB1E1E20))
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                        .background(bgColor.copy(alpha = 0.86f))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                        .horizontalTrackSwipe(
+                            enabled = true,
+                            controller = stickySwipeController,
+                            onPrev = onPrev,
+                            onNext = onNext,
+                            maxVisualOffsetDp = 52f,
+                        )
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable {
                             coroutineScope.launch { scrollState.animateScrollTo(0) }
@@ -814,37 +1031,45 @@ internal fun MobileFullscreenPlayerView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    CoverImage(
-                        url = track.cover,
-                        size = 42.dp,
-                        cornerRadius = 8.dp,
-                        requestPx = 120,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .graphicsLayer { translationX = stickySwipeController.offsetX.value },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CoverImage(
+                            url = track.cover,
+                            size = 42.dp,
+                            cornerRadius = 8.dp,
+                            requestPx = 120,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = track.title,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (track.explicit) {
+                                    ExplicitMark(tint = Color.White.copy(alpha = 0.6f))
+                                }
+                            }
                             Text(
-                                text = track.title,
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                text = track.artists,
+                                color = Color.White.copy(alpha = 0.6f),
+                                fontSize = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
                             )
-                            if (track.explicit) {
-                                ExplicitMark(tint = Color.White.copy(alpha = 0.6f))
-                            }
                         }
-                        Text(
-                            text = track.artists,
-                            color = Color.White.copy(alpha = 0.6f),
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                     PosterRoundButton(
                         icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
@@ -867,13 +1092,14 @@ internal fun MobileFullscreenPlayerView(
         // Sleep Timer Bottom Sheet Overlay
         AnimatedVisibility(
             visible = sleepTimerSheetOpen,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(150)),
+            enter = fadeIn(tween(240, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
             modifier = Modifier.fillMaxSize(),
         ) {
             SleepTimerBottomSheet(
                 endOfTrackActive = player.sleepTimerEndOfTrack,
                 remainingSec = player.sleepTimerRemainingSec,
+                trackRemainingSec = trackRemainingSec,
                 onStart = { minutes, endOfTrack ->
                     onStartSleepTimer(minutes, endOfTrack)
                     sleepTimerSheetOpen = false
@@ -883,6 +1109,10 @@ internal fun MobileFullscreenPlayerView(
                     sleepTimerSheetOpen = false
                 },
                 onDismiss = { sleepTimerSheetOpen = false },
+                sheetModifier = Modifier.animateEnterExit(
+                    enter = slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it },
+                    exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it },
+                ),
             )
         }
     }
@@ -1124,9 +1354,11 @@ private fun MobilePlayerArtistCard(
 private fun SleepTimerBottomSheet(
     endOfTrackActive: Boolean,
     remainingSec: Int?,
+    trackRemainingSec: Int,
     onStart: (minutes: Int, endOfTrack: Boolean) -> Unit,
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
+    sheetModifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -1135,11 +1367,12 @@ private fun SleepTimerBottomSheet(
     var endOfTrack by remember { mutableStateOf(endOfTrackActive) }
     var selectedMinutes by remember {
         mutableIntStateOf(
-            if (remainingSec != null) ((remainingSec + 59) / 60).coerceIn(5, 60) else 30,
+            if (remainingSec != null) ((remainingSec + 59) / 60).coerceIn(1, SLEEP_TIMER_MAX_MINUTES) else 30,
         )
     }
     var edited by remember { mutableStateOf(false) }
-    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    val dragOffsetAnim = remember { Animatable(0f) }
+    val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 84.dp.toPx() }
     val buttonAction = resolveSleepTimerButtonAction(isActive = isActive, edited = edited)
@@ -1156,9 +1389,9 @@ private fun SleepTimerBottomSheet(
         contentAlignment = Alignment.BottomCenter,
     ) {
         Column(
-            modifier = Modifier
+            modifier = sheetModifier
                 .fillMaxWidth()
-                .offset { IntOffset(0, dragOffsetPx.roundToInt().coerceAtLeast(0)) }
+                .offset { IntOffset(0, dragOffsetAnim.value.roundToInt().coerceAtLeast(0)) }
                 .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 .background(Color(0xFF0A0A0C))
                 .clickable(
@@ -1177,19 +1410,33 @@ private fun SleepTimerBottomSheet(
                     .pointerInput(dismissThresholdPx) {
                         detectVerticalDragGestures(
                             onVerticalDrag = { change, dragAmount ->
-                                if (dragAmount > 0f || dragOffsetPx > 0f) {
+                                val cur = dragOffsetAnim.value
+                                if (dragAmount > 0f || cur > 0f) {
                                     change.consume()
-                                    dragOffsetPx = (dragOffsetPx + dragAmount).coerceAtLeast(0f)
+                                    val next = (cur + dragAmount).coerceAtLeast(0f)
+                                    coroutineScope.launch { dragOffsetAnim.snapTo(next) }
                                 }
                             },
                             onDragEnd = {
-                                if (dragOffsetPx >= dismissThresholdPx) {
+                                if (dragOffsetAnim.value >= dismissThresholdPx) {
                                     onDismiss()
                                 } else {
-                                    dragOffsetPx = 0f
+                                    coroutineScope.launch {
+                                        dragOffsetAnim.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                        )
+                                    }
                                 }
                             },
-                            onDragCancel = { dragOffsetPx = 0f },
+                            onDragCancel = {
+                                coroutineScope.launch {
+                                    dragOffsetAnim.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                    )
+                                }
+                            },
                         )
                     }
                     .padding(bottom = 6.dp),
@@ -1261,11 +1508,12 @@ private fun SleepTimerBottomSheet(
 
             Spacer(Modifier.height(28.dp))
 
-            // Circular Dial (00..55)
+            // Circular Dial (up to 3 revolutions: 00..2:59:59, or live end-of-track countdown)
             SleepTimerDial(
                 minutes = selectedMinutes,
                 remainingSec = if (edited) null else remainingSec,
-                enabled = !endOfTrack,
+                endOfTrack = endOfTrack,
+                trackRemainingSec = trackRemainingSec,
                 onMinutesChange = {
                     selectedMinutes = it
                     edited = true
@@ -1308,16 +1556,25 @@ private fun SleepTimerBottomSheet(
 private fun SleepTimerDial(
     minutes: Int,
     remainingSec: Int?,
-    enabled: Boolean,
+    endOfTrack: Boolean,
+    trackRemainingSec: Int,
     onMinutesChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val sweepDeg = ((minutes % 60).let { if (it == 0) 60 else it } / 60f) * 360f
-    val dialAlpha = if (enabled) 1f else 0.35f
+    val enabled = !endOfTrack
+    val currentMinutes by rememberUpdatedState(minutes)
+    val currentOnMinutesChange by rememberUpdatedState(onMinutesChange)
+
+    val displayTotalSec = when {
+        endOfTrack -> trackRemainingSec.coerceAtLeast(0)
+        remainingSec != null -> remainingSec.coerceAtLeast(0)
+        else -> minutes.coerceIn(1, SLEEP_TIMER_MAX_MINUTES) * 60
+    }
+    val geometry = computeSleepTimerDialGeometry(displayTotalSec)
 
     Box(
-        modifier = modifier.alpha(dialAlpha),
+        modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
         // Tick labels 00, 5, 10 .. 55 around the circle
@@ -1336,55 +1593,97 @@ private fun SleepTimerDial(
             )
         }
 
-        // Interactive circular track + arc + thumb
+        // Interactive multi-turn circular track (up to 3 concentric rings) + arc + thumb
         Canvas(
             modifier = Modifier
                 .size(214.dp)
                 .pointerInput(enabled) {
                     if (!enabled) return@pointerInput
-                    fun updateFromOffset(offset: Offset) {
+                    detectTapGestures { offset ->
                         val cx = size.width / 2f
                         val cy = size.height / 2f
                         val rad = atan2((offset.y - cy).toDouble(), (offset.x - cx).toDouble())
                         val degFromTop = ((rad * 180.0 / PI) + 90.0).toFloat()
-                        onMinutesChange(sleepTimerMinutesFromAngle(degFromTop))
+                        val turnBase = ((currentMinutes - 1) / 60).coerceIn(0, 2) * 60
+                        val tappedInTurn = sleepTimerMinutesFromAngle(degFromTop)
+                        currentOnMinutesChange((turnBase + tappedInTurn).coerceIn(1, SLEEP_TIMER_MAX_MINUTES))
                     }
-                    detectTapGestures { offset -> updateFromOffset(offset) }
                 }
                 .pointerInput(enabled) {
                     if (!enabled) return@pointerInput
-                    detectDragGestures { change, _ ->
-                        change.consume()
-                        val cx = size.width / 2f
-                        val cy = size.height / 2f
-                        val pos = change.position
-                        val rad = atan2((pos.y - cy).toDouble(), (pos.x - cx).toDouble())
-                        val degFromTop = ((rad * 180.0 / PI) + 90.0).toFloat()
-                        onMinutesChange(sleepTimerMinutesFromAngle(degFromTop))
-                    }
+                    var prevAngleDeg = 0f
+                    var rawMinutesFloat = currentMinutes.toFloat()
+                    detectDragGestures(
+                        onDragStart = { startOffset ->
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            val rad = atan2((startOffset.y - cy).toDouble(), (startOffset.x - cx).toDouble())
+                            prevAngleDeg = ((rad * 180.0 / PI) + 90.0).toFloat()
+                            rawMinutesFloat = currentMinutes.toFloat()
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            val pos = change.position
+                            val rad = atan2((pos.y - cy).toDouble(), (pos.x - cx).toDouble())
+                            val newAngleDeg = ((rad * 180.0 / PI) + 90.0).toFloat()
+                            rawMinutesFloat = sleepTimerAdvanceMinutes(
+                                currentMinutesFloat = rawMinutesFloat,
+                                prevAngleDeg = prevAngleDeg,
+                                newAngleDeg = newAngleDeg,
+                                maxMinutes = SLEEP_TIMER_MAX_MINUTES,
+                            )
+                            prevAngleDeg = newAngleDeg
+                            currentOnMinutesChange(rawMinutesFloat.roundToInt().coerceIn(1, SLEEP_TIMER_MAX_MINUTES))
+                        },
+                    )
                 },
         ) {
             val strokePx = 4.dp.toPx()
             val radius = (size.minDimension - 22.dp.toPx()) / 2f
+            val ringGapPx = 11.dp.toPx()
             val topLeft = Offset((size.width - radius * 2f) / 2f, (size.height - radius * 2f) / 2f)
             val arcSize = Size(radius * 2f, radius * 2f)
 
+            // Inner concentric rings for completed full hours (up to 2 inner rings for 3 total revolutions)
+            if (geometry.completedInnerRings >= 2) {
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.22f),
+                    radius = (radius - ringGapPx * 2f).coerceAtLeast(12f),
+                    center = center,
+                    style = Stroke(width = 2.dp.toPx()),
+                )
+            }
+            if (geometry.completedInnerRings >= 1) {
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.40f),
+                    radius = (radius - ringGapPx).coerceAtLeast(16f),
+                    center = center,
+                    style = Stroke(width = 2.5.dp.toPx()),
+                )
+            }
+
+            // Outer track ring
             drawCircle(
-                color = Color.White.copy(alpha = 0.14f),
+                color = Color.White.copy(alpha = 0.16f),
                 radius = radius,
                 center = center,
                 style = Stroke(width = strokePx),
             )
-            drawArc(
-                color = Color.White,
-                startAngle = -90f,
-                sweepAngle = sweepDeg,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round),
-            )
-            val thumbAngleRad = ((sweepDeg - 90f) * PI / 180.0)
+            // Active white sweep arc
+            if (geometry.activeSweepDeg > 0f) {
+                drawArc(
+                    color = Color.White,
+                    startAngle = -90f,
+                    sweepAngle = geometry.activeSweepDeg,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                )
+            }
+            val thumbAngleRad = ((geometry.activeSweepDeg - 90f) * PI / 180.0)
             val thumbCenter = Offset(
                 x = center.x + (cos(thumbAngleRad) * radius).toFloat(),
                 y = center.y + (sin(thumbAngleRad) * radius).toFloat(),
@@ -1397,11 +1696,12 @@ private fun SleepTimerDial(
         }
 
         // Center big time text
-        val centerText = if (remainingSec != null && enabled) {
-            formatSleepTimerCountdown(remainingSec)
-        } else {
-            "${minutes.toString().padStart(2, '0')}:00"
-        }
+        val centerText = formatSleepTimerDialText(
+            minutes = minutes,
+            remainingSec = remainingSec,
+            endOfTrack = endOfTrack,
+            trackRemainingSec = trackRemainingSec,
+        )
         Text(
             text = centerText,
             fontFamily = YaWaveTheme.typography.headlineFontFamily,

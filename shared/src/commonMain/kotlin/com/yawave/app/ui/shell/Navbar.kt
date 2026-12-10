@@ -581,16 +581,16 @@ fun MobileNavbar(
     val bgBrush = if (isWave) {
         Brush.verticalGradient(
             listOf(
-                Color.Black.copy(alpha = 0.25f),
-                Color.Black.copy(alpha = 0.82f),
+                Color.Black.copy(alpha = 0.48f),
+                Color.Black.copy(alpha = 0.92f),
             ),
         )
     } else {
         val bg = colors.backgroundColorPrimaryEnabledBasic
         Brush.verticalGradient(
             listOf(
-                bg.copy(alpha = 0.68f),
-                bg.copy(alpha = 0.90f),
+                bg.copy(alpha = 0.84f),
+                bg.copy(alpha = 0.96f),
             ),
         )
     }
@@ -629,7 +629,7 @@ fun MobileNavbar(
                 )
 
                 val labelColor by animateColorAsState(
-                    targetValue = if (selected) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
+                    targetValue = if (selected) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorPrimaryTextEnabled,
                     animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
                 )
 

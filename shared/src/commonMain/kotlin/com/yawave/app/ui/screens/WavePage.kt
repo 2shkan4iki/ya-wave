@@ -85,7 +85,9 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import com.yawave.app.ui.shell.horizontalTrackSwipe
 import com.yawave.app.ui.shell.isPrimaryPointerPress
+import com.yawave.app.ui.shell.rememberTrackSwipeController
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -421,6 +423,7 @@ fun WavePage(
                     availableHeight = maxHeight,
                     hasTrack = currentTrack != null,
                 )
+                val waveSwipeController = rememberTrackSwipeController()
                 Column(
                     modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -429,6 +432,12 @@ fun WavePage(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .horizontalTrackSwipe(
+                                enabled = currentTrack != null,
+                                controller = waveSwipeController,
+                                onPrev = store::prevTrack,
+                                onNext = store::nextTrack,
+                            )
                             .padding(horizontal = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
@@ -437,7 +446,9 @@ fun WavePage(
                             text = stageTitle,
                             maxLines = 2,
                             compact = stageMetrics.compactTitle,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer { translationX = waveSwipeController.offsetX.value * 0.5f },
                         )
                         Spacer(Modifier.height(stageMetrics.titleToPlayGap))
                         if (currentTrack == null) {
@@ -477,6 +488,7 @@ fun WavePage(
                                 cornerRadius = 14.dp,
                                 requestPx = 400,
                                 modifier = Modifier
+                                    .graphicsLayer { translationX = waveSwipeController.offsetX.value }
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .clickable { store.setFullscreen(true) },
                             )
@@ -486,6 +498,7 @@ fun WavePage(
                                     .widthIn(max = 340.dp)
                                     .fillMaxWidth()
                                     .height(52.dp)
+                                    .graphicsLayer { translationX = waveSwipeController.offsetX.value * 0.7f }
                                     .clip(CircleShape)
                                     .background(Color(0xB8141414))
                                     .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape)

@@ -5,10 +5,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -47,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +67,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -742,18 +746,20 @@ fun YaMobileBottomSheetOverlay(
 ) {
     var mounted by remember { mutableStateOf(expanded) }
     val progressAnim = remember { Animatable(0f) }
-    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    val dragOffsetAnim = remember { Animatable(0f) }
+    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    val coroutineScope = rememberCoroutineScope()
     val currentOnDismiss by rememberUpdatedState(onDismissRequest)
 
     LaunchedEffect(expanded) {
         if (expanded) {
             mounted = true
-            dragOffsetPx = 0f
+            dragOffsetAnim.snapTo(0f)
             progressAnim.snapTo(0f)
-            progressAnim.animateTo(1f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
+            progressAnim.animateTo(1f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
         } else if (mounted) {
-            progressAnim.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
-            dragOffsetPx = 0f
+            progressAnim.animateTo(0f, tween(durationMillis = 200, easing = FastOutSlowInEasing))
+            dragOffsetAnim.snapTo(0f)
             mounted = false
         }
     }
@@ -762,7 +768,7 @@ fun YaMobileBottomSheetOverlay(
 
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 84.dp.toPx() }
-    val slideBasePx = with(density) { 120.dp.toPx() }
+    val fallbackSlidePx = with(density) { 320.dp.toPx() }
     val sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 
     Popup(
@@ -773,6 +779,8 @@ fun YaMobileBottomSheetOverlay(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val sheetMaxHeight = (maxHeight * maxHeightFraction).coerceAtLeast(240.dp)
             val progress = progressAnim.value.coerceIn(0f, 1f)
+            val dragOffsetPx = dragOffsetAnim.value.coerceAtLeast(0f)
+            val slideBasePx = if (sheetHeightPx > 1f) sheetHeightPx else fallbackSlidePx
             val scrimAlpha = (0.58f * progress * (1f - (dragOffsetPx / (dismissThresholdPx * 3f)).coerceIn(0f, 0.7f))).coerceIn(0f, 0.6f)
 
             Box(
@@ -790,9 +798,10 @@ fun YaMobileBottomSheetOverlay(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .heightIn(max = sheetMaxHeight)
+                    .onSizeChanged { sheetHeightPx = it.height.toFloat() }
                     .offset {
                         val animSlide = ((1f - progress) * slideBasePx).roundToInt()
-                        IntOffset(0, animSlide + dragOffsetPx.roundToInt().coerceAtLeast(0))
+                        IntOffset(0, animSlide + dragOffsetPx.roundToInt())
                     }
                     .shadow(24.dp, sheetShape, ambientColor = Color(0x88000000), spotColor = Color(0x88000000))
                     .clip(sheetShape)
@@ -814,19 +823,33 @@ fun YaMobileBottomSheetOverlay(
                         .pointerInput(dismissThresholdPx) {
                             detectVerticalDragGestures(
                                 onVerticalDrag = { change, dragAmount ->
-                                    if (dragAmount > 0f || dragOffsetPx > 0f) {
+                                    val cur = dragOffsetAnim.value
+                                    if (dragAmount > 0f || cur > 0f) {
                                         change.consume()
-                                        dragOffsetPx = (dragOffsetPx + dragAmount).coerceAtLeast(0f)
+                                        val next = (cur + dragAmount).coerceAtLeast(0f)
+                                        coroutineScope.launch { dragOffsetAnim.snapTo(next) }
                                     }
                                 },
                                 onDragEnd = {
-                                    if (shouldDismissBottomSheetDrag(dragOffsetPx, dismissThresholdPx)) {
+                                    if (shouldDismissBottomSheetDrag(dragOffsetAnim.value, dismissThresholdPx)) {
                                         currentOnDismiss()
                                     } else {
-                                        dragOffsetPx = 0f
+                                        coroutineScope.launch {
+                                            dragOffsetAnim.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                            )
+                                        }
                                     }
                                 },
-                                onDragCancel = { dragOffsetPx = 0f },
+                                onDragCancel = {
+                                    coroutineScope.launch {
+                                        dragOffsetAnim.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                        )
+                                    }
+                                },
                             )
                         }
                         .padding(top = 10.dp, bottom = 8.dp),
