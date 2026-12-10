@@ -1413,19 +1413,21 @@ internal fun SyncedLyricsPanel(
         }
 
         // Top and bottom fade masks
+        val fadeHeight = if (compact) (maxHeight * 0.18f).coerceIn(28.dp, 52.dp) else 140.dp
+        val maskColor = if (compact) Color.Black.copy(alpha = 0.42f) else bgColor
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(140.dp)
-                .background(Brush.verticalGradient(listOf(bgColor, bgColor.copy(alpha = 0f)))),
+                .height(fadeHeight)
+                .background(Brush.verticalGradient(listOf(maskColor, maskColor.copy(alpha = 0f)))),
         )
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(140.dp)
-                .background(Brush.verticalGradient(listOf(bgColor.copy(alpha = 0f), bgColor))),
+                .height(fadeHeight)
+                .background(Brush.verticalGradient(listOf(maskColor.copy(alpha = 0f), maskColor))),
         )
     }
 }

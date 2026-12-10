@@ -156,6 +156,32 @@ internal fun sleepTimerAdvanceMinutes(
     return (currentMinutesFloat + deltaDeg / 6f).coerceIn(1f, maxMinutes.toFloat())
 }
 
+internal fun sleepTimerDragStartMinutes(
+    currentMinutes: Int,
+    startAngleDeg: Float,
+    maxMinutes: Int = SLEEP_TIMER_MAX_MINUTES,
+): Float {
+    val clampedCurrent = currentMinutes.coerceIn(1, maxMinutes)
+    val normStart = ((startAngleDeg % 360f) + 360f) % 360f
+    val thumbAngle = ((clampedCurrent % 60) * 6f)
+    var diff = normStart - thumbAngle
+    if (diff > 180f) diff -= 360f
+    if (diff < -180f) diff += 360f
+    if (kotlin.math.abs(diff) <= 30f) return clampedCurrent.toFloat()
+    val turnBase = ((clampedCurrent - 1) / 60).coerceIn(0, 2) * 60
+    val touchedInTurn = (normStart / 6f).coerceIn(1f, 60f)
+    return (turnBase + touchedInTurn).coerceIn(1f, maxMinutes.toFloat())
+}
+
+internal fun computeTrackRemainingSec(
+    durationSec: Float,
+    positionSec: Float,
+    trackDurationMs: Long?,
+): Int {
+    val effectiveDurationSec = if (durationSec > 0f) durationSec else (trackDurationMs ?: 0L) / 1000f
+    return (effectiveDurationSec - positionSec).coerceAtLeast(0f).roundToInt()
+}
+
 internal data class SleepTimerDialGeometry(
     val completedInnerRings: Int,
     val activeSweepDeg: Float,
@@ -267,14 +293,18 @@ internal fun MobileFullscreenPlayerView(
     val isDisliked = track != null && track.id in dislikedTrackIds
     var trackMenuOpen by remember(track?.id) { mutableStateOf(false) }
     var sleepTimerSheetOpen by remember { mutableStateOf(false) }
-    var lyricsFullscreen by remember(track?.id) { mutableStateOf(false) }
+    var lyricsFullscreen by remember { mutableStateOf(false) }
     LaunchedEffect(player.sidePanel) {
         if (player.sidePanel != PlayerSidePanel.Lyrics) {
             lyricsFullscreen = false
         }
     }
     val lyricsMode = resolveMobileLyricsDisplayMode(player.sidePanel, lyricsFullscreen)
-    val trackRemainingSec = (player.durationSec - player.positionSec).coerceAtLeast(0f).roundToInt()
+    val trackRemainingSec = computeTrackRemainingSec(
+        durationSec = player.durationSec,
+        positionSec = player.positionSec,
+        trackDurationMs = track?.durationMs,
+    )
     val trackMenuCallbacks = LocalTrackMenuCallbacks.current
     val scrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
@@ -1619,7 +1649,15 @@ private fun SleepTimerDial(
                             val cy = size.height / 2f
                             val rad = atan2((startOffset.y - cy).toDouble(), (startOffset.x - cx).toDouble())
                             prevAngleDeg = ((rad * 180.0 / PI) + 90.0).toFloat()
-                            rawMinutesFloat = currentMinutes.toFloat()
+                            rawMinutesFloat = sleepTimerDragStartMinutes(
+                                currentMinutes = currentMinutes,
+                                startAngleDeg = prevAngleDeg,
+                                maxMinutes = SLEEP_TIMER_MAX_MINUTES,
+                            )
+                            val snappedStart = rawMinutesFloat.roundToInt().coerceIn(1, SLEEP_TIMER_MAX_MINUTES)
+                            if (snappedStart != currentMinutes) {
+                                currentOnMinutesChange(snappedStart)
+                            }
                         },
                         onDrag = { change, _ ->
                             change.consume()
@@ -1628,13 +1666,18 @@ private fun SleepTimerDial(
                             val pos = change.position
                             val rad = atan2((pos.y - cy).toDouble(), (pos.x - cx).toDouble())
                             val newAngleDeg = ((rad * 180.0 / PI) + 90.0).toFloat()
-                            rawMinutesFloat = sleepTimerAdvanceMinutes(
+                            val nextMinutes = sleepTimerAdvanceMinutes(
                                 currentMinutesFloat = rawMinutesFloat,
                                 prevAngleDeg = prevAngleDeg,
                                 newAngleDeg = newAngleDeg,
                                 maxMinutes = SLEEP_TIMER_MAX_MINUTES,
                             )
-                            prevAngleDeg = newAngleDeg
+                            val hitClamp = (nextMinutes >= SLEEP_TIMER_MAX_MINUTES.toFloat() && rawMinutesFloat >= SLEEP_TIMER_MAX_MINUTES.toFloat()) ||
+                                (nextMinutes <= 1f && rawMinutesFloat <= 1f)
+                            rawMinutesFloat = nextMinutes
+                            if (!hitClamp) {
+                                prevAngleDeg = newAngleDeg
+                            }
                             currentOnMinutesChange(rawMinutesFloat.roundToInt().coerceIn(1, SLEEP_TIMER_MAX_MINUTES))
                         },
                     )

@@ -24,6 +24,7 @@ import com.yawave.app.ui.shell.TrackSwipeDirection
 import com.yawave.app.ui.shell.buildPlatformMediaMetadata
 import com.yawave.app.ui.shell.computeSleepTimerDialGeometry
 import com.yawave.app.ui.shell.computeSplashStageSize
+import com.yawave.app.ui.shell.computeTrackRemainingSec
 import com.yawave.app.ui.shell.formatSleepTimerCountdown
 import com.yawave.app.ui.shell.formatSleepTimerDialText
 import com.yawave.app.ui.shell.formatSleepTimerEndOfTrack
@@ -37,6 +38,7 @@ import com.yawave.app.ui.shell.resolveSleepTimerButtonAction
 import com.yawave.app.ui.shell.resolveTrackSwipeDirection
 import com.yawave.app.ui.shell.shouldTriggerSwipeBack
 import com.yawave.app.ui.shell.sleepTimerAdvanceMinutes
+import com.yawave.app.ui.shell.sleepTimerDragStartMinutes
 import com.yawave.app.ui.shell.sleepTimerMinutesFromAngle
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppRouter
@@ -499,6 +501,15 @@ class MobileLayoutLogicTest {
         assertEquals(0.84f, blueTrackLight.alpha, 0.001f)
         assertTrue(blueTrackLight.blue > blueTrackLight.red)
         assertTrue(blueTrackLight.red > 0.7f, "Light theme tint should stay bright for dark text contrast")
+
+        // Achromatic / grayscale covers must remain neutral (no artificial red tint at h=0)
+        val grayTrackDark = miniPlayerTintColor(RgbColor(30, 30, 30), fallback, isDark = true)
+        assertEquals(0.78f, grayTrackDark.alpha, 0.001f)
+        assertTrue(abs(grayTrackDark.red - grayTrackDark.green) < 0.01f, "Expected neutral gray, got $grayTrackDark")
+        assertTrue(abs(grayTrackDark.green - grayTrackDark.blue) < 0.01f, "Expected neutral gray, got $grayTrackDark")
+
+        val whiteTrackLight = miniPlayerTintColor(RgbColor(245, 245, 245), fallback, isDark = false)
+        assertTrue(abs(whiteTrackLight.red - whiteTrackLight.blue) < 0.01f, "Expected neutral light gray, got $whiteTrackLight")
     }
 
     @Test
@@ -552,6 +563,24 @@ class MobileLayoutLogicTest {
         assertEquals("1:28", formatSleepTimerDialText(minutes = 30, remainingSec = null, endOfTrack = true, trackRemainingSec = 88))
         assertEquals("1:30:00", formatSleepTimerDialText(minutes = 90, remainingSec = null, endOfTrack = false, trackRemainingSec = 88))
         assertEquals("30:00", formatSleepTimerDialText(minutes = 30, remainingSec = null, endOfTrack = false, trackRemainingSec = 88))
+
+        // Drag start: grabbing near thumb keeps currentMinutes; grabbing far snaps to finger angle in same turn
+        assertEquals(30f, sleepTimerDragStartMinutes(currentMinutes = 30, startAngleDeg = 195f), 0.01f)
+        assertEquals(15f, sleepTimerDragStartMinutes(currentMinutes = 30, startAngleDeg = 90f), 0.01f)
+        assertEquals(75f, sleepTimerDragStartMinutes(currentMinutes = 90, startAngleDeg = 90f), 0.01f)
+
+        // Track remaining seconds falls back to track.durationMs when audio durationSec is not yet reported
+        assertEquals(88, computeTrackRemainingSec(durationSec = 200f, positionSec = 112f, trackDurationMs = 200_000L))
+        assertEquals(180, computeTrackRemainingSec(durationSec = 0f, positionSec = 0f, trackDurationMs = 180_000L))
+        assertEquals(0, computeTrackRemainingSec(durationSec = 100f, positionSec = 120f, trackDurationMs = 100_000L))
+    }
+
+    @Test
+    fun waveStageCoverHidesWhenBackgroundCoverEnabled() {
+        assertTrue(shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = false))
+        assertFalse(shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = true))
+        assertFalse(shouldShowWaveStageCover(hasTrack = false, waveTrackCoverEnabled = false))
+        assertFalse(shouldShowWaveStageCover(hasTrack = false, waveTrackCoverEnabled = true))
     }
 
     private fun mockApi(responseForPath: (String) -> String): YaMusicApi {

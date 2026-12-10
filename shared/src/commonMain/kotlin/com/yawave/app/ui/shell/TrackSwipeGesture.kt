@@ -94,11 +94,18 @@ internal fun Modifier.horizontalTrackSwipe(
             velocityTracker.addPosition(down.uptimeMillis, down.position)
             var dragStarted = false
             var rawDx = 0f
+            var completed = false
 
             while (true) {
                 val event = awaitPointerEvent()
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) break
+                if (!change.pressed) {
+                    if (dragStarted && !change.isConsumed) {
+                        change.consume()
+                        completed = true
+                    }
+                    break
+                }
                 if (change.isConsumed) {
                     if (dragStarted) {
                         scope.launch {
@@ -135,20 +142,22 @@ internal fun Modifier.horizontalTrackSwipe(
             }
 
             if (dragStarted) {
-                val velocityX = velocityTracker.calculateVelocity().x
-                when (
-                    resolveTrackSwipeDirection(
-                        dragOffsetPx = rawDx,
-                        velocityXPxPerSec = velocityX,
-                        distanceThresholdPx = distThresholdPx,
-                        velocityThresholdPxPerSec = velThresholdPx,
-                        canPrev = currentCanPrev.value,
-                        canNext = currentCanNext.value,
-                    )
-                ) {
-                    TrackSwipeDirection.Next -> currentOnNext.value()
-                    TrackSwipeDirection.Prev -> currentOnPrev.value()
-                    TrackSwipeDirection.None -> Unit
+                if (completed) {
+                    val velocityX = velocityTracker.calculateVelocity().x
+                    when (
+                        resolveTrackSwipeDirection(
+                            dragOffsetPx = rawDx,
+                            velocityXPxPerSec = velocityX,
+                            distanceThresholdPx = distThresholdPx,
+                            velocityThresholdPxPerSec = velThresholdPx,
+                            canPrev = currentCanPrev.value,
+                            canNext = currentCanNext.value,
+                        )
+                    ) {
+                        TrackSwipeDirection.Next -> currentOnNext.value()
+                        TrackSwipeDirection.Prev -> currentOnPrev.value()
+                        TrackSwipeDirection.None -> Unit
+                    }
                 }
                 scope.launch {
                     controller.offsetX.animateTo(

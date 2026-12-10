@@ -804,7 +804,9 @@ internal fun miniPlayerTintColor(
     val alpha = if (isDark) 0.78f else 0.84f
     if (rgb == null) return fallback.copy(alpha = alpha)
     val (h, s, _) = WavePalette.rgbToHsl(rgb)
-    val clampedS = if (isDark) {
+    val clampedS = if (s < 8f) {
+        (s * 0.5f).coerceIn(0f, 8f) / 100f
+    } else if (isDark) {
         (s * 0.55f).coerceIn(12f, 52f) / 100f
     } else {
         (s * 0.45f).coerceIn(12f, 45f) / 100f

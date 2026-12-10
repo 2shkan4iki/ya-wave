@@ -72,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
@@ -162,6 +163,11 @@ import kotlin.math.floor
 import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+internal fun shouldShowWaveStageCover(
+    hasTrack: Boolean,
+    waveTrackCoverEnabled: Boolean,
+): Boolean = hasTrack && !waveTrackCoverEnabled
 
 internal data class WaveMobileStageMetrics(
     val compactTitle: Boolean,
@@ -400,32 +406,33 @@ fun WavePage(
                 },
             )
 
-            WaveBackgroundLayers(
-                state = state,
-                accentRgb = state.activeWaveColor,
-                isPlaying = isPlayingWave,
-                likePulseCount = likePulseCount,
-                clipFrame = clipFrame,
-                coverUrl = resolveCoverUrl(currentTrack?.cover, 800),
-                beatLevel = waveBeatLevel,
-                auraTime = waveAuraTime,
-                stageStartFraction = 0f,
-                centerXFraction = 0.5f,
-                centerYFraction = 0.36f,
-                modifier = Modifier.fillMaxSize(),
-            )
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = topOverlayPadding, bottom = bottomOverlayPadding),
-            ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val stageAvailableHeight = (maxHeight - topOverlayPadding - bottomOverlayPadding).coerceAtLeast(1.dp)
                 val stageMetrics = computeWaveMobileStageMetrics(
-                    availableHeight = maxHeight,
+                    availableHeight = stageAvailableHeight,
                     hasTrack = currentTrack != null,
                 )
                 val waveSwipeController = rememberTrackSwipeController()
-                Column(
+                WaveBackgroundLayers(
+                    state = state,
+                    accentRgb = state.activeWaveColor,
+                    isPlaying = isPlayingWave,
+                    likePulseCount = likePulseCount,
+                    clipFrame = clipFrame,
+                    coverUrl = resolveCoverUrl(currentTrack?.cover, 800),
+                    beatLevel = waveBeatLevel,
+                    auraTime = waveAuraTime,
+                    stageStartFraction = 0f,
+                    centerXFraction = 0.5f,
+                    centerYFraction = 0.36f,
+                    mobileTopFadeHeight = topOverlayPadding + 44.dp,
+                    mobileBottomFadeHeight = stageMetrics.wheelHeight + bottomOverlayPadding + 52.dp,
                     modifier = Modifier.fillMaxSize(),
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = topOverlayPadding, bottom = bottomOverlayPadding),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Column(
@@ -482,17 +489,19 @@ fun WavePage(
                                 )
                             }
                         } else {
-                            CoverImage(
-                                url = currentTrack.cover,
-                                size = stageMetrics.coverSize,
-                                cornerRadius = 14.dp,
-                                requestPx = 400,
-                                modifier = Modifier
-                                    .graphicsLayer { translationX = waveSwipeController.offsetX.value }
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { store.setFullscreen(true) },
-                            )
-                            Spacer(Modifier.height(stageMetrics.playToPillGap))
+                            if (shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover)) {
+                                CoverImage(
+                                    url = currentTrack.cover,
+                                    size = stageMetrics.coverSize,
+                                    cornerRadius = 14.dp,
+                                    requestPx = 400,
+                                    modifier = Modifier
+                                        .graphicsLayer { translationX = waveSwipeController.offsetX.value }
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable { store.setFullscreen(true) },
+                                )
+                                Spacer(Modifier.height(stageMetrics.playToPillGap))
+                            }
                             Row(
                                 modifier = Modifier
                                     .widthIn(max = 340.dp)
@@ -1537,14 +1546,83 @@ private fun WaveBackgroundLayers(
     stageStartFraction: Float,
     centerXFraction: Float,
     centerYFraction: Float,
+    mobileTopFadeHeight: Dp = 0.dp,
+    mobileBottomFadeHeight: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier) {
         val stageStartDp = maxWidth * stageStartFraction
         val stageWidthDp = (maxWidth - stageStartDp).coerceAtLeast(1.dp)
         val fadeWidthDp = minOf(260.dp, stageWidthDp * 0.45f)
+        val totalHeightDp = maxHeight.coerceAtLeast(1.dp)
+        val topFadeFraction = (mobileTopFadeHeight / totalHeightDp).coerceIn(0f, 0.35f)
+        val bottomFadeFraction = (mobileBottomFadeHeight / totalHeightDp).coerceIn(0f, 0.55f)
+        val hasMobileEdgeBlur = topFadeFraction > 0f || bottomFadeFraction > 0f
 
         val showCover = !(state.waveVideoClips && clipFrame != null) && state.waveTrackCover && coverUrl != null
+
+        @Composable
+        fun MobileMediaEdgeBlurAndScrim(mediaLayer: @Composable (Modifier) -> Unit) {
+            if (!hasMobileEdgeBlur) return
+            val blurMaskStops = remember(topFadeFraction, bottomFadeFraction) {
+                val topEnd = topFadeFraction.coerceIn(0.01f, 0.35f)
+                val bottomStart = (1f - bottomFadeFraction).coerceIn(0.45f, 0.99f)
+                arrayOf(
+                    0.0f to Color.White,
+                    (topEnd * 0.45f) to Color.White.copy(alpha = 0.78f),
+                    topEnd to Color.Transparent,
+                    bottomStart to Color.Transparent,
+                    (bottomStart + (1f - bottomStart) * 0.38f) to Color.White.copy(alpha = 0.82f),
+                    1.0f to Color.White,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(colorStops = blurMaskStops),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
+            ) {
+                mediaLayer(Modifier.fillMaxSize().blur(20.dp))
+            }
+            if (mobileTopFadeHeight > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(mobileTopFadeHeight)
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to Color.Black.copy(alpha = 0.74f),
+                                0.52f to Color.Black.copy(alpha = 0.34f),
+                                1.00f to Color.Transparent,
+                            ),
+                        ),
+                )
+            }
+            if (mobileBottomFadeHeight > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(mobileBottomFadeHeight)
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                0.28f to Color.Black.copy(alpha = 0.38f),
+                                0.64f to Color.Black.copy(alpha = 0.78f),
+                                0.88f to Color.Black.copy(alpha = 0.94f),
+                                1.00f to Color.Black,
+                            ),
+                        ),
+                )
+            }
+        }
 
         when {
             state.waveVideoClips && clipFrame != null -> {
@@ -1559,6 +1637,14 @@ private fun WaveBackgroundLayers(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
+                    MobileMediaEdgeBlurAndScrim { m ->
+                        Image(
+                            bitmap = clipFrame,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = m,
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1595,6 +1681,14 @@ private fun WaveBackgroundLayers(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
+                    MobileMediaEdgeBlurAndScrim { m ->
+                        AsyncImage(
+                            model = coverUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = m,
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
