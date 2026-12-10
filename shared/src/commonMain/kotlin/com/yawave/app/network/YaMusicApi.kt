@@ -353,7 +353,8 @@ class YaMusicApi(
             }
             error("HTTP ${status.value}: $msg")
         }
-        return parsed.asObj()?.get("result") ?: JsonNull
+        val transformed = PlusUnlocker.transformResponse(pathOrUrl, parsed)
+        return transformed.asObj()?.get("result") ?: JsonNull
     }
 
     internal suspend fun get(path: String, query: List<Pair<String, String>> = emptyList()): JsonElement =
@@ -387,7 +388,8 @@ class YaMusicApi(
             error("HTTP ${status.value}: ${shortText(text)}")
         }
         val parsed = HttpClientFactory.json.parseToJsonElement(text)
-        return parsed.asObj()?.get("result") ?: parsed
+        val transformed = PlusUnlocker.transformResponse(pathOrUrl, parsed)
+        return transformed.asObj()?.get("result") ?: transformed
     }
 
     // ---------- Account & OAuth ----------
@@ -410,7 +412,9 @@ class YaMusicApi(
             error("Ошибка API (${status.value}): токен недействителен или истёк")
         }
 
-        val parsed = HttpClientFactory.json.decodeFromString<AccountStatusResponse>(text)
+        val rawJson = HttpClientFactory.json.parseToJsonElement(text)
+        val transformed = PlusUnlocker.transformResponse("/account/status", rawJson)
+        val parsed = HttpClientFactory.json.decodeFromJsonElement(AccountStatusResponse.serializer(), transformed)
         val result = parsed.result ?: error("Пустой ответ от /account/status")
         if (result.account?.uid == null) {
             error("Токен недействителен или аккаунт не авторизован")
@@ -436,6 +440,9 @@ class YaMusicApi(
     /** Display name and avatar URL from `/account/about`. */
     suspend fun about(): Result<Pair<String, String?>> = runCatching {
         val v = get("/account/about")
+        if (v.asObj()?.get("hasPlus").asBool() == true) {
+            setHasPlus(true)
+        }
         val name = s(v.asObj()?.get("publicName"))?.takeIf { it.isNotEmpty() } ?: strOf(v, "login")
         val avatar = s(v.asObj()?.get("avatarId"))?.let { id ->
             "https://avatars.yandex.net/get-yapic/$id/islands-retina-50"
