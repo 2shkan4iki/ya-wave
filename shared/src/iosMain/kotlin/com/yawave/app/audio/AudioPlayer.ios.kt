@@ -1,6 +1,10 @@
 package com.yawave.app.audio
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ObjCObjectVar
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -13,9 +17,28 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import platform.AVFAudio.AVAudioSession
+import platform.AVFAudio.AVAudioSessionCategoryPlayback
+import platform.AVFAudio.AVAudioSessionInterruptionNotification
+import platform.AVFAudio.AVAudioSessionInterruptionOptionKey
+import platform.AVFAudio.AVAudioSessionInterruptionOptionShouldResume
+import platform.AVFAudio.AVAudioSessionInterruptionTypeBegan
+import platform.AVFAudio.AVAudioSessionInterruptionTypeEnded
+import platform.AVFAudio.AVAudioSessionInterruptionTypeKey
+import platform.AVFAudio.AVAudioSessionModeDefault
+import platform.AVFAudio.AVAudioSessionRouteChangeNotification
+import platform.AVFAudio.AVAudioSessionRouteChangeReasonKey
+import platform.AVFAudio.AVAudioSessionRouteChangeReasonOldDeviceUnavailable
+import platform.AVFAudio.AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
 import platform.AVFoundation.AVPlayer
 import platform.AVFoundation.AVPlayerItem
 import platform.AVFoundation.AVPlayerItemDidPlayToEndTimeNotification
+import platform.AVFoundation.AVPlayerItemFailedToPlayToEndTimeErrorKey
+import platform.AVFoundation.AVPlayerItemFailedToPlayToEndTimeNotification
+import platform.AVFoundation.AVPlayerItemStatusFailed
+import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
+import platform.AVFoundation.AVPlayerStatusFailed
+import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.duration
@@ -27,7 +50,10 @@ import platform.AVFoundation.seekToTime
 import platform.AVFoundation.volume
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMakeWithSeconds
+import platform.Foundation.NSError
 import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSNumber
+import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSURL
 import platform.darwin.NSObjectProtocol
 
@@ -41,19 +67,44 @@ internal class IosAudioPlayer : AudioPlayer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var player: AVPlayer? = null
     private var endObserver: NSObjectProtocol? = null
+    private var failedObserver: NSObjectProtocol? = null
+    private var interruptionObserver: NSObjectProtocol? = null
+    private var routeChangeObserver: NSObjectProtocol? = null
     private var positionJob: Job? = null
+    private var desiredPlaying: Boolean = false
+    private var wasPlayingBeforeInterruption: Boolean = false
     private var volume: Float = 0.8f
     private var loudness: AudioLoudness = AudioLoudness.Square
     private var muted: Boolean = false
 
+    init {
+        configureAudioSession()
+        registerSessionObservers()
+    }
+
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
-        clearObservers()
+        clearItemObservers()
+        wasPlayingBeforeInterruption = false
+        desiredPlaying = autoPlay
+
         val nsUrl = NSURL.URLWithString(url)
         if (nsUrl == null) {
             _state.value = AudioPlaybackState(status = PlaybackStatus.Error, error = "Некорректная ссылка на аудио")
             return
         }
-        val item = AVPlayerItem.playerItemWithURL(nsUrl)
+
+        configureAudioSession()
+
+        val item = if (userAgent.isNotBlank()) {
+            val options = mapOf<Any?, Any?>(
+                "AVURLAssetHTTPHeaderFieldsKey" to mapOf("User-Agent" to userAgent),
+            )
+            val asset = AVURLAsset.URLAssetWithURL(nsUrl, options = options)
+            AVPlayerItem.playerItemWithAsset(asset)
+        } else {
+            AVPlayerItem.playerItemWithURL(nsUrl)
+        }
+
         val avPlayer = player ?: AVPlayer().also { player = it }
         avPlayer.replaceCurrentItemWithPlayerItem(item)
         avPlayer.volume = loudness.gainFor(volume)
@@ -62,8 +113,9 @@ internal class IosAudioPlayer : AudioPlayer {
         endObserver = NSNotificationCenter.defaultCenter.addObserverForName(
             name = AVPlayerItemDidPlayToEndTimeNotification,
             `object` = item,
-            queue = null,
+            queue = NSOperationQueue.mainQueue,
         ) { _ ->
+            desiredPlaying = false
             positionJob?.cancel()
             _state.update { cur ->
                 cur.copy(
@@ -73,34 +125,61 @@ internal class IosAudioPlayer : AudioPlayer {
             }
         }
 
+        failedObserver = NSNotificationCenter.defaultCenter.addObserverForName(
+            name = AVPlayerItemFailedToPlayToEndTimeNotification,
+            `object` = item,
+            queue = NSOperationQueue.mainQueue,
+        ) { notification ->
+            val nsError = notification?.userInfo?.get(AVPlayerItemFailedToPlayToEndTimeErrorKey) as? NSError
+            reportError(nsError?.localizedDescription ?: "Ошибка воспроизведения аудио")
+        }
+
+        _state.value = AudioPlaybackState(status = PlaybackStatus.Loading, positionSec = 0f, durationSec = 0f)
         if (autoPlay) {
             avPlayer.play()
-            _state.value = AudioPlaybackState(status = PlaybackStatus.Playing, positionSec = 0f, durationSec = 0f)
-            startPolling()
         } else {
             avPlayer.pause()
-            _state.value = AudioPlaybackState(status = PlaybackStatus.Paused, positionSec = 0f, durationSec = 0f)
         }
+        startPolling()
     }
 
     override fun play() {
         val avPlayer = player ?: return
+        val item = avPlayer.currentItem ?: return
+        if (item.status == AVPlayerItemStatusFailed || avPlayer.status == AVPlayerStatusFailed) {
+            reportError(item.error?.localizedDescription ?: avPlayer.error?.localizedDescription ?: "Ошибка воспроизведения аудио")
+            return
+        }
+        wasPlayingBeforeInterruption = false
+        desiredPlaying = true
+        configureAudioSession()
         if (_state.value.status == PlaybackStatus.Ended) {
             avPlayer.seekToTime(CMTimeMakeWithSeconds(0.0, 1000))
         }
         avPlayer.play()
-        _state.update { it.copy(status = PlaybackStatus.Playing) }
+        val nextStatus = if (item.status == AVPlayerItemStatusReadyToPlay) {
+            PlaybackStatus.Playing
+        } else {
+            PlaybackStatus.Loading
+        }
+        _state.update { it.copy(status = nextStatus, error = null) }
         startPolling()
     }
 
     override fun pause() {
+        wasPlayingBeforeInterruption = false
+        desiredPlaying = false
         player?.pause()
         positionJob?.cancel()
-        _state.update { it.copy(status = PlaybackStatus.Paused) }
+        if (_state.value.status != PlaybackStatus.Idle && _state.value.status != PlaybackStatus.Error) {
+            _state.update { it.copy(status = PlaybackStatus.Paused) }
+        }
     }
 
     override fun stop() {
-        clearObservers()
+        wasPlayingBeforeInterruption = false
+        desiredPlaying = false
+        clearItemObservers()
         player?.pause()
         player?.replaceCurrentItemWithPlayerItem(null)
         _state.value = AudioPlaybackState(status = PlaybackStatus.Idle)
@@ -128,10 +207,104 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun release() {
-        clearObservers()
+        clearItemObservers()
+        clearSessionObservers()
         player?.pause()
+        player?.replaceCurrentItemWithPlayerItem(null)
         player = null
+        deactivateAudioSession()
         scope.cancel()
+    }
+
+    private fun configureAudioSession() {
+        val session = AVAudioSession.sharedInstance()
+        memScoped {
+            val errorPtr = alloc<ObjCObjectVar<NSError?>>()
+            session.setCategory(
+                category = AVAudioSessionCategoryPlayback,
+                mode = AVAudioSessionModeDefault,
+                options = 0uL,
+                error = errorPtr.ptr,
+            )
+            session.setActive(true, error = errorPtr.ptr)
+        }
+    }
+
+    private fun deactivateAudioSession() {
+        val session = AVAudioSession.sharedInstance()
+        memScoped {
+            val errorPtr = alloc<ObjCObjectVar<NSError?>>()
+            session.setActive(
+                false,
+                withOptions = AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation,
+                error = errorPtr.ptr,
+            )
+        }
+    }
+
+    private fun registerSessionObservers() {
+        val center = NSNotificationCenter.defaultCenter
+        val session = AVAudioSession.sharedInstance()
+
+        interruptionObserver = center.addObserverForName(
+            name = AVAudioSessionInterruptionNotification,
+            `object` = session,
+            queue = NSOperationQueue.mainQueue,
+        ) { notification ->
+            val userInfo = notification?.userInfo ?: return@addObserverForName
+            val typeValue = (userInfo[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.unsignedLongValue
+                ?: return@addObserverForName
+            when (typeValue) {
+                AVAudioSessionInterruptionTypeBegan -> {
+                    val wasActive = desiredPlaying || _state.value.status == PlaybackStatus.Playing
+                    wasPlayingBeforeInterruption = wasActive
+                    if (wasActive) {
+                        desiredPlaying = false
+                        player?.pause()
+                        positionJob?.cancel()
+                        _state.update { it.copy(status = PlaybackStatus.Paused) }
+                    }
+                }
+                AVAudioSessionInterruptionTypeEnded -> {
+                    val optionsValue = (userInfo[AVAudioSessionInterruptionOptionKey] as? NSNumber)?.unsignedLongValue
+                        ?: 0uL
+                    val shouldResume = (optionsValue and AVAudioSessionInterruptionOptionShouldResume) != 0uL
+                    val resume = wasPlayingBeforeInterruption && shouldResume
+                    wasPlayingBeforeInterruption = false
+                    if (resume) {
+                        play()
+                    }
+                }
+            }
+        }
+
+        routeChangeObserver = center.addObserverForName(
+            name = AVAudioSessionRouteChangeNotification,
+            `object` = session,
+            queue = NSOperationQueue.mainQueue,
+        ) { notification ->
+            val userInfo = notification?.userInfo ?: return@addObserverForName
+            val reason = (userInfo[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.unsignedLongValue
+                ?: return@addObserverForName
+            if (reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) {
+                wasPlayingBeforeInterruption = false
+                if (desiredPlaying || _state.value.status == PlaybackStatus.Playing) {
+                    pause()
+                }
+            }
+        }
+    }
+
+    private fun reportError(message: String) {
+        desiredPlaying = false
+        wasPlayingBeforeInterruption = false
+        positionJob?.cancel()
+        _state.update {
+            it.copy(
+                status = PlaybackStatus.Error,
+                error = message,
+            )
+        }
     }
 
     private fun startPolling() {
@@ -140,19 +313,56 @@ internal class IosAudioPlayer : AudioPlayer {
             while (isActive) {
                 delay(250L)
                 val avPlayer = player ?: break
+                val item = avPlayer.currentItem ?: break
+
+                if (item.status == AVPlayerItemStatusFailed || avPlayer.status == AVPlayerStatusFailed) {
+                    val errMsg = item.error?.localizedDescription
+                        ?: avPlayer.error?.localizedDescription
+                        ?: "Не удалось загрузить аудио"
+                    reportError(errMsg)
+                    break
+                }
+
                 val pos = CMTimeGetSeconds(avPlayer.currentTime())
-                val dur = avPlayer.currentItem?.let { CMTimeGetSeconds(it.duration) } ?: Double.NaN
+                val dur = CMTimeGetSeconds(item.duration)
                 val safePos = if (pos.isFinite() && pos >= 0.0) pos.toFloat() else _state.value.positionSec
                 val safeDur = if (dur.isFinite() && dur > 0.0) dur.toFloat() else _state.value.durationSec
-                _state.update { it.copy(positionSec = safePos, durationSec = safeDur) }
+
+                if (item.status == AVPlayerItemStatusReadyToPlay) {
+                    val nextStatus = if (desiredPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused
+                    _state.update {
+                        it.copy(
+                            status = nextStatus,
+                            positionSec = safePos,
+                            durationSec = safeDur,
+                            error = null,
+                        )
+                    }
+                    if (!desiredPlaying) {
+                        break
+                    }
+                } else {
+                    _state.update { it.copy(positionSec = safePos, durationSec = safeDur) }
+                }
             }
         }
     }
 
-    private fun clearObservers() {
+    private fun clearItemObservers() {
         positionJob?.cancel()
         positionJob = null
-        endObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
+        val center = NSNotificationCenter.defaultCenter
+        endObserver?.let { center.removeObserver(it) }
         endObserver = null
+        failedObserver?.let { center.removeObserver(it) }
+        failedObserver = null
+    }
+
+    private fun clearSessionObservers() {
+        val center = NSNotificationCenter.defaultCenter
+        interruptionObserver?.let { center.removeObserver(it) }
+        interruptionObserver = null
+        routeChangeObserver?.let { center.removeObserver(it) }
+        routeChangeObserver = null
     }
 }
