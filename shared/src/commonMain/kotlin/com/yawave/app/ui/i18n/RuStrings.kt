@@ -306,6 +306,7 @@ object RuStrings : AppStrings {
     override fun tracksCount(count: Int): String = "$count треков"
     override val concertsForYou: String = "Концерты для вас"
     override val concertsNotFound: String = "Концерты не найдены"
+    override val continueListen: String = "Продолжить прослушивание"
     override val historyShort: String = "История"
     override val recentlyPlayed: String = "Недавно прослушанное"
     override val favoriteTracks: String = "Любимые треки"

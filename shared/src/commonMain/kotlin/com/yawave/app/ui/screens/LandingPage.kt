@@ -702,7 +702,7 @@ private fun LandingBlockView(
             val isDonations = def.kind == "DONATIONS"
             val resolvedTitle = when {
                 def.title.isNotBlank() && def.title != "CONTINUE_LISTEN" -> def.title
-                def.kind == "CONTINUE_LISTEN" -> "Continue Listen"
+                def.kind == "CONTINUE_LISTEN" -> strings.continueListen
                 else -> def.kind
             }
             val moreTarget = def.moreTarget?.takeIf { it.isNotBlank() } ?: block.target?.takeIf { it.isNotBlank() }

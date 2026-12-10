@@ -306,6 +306,7 @@ object EnStrings : AppStrings {
     override fun tracksCount(count: Int): String = if (count == 1) "1 track" else "$count tracks"
     override val concertsForYou: String = "Concerts for you"
     override val concertsNotFound: String = "No concerts found"
+    override val continueListen: String = "Continue Listen"
     override val historyShort: String = "History"
     override val recentlyPlayed: String = "Recently played"
     override val favoriteTracks: String = "Favorite tracks"

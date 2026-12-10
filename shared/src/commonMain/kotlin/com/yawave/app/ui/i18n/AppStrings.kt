@@ -278,6 +278,7 @@ interface AppStrings {
     fun tracksCount(count: Int): String
     val concertsForYou: String
     val concertsNotFound: String
+    val continueListen: String
     val historyShort: String
     val recentlyPlayed: String
     val favoriteTracks: String
