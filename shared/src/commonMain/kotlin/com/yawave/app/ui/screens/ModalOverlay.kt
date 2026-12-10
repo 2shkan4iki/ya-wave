@@ -3,6 +3,8 @@ package com.yawave.app.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.localizeWaveText
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -45,6 +47,7 @@ import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaSwitch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -67,6 +71,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import com.yawave.app.audio.AudioEq
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.network.ApiTarget
@@ -97,6 +102,42 @@ fun ModalOverlay(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val density = LocalDensity.current
+    val isShowing = state.activeModal != null
+    val enterOffsetPx = with(density) { 14.dp.toPx() }
+    val exitOffsetPx = with(density) { 8.dp.toPx() }
+    val cardScale = remember { Animatable(0.93f) }
+    val cardOffsetY = remember { Animatable(enterOffsetPx) }
+
+    LaunchedEffect(isShowing) {
+        if (isShowing) {
+            launch {
+                cardScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                )
+            }
+            launch {
+                cardOffsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                )
+            }
+        } else {
+            launch {
+                cardScale.animateTo(
+                    targetValue = 0.96f,
+                    animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+                )
+            }
+            launch {
+                cardOffsetY.animateTo(
+                    targetValue = exitOffsetPx,
+                    animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+                )
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -130,12 +171,18 @@ fun ModalOverlay(
                 .widthIn(
                     max = when (modal) {
                         is ActiveModal.AccountMenu -> 320.dp
+                        is ActiveModal.ConfirmLanguageChange -> 420.dp
                         is ActiveModal.SoundSettings -> 460.dp
                         is ActiveModal.Shortcuts, is ActiveModal.About -> 430.dp
                         else -> 520.dp
                     },
                 )
                 .fillMaxWidth()
+                .graphicsLayer {
+                    scaleX = cardScale.value
+                    scaleY = cardScale.value
+                    translationY = cardOffsetY.value
+                }
                 .clip(RoundedCornerShape(16.dp))
                 .background(colors.backgroundColorPrimaryEnabledPopover)
                 .border(1.dp, colors.outlineColorPrimaryDisabled, RoundedCornerShape(16.dp))

@@ -695,8 +695,19 @@ fun AppShell(
             }
         }
 
-        state.activeModal?.let { modal ->
-            modalOverlay(modal, onLogout)
+        var lastModal by remember { mutableStateOf(state.activeModal) }
+        if (state.activeModal != null) {
+            lastModal = state.activeModal
+        }
+        AnimatedVisibility(
+            visible = state.activeModal != null,
+            enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(150, easing = FastOutSlowInEasing)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            lastModal?.let { modal ->
+                modalOverlay(modal, onLogout)
+            }
         }
 
         var lastToast by remember { mutableStateOf(state.toast) }
