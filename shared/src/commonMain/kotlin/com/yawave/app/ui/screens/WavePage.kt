@@ -161,6 +161,50 @@ import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+internal data class WaveMobileStageMetrics(
+    val compactTitle: Boolean,
+    val titleToPlayGap: Dp,
+    val playButtonSize: Dp,
+    val playIconSize: Dp,
+    val playToPillGap: Dp,
+    val pillToTuneGap: Dp,
+    val wheelHeight: Dp,
+)
+
+internal fun computeWaveMobileStageMetrics(availableHeight: Dp, hasTrack: Boolean): WaveMobileStageMetrics {
+    val tight = availableHeight < if (hasTrack) 580.dp else 460.dp
+    val veryTight = availableHeight < if (hasTrack) 490.dp else 390.dp
+    return when {
+        veryTight -> WaveMobileStageMetrics(
+            compactTitle = true,
+            titleToPlayGap = 10.dp,
+            playButtonSize = 64.dp,
+            playIconSize = 26.dp,
+            playToPillGap = 10.dp,
+            pillToTuneGap = 8.dp,
+            wheelHeight = 144.dp,
+        )
+        tight -> WaveMobileStageMetrics(
+            compactTitle = true,
+            titleToPlayGap = 14.dp,
+            playButtonSize = 72.dp,
+            playIconSize = 30.dp,
+            playToPillGap = 14.dp,
+            pillToTuneGap = 10.dp,
+            wheelHeight = 158.dp,
+        )
+        else -> WaveMobileStageMetrics(
+            compactTitle = false,
+            titleToPlayGap = 22.dp,
+            playButtonSize = 82.dp,
+            playIconSize = 34.dp,
+            playToPillGap = 24.dp,
+            pillToTuneGap = 14.dp,
+            wheelHeight = 176.dp,
+        )
+    }
+}
+
 internal data class WaveDesktopLayout(
     val headerY: Dp,
     val titleTop: Dp,
@@ -364,170 +408,178 @@ fun WavePage(
                 centerYFraction = 0.36f,
                 modifier = Modifier.fillMaxSize(),
             )
-            Column(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = topOverlayPadding, bottom = bottomOverlayPadding),
-                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                val stageMetrics = computeWaveMobileStageMetrics(
+                    availableHeight = maxHeight,
+                    hasTrack = currentTrack != null,
+                )
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                    modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
                 ) {
-                    FitWaveTitle(
-                        text = stageTitle,
-                        maxLines = 2,
-                        compact = false,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(22.dp))
-                    val mobilePlayInteraction = remember { MutableInteractionSource() }
-                    val mobilePlayPressed by mobilePlayInteraction.collectIsPressedAsState()
-                    val mobilePlayScale by animateFloatAsState(
-                        targetValue = if (mobilePlayPressed) 0.92f else 1f,
-                        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-                        label = "mobileWavePlayScale",
-                    )
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .size(82.dp)
-                            .scale(mobilePlayScale)
-                            .clip(CircleShape)
-                            .background(colors.controlsColorPrimaryDefaultEnabled)
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(
-                                interactionSource = mobilePlayInteraction,
-                                indication = null,
-                            ) {
-                                if (currentTrack != null) store.togglePlayPause() else store.playWave()
-                            },
-                        contentAlignment = Alignment.Center,
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
-                        AnimatedContent(
-                            targetState = isPlayingWave,
-                            transitionSpec = {
-                                (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.75f))
-                                    .togetherWith(
-                                        fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.75f),
-                                    )
-                            },
-                            label = "mobileWavePlayIcon",
-                        ) { playing ->
-                            YaIcon(
-                                icon = if (playing) YaIconId.PauseBig else YaIconId.PlayBig,
-                                size = 34.dp,
-                                tint = colors.controlsColorPrimaryOnDefaultEnabled,
-                                contentDescription = if (playing) strings.pause else strings.play,
-                            )
-                        }
-                    }
-                    if (currentTrack != null) {
-                        Spacer(Modifier.height(24.dp))
-                        Row(
+                        FitWaveTitle(
+                            text = stageTitle,
+                            maxLines = 2,
+                            compact = stageMetrics.compactTitle,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(stageMetrics.titleToPlayGap))
+                        val mobilePlayInteraction = remember { MutableInteractionSource() }
+                        val mobilePlayPressed by mobilePlayInteraction.collectIsPressedAsState()
+                        val mobilePlayScale by animateFloatAsState(
+                            targetValue = if (mobilePlayPressed) 0.92f else 1f,
+                            animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                            label = "mobileWavePlayScale",
+                        )
+                        Box(
                             modifier = Modifier
-                                .widthIn(max = 340.dp)
-                                .fillMaxWidth()
-                                .height(52.dp)
+                                .size(stageMetrics.playButtonSize)
+                                .scale(mobilePlayScale)
                                 .clip(CircleShape)
-                                .background(Color(0xB8141414))
-                                .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape)
+                                .background(colors.controlsColorPrimaryDefaultEnabled)
                                 .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable { store.setFullscreen(true) }
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .clickable(
+                                    interactionSource = mobilePlayInteraction,
+                                    indication = null,
+                                ) {
+                                    if (currentTrack != null) store.togglePlayPause() else store.playWave()
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Spacer(Modifier.size(36.dp))
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                            ) {
-                                key(currentTrack.id, currentTrack.title) {
-                                    Text(
-                                        text = currentTrack.title,
-                                        fontFamily = typo.headlineFontFamily,
-                                        color = Color.White,
-                                        fontSize = typo.fontSizeLabelL,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier
-                                            .weight(1f, fill = false)
-                                            .basicMarquee(
-                                                iterations = Int.MAX_VALUE,
-                                                animationMode = MarqueeAnimationMode.Immediately,
-                                                repeatDelayMillis = 1200,
-                                                initialDelayMillis = 1200,
-                                                spacing = MarqueeSpacing(40.dp),
-                                                velocity = 36.dp,
-                                            ),
-                                    )
-                                }
-                                if (currentTrack.explicit) {
-                                    ExplicitMark(tint = Color.White.copy(alpha = 0.65f))
-                                }
+                            AnimatedContent(
+                                targetState = isPlayingWave,
+                                transitionSpec = {
+                                    (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.75f))
+                                        .togetherWith(
+                                            fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.75f),
+                                        )
+                                },
+                                label = "mobileWavePlayIcon",
+                            ) { playing ->
+                                YaIcon(
+                                    icon = if (playing) YaIconId.PauseBig else YaIconId.PlayBig,
+                                    size = stageMetrics.playIconSize,
+                                    tint = colors.controlsColorPrimaryOnDefaultEnabled,
+                                    contentDescription = if (playing) strings.pause else strings.play,
+                                )
                             }
-                            YaIconButton(
-                                icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
-                                onClick = { store.toggleLike(currentTrack) },
-                                size = 36.dp,
-                                iconSize = 20.dp,
-                                tint = if (isLiked) Color(0xFFFF3B30) else Color.White,
-                                contentDescription = if (isLiked) strings.unlike else strings.like,
+                        }
+                        if (currentTrack != null) {
+                            Spacer(Modifier.height(stageMetrics.playToPillGap))
+                            Row(
+                                modifier = Modifier
+                                    .widthIn(max = 340.dp)
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xB8141414))
+                                    .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape)
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable { store.setFullscreen(true) }
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Spacer(Modifier.size(36.dp))
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                ) {
+                                    key(currentTrack.id, currentTrack.title) {
+                                        Text(
+                                            text = currentTrack.title,
+                                            fontFamily = typo.headlineFontFamily,
+                                            color = Color.White,
+                                            fontSize = typo.fontSizeLabelL,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier
+                                                .weight(1f, fill = false)
+                                                .basicMarquee(
+                                                    iterations = Int.MAX_VALUE,
+                                                    animationMode = MarqueeAnimationMode.Immediately,
+                                                    repeatDelayMillis = 1200,
+                                                    initialDelayMillis = 1200,
+                                                    spacing = MarqueeSpacing(40.dp),
+                                                    velocity = 36.dp,
+                                                ),
+                                        )
+                                    }
+                                    if (currentTrack.explicit) {
+                                        ExplicitMark(tint = Color.White.copy(alpha = 0.65f))
+                                    }
+                                }
+                                YaIconButton(
+                                    icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                                    onClick = { store.toggleLike(currentTrack) },
+                                    size = 36.dp,
+                                    iconSize = 20.dp,
+                                    tint = if (isLiked) Color(0xFFFF3B30) else Color.White,
+                                    contentDescription = if (isLiked) strings.unlike else strings.like,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(stageMetrics.pillToTuneGap))
+                        Box {
+                            WaveTunePill(
+                                badgeCount = wave.selectedSettings.size,
+                                onClick = {
+                                    tuneOpen = !tuneOpen
+                                    if (tuneOpen && wave.settingGroups.isEmpty()) {
+                                        store.loadWaveSettings()
+                                    }
+                                },
+                            )
+                            WaveTuneDropdown(
+                                expanded = tuneOpen,
+                                onDismiss = { tuneOpen = false },
+                                settingGroups = wave.settingGroups,
+                                selectedSettings = wave.selectedSettings,
+                                onToggleSetting = store::toggleWaveSetting,
+                                onApply = { store.playWave() },
+                                onClear = store::clearWaveSettings,
+                                onSelectOption = store::selectWaveSettingOption,
+                                loading = wave.settingsLoading,
+                                error = wave.settingsError,
+                                onRetry = store::loadWaveSettings,
                             )
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
-                    Box {
-                        WaveTunePill(
-                            badgeCount = wave.selectedSettings.size,
-                            onClick = {
-                                tuneOpen = !tuneOpen
-                                if (tuneOpen && wave.settingGroups.isEmpty()) {
-                                    store.loadWaveSettings()
-                                }
-                            },
-                        )
-                        WaveTuneDropdown(
-                            expanded = tuneOpen,
-                            onDismiss = { tuneOpen = false },
-                            settingGroups = wave.settingGroups,
-                            selectedSettings = wave.selectedSettings,
-                            onToggleSetting = store::toggleWaveSetting,
-                            onApply = { store.playWave() },
-                            onClear = store::clearWaveSettings,
-                            onSelectOption = store::selectWaveSettingOption,
-                            loading = wave.settingsLoading,
-                            error = wave.settingsError,
-                            onRetry = store::loadWaveSettings,
-                        )
-                    }
-                }
 
-                if (wave.wheel.isNotEmpty()) {
-                    MobileHorizontalWaveArcWheel(
-                        items = wave.wheel,
-                        selectedIndex = wave.selectedWheelIndex,
-                        onSelect = { idx, item ->
-                            store.selectWheelItem(idx)
-                            store.playWave(item.seeds, titleOverride = item.name)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(176.dp),
-                    )
-                } else if (wave.loading) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(176.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                    if (wave.wheel.isNotEmpty()) {
+                        MobileHorizontalWaveArcWheel(
+                            items = wave.wheel,
+                            selectedIndex = wave.selectedWheelIndex,
+                            onSelect = { idx, item ->
+                                store.selectWheelItem(idx)
+                                store.playWave(item.seeds, titleOverride = item.name)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(stageMetrics.wheelHeight),
+                        )
+                    } else if (wave.loading) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(stageMetrics.wheelHeight),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                        }
                     }
                 }
             }

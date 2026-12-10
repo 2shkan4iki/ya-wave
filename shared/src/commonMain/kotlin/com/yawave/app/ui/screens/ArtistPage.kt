@@ -36,6 +36,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -89,8 +90,10 @@ fun ArtistPage(
     val clipboard = LocalClipboardManager.current
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
-    val scrolledPastHeader by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 220 }
+    val density = LocalDensity.current
+    val scrollThresholdPx = with(density) { 260.dp.roundToPx() }
+    val scrolledPastHeader by remember(scrollThresholdPx) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > scrollThresholdPx }
     }
 
     RegisterMobileTopBar(
@@ -248,17 +251,22 @@ fun ArtistPage(
                                 ),
                             ),
                     )
-                    // Smooth bottom fade into page background
+                    // Smooth bottom scrim that stays dark behind white hero controls in both dark & light themes
+                    val heroBottomBg = if (YaWaveTheme.isDark) {
+                        colors.backgroundColorPrimaryEnabledContent
+                    } else {
+                        heroTint
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
                                     0.0f to Color.Transparent,
-                                    0.38f to Color.Transparent,
-                                    0.68f to heroTint.copy(alpha = 0.80f),
-                                    0.90f to colors.backgroundColorPrimaryEnabledContent.copy(alpha = 0.94f),
-                                    1.0f to colors.backgroundColorPrimaryEnabledContent,
+                                    0.36f to Color.Transparent,
+                                    0.64f to heroTint.copy(alpha = 0.84f),
+                                    0.88f to heroBottomBg.copy(alpha = 0.95f),
+                                    1.0f to heroBottomBg,
                                 ),
                             ),
                     )
@@ -569,6 +577,8 @@ fun ArtistPage(
                                 if (artist.familiarTracks > 0L) add(Fmt.tracksWord(artist.familiarTracks))
                                 if (artist.familiarAlbums > 0L) add(Fmt.albumsWord(artist.familiarAlbums))
                             }.joinToString(" · ")
+                            val familiarTarget = "artist-familiar:${artist.id}"
+                            val familiarTitle = "${artist.name} — ${strings.familiarToYou}"
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -576,7 +586,7 @@ fun ArtistPage(
                                     .padding(horizontal = 16.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { store.openTarget("artist-tracks:${artist.id}", artist.name) }
+                                    .clickable { store.openTarget(familiarTarget, familiarTitle) }
                                     .padding(vertical = 4.dp),
                             ) {
                                 Box(
@@ -600,7 +610,7 @@ fun ArtistPage(
                                 BlockHeader(
                                     title = strings.familiarToYou,
                                     subtitle = familiarSubtitle,
-                                    onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
+                                    onMoreClick = { store.openTarget(familiarTarget, familiarTitle) },
                                 )
                             }
                         }

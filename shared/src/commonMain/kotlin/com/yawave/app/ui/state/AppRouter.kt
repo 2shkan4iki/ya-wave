@@ -89,7 +89,8 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
                     t.startsWith("playlist:") ||
                     t == "likes" ||
                     t == "dislikes" ||
-                    t.startsWith("artist-tracks:") -> AppRoute.ListPage(t, title)
+                    t.startsWith("artist-tracks:") ||
+                    t.startsWith("artist-familiar:") -> AppRoute.ListPage(t, title)
                 else -> AppRoute.ListPage(t, title)
             }
         }

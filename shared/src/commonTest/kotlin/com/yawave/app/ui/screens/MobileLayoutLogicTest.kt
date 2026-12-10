@@ -1,5 +1,6 @@
 package com.yawave.app.ui.screens
 
+import androidx.compose.ui.unit.dp
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.LrclibApi
@@ -11,6 +12,7 @@ import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.components.chunkIntoMobileColumns
 import com.yawave.app.ui.components.extractQuickArtistFilters
+import com.yawave.app.ui.components.matchesQuickArtistFilter
 import com.yawave.app.ui.shell.MobileTopBarController
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
 import com.yawave.app.ui.shell.isHorizontalRightSwipe
@@ -18,6 +20,7 @@ import com.yawave.app.ui.shell.isMobileTopLevelRoute
 import com.yawave.app.ui.shell.isSwipeBackEdgeHit
 import com.yawave.app.ui.shell.shouldTriggerSwipeBack
 import com.yawave.app.ui.state.AppRoute
+import com.yawave.app.ui.state.AppRouter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -143,6 +146,45 @@ class MobileLayoutLogicTest {
         )
         assertEquals(listOf("5opka", "MellSher", "CsvArtist"), extractQuickArtistFilters(tracks))
         assertEquals(listOf("5opka", "MellSher"), extractQuickArtistFilters(tracks, maxChips = 2))
+    }
+
+    @Test
+    fun matchesQuickArtistFilterUsesExactTokenMatchWithoutSubstringFalsePositives() {
+        val alan = Track(id = "1", title = "Faded", artists = "Alan Walker", artistList = listOf(Named("1", "Alan Walker")))
+        val al = Track(id = "2", title = "Song", artists = "Al, MellSher", artistList = listOf(Named("2", "Al"), Named("3", "MellSher")))
+        val csvTrack = Track(id = "3", title = "CSV", artists = "Alice, Bob")
+        val csvExact = Track(id = "4", title = "CSV2", artists = "al, Bob")
+
+        assertFalse(matchesQuickArtistFilter(alan, "Al"))
+        assertTrue(matchesQuickArtistFilter(al, "Al"))
+        assertTrue(matchesQuickArtistFilter(al, "al"))
+        assertFalse(matchesQuickArtistFilter(csvTrack, "Al"))
+        assertTrue(matchesQuickArtistFilter(csvExact, "Al"))
+        assertTrue(matchesQuickArtistFilter(alan, ""))
+    }
+
+    @Test
+    fun computeWaveMobileStageMetricsCompactsOnShortViewports() {
+        val tall = computeWaveMobileStageMetrics(availableHeight = 680.dp, hasTrack = true)
+        assertFalse(tall.compactTitle)
+        assertEquals(82.dp, tall.playButtonSize)
+        assertEquals(176.dp, tall.wheelHeight)
+
+        val tight = computeWaveMobileStageMetrics(availableHeight = 520.dp, hasTrack = true)
+        assertTrue(tight.compactTitle)
+        assertTrue(tight.playButtonSize < tall.playButtonSize)
+        assertTrue(tight.wheelHeight < tall.wheelHeight)
+
+        val veryTight = computeWaveMobileStageMetrics(availableHeight = 460.dp, hasTrack = true)
+        assertTrue(veryTight.compactTitle)
+        assertTrue(veryTight.playButtonSize < tight.playButtonSize)
+        assertTrue(veryTight.wheelHeight < tight.wheelHeight)
+    }
+
+    @Test
+    fun artistFamiliarTargetRoutesToListPage() {
+        val route = AppRouter.routeForTarget("artist-familiar:99", "Star — Знакомое вам")
+        assertEquals(AppRoute.ListPage("artist-familiar:99", "Star — Знакомое вам"), route)
     }
 
     @Test

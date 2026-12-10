@@ -85,6 +85,20 @@ internal fun extractQuickArtistFilters(
         .toList()
 }
 
+/**
+ * Exact (case-insensitive) artist token match for quick-filter chips, avoiding substring false positives
+ * such as chip "Al" matching "Alan Walker".
+ */
+internal fun matchesQuickArtistFilter(track: Track, chip: String): Boolean {
+    val target = chip.trim()
+    if (target.isEmpty()) return true
+    return if (track.artistList.isNotEmpty()) {
+        track.artistList.any { it.name.trim().equals(target, ignoreCase = true) }
+    } else {
+        track.artists.split(',').any { it.trim().equals(target, ignoreCase = true) }
+    }
+}
+
 @Composable
 fun MobileHeroActionBar(
     actions: List<MobileHeroAction>,
@@ -101,7 +115,7 @@ fun MobileHeroActionBar(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(if (actions.size >= 4) 10.dp else 16.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.Top,
     ) {
         actions.forEach { action ->
@@ -133,7 +147,8 @@ fun MobileHeroActionBar(
 
             Column(
                 modifier = Modifier
-                    .widthIn(min = 62.dp, max = 82.dp)
+                    .weight(1f, fill = false)
+                    .widthIn(min = 58.dp, max = 82.dp)
                     .alpha(if (action.enabled) 1f else 0.45f)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(

@@ -16,6 +16,7 @@ import com.yawave.app.network.YnisonPlaying
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.album
 import com.yawave.app.network.artistBrief
+import com.yawave.app.network.artistFamiliar
 import com.yawave.app.network.artistFull
 import com.yawave.app.network.artistTracks
 import com.yawave.app.network.chartTracks
@@ -344,6 +345,33 @@ internal class PagesController(
                     store.api.artistTracks(id).onSuccess { tracks ->
                         if (store._state.value.listPage.target != target) return@onSuccess
                         val resolvedTitle = fallbackTitle.ifBlank { artistInfo?.first.orEmpty() }.ifBlank { store.strings.artistTracksTitle }
+                        val resolvedCover = artistInfo?.second?.takeIf { it.isNotBlank() }
+                            ?: tracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
+                        store._state.update {
+                            it.copy(
+                                listPage = ListPageUiState(
+                                    target = target,
+                                    title = resolvedTitle,
+                                    subtitle = Fmt.tracksWord(tracks.size.toLong()),
+                                    covers = listOfNotNull(resolvedCover),
+                                    tracks = tracks,
+                                ),
+                            )
+                        }
+                    }.onFailure { setListError(it.message, target) }
+                }
+
+                target.startsWith("artist-familiar:") -> {
+                    val id = target.removePrefix("artist-familiar:")
+                    val cachedArtist = store._state.value.artistPage.data?.takeIf { it.id == id }
+                    val artistInfo = if (cachedArtist?.cover != null && cachedArtist.name.isNotBlank()) {
+                        cachedArtist.name to cachedArtist.cover
+                    } else {
+                        store.api.artistBrief(id).getOrNull()?.first?.let { it.name to it.cover }
+                    }
+                    store.api.artistFamiliar(id).onSuccess { tracks ->
+                        if (store._state.value.listPage.target != target) return@onSuccess
+                        val resolvedTitle = fallbackTitle.ifBlank { artistInfo?.first.orEmpty() }.ifBlank { store.strings.familiarToYou }
                         val resolvedCover = artistInfo?.second?.takeIf { it.isNotBlank() }
                             ?: tracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
                         store._state.update {

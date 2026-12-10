@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -51,6 +52,7 @@ import com.yawave.app.ui.components.MobileFilterChipsRow
 import com.yawave.app.ui.components.MobileHeroAction
 import com.yawave.app.ui.components.MobileHeroActionBar
 import com.yawave.app.ui.components.extractQuickArtistFilters
+import com.yawave.app.ui.components.matchesQuickArtistFilter
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PlaylistCollage
@@ -102,20 +104,23 @@ fun ListPage(
     val q = page.filterQuery.trim().lowercase()
     val isAlbum = page.album != null
     val isArtistTracks = page.target.startsWith("artist-tracks:")
-    val artistTracksId = if (isArtistTracks) page.target.removePrefix("artist-tracks:") else ""
+    val isArtistFamiliar = page.target.startsWith("artist-familiar:")
+    val isArtistList = isArtistTracks || isArtistFamiliar
+    val artistTracksId = when {
+        isArtistTracks -> page.target.removePrefix("artist-tracks:")
+        isArtistFamiliar -> page.target.removePrefix("artist-familiar:")
+        else -> ""
+    }
     val isLikes = isLikesListPage(page.target, page.playlist?.kind)
     val isOwnLikes = isOwnLikesListPage(page.target, page.playlist?.uid, page.playlist?.kind, state.uid)
     var selectedArtistChip by remember(page.target) { mutableStateOf<String?>(null) }
     val quickArtistChips = remember(isLikes, page.tracks) {
         if (isLikes) extractQuickArtistFilters(page.tracks) else emptyList()
     }
+    val effectiveArtistChip = selectedArtistChip?.takeIf { it in quickArtistChips }
     val queryFiltered = if (q.isEmpty()) page.tracks else page.tracks.filter { it.matches(q) }
-    val filtered = if (narrow && isLikes && selectedArtistChip != null) {
-        val chip = selectedArtistChip!!
-        queryFiltered.filter { track ->
-            track.artistList.any { it.name.equals(chip, ignoreCase = true) } ||
-                track.artists.contains(chip, ignoreCase = true)
-        }
+    val filtered = if (narrow && isLikes && effectiveArtistChip != null) {
+        queryFiltered.filter { track -> matchesQuickArtistFilter(track, effectiveArtistChip) }
     } else {
         queryFiltered
     }
@@ -129,7 +134,7 @@ fun ListPage(
 
     val pinTarget = when {
         page.target == "likes" && state.uid.isNotEmpty() -> ApiTarget.playlist(state.uid, "3")
-        isArtistTracks && artistTracksId.isNotBlank() -> ApiTarget.artist(artistTracksId)
+        isArtistList && artistTracksId.isNotBlank() -> ApiTarget.artist(artistTracksId)
         else -> page.target
     }
     val isPinned = state.pins.any { it.target == pinTarget }
@@ -254,8 +259,10 @@ fun ListPage(
     val listState = rememberLazyListState()
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
-    val scrolledPastHeader by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 200 }
+    val density = LocalDensity.current
+    val scrollThresholdPx = with(density) { 240.dp.roundToPx() }
+    val scrolledPastHeader by remember(scrollThresholdPx) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > scrollThresholdPx }
     }
 
     RegisterMobileTopBar(
@@ -381,6 +388,7 @@ fun ListPage(
                     startIndex = 0,
                     sourceTitle = page.title,
                     sourceHeader = when {
+                        isArtistFamiliar -> strings.familiarToYou
                         isArtistTracks -> strings.popularTracks
                         isAlbum -> strings.album
                         else -> strings.playlist
@@ -394,6 +402,7 @@ fun ListPage(
                 val heroSubColor = if (hasDarkHero) Color.White.copy(alpha = 0.78f) else colors.controlsColorPrimaryTextEnabled
 
                 if (isLikes) {
+                    val likesBottomBg = if (isDark) colors.backgroundColorPrimaryEnabledContent else Color(0xFF4A141C)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -401,8 +410,8 @@ fun ListPage(
                                 Brush.verticalGradient(
                                     0.0f to Color(0xFF9C2029),
                                     0.58f to Color(0xFF6B1A22),
-                                    0.88f to Color(0xFF2C0D12),
-                                    1.0f to colors.backgroundColorPrimaryEnabledContent,
+                                    0.88f to Color(0xFF3E1117),
+                                    1.0f to likesBottomBg,
                                 ),
                             )
                             .padding(top = topOverlay + 14.dp, bottom = 14.dp),
@@ -455,7 +464,7 @@ fun ListPage(
                             MobileFilterChipsRow(
                                 allLabel = strings.filterAll,
                                 chips = quickArtistChips,
-                                selectedChip = selectedArtistChip,
+                                selectedChip = effectiveArtistChip,
                                 onSelectChip = { selectedArtistChip = it },
                                 onDarkHero = true,
                             )
@@ -526,7 +535,7 @@ fun ListPage(
                             ),
                         )
                         else -> buildList {
-                            if (isArtistTracks && artistTracksId.isNotBlank()) {
+                            if (isArtistList && artistTracksId.isNotBlank()) {
                                 add(
                                     MobileHeroAction(
                                         icon = if (isPinned) YaIconId.PinFilledSmall else YaIconId.PinSmall,
@@ -548,20 +557,30 @@ fun ListPage(
                         }
                     }
 
+                    val heroEndBg = if (hasDarkHero && !isDark) {
+                        headerTint.copy(alpha = 0.90f)
+                    } else {
+                        colors.backgroundColorPrimaryEnabledContent
+                    }
+                    val heroMidBg = if (hasDarkHero && !isDark) {
+                        headerTint.copy(alpha = 0.95f)
+                    } else {
+                        headerTint.copy(alpha = 0.30f)
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(
                                 Brush.verticalGradient(
                                     0.0f to headerTint,
-                                    0.72f to headerTint.copy(alpha = 0.30f),
-                                    1.0f to colors.backgroundColorPrimaryEnabledContent,
+                                    0.72f to heroMidBg,
+                                    1.0f to heroEndBg,
                                 ),
                             )
                             .padding(top = topOverlay + 14.dp, start = 20.dp, end = 20.dp, bottom = 18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        if (isArtistTracks) {
+                        if (isArtistList) {
                             CoverImage(
                                 url = page.covers.firstOrNull { it.isNotBlank() },
                                 size = 196.dp,
@@ -619,7 +638,7 @@ fun ListPage(
                         cornerRadius = 12.dp,
                         requestPx = 400,
                     )
-                } else if (isArtistTracks) {
+                } else if (isArtistList) {
                     CoverImage(
                         url = page.covers.firstOrNull { it.isNotBlank() },
                         size = coverSize,
@@ -638,6 +657,7 @@ fun ListPage(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = when {
+                            isArtistFamiliar -> strings.familiarToYou
                             isArtistTracks -> strings.popularTracks
                             isAlbum -> strings.album
                             else -> strings.playlist
@@ -905,6 +925,22 @@ fun ListPage(
                     color = colors.messageColorErrorTextEnabled,
                     modifier = Modifier.padding(horizontal = if (narrow) 16.dp else 0.dp),
                 )
+            }
+        } else if (page.tracks.isNotEmpty() && filtered.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = if (narrow) 24.dp else 0.dp, vertical = 36.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.searchNothingFound,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelM,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         } else {
             val hasMultipleDisks = isAlbum && filtered.mapNotNull { it.disk }.distinct().size > 1
