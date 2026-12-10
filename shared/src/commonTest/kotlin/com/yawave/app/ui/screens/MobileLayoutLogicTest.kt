@@ -1,12 +1,16 @@
 package com.yawave.app.ui.screens
 
+import com.yawave.app.network.Fmt
 import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.LrclibApi
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.artistFull
 import com.yawave.app.network.collection
 import com.yawave.app.network.collectionLikes
+import com.yawave.app.network.model.Named
+import com.yawave.app.network.model.Track
 import com.yawave.app.ui.components.chunkIntoMobileColumns
+import com.yawave.app.ui.components.extractQuickArtistFilters
 import com.yawave.app.ui.shell.MobileTopBarController
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
 import com.yawave.app.ui.shell.isHorizontalRightSwipe
@@ -117,6 +121,57 @@ class MobileLayoutLogicTest {
         )
         assertEquals(emptyList(), chunkIntoMobileColumns(listOf(1, 2), rowsPerColumn = 0))
         assertEquals(emptyList(), chunkIntoMobileColumns(listOf(1, 2), maxColumns = 0))
+        // 3 rows x 4 columns = 12 items (used on Collection and Artist mobile sections)
+        assertEquals(
+            listOf(listOf(0, 1, 2), listOf(3, 4, 5), listOf(6, 7, 8), listOf(9, 10, 11)),
+            chunkIntoMobileColumns((0 until 15).toList(), rowsPerColumn = 3, maxColumns = 4),
+        )
+    }
+
+    @Test
+    fun extractQuickArtistFiltersRanksFrequentArtistsAndHandlesEdgeCases() {
+        assertEquals(emptyList(), extractQuickArtistFilters(emptyList()))
+        assertEquals(emptyList(), extractQuickArtistFilters(listOf(Track(id = "1", title = "A", artists = "Solo")), maxChips = 0))
+
+        val tracks = listOf(
+            Track(id = "1", title = "T1", artists = "5opka, MellSher", artistList = listOf(Named("1", "5opka"), Named("2", "MellSher"))),
+            Track(id = "2", title = "T2", artists = "5opka, MellSher", artistList = listOf(Named("1", "5opka"), Named("2", "MellSher"))),
+            Track(id = "3", title = "T3", artists = "5opka", artistList = listOf(Named("1", "5opka"), Named("1", "5opka"))), // duplicate in same track counts once
+            Track(id = "4", title = "T4", artists = "faverman"), // only 1 track -> excluded by minOccurrences=2
+            Track(id = "5", title = "T5", artists = "CsvArtist, OtherCsv"), // fallback to CSV string
+            Track(id = "6", title = "T6", artists = "CsvArtist"),
+        )
+        assertEquals(listOf("5opka", "MellSher", "CsvArtist"), extractQuickArtistFilters(tracks))
+        assertEquals(listOf("5opka", "MellSher"), extractQuickArtistFilters(tracks, maxChips = 2))
+    }
+
+    @Test
+    fun fmtAlbumsWordPluralizesCorrectly() {
+        assertEquals("1 альбом", Fmt.albumsWord(1))
+        assertEquals("2 альбома", Fmt.albumsWord(2))
+        assertEquals("5 альбомов", Fmt.albumsWord(5))
+        assertEquals("11 альбомов", Fmt.albumsWord(11))
+        assertEquals("21 альбом", Fmt.albumsWord(21))
+    }
+
+    @Test
+    fun mobileTopBarControllerTracksLightIconsOnTransparentPerRoute() {
+        val artistRoute = AppRoute.Artist("10")
+        val collectionRoute = AppRoute.Collection
+        val controller = MobileTopBarController(initialRoute = artistRoute)
+        val token = Any()
+
+        controller.update(
+            token = token,
+            route = artistRoute,
+            title = "",
+            transparentBackground = true,
+            lightIconsOnTransparent = true,
+        )
+        assertTrue(controller.lightIconsOnTransparent)
+
+        controller.syncRoute(collectionRoute)
+        assertFalse(controller.lightIconsOnTransparent)
     }
 
     // --- MobileSwipeBackContainer & MobileTopBar helpers ---

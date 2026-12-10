@@ -119,6 +119,7 @@ import androidx.compose.foundation.Image
 import com.yawave.app.network.ClipsApi
 import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.rememberAuraClock
 import com.yawave.app.ui.components.rememberBeatLevel
 import com.yawave.app.ui.components.resolveCoverUrl
@@ -360,7 +361,7 @@ fun WavePage(
                 auraTime = waveAuraTime,
                 stageStartFraction = 0f,
                 centerXFraction = 0.5f,
-                centerYFraction = 0.42f,
+                centerYFraction = 0.36f,
                 modifier = Modifier.fillMaxSize(),
             )
             Column(
@@ -368,87 +369,95 @@ fun WavePage(
                     .fillMaxSize()
                     .padding(top = topOverlayPadding, bottom = bottomOverlayPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Spacer(Modifier.height(4.dp))
-
                 Column(
                     modifier = Modifier
+                        .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     FitWaveTitle(
                         text = stageTitle,
                         maxLines = 2,
-                        compact = true,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        compact = false,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    if (currentTrack != null) {
-                        Spacer(Modifier.height(14.dp))
-                        CoverImage(
-                            url = currentTrack.cover,
-                            size = 76.dp,
-                            cornerRadius = 8.dp,
-                            requestPx = 200,
-                            modifier = Modifier
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable { store.setFullscreen(true) },
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        val narrowTitleHover = remember { MutableInteractionSource() }
-                        val narrowTitleHovered by narrowTitleHover.collectIsHoveredAsState()
-                        val narrowShowTime = narrowTitleHovered && state.player.durationSec > 0f
-                        val narrowDisplayTitle = if (!state.player.isPlaying && currentTrack.artists.isNotBlank()) {
-                            "${currentTrack.artists} - ${currentTrack.title}"
-                        } else {
-                            currentTrack.title
+                    Spacer(Modifier.height(22.dp))
+                    val mobilePlayInteraction = remember { MutableInteractionSource() }
+                    val mobilePlayPressed by mobilePlayInteraction.collectIsPressedAsState()
+                    val mobilePlayScale by animateFloatAsState(
+                        targetValue = if (mobilePlayPressed) 0.92f else 1f,
+                        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                        label = "mobileWavePlayScale",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(82.dp)
+                            .scale(mobilePlayScale)
+                            .clip(CircleShape)
+                            .background(colors.controlsColorPrimaryDefaultEnabled)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(
+                                interactionSource = mobilePlayInteraction,
+                                indication = null,
+                            ) {
+                                if (currentTrack != null) store.togglePlayPause() else store.playWave()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AnimatedContent(
+                            targetState = isPlayingWave,
+                            transitionSpec = {
+                                (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.75f))
+                                    .togetherWith(
+                                        fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.75f),
+                                    )
+                            },
+                            label = "mobileWavePlayIcon",
+                        ) { playing ->
+                            YaIcon(
+                                icon = if (playing) YaIconId.PauseBig else YaIconId.PlayBig,
+                                size = 34.dp,
+                                tint = colors.controlsColorPrimaryOnDefaultEnabled,
+                                contentDescription = if (playing) strings.pause else strings.play,
+                            )
                         }
-                        val narrowTitleTarget: String? = if (narrowShowTime) null else narrowDisplayTitle
-
-                        Box(
+                    }
+                    if (currentTrack != null) {
+                        Spacer(Modifier.height(24.dp))
+                        Row(
                             modifier = Modifier
+                                .widthIn(max = 340.dp)
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .hoverable(narrowTitleHover),
-                            contentAlignment = Alignment.Center,
+                                .height(52.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xB8141414))
+                                .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { store.setFullscreen(true) }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            AnimatedContent(
-                                targetState = narrowTitleTarget,
-                                transitionSpec = {
-                                    (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-                                        slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 3 })
-                                        .togetherWith(
-                                            fadeOut(tween(130, easing = FastOutSlowInEasing)) +
-                                                slideOutVertically(tween(130, easing = FastOutSlowInEasing)) { -it / 3 },
-                                        )
-                                        .using(null)
-                                },
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                                label = "waveNarrowTitleTransition",
-                            ) { targetTitle ->
-                                if (targetTitle == null) {
+                            Spacer(Modifier.size(36.dp))
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            ) {
+                                key(currentTrack.id, currentTrack.title) {
                                     Text(
-                                        text = "${Fmt.mmss(state.player.positionSec)} / ${Fmt.mmss(state.player.durationSec)}",
+                                        text = currentTrack.title,
                                         fontFamily = typo.headlineFontFamily,
-                                        color = Color.White.copy(alpha = 0.85f),
+                                        color = Color.White,
                                         fontSize = typo.fontSizeLabelL,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         softWrap = false,
-                                    )
-                                } else {
-                                    key(currentTrack.id, targetTitle) {
-                                        Text(
-                                            text = targetTitle,
-                                            fontFamily = typo.headlineFontFamily,
-                                            color = Color.White.copy(alpha = 0.85f),
-                                            fontSize = typo.fontSizeLabelL,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.basicMarquee(
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .basicMarquee(
                                                 iterations = Int.MAX_VALUE,
                                                 animationMode = MarqueeAnimationMode.Immediately,
                                                 repeatDelayMillis = 1200,
@@ -456,39 +465,21 @@ fun WavePage(
                                                 spacing = MarqueeSpacing(40.dp),
                                                 velocity = 36.dp,
                                             ),
-                                        )
-                                    }
+                                    )
+                                }
+                                if (currentTrack.explicit) {
+                                    ExplicitMark(tint = Color.White.copy(alpha = 0.65f))
                                 }
                             }
+                            YaIconButton(
+                                icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                                onClick = { store.toggleLike(currentTrack) },
+                                size = 36.dp,
+                                iconSize = 20.dp,
+                                tint = if (isLiked) Color(0xFFFF3B30) else Color.White,
+                                contentDescription = if (isLiked) strings.unlike else strings.like,
+                            )
                         }
-                    }
-                    Spacer(Modifier.height(20.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
-                    ) {
-                        YaIconButton(
-                            icon = YaIconId.Prev,
-                            onClick = store::prevTrack,
-                            onHoldRepeat = { store.seekBy(-0.5f) },
-                            size = 40.dp,
-                            iconSize = 22.dp,
-                            tint = Color.White.copy(alpha = 0.8f),
-                        )
-                        WavePlayButton(
-                            isPlaying = isPlayingWave,
-                            onClick = {
-                                if (currentTrack != null) store.togglePlayPause() else store.playWave()
-                            },
-                        )
-                        YaIconButton(
-                            icon = YaIconId.Next,
-                            onClick = store::nextTrack,
-                            onHoldRepeat = { store.seekBy(0.5f) },
-                            size = 40.dp,
-                            iconSize = 22.dp,
-                            tint = Color.White.copy(alpha = 0.8f),
-                        )
                     }
                     Spacer(Modifier.height(14.dp))
                     Box {
@@ -527,13 +518,13 @@ fun WavePage(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(168.dp),
+                            .height(176.dp),
                     )
                 } else if (wave.loading) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(168.dp),
+                            .height(176.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
@@ -2367,16 +2358,17 @@ private fun MobileHorizontalWaveArcWheel(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
-                        modifier = Modifier.size(74.dp),
+                        modifier = Modifier.size(92.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(74.dp)
+                                .size(92.dp)
                                 .background(
                                     Brush.radialGradient(
                                         colors = listOf(
-                                            glowColor.copy(alpha = if (isSelected) 0.48f else 0.24f),
+                                            glowColor.copy(alpha = if (isSelected) 0.62f else 0.38f),
+                                            glowColor.copy(alpha = if (isSelected) 0.24f else 0.12f),
                                             Color.Transparent,
                                         ),
                                     ),
