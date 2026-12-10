@@ -467,3 +467,31 @@ fun BestMark(
         modifier = modifier,
     )
 }
+
+val LocalSloplessAiTrackIds = androidx.compose.runtime.compositionLocalOf<Set<String>> { emptySet() }
+
+/**
+ * Red rounded "AI" pill badge matching FckYMusic / Slopless styling (`#FF3B30`, bold white "AI").
+ */
+@Composable
+fun AiBadge(
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .width(22.dp)
+            .height(15.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(Color(0xFFFF3B30)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "AI",
+            color = Color.White,
+            fontSize = 9.sp,
+            lineHeight = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+        )
+    }
+}

@@ -275,6 +275,10 @@ fun TrackRow(
                     ExplicitMark()
                 }
 
+                if (track.id in LocalSloplessAiTrackIds.current) {
+                    AiBadge()
+                }
+
                 if (showBestMark && track.best) {
                     BestMark()
                 }

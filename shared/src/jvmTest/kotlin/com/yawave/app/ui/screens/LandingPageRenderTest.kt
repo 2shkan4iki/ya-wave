@@ -317,7 +317,7 @@ class LandingPageRenderTest {
     }
 
     @Test
-    fun specialBannerAlwaysRendersWhiteTextAndYellowButton() {
+    fun specialBannerAlwaysRendersWhiteTextAndAccentButton() {
         val sprite = loadRealSprite()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val api = dummyApi()
@@ -329,7 +329,7 @@ class LandingPageRenderTest {
                 title = "Музыка объединяет",
                 subtitle = "С «РЗТ» мы сделали её поводом для разговора",
                 button = "Подробнее",
-                // API-supplied black text and blue button must be overridden by white text & yellow button
+                // API-supplied black text and blue button must be overridden by white text & primary lilac button
                 text = RgbColor(0, 0, 0),
                 buttonBg = RgbColor(45, 127, 163),
                 buttonFg = RgbColor(255, 255, 255),
@@ -346,7 +346,7 @@ class LandingPageRenderTest {
         try {
             val img = scene.render()
             val bmp = org.jetbrains.skia.Bitmap.makeFromImage(img)
-            var yellowPixels = 0
+            var lilacPixels = 0
             var whiteTextPixels = 0
             var blueButtonPixels = 0
             for (y in 0 until bmp.height) {
@@ -355,19 +355,19 @@ class LandingPageRenderTest {
                     val r = (argb shr 16) and 0xFF
                     val g = (argb shr 8) and 0xFF
                     val b = argb and 0xFF
-                    if (r > 220 && g > 220 && b < 40) yellowPixels++
+                    if (r in 130..180 && g in 85..135 && b > 220) lilacPixels++
                     if (r > 220 && g > 220 && b > 220) whiteTextPixels++
                     if (r in 30..70 && g in 105..150 && b in 140..190) blueButtonPixels++
                 }
             }
-            assertTrue(yellowPixels > 1000, "Expected yellow CTA button pixels, got $yellowPixels")
+            assertTrue(lilacPixels > 1000, "Expected lilac CTA button pixels, got $lilacPixels")
             assertTrue(whiteTextPixels > 200, "Expected white text pixels on dark banner, got $whiteTextPixels")
             assertEquals(0, blueButtonPixels, "Expected no blue API button pixels, got $blueButtonPixels")
         } finally {
             scene.close()
         }
 
-        // Light theme must also keep white text and yellow button on the dark promo banner
+        // Light theme must also keep white text and lilac button on the dark promo banner
         val lightScene = ImageComposeScene(width = 800, height = 220, density = Density(1f)) {
             YaWaveTheme(dark = false) {
                 CompositionLocalProvider(LocalSpriteSheet provides sprite) {
@@ -378,7 +378,7 @@ class LandingPageRenderTest {
         try {
             val img = lightScene.render()
             val bmp = org.jetbrains.skia.Bitmap.makeFromImage(img)
-            var yellowPixels = 0
+            var lilacPixels = 0
             var whiteTextPixels = 0
             var blueButtonPixels = 0
             for (y in 0 until bmp.height) {
@@ -387,12 +387,12 @@ class LandingPageRenderTest {
                     val r = (argb shr 16) and 0xFF
                     val g = (argb shr 8) and 0xFF
                     val b = argb and 0xFF
-                    if (r > 220 && g > 200 && b < 40) yellowPixels++
+                    if (r in 105..160 && g in 60..110 && b > 205) lilacPixels++
                     if (r > 220 && g > 220 && b > 220) whiteTextPixels++
                     if (r in 30..70 && g in 105..150 && b in 140..190) blueButtonPixels++
                 }
             }
-            assertTrue(yellowPixels > 1000, "Expected yellow CTA button pixels in light theme, got $yellowPixels")
+            assertTrue(lilacPixels > 1000, "Expected lilac CTA button pixels in light theme, got $lilacPixels")
             assertTrue(whiteTextPixels > 200, "Expected white text pixels in light theme, got $whiteTextPixels")
             assertEquals(0, blueButtonPixels, "Expected no blue API button pixels in light theme, got $blueButtonPixels")
         } finally {

@@ -468,4 +468,45 @@ class YaMusicApiTest {
         assertEquals(8, tracks.size)
         assertFalse(tracks.any { it.id == "3" })
     }
+
+    @Test
+    fun plusUnlockerPatchesAccountAndRedAlerts() = runTest {
+        val api = mockApi { req ->
+            when (req.url.encodedPath) {
+                "/account/about" -> respondJson(
+                    """{"result":{"uid":7,"login":"demo","publicName":"Demo","hasPlus":false}}""",
+                )
+                "/account/status" -> respondJson(
+                    """{"result":{"account":{"uid":7,"login":"demo"},"plus":{"hasPlus":false}}}""",
+                )
+                "/proxy/plus-red-alert/v1/alerts" -> respondJson(
+                    """{"alerts":[{"id":"a1","text":"Renew Plus"}]}""",
+                )
+                else -> error("unexpected: ${req.url}")
+            }
+        }
+
+        val aboutJson = api.get("/account/about")
+        assertEquals("true", aboutJson.toString().substringAfter("\"hasPlus\":").substringBefore(",").substringBefore("}"))
+
+        val acc = api.account().getOrThrow()
+        assertTrue(acc.hasPlus)
+
+        val status = api.getAccountStatus("test_oauth_token").getOrThrow()
+        assertTrue(status.plus?.hasPlus == true)
+        assertFalse(api.hasPlusKnownFalse)
+
+        val alertsRaw = api.getRaw("/proxy/plus-red-alert/v1/alerts")
+        assertEquals("""{"alerts":[]}""", alertsRaw.toString())
+
+        try {
+            PlusUnlocker.enabled = false
+            val accDisabled = api.account().getOrThrow()
+            assertFalse(accDisabled.hasPlus)
+            val alertsDisabled = api.getRaw("/proxy/plus-red-alert/v1/alerts")
+            assertTrue(alertsDisabled.toString().contains("Renew Plus"))
+        } finally {
+            PlusUnlocker.enabled = true
+        }
+    }
 }

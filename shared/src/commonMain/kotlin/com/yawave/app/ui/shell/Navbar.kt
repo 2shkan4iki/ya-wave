@@ -67,6 +67,8 @@ import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.LikesCover
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.YaWaveLogo
+import com.yawave.app.ui.components.YaWaveLogoMark
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.theme.YaWaveTheme
 
@@ -126,7 +128,6 @@ fun DesktopNavbar(
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val strings = LocalStrings.current
-    val isDark = YaWaveTheme.isDark
 
     val width by animateDpAsState(
         targetValue = if (collapsed) 72.dp else 204.dp,
@@ -140,22 +141,6 @@ fun DesktopNavbar(
         targetValue = if (sidebarHovered || collapseHovered) 1f else 0f,
         animationSpec = tween(durationMillis = 150),
     )
-
-    val logoVars = remember(isDark) {
-        if (isDark) {
-            mapOf(
-                "--ym-logo-color-primary-back" to "transparent",
-                "--ym-logo-text-color" to "#ff0",
-                "currentColor" to "#ff0",
-            )
-        } else {
-            mapOf(
-                "--ym-logo-color-primary-back" to "#000",
-                "--ym-logo-text-color" to "#000",
-                "currentColor" to "#fe0",
-            )
-        }
-    }
 
     Column(
         modifier = modifier
@@ -175,40 +160,32 @@ fun DesktopNavbar(
             }
             .padding(top = 8.dp, bottom = 12.dp),
     ) {
-        // Logo (171x48 official native size; 48x48 mark centered when collapsed) + hover-revealed collapse button
+        // YaWave brand header (horizontal lockup when expanded; centered mark when collapsed) + hover-revealed collapse button
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
-                .padding(start = if (collapsed) 0.dp else 12.dp, end = if (collapsed) 0.dp else 4.dp),
+                .padding(start = if (collapsed) 0.dp else 14.dp, end = if (collapsed) 0.dp else 4.dp),
             contentAlignment = if (collapsed) Alignment.Center else Alignment.CenterStart,
         ) {
             if (collapsed) {
-                YaIcon(
-                    icon = YaIconId.LogoMark,
-                    size = 48.dp,
-                    tint = Color.Unspecified,
-                    vars = logoVars,
+                YaWaveLogoMark(
+                    size = 34.dp,
                     modifier = Modifier
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                    ) { onSelectRoute(AppRoute.Wave) },
+                        ) { onSelectRoute(AppRoute.Wave) },
                 )
             } else {
-                YaIcon(
-                    icon = YaIconId.Logo,
-                    width = 171.dp,
-                    height = 48.dp,
-                    tint = Color.Unspecified,
-                    vars = logoVars,
+                YaWaveLogo(
                     modifier = Modifier
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                    ) { onSelectRoute(AppRoute.Wave) },
+                        ) { onSelectRoute(AppRoute.Wave) },
                 )
             }
 

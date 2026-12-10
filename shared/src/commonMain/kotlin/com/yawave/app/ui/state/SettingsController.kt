@@ -2,6 +2,7 @@ package com.yawave.app.ui.state
 
 import com.yawave.app.audio.AudioEq
 import com.yawave.app.audio.AudioEqSettings
+import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.audio.AudioLoudness
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
@@ -166,11 +167,17 @@ internal class SettingsController(
 
     fun setNormalizeVolume(enabled: Boolean) {
         store._state.update { it.copy(normalizeVolume = enabled) }
+        store.audioPlayer?.setNormalizeVolume(enabled)
         store.persistSettingsNow()
     }
 
     fun setCrossfade(enabled: Boolean) {
-        store._state.update { it.copy(crossfade = enabled) }
+        store._state.update {
+            it.copy(
+                crossfade = enabled,
+                djMix = if (enabled) false else it.djMix,
+            )
+        }
         store.persistSettingsNow()
     }
 
@@ -202,6 +209,229 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
+    fun setDisableAds(enabled: Boolean) {
+        store._state.update { it.copy(disableAds = enabled) }
+        store.persistSettingsNow()
+    }
+
+    fun setDjMix(enabled: Boolean) {
+        store._state.update {
+            it.copy(
+                djMix = enabled,
+                crossfade = if (enabled) false else it.crossfade,
+            )
+        }
+        store.persistSettingsNow()
+    }
+
+    fun setTrackColorAccent(enabled: Boolean) {
+        store._state.update {
+            it.copy(
+                trackColorAccent = enabled,
+                customAccent = enabled || !it.accentColorHex.equals(ColorExtractor.DEFAULT_ACCENT_HEX, ignoreCase = true),
+            )
+        }
+        store.persistSettingsNow()
+    }
+
+    fun setAccentColorHex(hex: String) {
+        val cleaned = hex.trim().uppercase()
+        val normalized = if (cleaned.startsWith("#")) cleaned else "#$cleaned"
+        if (!Regex("^#[0-9A-F]{6}$").matches(normalized)) return
+        val isDefault = normalized.equals(ColorExtractor.DEFAULT_ACCENT_HEX, ignoreCase = true)
+        store._state.update {
+            it.copy(
+                trackColorAccent = false,
+                accentColorHex = normalized,
+                customAccent = !isDefault,
+            )
+        }
+        store.persistSettingsNow()
+    }
+
+    fun setPlayerBlurredBg(enabled: Boolean) {
+        store._state.update { it.copy(playerBlurredBg = enabled) }
+        store.persistSettingsNow()
+    }
+
+    fun setPlayerBeatPulse(enabled: Boolean) {
+        store._state.update {
+            it.copy(
+                playerBeatPulse = enabled,
+                playerCoverShake = if (!enabled) false else it.playerCoverShake,
+            )
+        }
+        store.persistSettingsNow()
+    }
+
+    fun setPlayerCoverShake(enabled: Boolean) {
+        store._state.update {
+            if (!it.playerBeatPulse && enabled) it else it.copy(playerCoverShake = enabled)
+        }
+        store.persistSettingsNow()
+    }
+
+    fun setPlayerPulseSharpness(value: Int) {
+        val clamped = value.coerceIn(0, 100)
+        if (store._state.value.playerPulseSharpness == clamped) return
+        com.yawave.app.audio.BassMeterBus.setSharpnessPercent(clamped)
+        store._state.update { it.copy(playerPulseSharpness = clamped) }
+        store.persistSettingsDebounced()
+    }
+
+    fun setWaveLiveAura(enabled: Boolean) {
+        store._state.update {
+            if ((it.waveVideoClips || it.waveTrackCover) && enabled) {
+                it
+            } else {
+                it.copy(
+                    waveLiveAura = enabled,
+                    waveAuraPulse = if (!enabled) false else it.waveAuraPulse,
+                )
+            }
+        }
+        store.persistSettingsNow()
+    }
+
+    fun setWaveAuraPulse(enabled: Boolean) {
+        store._state.update {
+            if ((!it.waveLiveAura || it.waveVideoClips || it.waveTrackCover) && enabled) {
+                it
+            } else {
+                it.copy(waveAuraPulse = enabled)
+            }
+        }
+        store.persistSettingsNow()
+    }
+
+    fun setWaveVideoClips(enabled: Boolean) {
+        store._state.update {
+            it.copy(
+                waveVideoClips = enabled,
+                waveLiveAura = if (enabled) false else it.waveLiveAura,
+                waveAuraPulse = if (enabled) false else it.waveAuraPulse,
+            )
+        }
+        store.persistSettingsNow()
+    }
+
+    fun setWaveTrackCover(enabled: Boolean) {
+        store._state.update {
+            it.copy(
+                waveTrackCover = enabled,
+                waveLiveAura = if (enabled) false else it.waveLiveAura,
+                waveAuraPulse = if (enabled) false else it.waveAuraPulse,
+            )
+        }
+        store.persistSettingsNow()
+    }
+
+    fun setSloplessEnabled(enabled: Boolean) {
+        store._state.update {
+            it.copy(
+                sloplessEnabled = enabled,
+                sloplessBlockEnabled = if (!enabled) false else it.sloplessBlockEnabled,
+                sloplessAiTrackIds = if (enabled) it.sloplessAiTrackIds else emptySet(),
+            )
+        }
+        store.persistSettingsNow()
+        if (enabled) {
+            store.checkCurrentTrackSlopless()
+        }
+    }
+
+    fun setSloplessBlockEnabled(enabled: Boolean) {
+        store._state.update {
+            if (!it.sloplessEnabled && enabled) it else it.copy(sloplessBlockEnabled = enabled)
+        }
+        store.persistSettingsNow()
+        if (enabled && store._state.value.sloplessEnabled) {
+            store.checkCurrentTrackSlopless()
+        }
+    }
+
+    fun setSloplessMode(mode: SloplessMode) {
+        store._state.update { it.copy(sloplessMode = mode) }
+        store.persistSettingsNow()
+        if (store._state.value.sloplessEnabled) {
+            store.checkCurrentTrackSlopless()
+        }
+    }
+
+    fun setSloplessArtistThreshold(percent: Int) {
+        val valid = if (percent in setOf(5, 10, 25, 50)) percent else 10
+        store._state.update { it.copy(sloplessArtistThreshold = valid) }
+        store.persistSettingsNow()
+        if (store._state.value.sloplessEnabled) {
+            store.checkCurrentTrackSlopless()
+        }
+    }
+
+    fun setUncensoredTracks(enabled: Boolean) {
+        com.yawave.app.network.FckCensorService.enabled = enabled
+        store._state.update { it.copy(uncensoredTracks = enabled) }
+        store.persistSettingsNow()
+        if (enabled) {
+            store.preloadFckCensorCatalog()
+        }
+    }
+
+    fun applyBypass451ToApi() {
+        val st = store._state.value
+        if (!st.bypass451) {
+            store.api.setApiProxy(null)
+            return
+        }
+        when (st.bypass451Mode) {
+            Bypass451Mode.BuiltIn -> store.api.setBypass451(true)
+            Bypass451Mode.Custom -> {
+                val valid = YaMusicApi.normalizeApiProxy(st.bypass451CustomUrl)
+                store.api.setApiProxy(valid ?: YaMusicApi.BYPASS_451_PROXY_URL)
+            }
+        }
+    }
+
+    fun setBypass451(enabled: Boolean) {
+        store._state.update { it.copy(bypass451 = enabled) }
+        applyBypass451ToApi()
+        store.persistSettingsNow()
+    }
+
+    fun setBypass451Mode(mode: Bypass451Mode) {
+        store._state.update { it.copy(bypass451Mode = mode) }
+        applyBypass451ToApi()
+        store.persistSettingsNow()
+    }
+
+    fun setBypass451CustomUrl(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        val normalized = YaMusicApi.normalizeApiProxy(trimmed)
+        if (normalized == null || !normalized.startsWith("https://", ignoreCase = true)) {
+            showToast(store.strings.settingsNetworkProxyInvalid)
+            return
+        }
+        store._state.update {
+            it.copy(
+                bypass451CustomUrl = normalized,
+                bypass451Mode = Bypass451Mode.Custom,
+            )
+        }
+        applyBypass451ToApi()
+        store.persistSettingsNow()
+        showToast(store.strings.settingsNetworkProxySaved)
+    }
+
+    fun openErrorLogs() {
+        if (!com.yawave.app.network.ErrorLogStorage.hasErrors()) {
+            showToast(store.strings.errorLogEmpty)
+            return
+        }
+        com.yawave.app.network.ErrorLogStorage.openErrorLog()
+            .onFailure { err ->
+                showToast(err.message ?: store.strings.errorLogEmpty)
+            }
+    }
+
     fun clearCache() {
         store._state.update {
             it.copy(
@@ -220,6 +450,33 @@ internal class SettingsController(
         store.api.setLang(lang)
         store._state.update { it.copy(lang = lang) }
         store.persistSettingsNow()
+    }
+
+    fun requestLangChange(targetLang: String) {
+        val normalized = targetLang.trim().ifEmpty { "ru" }
+        if (store._state.value.lang.equals(normalized, ignoreCase = true)) return
+        openModal(ActiveModal.ConfirmLanguageChange(normalized))
+    }
+
+    fun confirmLangChange(targetLang: String) {
+        val normalized = targetLang.trim().ifEmpty { "ru" }
+        store.api.setLang(normalized)
+        store._state.update {
+            it.copy(
+                lang = normalized,
+                activeModal = null,
+                capturingHotkey = null,
+                landings = emptyMap(),
+                search = SearchUiState(),
+                artistPage = ArtistPageUiState(),
+                myArtists = MyArtistsUiState(),
+                history = HistoryUiState(),
+                chart = ChartUiState(),
+                wave = WaveUiState(),
+            )
+        }
+        store.persistSettingsNow()
+        store.onReloadApp()
     }
 
     fun setLogVolume(enabled: Boolean) {

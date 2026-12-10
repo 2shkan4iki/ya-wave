@@ -1,5 +1,16 @@
 package com.yawave.app.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import com.yawave.app.ui.i18n.LocalStrings
 import androidx.compose.foundation.clickable
@@ -68,7 +79,7 @@ fun SearchPage(
         ) {
             if (!narrow) {
                 NavArrows(
-                    canBack = state.canBack,
+                    canBack = state.canBack || search.query.isNotEmpty(),
                     canForward = state.canForward,
                     onBack = store::back,
                     onForward = store::forward,
@@ -83,37 +94,65 @@ fun SearchPage(
             )
         }
 
-        if (search.suggestions.isNotEmpty() && search.query.isNotBlank()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(search.suggestions) { suggestion ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(100.dp))
-                            .background(colors.controlsColorSecondaryDefaultEnabled)
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { store.updateSearchQuery(suggestion) }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            text = suggestion,
-                            color = colors.controlsColorPrimaryTextEnabledVariant,
-                            fontSize = typo.fontSizeLabelS,
-                        )
+        AnimatedVisibility(
+            visible = search.suggestions.isNotEmpty() && search.query.isNotBlank(),
+            enter = expandVertically(tween(180)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(140)) + fadeOut(tween(140)),
+        ) {
+            Column {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(search.suggestions) { suggestion ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(colors.controlsColorSecondaryDefaultEnabled)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { store.updateSearchQuery(suggestion) }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = suggestion,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = typo.fontSizeLabelS,
+                            )
+                        }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
             }
-            Spacer(Modifier.height(10.dp))
         }
 
-        LazyColumn(
+        AnimatedContent(
+            targetState = search.query.isBlank(),
             modifier = Modifier.weight(1f).fillMaxWidth(),
+            transitionSpec = {
+                if (targetState) {
+                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                        slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 })
+                        .togetherWith(
+                            fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { it / 14 },
+                        )
+                } else {
+                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                        slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 10 })
+                        .togetherWith(
+                            fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { -it / 14 },
+                        )
+                }
+            },
+            label = "searchModeTransition",
+        ) { isSearchHome ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            if (search.query.isBlank()) {
+            if (isSearchHome) {
                 item {
                     PillTabs(
                         tabs = listOf(strings.searchTabPopular, strings.searchTabHistory),
@@ -651,6 +690,7 @@ fun SearchPage(
                     }
                 }
             }
+        }
         }
     }
 }

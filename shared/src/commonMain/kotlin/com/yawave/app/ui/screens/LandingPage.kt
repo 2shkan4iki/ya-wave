@@ -245,7 +245,7 @@ fun LandingPage(
                             narrow = narrow,
                         )
                     }
-                } else if (data != null && hasLandingBlockContent(data)) {
+                } else if (data != null && hasLandingBlockContent(data) && !(state.disableAds && data.banner?.ad == true)) {
                     item(key = "${skeletonId}_${def.id}") {
                         LandingBlockView(
                             skeletonId = skeletonId,
@@ -700,18 +700,23 @@ private fun LandingBlockView(
             val isNewReleases = isNewReleaseLandingBlock(def)
             val isMix = isMixLandingBlock(def)
             val isDonations = def.kind == "DONATIONS"
+            val resolvedTitle = when {
+                def.title.isNotBlank() && def.title != "CONTINUE_LISTEN" -> def.title
+                def.kind == "CONTINUE_LISTEN" -> strings.continueListen
+                else -> def.kind
+            }
             val moreTarget = def.moreTarget?.takeIf { it.isNotBlank() } ?: block.target?.takeIf { it.isNotBlank() }
             val onMoreClick: (() -> Unit)? = when {
                 !moreTarget.isNullOrBlank() -> {
-                    { store.openTarget(moreTarget, def.title) }
+                    { store.openTarget(moreTarget, resolvedTitle) }
                 }
 
                 def.more && cards.isNotEmpty() -> {
-                    { store.openGrid(def.title, asGridCards) }
+                    { store.openGrid(resolvedTitle, asGridCards) }
                 }
 
                 cards.size > 6 && !isWaveLandingBlock(def, cards.first()) && !isDonations -> {
-                    { store.openGrid(def.title, asGridCards) }
+                    { store.openGrid(resolvedTitle, asGridCards) }
                 }
 
                 else -> null
@@ -740,7 +745,7 @@ private fun LandingBlockView(
             }
 
             Shelf(
-                title = def.title.ifEmpty { def.kind },
+                title = resolvedTitle,
                 subtitle = def.desc,
                 items = cards,
                 onMoreClick = onMoreClick,

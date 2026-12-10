@@ -4,6 +4,7 @@ import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
+import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -95,6 +96,26 @@ data class PersistedSettings(
     val allowExplicit: Boolean = true,
     val lessAi: Boolean = false,
     val autostart: Boolean = false,
+    val disableAds: Boolean = false,
+    val djMix: Boolean = false,
+    val trackColorAccent: Boolean = false,
+    val accentColorHex: String = ColorExtractor.DEFAULT_ACCENT_HEX,
+    val playerBlurredBg: Boolean = true,
+    val playerBeatPulse: Boolean = true,
+    val playerCoverShake: Boolean = false,
+    val playerPulseSharpness: Int = 25,
+    val waveLiveAura: Boolean = false,
+    val waveAuraPulse: Boolean = false,
+    val waveVideoClips: Boolean = false,
+    val waveTrackCover: Boolean = false,
+    val sloplessEnabled: Boolean = false,
+    val sloplessBlockEnabled: Boolean = false,
+    val sloplessMode: String = SloplessMode.Balanced.name,
+    val sloplessArtistThreshold: Int = 10,
+    val uncensoredTracks: Boolean = false,
+    val bypass451: Boolean = false,
+    val bypass451Mode: String = Bypass451Mode.BuiltIn.name,
+    val bypass451CustomUrl: String = "",
     val lang: String = "ru",
     val sidebarCollapsed: Boolean = false,
     val lastTrack: PersistedTrack? = null,
@@ -117,6 +138,19 @@ data class PersistedSettings(
         themeMode = parsedThemeMode().name,
         waveAnimationStyle = parsedWaveAnimationStyle().name,
         crossfadeSecs = crossfadeSecs.coerceIn(1, 10),
+        accentColorHex = accentColorHex.trim().let { hex ->
+            when {
+                hex.isEmpty() -> ColorExtractor.DEFAULT_ACCENT_HEX
+                !customAccent && !trackColorAccent && hex.equals(ColorExtractor.LEGACY_DEFAULT_ACCENT_HEX, ignoreCase = true) ->
+                    ColorExtractor.DEFAULT_ACCENT_HEX
+                else -> hex
+            }
+        },
+        playerPulseSharpness = playerPulseSharpness.coerceIn(0, 100),
+        sloplessMode = parsedSloplessMode().name,
+        sloplessArtistThreshold = if (sloplessArtistThreshold in setOf(5, 10, 25, 50)) sloplessArtistThreshold else 10,
+        bypass451Mode = parsedBypass451Mode().name,
+        bypass451CustomUrl = bypass451CustomUrl.trim(),
         lang = lang.trim().ifEmpty { "ru" },
         lastPositionSec = if (lastPositionSec.isFinite() && lastPositionSec >= 0f) lastPositionSec else 0f,
         lastPlayedAtMs = lastPlayedAtMs.coerceAtLeast(0L),
@@ -133,6 +167,12 @@ data class PersistedSettings(
 
     fun parsedWaveAnimationStyle(): WaveAnimationStyle =
         WaveAnimationStyle.entries.firstOrNull { it.name == waveAnimationStyle } ?: WaveAnimationStyle.Original
+
+    fun parsedSloplessMode(): SloplessMode =
+        SloplessMode.entries.firstOrNull { it.name == sloplessMode } ?: SloplessMode.Balanced
+
+    fun parsedBypass451Mode(): Bypass451Mode =
+        Bypass451Mode.entries.firstOrNull { it.name == bypass451Mode } ?: Bypass451Mode.BuiltIn
 
     companion object {
         val json = Json {

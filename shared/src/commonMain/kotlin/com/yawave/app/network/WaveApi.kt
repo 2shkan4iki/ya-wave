@@ -209,7 +209,7 @@ suspend fun YaMusicApi.radioStations(): Result<List<RadioStation>> = runCatching
 
 /** Available My Vibe setting groups from the server. */
 suspend fun YaMusicApi.waveSettingGroups(): Result<List<WaveSettingGroup>> = runCatching {
-    val v = get("/rotor/wave/settings")
+    val v = get("/rotor/wave/settings", listOf("language" to lang))
     val all = v.asObj()?.get("settingRestrictions")?.asObj() ?: error("нет settingRestrictions")
     val activities = v.asObj()?.get("blocks").asArr().orEmpty()
         .filter { it.asObj()?.get("type").asStr() == "contexts" }
@@ -226,7 +226,8 @@ suspend fun YaMusicApi.waveSettingGroups(): Result<List<WaveSettingGroup>> = run
         }
     val groups = mutableListOf<WaveSettingGroup>()
     if (activities.isNotEmpty()) {
-        groups.add(WaveSettingGroup(name = "Под занятие", options = activities))
+        val activityGroupTitle = if (lang.equals("en", ignoreCase = true)) "Activity" else "Под занятие"
+        groups.add(WaveSettingGroup(name = activityGroupTitle, options = activities))
     }
     for (key in listOf("diversity", "moodEnergy", "language")) {
         val g = all[key] ?: continue

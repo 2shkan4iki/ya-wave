@@ -1,6 +1,8 @@
 package com.yawave.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -34,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,7 +51,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -66,6 +71,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlinx.coroutines.launch
 
 /**
  * Native loading indicator in the style of Yandex Music.
@@ -487,10 +493,57 @@ fun YaAnchoredPopup(
     focusable: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    if (!expanded) return
+    var mounted by remember { mutableStateOf(expanded) }
+    val alphaAnim = remember { Animatable(0f) }
+    val scaleAnim = remember { Animatable(0.94f) }
+    val slideAnim = remember { Animatable(1f) }
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            mounted = true
+            alphaAnim.snapTo(0f)
+            scaleAnim.snapTo(0.94f)
+            slideAnim.snapTo(1f)
+            launch {
+                alphaAnim.animateTo(1f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
+            }
+            launch {
+                scaleAnim.animateTo(1f, tween(durationMillis = 180, easing = FastOutSlowInEasing))
+            }
+            launch {
+                slideAnim.animateTo(0f, tween(durationMillis = 180, easing = FastOutSlowInEasing))
+            }
+        } else if (mounted) {
+            val fadeJob = launch {
+                alphaAnim.animateTo(0f, tween(durationMillis = 110, easing = FastOutSlowInEasing))
+            }
+            val scaleJob = launch {
+                scaleAnim.animateTo(0.96f, tween(durationMillis = 110, easing = FastOutSlowInEasing))
+            }
+            val slideJob = launch {
+                slideAnim.animateTo(0.5f, tween(durationMillis = 110, easing = FastOutSlowInEasing))
+            }
+            fadeJob.join()
+            scaleJob.join()
+            slideJob.join()
+            mounted = false
+        }
+    }
+
+    if (!mounted) return
+
     val density = LocalDensity.current
     val gapPx = with(density) { gap.roundToPx() }
     val edgeMarginPx = with(density) { edgeMargin.roundToPx() }
+    val slideDistancePx = with(density) { 8.dp.toPx() }
+    val pivotX = when {
+        openToRight -> 0f
+        horizontalAlignment == Alignment.Start -> 0.15f
+        horizontalAlignment == Alignment.CenterHorizontally -> 0.5f
+        else -> 0.85f
+    }
+    val pivotY = if (preferAbove) 0.9f else 0.1f
+
     val provider = remember(preferAbove, horizontalAlignment, openToRight, gapPx, edgeMarginPx) {
         if (openToRight) {
             YaSideAnchorPopupPositionProvider(
@@ -510,9 +563,24 @@ fun YaAnchoredPopup(
     Popup(
         popupPositionProvider = provider,
         onDismissRequest = onDismissRequest,
-        properties = PopupProperties(focusable = focusable),
-        content = content,
-    )
+        properties = PopupProperties(focusable = focusable && expanded),
+    ) {
+        Box(
+            modifier = Modifier.graphicsLayer {
+                alpha = alphaAnim.value
+                scaleX = scaleAnim.value
+                scaleY = scaleAnim.value
+                transformOrigin = TransformOrigin(pivotX, pivotY)
+                if (openToRight) {
+                    translationX = -slideDistancePx * slideAnim.value
+                } else {
+                    translationY = (if (preferAbove) slideDistancePx else -slideDistancePx) * slideAnim.value
+                }
+            },
+        ) {
+            content()
+        }
+    }
 }
 
 /**
@@ -566,7 +634,40 @@ fun YaSubmenuPopup(
     maxWidth: Dp = 280.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (!expanded) return
+    var mounted by remember { mutableStateOf(expanded) }
+    val alphaAnim = remember { Animatable(0f) }
+    val scaleAnim = remember { Animatable(0.95f) }
+    val slideAnim = remember { Animatable(1f) }
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            mounted = true
+            alphaAnim.snapTo(0f)
+            scaleAnim.snapTo(0.95f)
+            slideAnim.snapTo(1f)
+            launch {
+                alphaAnim.animateTo(1f, tween(durationMillis = 150, easing = FastOutSlowInEasing))
+            }
+            launch {
+                scaleAnim.animateTo(1f, tween(durationMillis = 170, easing = FastOutSlowInEasing))
+            }
+            launch {
+                slideAnim.animateTo(0f, tween(durationMillis = 170, easing = FastOutSlowInEasing))
+            }
+        } else if (mounted) {
+            val fadeJob = launch {
+                alphaAnim.animateTo(0f, tween(durationMillis = 100, easing = FastOutSlowInEasing))
+            }
+            val scaleJob = launch {
+                scaleAnim.animateTo(0.97f, tween(durationMillis = 100, easing = FastOutSlowInEasing))
+            }
+            fadeJob.join()
+            scaleJob.join()
+            mounted = false
+        }
+    }
+
+    if (!mounted) return
 
     val colors = YaWaveTheme.colors
     val shape = RoundedCornerShape(16.dp)
@@ -574,6 +675,7 @@ fun YaSubmenuPopup(
     val gapPx = with(density) { gap.roundToPx() }
     val verticalOffsetPx = with(density) { verticalOffset.roundToPx() }
     val edgeMarginPx = with(density) { edgeMargin.roundToPx() }
+    val slideDistancePx = with(density) { 8.dp.toPx() }
 
     val provider = remember(gapPx, verticalOffsetPx, edgeMarginPx) {
         YaSubmenuPopupPositionProvider(
@@ -590,6 +692,13 @@ fun YaSubmenuPopup(
     ) {
         Column(
             modifier = Modifier
+                .graphicsLayer {
+                    alpha = alphaAnim.value
+                    scaleX = scaleAnim.value
+                    scaleY = scaleAnim.value
+                    transformOrigin = TransformOrigin(0f, 0.2f)
+                    translationX = -slideDistancePx * slideAnim.value
+                }
                 .widthIn(min = minWidth, max = maxWidth)
                 .shadow(elevation = 16.dp, shape = shape, ambientColor = Color(0x7A000000), spotColor = Color(0x7A000000))
                 .clip(shape)

@@ -78,4 +78,38 @@ class LocalizationTest {
             api.close()
         }
     }
+
+    @Test
+    fun waveTextLocalizesToEnglishAndConfirmationReloadsApp() {
+        assertEquals("My Vibe", localizeWaveText("Моя волна", "en"))
+        assertEquals("Activity", localizeWaveText("Под занятие", "en"))
+        assertEquals("Energetic", localizeWaveText("Бодрое", "en"))
+        assertEquals("Моя волна", localizeWaveText("My Vibe", "ru"))
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = YaMusicApi()
+        var reloadCount = 0
+        val store = AppStore(api = api, scope = scope, onReloadApp = { reloadCount++ })
+
+        try {
+            store.requestLangChange("ru")
+            assertEquals(null, store.state.value.activeModal)
+
+            store.requestLangChange("en")
+            assertEquals(
+                com.yawave.app.ui.state.ActiveModal.ConfirmLanguageChange("en"),
+                store.state.value.activeModal,
+            )
+            assertEquals(0, reloadCount)
+
+            store.confirmLangChange("en")
+            assertEquals("en", store.state.value.lang)
+            assertEquals("en", api.lang)
+            assertEquals(null, store.state.value.activeModal)
+            assertEquals(1, reloadCount)
+        } finally {
+            store.release()
+            api.close()
+        }
+    }
 }

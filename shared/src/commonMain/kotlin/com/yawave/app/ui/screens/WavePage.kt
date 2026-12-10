@@ -2,6 +2,7 @@ package com.yawave.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.i18n.localizeWaveText
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -110,8 +111,14 @@ import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.RgbColor as ApiRgbColor
 import com.yawave.app.network.model.WheelItem
 import com.yawave.app.ui.assets.YaIconId
+import androidx.compose.foundation.Image
+import com.yawave.app.network.ClipsApi
+import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.components.rememberAuraClock
+import com.yawave.app.ui.components.rememberBeatLevel
 import com.yawave.app.ui.components.resolveCoverUrl
+import com.yawave.app.ui.wave.rememberWaveClipFrame
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.WaveTuneDropdown
@@ -228,13 +235,14 @@ fun WavePage(
     val selected = wave.selectedItem
     val currentTrack = state.player.currentTrack
     val isPlayingWave = state.player.isPlaying && currentTrack != null
-    val sourceLabel = state.player.sourceTitle.ifEmpty {
-        selected?.name?.ifEmpty { strings.myWave } ?: strings.myWave
-    }
+    val selectedName = selected?.name?.takeIf { it.isNotEmpty() }?.let { localizeWaveText(it, strings.langCode) }
+    val sourceLabel = state.player.sourceTitle.takeIf { it.isNotEmpty() }?.let { localizeWaveText(it, strings.langCode) }
+        ?: selectedName
+        ?: strings.myWave
     val stageTitle = if (isPlayingWave && currentTrack.artists.isNotBlank()) {
         currentTrack.artists
     } else {
-        selected?.name?.ifEmpty { strings.myWave } ?: strings.myWave
+        selectedName ?: strings.myWave
     }
     var tuneOpen by remember { mutableStateOf(false) }
     var volumeOpen by remember { mutableStateOf(false) }
@@ -256,14 +264,14 @@ fun WavePage(
     val activeStation = wave.activeStation
     val canPinWave = activeStation.isNotBlank() && activeStation != com.yawave.app.network.model.WAVE
     val isWavePinned = canPinWave && state.pins.any { it.target == "station:$activeStation" }
-    val topHeaderLabel = remember(state.player.sourceHeader, state.player.sourceTitle, sourceLabel) {
-        val h = state.player.sourceHeader
-        val t = state.player.sourceTitle
-        when {
-            h.isNotBlank() && t.isNotBlank() && h != t -> "$h «$t»"
-            t.isNotBlank() -> t
-            else -> sourceLabel
-        }
+    val topHeaderLabel = remember(state.player.sourceTitle, sourceLabel, strings.langCode) {
+        val raw = localizeWaveText(state.player.sourceTitle, strings.langCode).trim()
+        val stripped = raw
+            .removePrefix("Моя волна по ")
+            .removePrefix("My Vibe by ")
+            .trim()
+            .removeSurrounding("«", "»")
+        stripped.ifBlank { sourceLabel }
     }
 
     val isLiked = currentTrack?.id in state.likedTrackIds
@@ -280,17 +288,42 @@ fun WavePage(
         prevWasLiked = isLiked
     }
 
+    val clipsApi = remember { ClipsApi() }
+    var resolvedClipUrl by remember(currentTrack?.id, state.waveVideoClips) { mutableStateOf<String?>(null) }
+    LaunchedEffect(currentTrack?.id, state.waveVideoClips) {
+        if (!state.waveVideoClips || currentTrack == null) {
+            resolvedClipUrl = null
+        } else {
+            resolvedClipUrl = runCatching { clipsApi.resolveVideoUrl(store.api, currentTrack) }.getOrNull()
+        }
+    }
+    val clipFrame = rememberWaveClipFrame(
+        videoUrl = if (state.waveVideoClips) resolvedClipUrl else null,
+        playing = state.player.isPlaying,
+    )
+    val waveBeatLevel = rememberBeatLevel(
+        active = state.waveAuraPulse,
+        isPlaying = state.player.isPlaying,
+        sharpnessPercent = state.playerPulseSharpness,
+    )
+    val waveAuraTime = rememberAuraClock(active = state.waveLiveAura || state.waveAnimationStyle == WaveAnimationStyle.Aura)
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black),
     ) {
         if (narrow) {
-            WaveBackgroundAnimation(
-                style = state.waveAnimationStyle,
+            WaveBackgroundLayers(
+                state = state,
                 accentRgb = state.activeWaveColor,
                 isPlaying = isPlayingWave,
                 likePulseCount = likePulseCount,
+                clipFrame = clipFrame,
+                coverUrl = resolveCoverUrl(currentTrack?.cover, 800),
+                beatLevel = waveBeatLevel,
+                auraTime = waveAuraTime,
+                stageStartFraction = 0f,
                 centerXFraction = 0.5f,
                 centerYFraction = 0.42f,
                 modifier = Modifier.fillMaxSize(),
@@ -486,11 +519,16 @@ fun WavePage(
             val stageWeight = 1f - wheelWeight
 
             // Full-bleed animated Wave background centered on the right stage
-            WaveBackgroundAnimation(
-                style = state.waveAnimationStyle,
+            WaveBackgroundLayers(
+                state = state,
                 accentRgb = state.activeWaveColor,
                 isPlaying = isPlayingWave,
                 likePulseCount = likePulseCount,
+                clipFrame = clipFrame,
+                coverUrl = resolveCoverUrl(currentTrack?.cover, 800),
+                beatLevel = waveBeatLevel,
+                auraTime = waveAuraTime,
+                stageStartFraction = wheelWeight,
                 centerXFraction = wheelWeight + stageWeight / 2f,
                 centerYFraction = layout.auraCenterY,
                 modifier = Modifier.fillMaxSize(),
@@ -542,35 +580,36 @@ fun WavePage(
                     else -> 4.dp
                 }
 
-                // Top source label
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .offset(y = layout.headerY),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
+                // Top source label / ContextPill (matches yamusic-rs wave.slint ContextPill)
+                if (canPinWave) {
+                    WaveContextPill(
                         text = topHeaderLabel,
+                        onReset = {
+                            store.playWave(
+                                seedOverride = listOf(com.yawave.app.network.model.WAVE),
+                                titleOverride = strings.myWave,
+                                headerOverride = strings.myWave,
+                            )
+                        },
+                        closeContentDescription = strings.backToMyWave,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = layout.headerY),
+                    )
+                } else {
+                    Text(
+                        text = strings.myWave,
                         fontFamily = typo.headlineFontFamily,
-                        color = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.85f),
+                        color = colors.logoColorPrimaryPlayer.copy(alpha = 0.85f),
                         fontSize = typo.fontSizeHeadlineXs,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 360.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = layout.headerY)
+                            .widthIn(max = 360.dp),
                     )
-                    if (canPinWave) {
-                        YaIconButton(
-                            icon = YaIconId.CloseSmall,
-                            onClick = { store.playWave(seedOverride = listOf(com.yawave.app.network.model.WAVE), titleOverride = strings.myWave, headerOverride = strings.myWave) },
-                            size = 24.dp,
-                            iconSize = 14.dp,
-                            tint = Color.White.copy(alpha = 0.7f),
-                            hoverTint = Color.White,
-                            contentDescription = strings.backToMyWave,
-                        )
-                    }
                 }
 
                 // Giant Wave Title centered between titleTop and coverY
@@ -1145,9 +1184,10 @@ private fun WaveArcWheel(
                         modifier = Modifier.weight(1f).padding(end = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        val wheelStrings = LocalStrings.current
                         if (item.description.isNotEmpty()) {
                             Text(
-                                text = item.description,
+                                text = localizeWaveText(item.description, wheelStrings.langCode),
                                 color = Color.White.copy(alpha = 0.50f),
                                 fontSize = typo.fontSizeLabelM,
                                 lineHeight = 18.sp,
@@ -1157,7 +1197,7 @@ private fun WaveArcWheel(
                             )
                         }
                         Text(
-                            text = item.name,
+                            text = localizeWaveText(item.name, wheelStrings.langCode),
                             color = if (hovered || isSelected) Color.White else Color.White.copy(alpha = 0.92f),
                             fontSize = typo.fontSizeLabelL,
                             lineHeight = 20.sp,
@@ -1258,6 +1298,210 @@ internal fun FitWaveTitle(
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun WaveContextPill(
+    text: String,
+    onReset: () -> Unit,
+    closeContentDescription: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+
+    val pillInteraction = remember { MutableInteractionSource() }
+    val pillHovered by pillInteraction.collectIsHoveredAsState()
+    val pillBg by animateColorAsState(
+        targetValue = if (pillHovered) Color(0x66000000) else Color(0x4D000000),
+        animationSpec = tween(150),
+    )
+
+    val closeInteraction = remember { MutableInteractionSource() }
+    val closeHovered by closeInteraction.collectIsHoveredAsState()
+    val closeBg by animateColorAsState(
+        targetValue = if (closeHovered) Color(0x66000000) else Color(0x4D000000),
+        animationSpec = tween(150),
+    )
+    val closeTint by animateColorAsState(
+        targetValue = if (closeHovered) Color(0xE6FFFFFF) else Color(0x80FFFFFF),
+        animationSpec = tween(150),
+    )
+
+    Row(
+        modifier = modifier.height(48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .height(48.dp)
+                .widthIn(max = 360.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(pillBg)
+                .hoverable(pillInteraction)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(
+                    interactionSource = pillInteraction,
+                    indication = null,
+                    onClick = onReset,
+                )
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = text,
+                fontFamily = typo.headlineFontFamily,
+                color = colors.logoColorPrimaryPlayer,
+                fontSize = typo.fontSizeHeadlineXs,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(closeBg)
+                .hoverable(closeInteraction)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(
+                    interactionSource = closeInteraction,
+                    indication = null,
+                    onClick = onReset,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            YaIcon(
+                icon = YaIconId.CloseSmall,
+                size = 24.dp,
+                tint = closeTint,
+                contentDescription = closeContentDescription,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WaveBackgroundLayers(
+    state: AppUiState,
+    accentRgb: ApiRgbColor?,
+    isPlaying: Boolean,
+    likePulseCount: Int,
+    clipFrame: ImageBitmap?,
+    coverUrl: String?,
+    beatLevel: Float,
+    auraTime: Float,
+    stageStartFraction: Float,
+    centerXFraction: Float,
+    centerYFraction: Float,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val stageStartDp = maxWidth * stageStartFraction
+        val stageWidthDp = (maxWidth - stageStartDp).coerceAtLeast(1.dp)
+        val fadeWidthDp = minOf(260.dp, stageWidthDp * 0.45f)
+
+        val showCover = !(state.waveVideoClips && clipFrame != null) && state.waveTrackCover && coverUrl != null
+
+        when {
+            state.waveVideoClips && clipFrame != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = stageStartDp),
+                ) {
+                    Image(
+                        bitmap = clipFrame,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.28f)),
+                    )
+                    if (stageStartFraction > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .width(fadeWidthDp)
+                                .fillMaxHeight()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        0.00f to Color.Black,
+                                        0.16f to Color.Black.copy(alpha = 0.95f),
+                                        0.38f to Color.Black.copy(alpha = 0.74f),
+                                        0.66f to Color.Black.copy(alpha = 0.40f),
+                                        1.00f to Color.Transparent,
+                                    ),
+                                ),
+                        )
+                    }
+                }
+            }
+
+            showCover -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = stageStartDp),
+                ) {
+                    AsyncImage(
+                        model = coverUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.28f)),
+                    )
+                    if (stageStartFraction > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .width(fadeWidthDp)
+                                .fillMaxHeight()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        0.00f to Color.Black,
+                                        0.16f to Color.Black.copy(alpha = 0.95f),
+                                        0.38f to Color.Black.copy(alpha = 0.74f),
+                                        0.66f to Color.Black.copy(alpha = 0.40f),
+                                        1.00f to Color.Transparent,
+                                    ),
+                                ),
+                        )
+                    }
+                }
+            }
+
+            state.waveLiveAura || state.waveAnimationStyle == WaveAnimationStyle.Aura -> {
+                BeatAuraCanvas(
+                    baseColor = accentRgb,
+                    bassLevel = if (state.waveAuraPulse) beatLevel else 0f,
+                    timeSec = auraTime,
+                    centerXFraction = centerXFraction,
+                    centerYFraction = centerYFraction,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            else -> {
+                OriginalWaveVibeCanvas(
+                    accentRgb = accentRgb,
+                    isPlaying = isPlaying,
+                    likePulseCount = likePulseCount,
+                    centerXFraction = centerXFraction,
+                    centerYFraction = centerYFraction,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
     }
 }
 
@@ -1939,9 +2183,10 @@ private fun WheelCard(
                 Modifier
             },
         )
+        val wheelCardStrings = LocalStrings.current
         Spacer(Modifier.height(6.dp))
         Text(
-            text = item.name,
+            text = localizeWaveText(item.name, wheelCardStrings.langCode),
             color = if (selected) Color.White else Color.White.copy(alpha = 0.7f),
             fontSize = typo.fontSizeLabelS,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,

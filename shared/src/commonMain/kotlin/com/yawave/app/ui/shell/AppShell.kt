@@ -232,6 +232,8 @@ fun AppShell(
             onOpenAlbum = { target, title -> store.openTarget(target, title) },
             onOpenArtist = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
             onOpenTrackAbout = { track -> store.openTrackInfoPanel(track) },
+            onReplaceTrackAudio = { track -> store.replaceTrackAudio(track) },
+            onRemoveLocalAudio = { track -> store.removeLocalTrackAudio(track) },
             onTrackTitleClick = { track -> store.onTrackTitleClick(track) },
         )
     }
@@ -410,7 +412,7 @@ fun AppShell(
                         onToggleTheme = store::toggleTheme,
                         onSetDarkTheme = store::setDarkTheme,
                         onSetThemeMode = store::setThemeMode,
-                        onSelectLang = store::setLang,
+                        onSelectLang = store::requestLangChange,
                         onOpenSettings = { store.navigate(AppRoute.Settings) },
                         onOpenShortcuts = { store.openModal(ActiveModal.Shortcuts) },
                         onLogout = onLogout,
@@ -462,7 +464,7 @@ fun AppShell(
                         onToggleTheme = store::toggleTheme,
                         onSetDarkTheme = store::setDarkTheme,
                         onSetThemeMode = store::setThemeMode,
-                        onSelectLang = store::setLang,
+                        onSelectLang = store::requestLangChange,
                         onOpenSettings = { store.navigate(AppRoute.Settings) },
                         onOpenShortcuts = { store.openModal(ActiveModal.Shortcuts) },
                         onLogout = onLogout,
@@ -632,6 +634,10 @@ fun AppShell(
                 narrow = narrow,
                 likedTrackIds = state.likedTrackIds,
                 dislikedTrackIds = state.dislikedTrackIds,
+                blurredBg = state.playerBlurredBg,
+                beatPulse = state.playerBeatPulse,
+                coverShake = state.playerCoverShake,
+                pulseSharpness = state.playerPulseSharpness,
                 onClose = { store.setFullscreen(false) },
                 onTogglePlay = store::togglePlayPause,
                 onPrev = store::prevTrack,
@@ -709,8 +715,19 @@ fun AppShell(
             }
         }
 
-        state.activeModal?.let { modal ->
-            modalOverlay(modal, onLogout)
+        var lastModal by remember { mutableStateOf(state.activeModal) }
+        if (state.activeModal != null) {
+            lastModal = state.activeModal
+        }
+        AnimatedVisibility(
+            visible = state.activeModal != null,
+            enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(150, easing = FastOutSlowInEasing)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            lastModal?.let { modal ->
+                modalOverlay(modal, onLogout)
+            }
         }
 
         var lastToast by remember { mutableStateOf(state.toast) }

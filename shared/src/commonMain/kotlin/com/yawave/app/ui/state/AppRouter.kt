@@ -2,6 +2,15 @@ package com.yawave.app.ui.state
 
 import com.yawave.app.network.model.Card
 
+enum class SettingsSection {
+    GeneralPlayback,
+    Appearance,
+    Slopless,
+    Censorship,
+    SidebarSections,
+    Network,
+}
+
 sealed interface AppRoute {
     data object Wave : AppRoute
     data object Search : AppRoute
@@ -14,6 +23,7 @@ sealed interface AppRoute {
     data class Artist(val id: String) : AppRoute
     data object Artists : AppRoute
     data object Settings : AppRoute
+    data class SettingsDetail(val section: SettingsSection) : AppRoute
     data class Grid(val title: String, val cards: List<Card> = emptyList(), val target: String = "") : AppRoute
     data object Chart : AppRoute
     data object History : AppRoute

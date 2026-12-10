@@ -21,6 +21,7 @@ import com.yawave.app.network.model.UserCollection
 import com.yawave.app.network.model.WaveSettingGroup
 import com.yawave.app.network.model.WheelItem
 import com.yawave.app.ui.components.isLikesTarget
+import com.yawave.app.ui.theme.ColorExtractor
 
 enum class RepeatMode { Off, All, One }
 
@@ -29,6 +30,10 @@ enum class PlayerSidePanel { None, Queue, Lyrics, Similar }
 enum class WaveAnimationStyle { Original, Aura }
 
 enum class ThemeMode { System, Light, Dark }
+
+enum class SloplessMode { Balanced, Paranoid, TrackOnly }
+
+enum class Bypass451Mode { BuiltIn, Custom }
 
 data class PlayerUiState(
     val queue: List<Track> = emptyList(),
@@ -176,6 +181,7 @@ sealed interface ActiveModal {
     data object About : ActiveModal
     data object CreatePlaylist : ActiveModal
     data class EditPlaylist(val playlist: Playlist) : ActiveModal
+    data class ConfirmLanguageChange(val targetLang: String) : ActiveModal
 }
 
 enum class NavDirection {
@@ -205,6 +211,27 @@ data class AppUiState(
     val allowExplicit: Boolean = true,
     val lessAi: Boolean = false,
     val autostart: Boolean = false,
+    val disableAds: Boolean = false,
+    val djMix: Boolean = false,
+    val trackColorAccent: Boolean = false,
+    val accentColorHex: String = ColorExtractor.DEFAULT_ACCENT_HEX,
+    val playerBlurredBg: Boolean = true,
+    val playerBeatPulse: Boolean = true,
+    val playerCoverShake: Boolean = false,
+    val playerPulseSharpness: Int = 25,
+    val waveLiveAura: Boolean = false,
+    val waveAuraPulse: Boolean = false,
+    val waveVideoClips: Boolean = false,
+    val waveTrackCover: Boolean = false,
+    val sloplessEnabled: Boolean = false,
+    val sloplessBlockEnabled: Boolean = false,
+    val sloplessMode: SloplessMode = SloplessMode.Balanced,
+    val sloplessArtistThreshold: Int = 10,
+    val sloplessAiTrackIds: Set<String> = emptySet(),
+    val uncensoredTracks: Boolean = false,
+    val bypass451: Boolean = false,
+    val bypass451Mode: Bypass451Mode = Bypass451Mode.BuiltIn,
+    val bypass451CustomUrl: String = "",
     val lang: String = "ru",
     val audioQuality: Int = 0,
     val logVolume: Boolean = false,
