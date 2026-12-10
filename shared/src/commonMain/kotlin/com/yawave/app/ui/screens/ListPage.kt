@@ -1,0 +1,615 @@
+package com.yawave.app.ui.screens
+
+import androidx.compose.foundation.background
+import com.yawave.app.ui.i18n.LocalStrings
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import com.yawave.app.ui.components.YaIcon
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Text
+import com.yawave.app.ui.components.YaSpinner
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.yawave.app.network.ApiLinks
+import com.yawave.app.network.ApiTarget
+import com.yawave.app.network.Fmt
+import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.AlbumTrackRow
+import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.components.LikesCover
+import com.yawave.app.ui.components.ListEntityDropdownMenu
+import com.yawave.app.ui.components.ListEntityKind
+import com.yawave.app.ui.components.isLikesTarget
+import com.yawave.app.ui.components.NavArrows
+import com.yawave.app.ui.components.PlaylistCollage
+import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.YaCircleButton
+import com.yawave.app.ui.components.YaPillButton
+import com.yawave.app.ui.components.YaTextField
+import com.yawave.app.ui.state.ActiveModal
+import com.yawave.app.ui.state.AppRoute
+import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.theme.YaWaveTheme
+
+internal fun isLikesListPage(target: String, playlistKind: String?): Boolean =
+    isLikesTarget(target, playlistKind)
+
+internal fun isOwnLikesListPage(
+    target: String,
+    playlistUid: String?,
+    playlistKind: String?,
+    currentUid: String,
+): Boolean {
+    if (target == "likes") return true
+    if (!isLikesTarget(target, playlistKind)) return false
+    val ownerUid = playlistUid?.takeIf { it.isNotBlank() }
+        ?: if (target.startsWith("playlist:")) {
+            target.removePrefix("playlist:").substringBefore(':').takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+    return ownerUid.isNullOrBlank() || currentUid.isBlank() || ownerUid == currentUid
+}
+
+@Composable
+fun ListPage(
+    state: AppUiState,
+    store: AppStore,
+    narrow: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val page = state.listPage
+    val q = page.filterQuery.trim().lowercase()
+    val filtered = if (q.isEmpty()) page.tracks else page.tracks.filter { it.matches(q) }
+    val isAlbum = page.album != null
+    val isArtistTracks = page.target.startsWith("artist-tracks:")
+    val artistTracksId = if (isArtistTracks) page.target.removePrefix("artist-tracks:") else ""
+    val isLikes = isLikesListPage(page.target, page.playlist?.kind)
+    val isOwnLikes = isOwnLikesListPage(page.target, page.playlist?.uid, page.playlist?.kind, state.uid)
+
+    val entityKind = when {
+        isOwnLikes -> ListEntityKind.Likes
+        isAlbum -> ListEntityKind.Album
+        page.playlist != null || page.target.startsWith("playlist:") -> ListEntityKind.Playlist
+        else -> null
+    }
+
+    val pinTarget = when {
+        page.target == "likes" && state.uid.isNotEmpty() -> ApiTarget.playlist(state.uid, "3")
+        isArtistTracks && artistTracksId.isNotBlank() -> ApiTarget.artist(artistTracksId)
+        else -> page.target
+    }
+    val isPinned = state.pins.any { it.target == pinTarget }
+
+    val isLiked = when (entityKind) {
+        ListEntityKind.Album -> page.album?.id in state.likedAlbumIds
+        ListEntityKind.Playlist -> {
+            val pl = page.playlist
+            if (pl != null) ApiTarget.playlist(pl.uid, pl.kind) in state.likedPlaylistKeys else false
+        }
+        else -> false
+    }
+
+    val shareLink = when (entityKind) {
+        ListEntityKind.Likes -> {
+            val owner = page.playlist?.login?.ifBlank { null }
+                ?: state.accountLogin.ifBlank { state.uid }
+            if (owner.isNotBlank()) ApiLinks.playlistLink(owner, "3") else ""
+        }
+        ListEntityKind.Album -> page.album?.id?.let(ApiLinks::albumLink).orEmpty()
+        ListEntityKind.Playlist -> {
+            val pl = page.playlist
+            val owner = pl?.login?.ifBlank { pl.uid }.orEmpty()
+            if (pl != null && owner.isNotBlank() && pl.kind.isNotBlank()) {
+                ApiLinks.playlistLink(owner, pl.kind)
+            } else {
+                ""
+            }
+        }
+        null -> ""
+    }
+
+    val shareHtml = when (entityKind) {
+        ListEntityKind.Likes -> {
+            val owner = page.playlist?.login?.ifBlank { null }
+                ?: state.accountLogin.ifBlank { state.uid }
+            if (owner.isNotBlank()) ApiLinks.playlistIframe(owner, "3", page.title.ifBlank { strings.likesTitle }) else ""
+        }
+        ListEntityKind.Album -> page.album?.let { ApiLinks.albumIframe(it.id, it.title) }.orEmpty()
+        ListEntityKind.Playlist -> {
+            val pl = page.playlist
+            val owner = pl?.login?.ifBlank { pl.uid }.orEmpty()
+            if (pl != null && owner.isNotBlank() && pl.kind.isNotBlank()) {
+                ApiLinks.playlistIframe(owner, pl.kind, pl.title)
+            } else {
+                ""
+            }
+        }
+        null -> ""
+    }
+    val ownPlaylists = remember(state.userPlaylists, state.collection.data, state.uid, page.playlist?.uid, page.playlist?.kind) {
+        (state.userPlaylists + state.collection.data?.playlistTabs.orEmpty().flatMap { it.second })
+            .filter { pl ->
+                pl.uid == state.uid &&
+                    pl.kind != "3" &&
+                    !(page.playlist != null && pl.uid == page.playlist.uid && pl.kind == page.playlist.kind)
+            }
+            .distinctBy { it.kind }
+    }
+    val clipboard = LocalClipboardManager.current
+    var menuOpen by remember(page.target) { mutableStateOf(false) }
+
+    val onPlayTrailer = {
+        val path = when (entityKind) {
+            ListEntityKind.Album -> page.album?.id?.let { "albums/$it" }
+            ListEntityKind.Playlist -> {
+                val pl = page.playlist
+                if (pl != null && pl.uid.isNotBlank() && pl.kind.isNotBlank()) {
+                    "users/${pl.uid}/playlists/${pl.kind}"
+                } else {
+                    val parts = page.target.removePrefix("playlist:").split(":")
+                    if (parts.size >= 2) "users/${parts[0]}/playlists/${parts[1]}" else null
+                }
+            }
+            else -> null
+        }
+        if (path != null) {
+            store.playTrailer(path, page.title.ifBlank { strings.trailer })
+        } else {
+            store.showToast(strings.trailerUnavailable)
+        }
+    }
+    val onStartWave = {
+        val seed = when (entityKind) {
+            ListEntityKind.Likes -> "user:onyourwave"
+            ListEntityKind.Album -> "album:${page.album?.id ?: page.target.removePrefix("album:")}"
+            ListEntityKind.Playlist -> page.playlist?.seed()
+                ?: "playlist:${page.target.removePrefix("playlist:").replace(':', '_')}"
+            null -> "user:onyourwave"
+        }
+
+        val header = when (entityKind) {
+            ListEntityKind.Album -> strings.myWaveByAlbum
+            ListEntityKind.Playlist -> strings.myWaveByPlaylist
+            else -> strings.myWave
+        }
+        store.playWave(
+            seedOverride = listOf(seed),
+            titleOverride = page.title.ifBlank { null },
+            headerOverride = header,
+        )
+        store.navigate(AppRoute.Wave)
+    }
+    val onDownload = {
+        store.showToast(strings.downloadUnavailable)
+    }
+    val headerTint = if (isLikes) {
+        Color(0xFF4B1418)
+    } else {
+        colors.controlsColorSecondaryDefaultEnabled
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    0.0f to headerTint,
+                    0.32f to colors.backgroundColorPrimaryEnabledContent,
+                    1.0f to colors.backgroundColorPrimaryEnabledContent,
+                ),
+            ),
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (!narrow) {
+            item {
+                NavArrows(
+                    canBack = state.canBack,
+                    canForward = state.canForward,
+                    onBack = store::back,
+                    onForward = store::forward,
+                )
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+
+        // Header
+        item {
+            val coverSize = if (narrow) 112.dp else 204.dp
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                if (isLikes) {
+                    LikesCover(
+                        url = page.covers.firstOrNull { it.isNotBlank() } ?: state.resolvedLikesCover,
+                        size = coverSize,
+                        cornerRadius = 12.dp,
+                        requestPx = 400,
+                    )
+                } else if (isArtistTracks) {
+                    CoverImage(
+                        url = page.covers.firstOrNull { it.isNotBlank() },
+                        size = coverSize,
+                        round = true,
+                        requestPx = 400,
+                    )
+                } else {
+                    PlaylistCollage(
+                        covers = page.covers,
+                        size = coverSize,
+                        cornerRadius = 12.dp,
+                        requestPx = 400,
+                    )
+                }
+                Spacer(Modifier.width(24.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when {
+                            isArtistTracks -> strings.popularTracks
+                            isAlbum -> strings.album
+                            else -> strings.playlist
+                        },
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelM,
+                        lineHeight = typo.fontLineHeightLabelM,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = page.title.ifEmpty { strings.trackListFallback },
+                        fontFamily = typo.headlineFontFamily,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = if (narrow) typo.fontSizeHeadlineS else typo.fontSizeHeadlineXxl,
+                        lineHeight = if (narrow) typo.fontLineHeightHeadlineS else typo.fontLineHeightHeadlineXxl,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val resolvedSubtitle = page.subtitle.ifEmpty { if (isLikes) state.accountName else "" }
+                    if (resolvedSubtitle.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = resolvedSubtitle,
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = typo.fontSizeLabelM,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    val modifiedLabel = if (!isOwnLikes && page.playlist != null) {
+                        Fmt.playlistModifiedLabel(page.playlist.modified)
+                    } else {
+                        ""
+                    }
+                    if (modifiedLabel.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = modifiedLabel,
+                            color = colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.72f),
+                            fontSize = typo.fontSizeLabelS,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        YaPillButton(
+                            text = strings.listen,
+                            icon = YaIconId.PlaySmall,
+                            primary = true,
+                            enabled = filtered.isNotEmpty(),
+                            onClick = {
+                                store.playQueue(
+                                    tracks = filtered,
+                                    startIndex = 0,
+                                    sourceTitle = page.title,
+                                    sourceHeader = when {
+                                        isArtistTracks -> strings.popularTracks
+                                        isAlbum -> strings.album
+                                        else -> strings.playlist
+                                    },
+                                    sourceTarget = page.target,
+                                )
+                            },
+                        )
+                        when (entityKind) {
+                            ListEntityKind.Likes -> {
+                                YaCircleButton(
+                                    icon = if (isPinned) YaIconId.PinFilledSmall else YaIconId.PinSmall,
+                                    onClick = { store.togglePin(pinTarget) },
+                                    contentDescription = if (isPinned) strings.unpin else strings.pin,
+                                )
+                                Box {
+                                    YaCircleButton(
+                                        icon = YaIconId.MoreSmall,
+                                        onClick = { menuOpen = !menuOpen },
+                                        contentDescription = strings.more,
+                                    )
+                                    ListEntityDropdownMenu(
+                                        kind = ListEntityKind.Likes,
+                                        expanded = menuOpen,
+                                        onDismiss = { menuOpen = false },
+                                        isPinned = isPinned,
+                                        isLiked = false,
+                                        isOwnPlaylist = false,
+                                        hasDescription = false,
+                                        ownPlaylists = ownPlaylists,
+                                        shareLink = shareLink,
+                                        shareHtml = shareHtml,
+                                        onTogglePin = { store.togglePin(pinTarget) },
+                                        onToggleLike = {},
+                                        onPlayTrailer = {},
+                                        onStartWave = onStartWave,
+                                        onAddToPlaylist = { targetPl -> store.addTracksToPlaylist(page.tracks, targetPl) },
+                                        onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
+                                        onDownload = onDownload,
+                                        onCopyLink = { link ->
+                                            clipboard.setText(AnnotatedString(link))
+                                            store.showToast(strings.linkCopied)
+                                        },
+                                        onCopyHtml = { html ->
+                                            clipboard.setText(AnnotatedString(html))
+                                            store.showToast(strings.htmlCodeCopied)
+                                        },
+                                        onEditTitle = {},
+                                        onEditDescription = {},
+                                        onEditCover = {},
+                                        onDeletePlaylist = {},
+                                    )
+                                }
+                                YaCircleButton(
+                                    icon = YaIconId.DownloadSmall,
+                                    onClick = onDownload,
+                                    contentDescription = strings.download,
+                                )
+                            }
+
+                            ListEntityKind.Playlist -> {
+                                YaPillButton(
+                                    text = strings.trailer,
+                                    icon = YaIconId.TrailerSmall,
+                                    primary = false,
+                                    onClick = onPlayTrailer,
+                                )
+                                YaCircleButton(
+                                    icon = if (isLiked) YaIconId.LikedSmall else YaIconId.LikeSmall,
+                                    onClick = { page.playlist?.let(store::toggleLikePlaylist) },
+                                    enabled = page.playlist != null,
+                                    contentDescription = if (isLiked) strings.removeFromCollection else strings.like,
+                                )
+                                YaCircleButton(
+                                    icon = if (isPinned) YaIconId.PinFilledSmall else YaIconId.PinSmall,
+                                    onClick = { store.togglePin(pinTarget) },
+                                    contentDescription = if (isPinned) strings.unpin else strings.pin,
+                                )
+                                Box {
+                                    YaCircleButton(
+                                        icon = YaIconId.MoreSmall,
+                                        onClick = { menuOpen = !menuOpen },
+                                        contentDescription = strings.more,
+                                    )
+                                    ListEntityDropdownMenu(
+                                        kind = ListEntityKind.Playlist,
+                                        expanded = menuOpen,
+                                        onDismiss = { menuOpen = false },
+                                        isPinned = isPinned,
+                                        isLiked = isLiked,
+                                        isOwnPlaylist = page.isOwnPlaylist && page.playlist != null && page.playlist.kind != "3",
+                                        hasDescription = !page.playlist?.description.isNullOrBlank(),
+                                        ownPlaylists = ownPlaylists,
+                                        shareLink = shareLink,
+                                        shareHtml = shareHtml,
+                                        onTogglePin = { store.togglePin(pinTarget) },
+                                        onToggleLike = { page.playlist?.let(store::toggleLikePlaylist) },
+                                        onPlayTrailer = onPlayTrailer,
+                                        onStartWave = onStartWave,
+                                        onAddToPlaylist = { targetPl -> store.addTracksToPlaylist(page.tracks, targetPl) },
+                                        onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
+                                        onDownload = onDownload,
+                                        onCopyLink = { link ->
+                                            clipboard.setText(AnnotatedString(link))
+                                            store.showToast(strings.linkCopied)
+                                        },
+                                        onCopyHtml = { html ->
+                                            clipboard.setText(AnnotatedString(html))
+                                            store.showToast(strings.htmlCodeCopied)
+                                        },
+                                        onEditTitle = { page.playlist?.let { store.openModal(ActiveModal.EditPlaylist(it)) } },
+                                        onEditDescription = { page.playlist?.let { store.openModal(ActiveModal.EditPlaylist(it)) } },
+                                        onEditCover = { store.showToast(strings.changeCoverUnavailable) },
+                                        onDeletePlaylist = { page.playlist?.let { store.deleteUserPlaylist(it.uid, it.kind) } },
+                                    )
+                                }
+                            }
+
+                            ListEntityKind.Album -> {
+                                val album = page.album
+                                if (album != null) {
+                                    YaPillButton(
+                                        text = Fmt.groupDigits(album.likes),
+                                        icon = if (isLiked) YaIconId.LikedSmall else YaIconId.LikeSmall,
+                                        primary = false,
+                                        onClick = { store.toggleLikeAlbum(album) },
+                                    )
+                                }
+                                YaCircleButton(
+                                    icon = if (isPinned) YaIconId.PinFilledSmall else YaIconId.PinSmall,
+                                    onClick = { store.togglePin(pinTarget) },
+                                    contentDescription = if (isPinned) strings.unpin else strings.pin,
+                                )
+                                Box {
+                                    YaCircleButton(
+                                        icon = YaIconId.MoreSmall,
+                                        onClick = { menuOpen = !menuOpen },
+                                        contentDescription = strings.more,
+                                    )
+                                    ListEntityDropdownMenu(
+                                        kind = ListEntityKind.Album,
+                                        expanded = menuOpen,
+                                        onDismiss = { menuOpen = false },
+                                        isPinned = isPinned,
+                                        isLiked = isLiked,
+                                        isOwnPlaylist = false,
+                                        hasDescription = false,
+                                        ownPlaylists = ownPlaylists,
+                                        shareLink = shareLink,
+                                        shareHtml = shareHtml,
+                                        onTogglePin = { store.togglePin(pinTarget) },
+                                        onToggleLike = { album?.let(store::toggleLikeAlbum) },
+                                        onPlayTrailer = onPlayTrailer,
+                                        onStartWave = onStartWave,
+                                        onAddToPlaylist = { targetPl -> store.addTracksToPlaylist(page.tracks, targetPl) },
+                                        onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
+                                        onDownload = onDownload,
+                                        onCopyLink = { link ->
+                                            clipboard.setText(AnnotatedString(link))
+                                            store.showToast(strings.linkCopied)
+                                        },
+                                        onCopyHtml = { html ->
+                                            clipboard.setText(AnnotatedString(html))
+                                            store.showToast(strings.htmlCodeCopied)
+                                        },
+                                        onEditTitle = {},
+                                        onEditDescription = {},
+                                        onEditCover = {},
+                                        onDeletePlaylist = {},
+                                    )
+                                }
+                            }
+
+                            null -> {
+                                if (isArtistTracks && artistTracksId.isNotBlank()) {
+                                    YaCircleButton(
+                                        icon = if (isPinned) YaIconId.PinFilledSmall else YaIconId.PinSmall,
+                                        onClick = { store.togglePin(pinTarget) },
+                                        contentDescription = if (isPinned) strings.unpin else strings.pin,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+
+        // Filter bar
+        if (page.tracks.size > 5) {
+            item {
+                YaTextField(
+                    value = page.filterQuery,
+                    onValueChange = store::updateListFilter,
+                    placeholder = strings.searchTrackPlaceholder,
+                    height = 46.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+
+        if (page.loading) {
+            item {
+                Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                    YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                }
+            }
+        } else if (page.error != null) {
+            item {
+                Text(text = page.error, color = colors.messageColorErrorTextEnabled)
+            }
+        } else {
+            val hasMultipleDisks = isAlbum && filtered.mapNotNull { it.disk }.distinct().size > 1
+            itemsIndexed(filtered, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
+                val prevDisk = if (idx > 0) filtered[idx - 1].disk else null
+                val showDiskHeader = hasMultipleDisks && track.disk != null && track.disk != prevDisk
+                if (isAlbum) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (showDiskHeader) {
+                            Text(
+                                text = strings.diskHeader(track.disk),
+                                color = colors.controlsColorPrimaryTextEnabled,
+                                fontSize = typo.fontSizeLabelS,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp, start = 8.dp),
+                            )
+                        }
+                        AlbumTrackRow(
+                            number = idx + 1,
+                            track = track,
+                            isCurrent = state.player.currentTrack?.id == track.id,
+                            isPlaying = state.player.isPlaying,
+                            isLiked = track.id in state.likedTrackIds,
+                            onPlay = {
+                                store.playOrToggleQueueTrack(
+                                    tracks = filtered,
+                                    startIndex = idx,
+                                    sourceTitle = page.title,
+                                    sourceHeader = strings.album,
+                                    sourceTarget = page.target,
+                                )
+                            },
+                            onLike = { store.toggleLike(track) },
+                            onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                        )
+                    }
+                } else {
+                    TrackRow(
+                        track = track,
+                        isCurrent = state.player.currentTrack?.id == track.id,
+                        isPlaying = state.player.isPlaying,
+                        isLiked = track.id in state.likedTrackIds,
+                        isDisliked = track.id in state.dislikedTrackIds,
+                        compact = narrow,
+                        onPlay = {
+                            store.playOrToggleQueueTrack(
+                                tracks = filtered,
+                                startIndex = idx,
+                                sourceTitle = page.title,
+                                sourceHeader = if (isArtistTracks) strings.popularTracks else strings.playlist,
+                                sourceTarget = page.target,
+                            )
+                        },
+                        onLike = { store.toggleLike(track) },
+                        onDislike = { store.toggleDislike(track) },
+                        onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                        onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                    )
+                }
+            }
+        }
+    }
+}

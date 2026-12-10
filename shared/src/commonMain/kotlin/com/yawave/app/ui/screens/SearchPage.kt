@@ -1,0 +1,656 @@
+package com.yawave.app.ui.screens
+
+import androidx.compose.foundation.background
+import com.yawave.app.ui.i18n.LocalStrings
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import com.yawave.app.ui.components.YaSpinner
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.unit.dp
+import com.yawave.app.network.ApiTarget
+import com.yawave.app.network.model.Card
+import com.yawave.app.ui.components.BlockHeader
+import com.yawave.app.ui.components.CardTile
+import com.yawave.app.ui.components.isLikesTarget
+import com.yawave.app.ui.components.isTargetPinned
+import com.yawave.app.ui.components.ChartRow
+import com.yawave.app.ui.components.NavArrows
+import com.yawave.app.ui.components.PillTabs
+import com.yawave.app.ui.components.PlaylistCardMenuItems
+import com.yawave.app.ui.components.Shelf
+import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.YaTextField
+import com.yawave.app.ui.state.ActiveModal
+import com.yawave.app.ui.state.AppRoute
+import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.theme.YaWaveTheme
+
+@Composable
+fun SearchPage(
+    state: AppUiState,
+    store: AppStore,
+    narrow: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val search = state.search
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Sticky header with NavArrows + 42dp search pill
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!narrow) {
+                NavArrows(
+                    canBack = state.canBack,
+                    canForward = state.canForward,
+                    onBack = store::back,
+                    onForward = store::forward,
+                )
+            }
+            YaTextField(
+                value = search.query,
+                onValueChange = store::updateSearchQuery,
+                placeholder = strings.searchPlaceholder,
+                searchGlow = true,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        if (search.suggestions.isNotEmpty() && search.query.isNotBlank()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(search.suggestions) { suggestion ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(colors.controlsColorSecondaryDefaultEnabled)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable { store.updateSearchQuery(suggestion) }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = suggestion,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                            fontSize = typo.fontSizeLabelS,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            if (search.query.isBlank()) {
+                item {
+                    PillTabs(
+                        tabs = listOf(strings.searchTabPopular, strings.searchTabHistory),
+                        selectedIndex = search.selectedTab,
+                        onSelect = store::selectSearchTab,
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    )
+                }
+
+                val landing = search.landing
+                if (search.selectedTab == 1) {
+                    val histTracks = search.historyTracks
+                    val histCards = search.historyCards.ifEmpty { landing?.history.orEmpty() }
+                    when {
+                        search.historyLoading && histTracks.isEmpty() && histCards.isEmpty() -> {
+                            item {
+                                Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+                                    YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                                }
+                            }
+                        }
+                        histTracks.isEmpty() && histCards.isEmpty() -> {
+                            item {
+                                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                                    Text(strings.searchHistoryEmpty, color = colors.controlsColorPrimaryTextEnabled)
+                                }
+                            }
+                        }
+                        else -> {
+                            if (histTracks.isNotEmpty()) {
+                                item {
+                                    Column(modifier = Modifier.padding(horizontal = 24.dp)) {
+                                        BlockHeader(title = strings.tracks)
+                                        Spacer(Modifier.height(10.dp))
+                                        histTracks.forEachIndexed { idx, track ->
+                                            TrackRow(
+                                                track = track,
+                                                isCurrent = state.player.currentTrack?.id == track.id,
+                                                isPlaying = state.player.isPlaying,
+                                                isLiked = track.id in state.likedTrackIds,
+                                                compact = narrow,
+                                                onPlay = { store.playOrToggleQueueTrack(histTracks, idx, strings.searchHistoryTitle) },
+                                                onLike = { store.toggleLike(track) },
+                                                onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                                onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (histCards.isNotEmpty()) {
+                                item {
+                                    Shelf(
+                                        title = if (histTracks.isEmpty()) strings.searchHistoryTitle else strings.searchRecentlySearched,
+                                        items = histCards,
+                                    ) { _, card ->
+                                        val isLikesCard = isLikesTarget(card.target)
+                                        val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
+                                        val isPinned = isPlaylistCard && isTargetPinned(state.pins, card.target)
+                                        CardTile(
+                                            title = card.title,
+                                            subtitle = card.subtitle,
+                                            covers = card.covers,
+                                            round = card.round,
+                                            isLikes = isLikesCard,
+                                            isPinned = isPinned,
+                                            onClick = { store.openTarget(card.target, card.title) },
+                                            onPlay = when {
+                                                isPlaylistCard -> {
+                                                    { store.playTarget(card.target, card.title) }
+                                                }
+                                                card.round && card.target.startsWith("artist:") -> {
+                                                    { store.playArtist(card.target.removePrefix("artist:"), card.title) }
+                                                }
+                                                else -> null
+                                            },
+                                            onWave = if (isPlaylistCard) {
+                                                { store.startPlaylistWave(card.target, card.title) }
+                                            } else {
+                                                null
+                                            },
+                                            onPin = if (isPlaylistCard) {
+                                                { store.togglePin(card.target) }
+                                            } else {
+                                                null
+                                            },
+                                            moreMenuContent = if (isPlaylistCard) {
+                                                { dismiss ->
+                                                    PlaylistCardMenuItems(
+                                                        target = card.target,
+                                                        isPinned = isPinned,
+                                                        onPlay = { store.playTarget(card.target, card.title) },
+                                                        onWave = { store.startPlaylistWave(card.target, card.title) },
+                                                        onTogglePin = { store.togglePin(card.target) },
+                                                        onOpen = { store.openTarget(card.target, card.title) },
+                                                        onDismiss = dismiss,
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (search.loading && landing == null) {
+                    item {
+                        Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+                            YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                        }
+                    }
+                } else if (landing != null) {
+                    if (landing.mixes.isNotEmpty()) {
+                            item {
+                                Shelf(
+                                    title = strings.searchCollections,
+                                    items = landing.mixes,
+                                    onMoreClick = { store.openGrid(strings.searchCollections, landing.mixes) },
+                                ) { _, card ->
+                                    val isLikesCard = isLikesTarget(card.target)
+                                    val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
+                                    val isPinned = isPlaylistCard && isTargetPinned(state.pins, card.target)
+                                    CardTile(
+                                        title = card.title,
+                                        subtitle = card.subtitle,
+                                        covers = card.covers,
+                                        isMix = true,
+                                        isLikes = isLikesCard,
+                                        isPinned = isPinned,
+                                        onClick = { store.openTarget(card.target, card.title) },
+                                        onPlay = if (isPlaylistCard) {
+                                            { store.playTarget(card.target, card.title) }
+                                        } else {
+                                            null
+                                        },
+                                        onWave = if (isPlaylistCard) {
+                                            { store.startPlaylistWave(card.target, card.title) }
+                                        } else {
+                                            null
+                                        },
+                                        onPin = if (isPlaylistCard) {
+                                            { store.togglePin(card.target) }
+                                        } else {
+                                            null
+                                        },
+                                        moreMenuContent = if (isPlaylistCard) {
+                                            { dismiss ->
+                                                PlaylistCardMenuItems(
+                                                    target = card.target,
+                                                    isPinned = isPinned,
+                                                    onPlay = { store.playTarget(card.target, card.title) },
+                                                    onWave = { store.startPlaylistWave(card.target, card.title) },
+                                                    onTogglePin = { store.togglePin(card.target) },
+                                                    onOpen = { store.openTarget(card.target, card.title) },
+                                                    onDismiss = dismiss,
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        if (landing.chart.isNotEmpty()) {
+                            item {
+                                Column(modifier = Modifier.padding(horizontal = 24.dp)) {
+                                    BlockHeader(
+                                        title = strings.chart,
+                                        onMoreClick = { store.navigate(AppRoute.Chart) },
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    val top10 = landing.chart.take(10)
+                                    val chartTracks = top10.map { it.track }
+                                    if (narrow) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            top10.forEachIndexed { idx, ct ->
+                                                ChartRow(
+                                                    chartTrack = ct,
+                                                    isCurrent = state.player.currentTrack?.id == ct.track.id,
+                                                    isPlaying = state.player.isPlaying,
+                                                    isLiked = ct.track.id in state.likedTrackIds,
+                                                    onPlay = { store.playOrToggleQueueTrack(chartTracks, idx, strings.chart) },
+                                                    onLike = { store.toggleLike(ct.track) },
+                                                    onMore = { store.openModal(ActiveModal.TrackMenu(ct.track)) },
+                                                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                top10.take(5).forEachIndexed { idx, ct ->
+                                                    ChartRow(
+                                                        chartTrack = ct,
+                                                        isCurrent = state.player.currentTrack?.id == ct.track.id,
+                                                        isPlaying = state.player.isPlaying,
+                                                        isLiked = ct.track.id in state.likedTrackIds,
+                                                        onPlay = { store.playOrToggleQueueTrack(chartTracks, idx, strings.chart) },
+                                                        onLike = { store.toggleLike(ct.track) },
+                                                        onMore = { store.openModal(ActiveModal.TrackMenu(ct.track)) },
+                                                        onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                                    )
+                                                }
+                                            }
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                top10.drop(5).forEachIndexed { idx, ct ->
+                                                    ChartRow(
+                                                        chartTrack = ct,
+                                                        isCurrent = state.player.currentTrack?.id == ct.track.id,
+                                                        isPlaying = state.player.isPlaying,
+                                                        isLiked = ct.track.id in state.likedTrackIds,
+                                                        onPlay = { store.playOrToggleQueueTrack(chartTracks, idx + 5, strings.chart) },
+                                                        onLike = { store.toggleLike(ct.track) },
+                                                        onMore = { store.openModal(ActiveModal.TrackMenu(ct.track)) },
+                                                        onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (landing.newPlaylists.isNotEmpty()) {
+                            item {
+                                Shelf(
+                                    title = strings.searchNewPlaylists,
+                                    items = landing.newPlaylists,
+                                    onMoreClick = { store.openGrid(strings.searchNewPlaylists, landing.newPlaylists) },
+                                ) { _, card ->
+                                    val isPinned = state.pins.any { it.target == card.target }
+                                    CardTile(
+                                        title = card.title,
+                                        subtitle = card.subtitle,
+                                        covers = card.covers,
+                                        isPinned = isPinned,
+                                        onClick = { store.openTarget(card.target, card.title) },
+                                        onPlay = { store.playTarget(card.target, card.title) },
+                                        onWave = { store.startPlaylistWave(card.target, card.title) },
+                                        onPin = { store.togglePin(card.target) },
+                                        moreMenuContent = { dismiss ->
+                                            PlaylistCardMenuItems(
+                                                target = card.target,
+                                                isPinned = isPinned,
+                                                onPlay = { store.playTarget(card.target, card.title) },
+                                                onWave = { store.startPlaylistWave(card.target, card.title) },
+                                                onTogglePin = { store.togglePin(card.target) },
+                                                onOpen = { store.openTarget(card.target, card.title) },
+                                                onDismiss = dismiss,
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                }
+            } else {
+                // Search results
+                val res = search.result
+                if (search.loading && res == null) {
+                    item {
+                        Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
+                            YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                        }
+                    }
+                } else if (res != null) {
+                    if (res.tracks.isNotEmpty()) {
+                        item {
+                            Column(modifier = Modifier.padding(horizontal = 24.dp)) {
+                                BlockHeader(title = strings.tracks)
+                                Spacer(Modifier.height(10.dp))
+                                val preview = res.tracks.take(8)
+                                if (narrow || preview.size <= 4) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        preview.forEachIndexed { idx, track ->
+                                            TrackRow(
+                                                track = track,
+                                                isCurrent = state.player.currentTrack?.id == track.id,
+                                                isPlaying = state.player.isPlaying,
+                                                isLiked = track.id in state.likedTrackIds,
+                                                compact = narrow,
+                                                onPlay = {
+                                                    if (state.player.currentTrack?.id != track.id) {
+                                                        store.recordSearchClick(
+                                                            blockType = "track",
+                                                            rawId = track.id,
+                                                            clickType = "play",
+                                                            blockPosition = 0,
+                                                            position = idx,
+                                                            track = track,
+                                                        )
+                                                    }
+                                                    store.playOrToggleQueueTrack(res.tracks, idx, strings.searchTitle(search.query))
+                                                },
+                                                onLike = {
+                                                    store.recordSearchClick(
+                                                        blockType = "track",
+                                                        rawId = track.id,
+                                                        clickType = "like",
+                                                        blockPosition = 0,
+                                                        position = idx,
+                                                        track = track,
+                                                    )
+                                                    store.toggleLike(track)
+                                                },
+                                                onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                                onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    val left = preview.take(4)
+                                    val right = preview.drop(4)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            left.forEachIndexed { idx, track ->
+                                                TrackRow(
+                                                    track = track,
+                                                    isCurrent = state.player.currentTrack?.id == track.id,
+                                                    isPlaying = state.player.isPlaying,
+                                                    isLiked = track.id in state.likedTrackIds,
+                                                    onPlay = {
+                                                        if (state.player.currentTrack?.id != track.id) {
+                                                            store.recordSearchClick(
+                                                                blockType = "track",
+                                                                rawId = track.id,
+                                                                clickType = "play",
+                                                                blockPosition = 0,
+                                                                position = idx,
+                                                                track = track,
+                                                            )
+                                                        }
+                                                        store.playOrToggleQueueTrack(res.tracks, idx, strings.searchTitle(search.query))
+                                                    },
+                                                    onLike = {
+                                                        store.recordSearchClick(
+                                                            blockType = "track",
+                                                            rawId = track.id,
+                                                            clickType = "like",
+                                                            blockPosition = 0,
+                                                            position = idx,
+                                                            track = track,
+                                                        )
+                                                        store.toggleLike(track)
+                                                    },
+                                                    onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                                )
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            right.forEachIndexed { idx, track ->
+                                                TrackRow(
+                                                    track = track,
+                                                    isCurrent = state.player.currentTrack?.id == track.id,
+                                                    isPlaying = state.player.isPlaying,
+                                                    isLiked = track.id in state.likedTrackIds,
+                                                    onPlay = {
+                                                        if (state.player.currentTrack?.id != track.id) {
+                                                            store.recordSearchClick(
+                                                                blockType = "track",
+                                                                rawId = track.id,
+                                                                clickType = "play",
+                                                                blockPosition = 0,
+                                                                position = idx + 4,
+                                                                track = track,
+                                                            )
+                                                        }
+                                                        store.playOrToggleQueueTrack(res.tracks, idx + 4, strings.searchTitle(search.query))
+                                                    },
+                                                    onLike = {
+                                                        store.recordSearchClick(
+                                                            blockType = "track",
+                                                            rawId = track.id,
+                                                            clickType = "like",
+                                                            blockPosition = 0,
+                                                            position = idx + 4,
+                                                            track = track,
+                                                        )
+                                                        store.toggleLike(track)
+                                                    },
+                                                    onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (res.artists.isNotEmpty()) {
+                        item {
+                            Shelf(title = strings.artists, items = res.artists) { idx, artist ->
+                                val artistCard = Card(
+                                    title = artist.name,
+                                    covers = listOfNotNull(artist.cover),
+                                    round = true,
+                                    target = ApiTarget.artist(artist.id),
+                                )
+                                CardTile(
+                                    title = artist.name,
+                                    covers = listOfNotNull(artist.cover),
+                                    round = true,
+                                    onClick = {
+                                        store.recordSearchClick(
+                                            blockType = "artist",
+                                            rawId = artist.id,
+                                            clickType = "navigate",
+                                            blockPosition = 1,
+                                            position = idx,
+                                            card = artistCard,
+                                        )
+                                        store.navigate(AppRoute.Artist(artist.id))
+                                    },
+                                    onPlay = {
+                                        store.recordSearchClick(
+                                            blockType = "artist",
+                                            rawId = artist.id,
+                                            clickType = "play",
+                                            blockPosition = 1,
+                                            position = idx,
+                                            card = artistCard,
+                                        )
+                                        store.playArtist(artist.id, artist.name)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (res.albums.isNotEmpty()) {
+                        item {
+                            Shelf(title = strings.albums, items = res.albums) { idx, alb ->
+                                val albumCard = Card(
+                                    title = alb.title,
+                                    subtitle = alb.artists,
+                                    covers = listOfNotNull(alb.cover),
+                                    target = ApiTarget.album(alb.id),
+                                )
+                                CardTile(
+                                    title = alb.title,
+                                    subtitle = alb.artists,
+                                    covers = listOfNotNull(alb.cover),
+                                    onClick = {
+                                        store.recordSearchClick(
+                                            blockType = "album",
+                                            rawId = alb.id,
+                                            clickType = "navigate",
+                                            blockPosition = 2,
+                                            position = idx,
+                                            card = albumCard,
+                                        )
+                                        store.openTarget(ApiTarget.album(alb.id), alb.title)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (res.playlists.isNotEmpty()) {
+                        item {
+                            Shelf(title = strings.playlists, items = res.playlists) { idx, pl ->
+                                val target = ApiTarget.playlist(pl.uid, pl.kind)
+                                val isLikesPl = isLikesTarget(target, pl.kind)
+                                val isPinned = state.pins.any { it.target == target }
+                                val plCard = Card(
+                                    title = pl.title,
+                                    subtitle = pl.owner,
+                                    covers = pl.covers,
+                                    target = target,
+                                )
+                                CardTile(
+                                    title = pl.title,
+                                    subtitle = pl.owner,
+                                    covers = if (isLikesPl) {
+                                        listOfNotNull(pl.covers.firstOrNull { it.isNotBlank() } ?: state.resolvedLikesCover)
+                                    } else {
+                                        pl.covers
+                                    },
+                                    isLikes = isLikesPl,
+                                    isPinned = isPinned,
+                                    onClick = {
+                                        store.recordSearchClick(
+                                            blockType = "playlist",
+                                            rawId = "${pl.uid}:${pl.kind}",
+                                            clickType = "navigate",
+                                            blockPosition = 3,
+                                            position = idx,
+                                            card = plCard,
+                                        )
+                                        store.openTarget(target, pl.title)
+                                    },
+                                    onPlay = {
+                                        store.recordSearchClick(
+                                            blockType = "playlist",
+                                            rawId = "${pl.uid}:${pl.kind}",
+                                            clickType = "play",
+                                            blockPosition = 3,
+                                            position = idx,
+                                            card = plCard,
+                                        )
+                                        store.playTarget(target, pl.title)
+                                    },
+                                    onWave = { store.startPlaylistWave(target, pl.title) },
+                                    onPin = { store.togglePin(target) },
+                                    moreMenuContent = { dismiss ->
+                                        PlaylistCardMenuItems(
+                                            target = target,
+                                            isPinned = isPinned,
+                                            onPlay = { store.playTarget(target, pl.title) },
+                                            onWave = { store.startPlaylistWave(target, pl.title) },
+                                            onTogglePin = { store.togglePin(target) },
+                                            onOpen = { store.openTarget(target, pl.title) },
+                                            onDismiss = dismiss,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (res.tracks.isEmpty() && res.artists.isEmpty() && res.albums.isEmpty() && res.playlists.isEmpty()) {
+                        item {
+                            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                                Text(strings.searchNothingFound, color = colors.controlsColorPrimaryTextEnabled)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

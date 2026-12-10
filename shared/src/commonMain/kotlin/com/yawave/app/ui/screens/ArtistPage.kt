@@ -1,0 +1,418 @@
+package com.yawave.app.ui.screens
+
+import androidx.compose.foundation.background
+import com.yawave.app.ui.i18n.LocalStrings
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.yawave.app.network.ApiLinks
+import com.yawave.app.network.ApiTarget
+import com.yawave.app.network.Fmt
+import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.BlockHeader
+import com.yawave.app.ui.components.CardTile
+import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.components.NavArrows
+import com.yawave.app.ui.components.PlaylistCardMenuItems
+import com.yawave.app.ui.components.Shelf
+import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.components.YaCircleButton
+import com.yawave.app.ui.components.YaDropdownMenuItem
+import com.yawave.app.ui.components.YaDropdownPopover
+import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.YaPillButton
+import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.state.ActiveModal
+import com.yawave.app.ui.state.AppRoute
+import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.theme.YaWaveTheme
+
+@Composable
+fun ArtistPage(
+    state: AppUiState,
+    store: AppStore,
+    narrow: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val page = state.artistPage
+    val artist = page.data
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(32.dp),
+    ) {
+        if (!narrow) {
+            item {
+                NavArrows(
+                    canBack = state.canBack,
+                    canForward = state.canForward,
+                    onBack = store::back,
+                    onForward = store::forward,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                )
+            }
+        }
+
+        if (page.loading && artist == null) {
+            item {
+                Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
+                    YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                }
+            }
+            return@LazyColumn
+        }
+
+        if (artist == null) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text(page.error ?: strings.artistLoadFailed, color = colors.controlsColorPrimaryTextEnabled)
+                }
+            }
+            return@LazyColumn
+        }
+
+        // Artist header
+        item {
+            val artistTarget = ApiTarget.artist(artist.id)
+            val isArtistLiked = artist.id in state.likedArtistIds
+            val isArtistDisliked = artist.id in state.dislikedArtistIds
+            val isArtistPinned = state.pins.any { it.target == artistTarget }
+            var artistMenuOpen by remember(artist.id) { mutableStateOf(false) }
+            val clipboard = LocalClipboardManager.current
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CoverImage(
+                    url = artist.cover,
+                    size = if (narrow) 112.dp else 204.dp,
+                    round = true,
+                    requestPx = 400,
+                )
+                Spacer(Modifier.width(24.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.artist,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelM,
+                        lineHeight = typo.fontLineHeightLabelM,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = artist.name,
+                        fontFamily = typo.headlineFontFamily,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = if (narrow) typo.fontSizeHeadlineM else typo.fontSizeHeadlineXxl,
+                        lineHeight = if (narrow) typo.fontLineHeightHeadlineM else typo.fontLineHeightHeadlineXxl,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (artist.listeners != null && artist.listeners > 0L) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(colors.controlsColorSecondaryDefaultEnabled)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            YaIcon(
+                                icon = YaIconId.Users,
+                                size = 16.dp,
+                                tint = colors.controlsColorPrimaryTextEnabledVariant,
+                            )
+                            Text(
+                                text = Fmt.listenersWord(artist.listeners),
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = typo.fontSizeLabelM,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        YaPillButton(
+                            text = strings.listen,
+                            icon = YaIconId.PlaySmall,
+                            primary = true,
+                            enabled = artist.popular.isNotEmpty(),
+                            onClick = { store.playQueue(artist.popular, 0, artist.name) },
+                        )
+                        YaPillButton(
+                            text = strings.trailer,
+                            icon = YaIconId.TrailerSmall,
+                            primary = false,
+                            onClick = { store.playTrailer("artists/${artist.id}", artist.name) },
+                        )
+                        YaCircleButton(
+                            icon = if (isArtistLiked) YaIconId.LikedSmall else YaIconId.LikeSmall,
+                            onClick = { store.toggleLikeArtist(artist.id, artist.name) },
+                            contentDescription = if (isArtistLiked) strings.removeFromCollection else strings.like,
+                        )
+                        YaCircleButton(
+                            icon = if (isArtistPinned) YaIconId.PinFilledSmall else YaIconId.PinSmall,
+                            onClick = { store.togglePin(artistTarget) },
+                            contentDescription = if (isArtistPinned) strings.unpin else strings.pin,
+                        )
+                        Box {
+                            YaCircleButton(
+                                icon = YaIconId.MoreSmall,
+                                onClick = { artistMenuOpen = !artistMenuOpen },
+                                contentDescription = strings.more,
+                            )
+                            YaDropdownPopover(
+                                expanded = artistMenuOpen,
+                                onDismissRequest = { artistMenuOpen = false },
+                                preferAbove = false,
+                                horizontalAlignment = Alignment.Start,
+                                minWidth = 240.dp,
+                            ) {
+                                YaDropdownMenuItem(
+                                    text = strings.myWaveByArtist,
+                                    icon = YaIconId.Vibe,
+                                    onClick = {
+                                        artistMenuOpen = false
+                                        store.playWave(
+                                            seedOverride = listOf("artist:${artist.id}"),
+                                            titleOverride = artist.name,
+                                            headerOverride = strings.myWaveByArtist,
+                                        )
+                                        store.navigate(AppRoute.Wave)
+                                    },
+                                )
+                                YaDropdownMenuItem(
+                                    text = strings.dislike,
+                                    icon = if (isArtistDisliked) YaIconId.Disliked else YaIconId.Dislike,
+                                    onClick = {
+                                        artistMenuOpen = false
+                                        store.toggleDislikeArtist(artist.id, artist.name)
+                                    },
+                                )
+                                YaDropdownMenuItem(
+                                    text = strings.share,
+                                    icon = YaIconId.Share,
+                                    onClick = {
+                                        artistMenuOpen = false
+                                        clipboard.setText(AnnotatedString(ApiLinks.artistLink(artist.id)))
+                                        store.showToast(strings.linkCopied)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 60% / 40% split: Popular tracks + New release
+        if (artist.popular.isNotEmpty() || artist.release != null) {
+            item {
+                if (narrow || artist.release == null) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                        BlockHeader(
+                            title = strings.popularTracks,
+                            onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        artist.popular.take(5).forEachIndexed { idx, track ->
+                            TrackRow(
+                                track = track,
+                                isCurrent = state.player.currentTrack?.id == track.id,
+                                isPlaying = state.player.isPlaying,
+                                isLiked = track.id in state.likedTrackIds,
+                                compact = narrow,
+                                showBestMark = true,
+                                onPlay = { store.playOrToggleQueueTrack(artist.popular, idx, artist.name) },
+                                onLike = { store.toggleLike(track) },
+                                onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                            )
+                        }
+                        if (narrow && artist.release != null) {
+                            Spacer(Modifier.height(24.dp))
+                            BlockHeader(title = strings.newRelease)
+                            Spacer(Modifier.height(10.dp))
+                            val rel = artist.release
+                            CardTile(
+                                title = rel.title,
+                                subtitle = rel.subtitle,
+                                sub2 = rel.year,
+                                covers = rel.covers,
+                                explicit = rel.explicit,
+                                cardWidth = 220.dp,
+                                onClick = { store.openTarget(rel.target, rel.title) },
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Column(modifier = Modifier.weight(0.6f)) {
+                            BlockHeader(
+                                title = strings.popularTracks,
+                                onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            artist.popular.take(5).forEachIndexed { idx, track ->
+                                TrackRow(
+                                    track = track,
+                                    isCurrent = state.player.currentTrack?.id == track.id,
+                                    isPlaying = state.player.isPlaying,
+                                    isLiked = track.id in state.likedTrackIds,
+                                    showBestMark = true,
+                                    onPlay = { store.playOrToggleQueueTrack(artist.popular, idx, artist.name) },
+                                    onLike = { store.toggleLike(track) },
+                                    onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(0.4f)) {
+                            BlockHeader(title = strings.newRelease)
+                            Spacer(Modifier.height(10.dp))
+                            val rel = artist.release
+                            CardTile(
+                                title = rel.title,
+                                subtitle = rel.subtitle,
+                                sub2 = rel.year,
+                                covers = rel.covers,
+                                explicit = rel.explicit,
+                                cardWidth = 220.dp,
+                                onClick = { store.openTarget(rel.target, rel.title) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (artist.studio.isNotEmpty()) {
+            item {
+                Shelf(
+                    title = strings.albums,
+                    items = artist.studio,
+                    onMoreClick = { store.openGrid(strings.artistAlbumsTitle(artist.name), artist.studio) },
+                ) { _, card ->
+                    CardTile(
+                        title = card.title,
+                        subtitle = card.year.ifEmpty { card.subtitle },
+                        covers = card.covers,
+                        explicit = card.explicit,
+                        onClick = { store.openTarget(card.target, card.title) },
+                    )
+                }
+            }
+        }
+
+        if (artist.albums.isNotEmpty()) {
+            item {
+                Shelf(
+                    title = strings.popularReleases,
+                    items = artist.albums,
+                    onMoreClick = { store.openGrid(strings.artistReleasesTitle(artist.name), artist.albums) },
+                ) { _, card ->
+                    CardTile(
+                        title = card.title,
+                        subtitle = card.year.ifEmpty { card.subtitle },
+                        covers = card.covers,
+                        explicit = card.explicit,
+                        onClick = { store.openTarget(card.target, card.title) },
+                    )
+                }
+            }
+        }
+
+        if (artist.compilations.isNotEmpty()) {
+            item {
+                Shelf(title = strings.compilations, items = artist.compilations) { _, card ->
+                    CardTile(
+                        title = card.title,
+                        subtitle = card.year.ifEmpty { card.subtitle },
+                        covers = card.covers,
+                        onClick = { store.openTarget(card.target, card.title) },
+                    )
+                }
+            }
+        }
+
+        if (artist.playlists.isNotEmpty()) {
+            item {
+                Shelf(title = strings.playlists, items = artist.playlists) { _, card ->
+                    val isPinned = state.pins.any { it.target == card.target }
+                    CardTile(
+                        title = card.title,
+                        subtitle = card.subtitle,
+                        covers = card.covers,
+                        isPinned = isPinned,
+                        onClick = { store.openTarget(card.target, card.title) },
+                        onPlay = { store.playTarget(card.target, card.title) },
+                        onWave = { store.startPlaylistWave(card.target, card.title) },
+                        onPin = { store.togglePin(card.target) },
+                        moreMenuContent = { dismiss ->
+                            PlaylistCardMenuItems(
+                                target = card.target,
+                                isPinned = isPinned,
+                                onPlay = { store.playTarget(card.target, card.title) },
+                                onWave = { store.startPlaylistWave(card.target, card.title) },
+                                onTogglePin = { store.togglePin(card.target) },
+                                onOpen = { store.openTarget(card.target, card.title) },
+                                onDismiss = dismiss,
+                            )
+                        },
+                    )
+                }
+            }
+        }
+
+        if (artist.similar.isNotEmpty()) {
+            item {
+                Shelf(title = strings.similarArtists, items = artist.similar) { _, card ->
+                    CardTile(
+                        title = card.title,
+                        covers = card.covers,
+                        round = true,
+                        onClick = { store.openTarget(card.target, card.title) },
+                        onPlay = if (card.target.startsWith("artist:")) {
+                            { store.playArtist(card.target.removePrefix("artist:"), card.title) }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+        }
+    }
+}

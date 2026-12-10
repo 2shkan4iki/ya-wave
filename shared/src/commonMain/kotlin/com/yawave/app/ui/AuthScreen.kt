@@ -1,6 +1,11 @@
 package com.yawave.app.ui
 
 import androidx.compose.foundation.background
+import com.yawave.app.ui.i18n.LocalStrings
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,25 +18,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.yawave.app.ui.components.YaDivider
+import com.yawave.app.ui.components.YaSpinner
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yawave.app.auth.AuthUiState
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.DeviceCodeResponse
+import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.theme.YaWaveTheme
 
 @Composable
 fun LoginScreen(
@@ -40,70 +43,103 @@ fun LoginScreen(
     onCancelDeviceFlow: () -> Unit,
     onOpenVerificationUrl: (String) -> Unit,
 ) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val sizes = YaWaveTheme.sizes
+    val typo = YaWaveTheme.typography
+    val cardShape = RoundedCornerShape(sizes.radiusSizeXl)
+    val pillShape = RoundedCornerShape(sizes.radiusSizeXxxl)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(24.dp),
+            .background(colors.backgroundColorPrimaryEnabledBasic)
+            .padding(sizes.spacerSizeXxl),
         contentAlignment = Alignment.Center,
     ) {
-        Surface(
-            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp,
+        Column(
+            modifier = Modifier
+                .widthIn(max = 440.dp)
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(colors.backgroundColorPrimaryEnabledContent)
+                .border(1.dp, colors.outlineColorPrimaryDisabled, cardShape)
+                .padding(sizes.spacerSizeXxxl),
+            verticalArrangement = Arrangement.spacedBy(sizes.spacerSizeL),
         ) {
-            Column(
-                modifier = Modifier.padding(28.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(sizes.spacerSizeM),
             ) {
+                YaIcon(
+                    icon = YaIconId.LogoMark,
+                    size = 32.dp,
+                    tint = colors.controlsColorPrimaryDefaultEnabled,
+                )
                 Text(
                     text = "YaWave",
-                    fontSize = 28.sp,
+                    fontFamily = typo.headlineFontFamily,
+                    fontSize = typo.fontSizeHeadlineL,
+                    lineHeight = typo.fontLineHeightHeadlineL,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
                 )
-                Text(
-                    text = "Безопасный вход через код устройства без ввода пароля в приложении",
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                )
+            }
 
-                if (state.deviceCode != null) {
-                    DeviceCodeBlock(
-                        deviceCode = state.deviceCode,
-                        onOpenUrl = { onOpenVerificationUrl(state.deviceCode.url) },
-                        onCancel = onCancelDeviceFlow,
-                    )
-                } else {
-                    Button(
-                        onClick = onStartDeviceFlow,
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
-                        enabled = !state.isLoading,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = Color.Black,
-                        ),
-                    ) {
-                        if (state.isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.Black,
-                            )
-                        } else {
-                            Text("Войти через ya.ru/device", fontWeight = FontWeight.SemiBold)
-                        }
+            Text(
+                text = strings.authSubtitle,
+                fontSize = typo.fontSizeLabelM,
+                lineHeight = typo.fontLineHeightLabelM,
+                color = colors.controlsColorPrimaryTextEnabled,
+            )
+
+            if (state.deviceCode != null) {
+                DeviceCodeBlock(
+                    deviceCode = state.deviceCode,
+                    onOpenUrl = { onOpenVerificationUrl(state.deviceCode.url) },
+                    onCancel = onCancelDeviceFlow,
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(pillShape)
+                        .background(
+                            if (state.isLoading) {
+                                colors.controlsColorPrimaryDefaultDisabled
+                            } else {
+                                colors.controlsColorPrimaryDefaultEnabled
+                            },
+                        )
+                        .then(if (!state.isLoading) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                        .clickable(enabled = !state.isLoading, onClick = onStartDeviceFlow),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (state.isLoading) {
+                        YaSpinner(
+                            size = 20.dp,
+                            strokeWidth = 2.dp,
+                            color = colors.controlsColorPrimaryOnDefaultEnabled,
+                        )
+                    } else {
+                        Text(
+                            text = strings.authButton,
+                            fontSize = typo.fontSizeLabelL,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.controlsColorPrimaryOnDefaultEnabled,
+                        )
                     }
                 }
+            }
 
-                if (state.error != null) {
-                    Text(
-                        text = state.error,
-                        fontSize = 13.sp,
-                        color = Color(0xFFFF6B6B),
-                    )
-                }
+            if (state.error != null) {
+                Text(
+                    text = state.error,
+                    fontSize = typo.fontSizeLabelS,
+                    lineHeight = typo.fontLineHeightLabelS,
+                    color = colors.messageColorErrorTextEnabled,
+                )
             }
         }
     }
@@ -115,43 +151,94 @@ private fun DeviceCodeBlock(
     onOpenUrl: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val sizes = YaWaveTheme.sizes
+    val typo = YaWaveTheme.typography
+    val codeBoxShape = RoundedCornerShape(sizes.radiusSizeL)
+    val pillShape = RoundedCornerShape(sizes.radiusSizeXxxl)
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(sizes.spacerSizeM),
     ) {
         Text(
-            text = "Введите этот код на ${deviceCode.url}:",
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+            text = strings.authEnterCodeAt(deviceCode.url),
+            fontSize = typo.fontSizeLabelM,
+            color = colors.controlsColorPrimaryTextEnabled,
+            textAlign = TextAlign.Center,
         )
-        Text(
-            text = deviceCode.userCode,
-            fontSize = 34.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 4.sp,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(codeBoxShape)
+                .background(colors.backgroundColorPrimaryEnabledPopover)
+                .border(1.dp, colors.outlineColorPrimaryDisabled, codeBoxShape)
+                .padding(vertical = sizes.spacerSizeL, horizontal = sizes.spacerSizeXl),
+            contentAlignment = Alignment.Center,
         ) {
-            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
             Text(
-                text = "Ожидание подтверждения в браузере...",
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                text = deviceCode.userCode,
+                fontFamily = typo.headlineFontFamily,
+                fontSize = typo.fontSizeHeadlineXl,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 4.sp,
+                color = colors.controlsColorPrimaryDefaultEnabled,
             )
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        OutlinedButton(
-            onClick = onOpenUrl,
-            modifier = Modifier.fillMaxWidth(),
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(sizes.spacerSizeS),
         ) {
-            Text("Открыть ${deviceCode.url}")
+            YaSpinner(
+                size = 16.dp,
+                strokeWidth = 2.dp,
+                color = colors.controlsColorPrimaryDefaultEnabled,
+            )
+            Text(
+                text = strings.authWaitingBrowser,
+                fontSize = typo.fontSizeLabelS,
+                color = colors.controlsColorPrimaryTextEnabled,
+            )
         }
-        TextButton(onClick = onCancel) {
-            Text("Отмена")
+
+        Spacer(modifier = Modifier.height(sizes.spacerSizeXxxs))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(pillShape)
+                .background(colors.controlsColorSecondaryDefaultEnabled)
+                .border(1.dp, colors.outlineColorPrimaryDisabled, pillShape)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(onClick = onOpenUrl),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = strings.authOpenUrl(deviceCode.url),
+                fontSize = typo.fontSizeLabelM,
+                fontWeight = FontWeight.Medium,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .clip(pillShape)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(onClick = onCancel)
+                .padding(horizontal = sizes.spacerSizeL, vertical = sizes.spacerSizeXs),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = strings.cancel,
+                fontSize = typo.fontSizeLabelM,
+                color = colors.controlsColorPrimaryTextEnabled,
+            )
         }
     }
 }
@@ -162,63 +249,76 @@ fun ProfileScreen(
     platformName: String,
     onLogout: () -> Unit,
 ) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val sizes = YaWaveTheme.sizes
+    val typo = YaWaveTheme.typography
     val account = status.account
     val hasPlus = status.plus?.hasPlus == true
+    val cardShape = RoundedCornerShape(sizes.radiusSizeXl)
+    val pillShape = RoundedCornerShape(sizes.radiusSizeXxxl)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(24.dp),
+            .background(colors.backgroundColorPrimaryEnabledBasic)
+            .padding(sizes.spacerSizeXxl),
         contentAlignment = Alignment.Center,
     ) {
-        Surface(
-            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp,
+        Column(
+            modifier = Modifier
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(colors.backgroundColorPrimaryEnabledContent)
+                .border(1.dp, colors.outlineColorPrimaryDisabled, cardShape)
+                .padding(sizes.spacerSizeXxxl),
+            verticalArrangement = Arrangement.spacedBy(sizes.spacerSizeM),
         ) {
-            Column(
-                modifier = Modifier.padding(28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            Text(
+                text = "YaWave",
+                fontFamily = typo.headlineFontFamily,
+                fontSize = typo.fontSizeHeadlineM,
+                fontWeight = FontWeight.Bold,
+                color = colors.controlsColorPrimaryDefaultEnabled,
+            )
+            YaDivider(color = colors.outlineColorPrimaryDisabled)
+            Text(
+                text = account?.bestName ?: strings.userFallback,
+                fontSize = typo.fontSizeHeadlineXs,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+            )
+            if (!account?.login.isNullOrBlank()) {
+                Text(
+                    text = "@${account.login}  •  UID: ${account.uid}",
+                    fontSize = typo.fontSizeLabelS,
+                    color = colors.controlsColorPrimaryTextEnabled,
+                )
+            }
+            Text(
+                text = strings.authPlatform(platformName),
+                fontSize = typo.fontSizeLabelXs,
+                color = colors.controlsColorPrimaryTextDisabled,
+            )
+            Spacer(modifier = Modifier.height(sizes.spacerSizeXs))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(pillShape)
+                    .background(colors.controlsColorSecondaryDefaultEnabled)
+                    .border(1.dp, colors.outlineColorPrimaryDisabled, pillShape)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(onClick = onLogout),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "YaWave",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
+                    text = strings.logout,
+                    fontSize = typo.fontSizeLabelM,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
-                Text(
-                    text = account?.bestName ?: "Пользователь",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                if (!account?.login.isNullOrBlank()) {
-                    Text(
-                        text = "@${account.login}  •  UID: ${account.uid}",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                    )
-                }
-                Text(
-                    text = if (hasPlus) "Яндекс Плюс: активен" else "Яндекс Плюс: не активен",
-                    fontSize = 14.sp,
-                    color = if (hasPlus) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                )
-                Text(
-                    text = "Платформа: $platformName",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onLogout,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Выйти из аккаунта")
-                }
             }
         }
     }

@@ -1,0 +1,159 @@
+package com.yawave.app.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import com.yawave.app.ui.i18n.LocalStrings
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.CardTile
+import com.yawave.app.ui.components.NavArrows
+import com.yawave.app.ui.components.PillTabs
+import com.yawave.app.ui.components.PlaylistCardMenuItems
+import com.yawave.app.ui.components.YaPillButton
+import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.isLikesTarget
+import com.yawave.app.ui.components.isTargetPinned
+import com.yawave.app.ui.state.ActiveModal
+import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.theme.YaWaveTheme
+
+@Composable
+fun CollectionSectionPage(
+    state: AppUiState,
+    store: AppStore,
+    narrow: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val section = state.collectionSection
+    val isPlaylistsSection = !section.block.startsWith("albums")
+    val selectedTab = if (section.tabs.isNotEmpty()) {
+        section.selectedTab.coerceIn(0, section.tabs.lastIndex)
+    } else {
+        0
+    }
+    val cards = section.tabs.getOrNull(selectedTab)?.second.orEmpty()
+
+    Column(modifier = modifier.fillMaxSize().padding(24.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            NavArrows(
+                canBack = state.canBack,
+                canForward = state.canForward,
+                onBack = store::back,
+                onForward = store::forward,
+                title = section.title.ifEmpty { if (isPlaylistsSection) strings.myPlaylists else strings.favoriteAlbums },
+                showBack = !narrow,
+            )
+            if (isPlaylistsSection) {
+                YaPillButton(
+                    text = strings.createPlaylist,
+                    icon = YaIconId.Add,
+                    onClick = { store.openModal(ActiveModal.CreatePlaylist) },
+                )
+            }
+        }
+        if (section.tabs.size > 1) {
+            Spacer(Modifier.height(16.dp))
+            PillTabs(
+                tabs = section.tabs.map { it.first },
+                selectedIndex = selectedTab,
+                onSelect = store::selectCollectionSectionTab,
+            )
+        }
+        Spacer(Modifier.height(20.dp))
+        if (section.loading && cards.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+            }
+        } else if (cards.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = section.error ?: strings.emptyHere,
+                    color = colors.controlsColorPrimaryTextEnabled,
+                )
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 186.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                items(cards) { card ->
+                    val isLikesCard = isLikesTarget(card.target)
+                    val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
+                    val isAlbumCard = card.target.startsWith("album:")
+                    val isPinned = (isPlaylistCard || isAlbumCard) && isTargetPinned(state.pins, card.target)
+                    CardTile(
+                        title = card.title,
+                        subtitle = card.subtitle.ifEmpty { card.year },
+                        covers = if (isLikesCard) {
+                            listOfNotNull(card.covers.firstOrNull { it.isNotBlank() } ?: state.resolvedLikesCover)
+                        } else {
+                            card.covers
+                        },
+                        round = card.round,
+                        explicit = card.explicit,
+                        isLikes = isLikesCard,
+                        isPinned = isPinned,
+                        cardWidth = 186.dp,
+                        onClick = { store.openTarget(card.target, card.title) },
+                        onPlay = when {
+                            isPlaylistCard || isAlbumCard -> {
+                                { store.playTarget(card.target, card.title) }
+                            }
+                            card.round && card.target.startsWith("artist:") -> {
+                                { store.playArtist(card.target.removePrefix("artist:"), card.title) }
+                            }
+                            else -> null
+                        },
+                        onWave = if (isPlaylistCard) {
+                            { store.startPlaylistWave(card.target, card.title) }
+                        } else {
+                            null
+                        },
+                        onPin = if (isPlaylistCard || isAlbumCard) {
+                            { store.togglePin(card.target) }
+                        } else {
+                            null
+                        },
+                        moreMenuContent = if (isPlaylistCard) {
+                            { dismiss ->
+                                PlaylistCardMenuItems(
+                                    target = card.target,
+                                    isPinned = isPinned,
+                                    onPlay = { store.playTarget(card.target, card.title) },
+                                    onWave = { store.startPlaylistWave(card.target, card.title) },
+                                    onTogglePin = { store.togglePin(card.target) },
+                                    onOpen = { store.openTarget(card.target, card.title) },
+                                    onDismiss = dismiss,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+        }
+    }
+}

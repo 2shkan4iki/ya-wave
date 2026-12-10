@@ -1,0 +1,731 @@
+package com.yawave.app.ui.shell
+
+import androidx.compose.animation.AnimatedVisibility
+import com.yawave.app.ui.i18n.LocalStrings
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isBackPressed
+import androidx.compose.ui.input.pointer.isForwardPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
+import com.yawave.app.ui.components.LocalTextInputFocusTracker
+import com.yawave.app.ui.components.LocalTrackMenuCallbacks
+import com.yawave.app.ui.components.TextInputFocusTracker
+import com.yawave.app.ui.components.TrackMenuCallbacks
+import com.yawave.app.ui.state.ActiveModal
+import com.yawave.app.ui.state.HotkeyAction
+import com.yawave.app.ui.state.HotkeyKeyCatalog
+import com.yawave.app.ui.state.SystemMediaAction
+import com.yawave.app.ui.state.findHotkeyActionForKey
+import com.yawave.app.ui.state.findSystemMediaActionForKey
+import com.yawave.app.ui.state.AppRoute
+import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.PlayerSidePanel
+import com.yawave.app.ui.theme.RgbColor
+import com.yawave.app.ui.theme.WavePalette
+import com.yawave.app.ui.theme.YaWaveTheme
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
+
+internal enum class MouseNavDirection { Back, Forward }
+
+internal class MouseNavDebounce(
+    private val minIntervalMs: Long = 100L,
+) {
+    private var lastMark = TimeSource.Monotonic.markNow() - 1000.milliseconds
+
+    fun tryAcquire(): Boolean {
+        if (lastMark.elapsedNow() < minIntervalMs.milliseconds) return false
+        lastMark = TimeSource.Monotonic.markNow()
+        return true
+    }
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+internal fun classifyMouseNavButton(
+    button: PointerButton?,
+    isBackPressed: Boolean,
+    isForwardPressed: Boolean,
+): MouseNavDirection? {
+    // Windows/Wayland: AWT button 4/5 -> PointerButton(3)/PointerButton(4) (Back/Forward).
+    // Linux X11: AWT button 8/9 -> PointerButton(7)/PointerButton(8).
+    val isBack = button == PointerButton.Back || button == PointerButton(7) || isBackPressed
+    val isForward = button == PointerButton.Forward || button == PointerButton(8) || isForwardPressed
+    return when {
+        isBack -> MouseNavDirection.Back
+        isForward -> MouseNavDirection.Forward
+        else -> null
+    }
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+fun AppShell(
+    state: AppUiState,
+    store: AppStore,
+    onLogout: () -> Unit,
+    pageContent: @Composable (narrow: Boolean) -> Unit,
+    modalOverlay: @Composable (ActiveModal, () -> Unit) -> Unit = { _, _ -> },
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val sizes = YaWaveTheme.sizes
+    val isWave = state.route is AppRoute.Wave
+    val waveRgb = state.activeWaveColor?.let { RgbColor(it.r, it.g, it.b) }
+    val waveStops = WavePalette.waveStopsForColor(waveRgb)
+    val rootFocusRequester = remember { FocusRequester() }
+    val textInputFocusTracker = remember { TextInputFocusTracker() }
+    val mouseNavDebounce = remember { MouseNavDebounce() }
+
+    val handleMouseNav: (MouseNavDirection) -> Unit = { direction ->
+        if (mouseNavDebounce.tryAcquire()) {
+            val cur = store.state.value
+            when (direction) {
+                MouseNavDirection.Back -> {
+                    when {
+                        cur.activeModal != null -> store.closeModal()
+                        cur.player.fullscreenOpen -> store.setFullscreen(false)
+                        cur.trackInfoPanel != null -> store.closeTrackInfoPanel()
+                        cur.canBack -> store.back()
+                    }
+                }
+                MouseNavDirection.Forward -> {
+                    if (cur.activeModal == null && !cur.player.fullscreenOpen && cur.canForward) {
+                        store.forward()
+                    }
+                }
+            }
+        }
+    }
+
+    PlatformMouseNavigationEffect(
+        onBack = { handleMouseNav(MouseNavDirection.Back) },
+        onForward = { handleMouseNav(MouseNavDirection.Forward) },
+    )
+
+    val systemMediaDeduplicator = remember { SystemMediaActionDeduplicator() }
+
+    val handleSystemMediaAction: (SystemMediaAction, SystemMediaSource) -> Unit = { action, source ->
+        if (systemMediaDeduplicator.shouldHandle(action, source)) {
+            when (action) {
+                SystemMediaAction.PlayPause -> store.togglePlayPause()
+                SystemMediaAction.Play -> store.play()
+                SystemMediaAction.Pause, SystemMediaAction.Stop -> store.pause()
+                SystemMediaAction.NextTrack -> store.nextTrack()
+                SystemMediaAction.PrevTrack -> store.prevTrack()
+            }
+        }
+    }
+
+    PlatformMediaControlsEffect(
+        metadata = buildPlatformMediaMetadata(state.player),
+        onAction = handleSystemMediaAction,
+    )
+
+    LaunchedEffect(state.activeModal, state.capturingHotkey) {
+        if (state.activeModal == null || state.activeModal == ActiveModal.Shortcuts || state.capturingHotkey != null) {
+            try {
+                rootFocusRequester.requestFocus()
+            } catch (_: IllegalStateException) {
+                // Focus target may not be attached yet in headless tests
+            }
+        }
+    }
+
+    val clipboard = LocalClipboardManager.current
+    val ownPlaylists = remember(state.userPlaylists, state.collection.data, state.uid) {
+        (state.userPlaylists + state.collection.data?.playlistTabs.orEmpty().flatMap { it.second })
+            .filter { it.uid == state.uid && it.kind != "3" }
+            .distinctBy { it.kind }
+    }
+
+    val trackMenuCallbacks = remember(
+        state.likedTrackIds,
+        state.dislikedTrackIds,
+        state.player.currentTrack?.id,
+        ownPlaylists,
+        store,
+    ) {
+        TrackMenuCallbacks(
+            likedTrackIds = state.likedTrackIds,
+            dislikedTrackIds = state.dislikedTrackIds,
+            currentTrackId = state.player.currentTrack?.id,
+            ownPlaylists = ownPlaylists,
+            onToggleLike = store::toggleLike,
+            onToggleDislike = store::toggleDislike,
+            onStartTrackWave = store::startTrackWave,
+            onPlayNext = store::playNextInQueue,
+            onAppendToQueue = store::appendToQueue,
+            onOpenQueue = { store.toggleSidePanel(PlayerSidePanel.Queue) },
+            onOpenLyrics = { store.toggleSidePanel(PlayerSidePanel.Lyrics) },
+            onAddToPlaylist = store::addTrackToPlaylist,
+            onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
+            onCopyLink = { link ->
+                clipboard.setText(AnnotatedString(link))
+                store.showToast(strings.linkCopied)
+            },
+            onCopyHtml = { html ->
+                clipboard.setText(AnnotatedString(html))
+                store.showToast(strings.htmlCodeCopied)
+            },
+            onOpenAlbum = { target, title -> store.openTarget(target, title) },
+            onOpenArtist = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
+            onOpenTrackAbout = { track -> store.openTrackInfoPanel(track) },
+            onTrackTitleClick = { track -> store.onTrackTitleClick(track) },
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalTextInputFocusTracker provides textInputFocusTracker,
+        LocalTrackMenuCallbacks provides trackMenuCallbacks,
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(if (isWave) Color.Black else colors.backgroundColorPrimaryEnabledBasic)
+                .focusRequester(rootFocusRequester)
+                .focusable()
+                .pointerInput(store) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.type == PointerEventType.Press) {
+                                val navDir = classifyMouseNavButton(
+                                    button = event.button,
+                                    isBackPressed = event.buttons.isBackPressed,
+                                    isForwardPressed = event.buttons.isForwardPressed,
+                                )
+                                if (navDir != null) {
+                                    handleMouseNav(navDir)
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                    }
+                }
+                .onPreviewKeyEvent { event ->
+                    val systemMediaAction = findSystemMediaActionForKey(event.key)
+                    if (systemMediaAction != null) {
+                        if (event.type == KeyEventType.KeyDown) {
+                            handleSystemMediaAction(systemMediaAction, SystemMediaSource.ComposeKey)
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                    val capturing = state.capturingHotkey
+                    if (state.activeModal == ActiveModal.Shortcuts && capturing != null) {
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                        if (event.key == Key.Escape) {
+                            store.cancelHotkeyCapture()
+                            return@onPreviewKeyEvent true
+                        }
+                        if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || event.isShiftPressed) {
+                            return@onPreviewKeyEvent true
+                        }
+                        val keyName = HotkeyKeyCatalog.nameForKey(event.key)
+                        if (keyName != null) {
+                            store.assignHotkey(capturing.first, capturing.second, keyName)
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                        when {
+                            state.activeModal != null -> {
+                                store.closeModal()
+                                true
+                            }
+                            state.player.fullscreenOpen -> {
+                                store.setFullscreen(false)
+                                true
+                            }
+                            state.trackInfoPanel != null -> {
+                                store.closeTrackInfoPanel()
+                                true
+                            }
+                            else -> false
+                        }
+                    } else {
+                        false
+                    }
+                }
+                .onKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    if (state.activeModal == ActiveModal.Shortcuts) return@onKeyEvent false
+                    if (textInputFocusTracker.isFocused) return@onKeyEvent false
+                    if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || event.isShiftPressed) return@onKeyEvent false
+                    when (findHotkeyActionForKey(state.hotkeys, event.key)) {
+                        HotkeyAction.TogglePlay -> {
+                            store.togglePlayPause()
+                            true
+                        }
+                        HotkeyAction.NextTrack -> {
+                            store.nextTrack()
+                            true
+                        }
+                        HotkeyAction.PrevTrack -> {
+                            store.prevTrack()
+                            true
+                        }
+                        HotkeyAction.ToggleLike -> {
+                            state.player.currentTrack?.let(store::toggleLike)
+                            true
+                        }
+                        HotkeyAction.ToggleMute -> {
+                            store.toggleMute()
+                            true
+                        }
+                        HotkeyAction.ToggleShuffle -> {
+                            store.toggleShuffle()
+                            true
+                        }
+                        HotkeyAction.CycleRepeat -> {
+                            store.cycleRepeat()
+                            true
+                        }
+                        HotkeyAction.SeekBackward -> {
+                            store.seekBy(-5f)
+                            true
+                        }
+                        HotkeyAction.SeekForward -> {
+                            store.seekBy(5f)
+                            true
+                        }
+                        HotkeyAction.VolumeUp -> {
+                            store.setVolume(state.player.volume + 0.05f)
+                            true
+                        }
+                        HotkeyAction.VolumeDown -> {
+                            store.setVolume(state.player.volume - 0.05f)
+                            true
+                        }
+                        HotkeyAction.ToggleFullscreen -> {
+                            if (state.player.currentTrack != null) {
+                                store.setFullscreen(!state.player.fullscreenOpen)
+                            }
+                            true
+                        }
+                        null -> false
+                    }
+                },
+    ) {
+        val shellWidth = maxWidth
+        val narrow = shellWidth < 680.dp
+
+        if (narrow) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .then(
+                            if (isWave) {
+                                Modifier.background(Brush.verticalGradient(waveStops))
+                            } else {
+                                Modifier.background(colors.backgroundColorPrimaryEnabledContent)
+                            },
+                        ),
+                ) {
+                    pageContent(true)
+                }
+                MiniPlayer(
+                    player = state.player,
+                    isLiked = state.player.currentTrack?.id in state.likedTrackIds,
+                    onTogglePlay = store::togglePlayPause,
+                    onToggleLike = { state.player.currentTrack?.let(store::toggleLike) },
+                    onOpenFullscreen = { store.setFullscreen(true) },
+                )
+                val renderMobileNavbar: @Composable () -> Unit = {
+                    MobileNavbar(
+                        currentRoute = state.route,
+                        accountName = state.accountName,
+                        accountLogin = state.accountLogin,
+                        avatarUrl = state.avatarUrl,
+                        hasPlus = state.hasPlus,
+                        darkTheme = state.darkTheme,
+                        themeMode = state.themeMode,
+                        lang = state.lang,
+                        onSelectRoute = store::navigate,
+                        onOpenHistory = { store.navigate(AppRoute.History) },
+                        onToggleTheme = store::toggleTheme,
+                        onSetDarkTheme = store::setDarkTheme,
+                        onSetThemeMode = store::setThemeMode,
+                        onSelectLang = store::setLang,
+                        onOpenSettings = { store.navigate(AppRoute.Settings) },
+                        onOpenShortcuts = { store.openModal(ActiveModal.Shortcuts) },
+                        onLogout = onLogout,
+                        modifier = if (isWave) Modifier.background(Color.Black) else Modifier,
+                    )
+                }
+                if (isWave) {
+                    val typo = YaWaveTheme.typography
+                    YaWaveTheme(
+                        dark = true,
+                        customAccent = state.customAccent,
+                        bodyFontFamily = typo.bodyFontFamily,
+                        headlineFontFamily = typo.headlineFontFamily,
+                    ) {
+                        renderMobileNavbar()
+                    }
+                } else {
+                    renderMobileNavbar()
+                }
+            }
+        } else {
+            val typo = YaWaveTheme.typography
+            Row(modifier = Modifier.fillMaxSize()) {
+                val renderNavbar: @Composable () -> Unit = {
+                    DesktopNavbar(
+                        currentRoute = state.route,
+                        collapsed = state.sidebarCollapsed,
+                        pins = state.pins,
+                        accountName = state.accountName,
+                        accountLogin = state.accountLogin,
+                        avatarUrl = state.avatarUrl,
+                        hasPlus = state.hasPlus,
+                        darkTheme = state.darkTheme,
+                        themeMode = state.themeMode,
+                        lang = state.lang,
+                        hideNavTrends = state.hideNavTrends,
+                        hideNavConcerts = state.hideNavConcerts,
+                        hideNavNonMusic = state.hideNavNonMusic,
+                        likesCover = state.resolvedLikesCover,
+                        onSelectRoute = store::navigate,
+                        onToggleCollapse = store::toggleSidebar,
+                        onOpenPin = store::openPin,
+                        onUnpinPin = { pin -> store.togglePin(pin.target) },
+                        onOpenHistory = { store.navigate(AppRoute.History) },
+                        onToggleTheme = store::toggleTheme,
+                        onSetDarkTheme = store::setDarkTheme,
+                        onSetThemeMode = store::setThemeMode,
+                        onSelectLang = store::setLang,
+                        onOpenSettings = { store.navigate(AppRoute.Settings) },
+                        onOpenShortcuts = { store.openModal(ActiveModal.Shortcuts) },
+                        onLogout = onLogout,
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .then(if (isWave) Modifier.background(Color.Black) else Modifier),
+                    )
+                }
+                if (isWave) {
+                    YaWaveTheme(
+                        dark = true,
+                        customAccent = state.customAccent,
+                        bodyFontFamily = typo.bodyFontFamily,
+                        headlineFontFamily = typo.headlineFontFamily,
+                    ) {
+                        renderNavbar()
+                    }
+                } else {
+                    renderNavbar()
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                ) {
+                    // Content Frame: seamless pure black on WavePage (no border), rounded 16dp frame on other pages.
+                    // Right TrackInfoSidePanel overlays main content instead of squeezing it.
+                    val frameShape = RoundedCornerShape(sizes.radiusSizeXl)
+                    val trackPanel = state.trackInfoPanel
+                    var lastTrackPanel by remember { mutableStateOf(trackPanel) }
+                    if (trackPanel != null) {
+                        lastTrackPanel = trackPanel
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .then(
+                                if (isWave) {
+                                    Modifier.background(Color.Black)
+                                } else {
+                                    Modifier.padding(top = 8.dp, start = 12.dp, end = 12.dp)
+                                },
+                            ),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (isWave) {
+                                        Modifier.background(Color.Black)
+                                    } else {
+                                        Modifier
+                                            .clip(frameShape)
+                                            .background(colors.backgroundColorPrimaryEnabledContent)
+                                            .border(1.dp, colors.outlineColorPrimaryDisabled, frameShape)
+                                    },
+                                ),
+                        ) {
+                            pageContent(false)
+                        }
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = trackPanel != null,
+                            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 6 },
+                            exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                                slideOutHorizontally(tween(160, easing = FastOutSlowInEasing)) { it / 8 },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxHeight()
+                                .then(
+                                    if (isWave) {
+                                        Modifier.padding(top = 8.dp, end = 12.dp, bottom = 12.dp)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .width(if (shellWidth < 1100.dp) 310.dp else 356.dp),
+                        ) {
+                            val activePanel = trackPanel ?: lastTrackPanel
+                            if (activePanel != null) {
+                                TrackInfoSidePanel(
+                                    panel = activePanel,
+                                    likedTrackIds = state.likedTrackIds,
+                                    currentTrackId = state.player.currentTrack?.id,
+                                    isPlaying = state.player.isPlaying,
+                                    onClose = store::closeTrackInfoPanel,
+                                    onPlayTrack = { t ->
+                                        if (t.id == state.player.currentTrack?.id) {
+                                            store.togglePlayPause()
+                                        } else {
+                                            store.playQueue(
+                                                tracks = listOf(t),
+                                                startIndex = 0,
+                                                sourceTitle = t.title,
+                                                sourceHeader = strings.track,
+                                            )
+                                        }
+                                    },
+                                    onToggleLike = store::toggleLike,
+                                    onOpenAlbum = { target, title -> store.openTarget(target, title) },
+                                    onOpenArtist = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
+                                    onOpenFullLyrics = { store.toggleSidePanel(PlayerSidePanel.Lyrics) },
+                                    onPlaySimilar = { tracks, idx ->
+                                        store.playOrToggleQueueTrack(tracks, idx, strings.similarTracks, sourceHeader = strings.similarTracks)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .shadow(
+                                            elevation = 24.dp,
+                                            shape = frameShape,
+                                            ambientColor = Color.Black.copy(alpha = 0.45f),
+                                            spotColor = Color.Black.copy(alpha = 0.55f),
+                                        ),
+                                )
+                            }
+                        }
+                    }
+                    if (!isWave) {
+                        Spacer(Modifier.height(sizes.spacerSizeM))
+                        DesktopPlayerBar(
+                            player = state.player,
+                            audioQuality = state.audioQuality,
+                            isLiked = state.player.currentTrack?.id in state.likedTrackIds,
+                            isDisliked = state.player.currentTrack?.id in state.dislikedTrackIds,
+                            onTogglePlay = store::togglePlayPause,
+                            onPrev = store::prevTrack,
+                            onNext = store::nextTrack,
+                            onSeek = store::seekTo,
+                            onSeekBy = store::seekBy,
+                            onToggleLike = { state.player.currentTrack?.let(store::toggleLike) },
+                            onToggleDislike = { state.player.currentTrack?.let(store::toggleDislike) },
+                            onToggleShuffle = store::toggleShuffle,
+                            onCycleRepeat = store::cycleRepeat,
+                            onVolumeChange = store::setVolume,
+                            onToggleMute = store::toggleMute,
+                            onOpenQueue = { store.toggleSidePanel(PlayerSidePanel.Queue) },
+                            onOpenLyrics = { store.toggleSidePanel(PlayerSidePanel.Lyrics) },
+                            onOpenSoundSettings = {
+                                if (state.activeModal is ActiveModal.SoundSettings) {
+                                    store.closeModal()
+                                } else {
+                                    store.openModal(ActiveModal.SoundSettings)
+                                }
+                            },
+                            soundSettingsOpen = state.activeModal is ActiveModal.SoundSettings,
+                            onOpenFullscreen = { store.setFullscreen(true) },
+                            onOpenTrackMenu = { track -> store.openModal(ActiveModal.TrackMenu(track)) },
+                            onArtistClick = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
+                            onTrackTitleClick = { track -> store.onTrackTitleClick(track) },
+                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = state.player.fullscreenOpen,
+            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 18 },
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 18 },
+        ) {
+            FullscreenPlayer(
+                player = state.player,
+                narrow = narrow,
+                likedTrackIds = state.likedTrackIds,
+                dislikedTrackIds = state.dislikedTrackIds,
+                onClose = { store.setFullscreen(false) },
+                onTogglePlay = store::togglePlayPause,
+                onPrev = store::prevTrack,
+                onNext = store::nextTrack,
+                onSeek = store::seekTo,
+                onSeekBy = store::seekBy,
+                onToggleLike = store::toggleLike,
+                onToggleDislike = store::toggleDislike,
+                onToggleShuffle = store::toggleShuffle,
+                onCycleRepeat = store::cycleRepeat,
+                onSelectSidePanel = { panel ->
+                    store.toggleSidePanel(panel)
+                },
+                onSelectQueueIndex = store::selectQueueIndex,
+                onPlaySimilar = { tracks, idx -> store.playOrToggleQueueTrack(tracks, idx, strings.similarTracks) },
+                onOpenAlbum = { _, _ ->
+                    state.player.currentTrack?.let(store::onTrackTitleClick)
+                },
+                onArtistClick = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
+            )
+        }
+
+        var lastNarrowTrackPanel by remember { mutableStateOf(state.trackInfoPanel) }
+        if (state.trackInfoPanel != null) {
+            lastNarrowTrackPanel = state.trackInfoPanel
+        }
+        AnimatedVisibility(
+            visible = narrow && state.trackInfoPanel != null,
+            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 10 },
+            exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { it / 12 },
+        ) {
+            val activeNarrowPanel = state.trackInfoPanel ?: lastNarrowTrackPanel
+            if (activeNarrowPanel != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .padding(12.dp),
+                ) {
+                    TrackInfoSidePanel(
+                        panel = activeNarrowPanel,
+                        likedTrackIds = state.likedTrackIds,
+                        currentTrackId = state.player.currentTrack?.id,
+                        isPlaying = state.player.isPlaying,
+                        onClose = store::closeTrackInfoPanel,
+                        onPlayTrack = { t ->
+                            if (t.id == state.player.currentTrack?.id) {
+                                store.togglePlayPause()
+                            } else {
+                                store.playQueue(listOf(t), 0, t.title, sourceHeader = strings.track)
+                            }
+                        },
+                        onToggleLike = store::toggleLike,
+                        onOpenAlbum = { target, title ->
+                            store.closeTrackInfoPanel()
+                            store.openTarget(target, title)
+                        },
+                        onOpenArtist = { artistId ->
+                            store.closeTrackInfoPanel()
+                            store.navigate(AppRoute.Artist(artistId))
+                        },
+                        onOpenFullLyrics = {
+                            store.closeTrackInfoPanel()
+                            store.toggleSidePanel(PlayerSidePanel.Lyrics)
+                        },
+                        onPlaySimilar = { tracks, idx ->
+                            store.playOrToggleQueueTrack(tracks, idx, strings.similarTracks, sourceHeader = strings.similarTracks)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+
+        state.activeModal?.let { modal ->
+            modalOverlay(modal, onLogout)
+        }
+
+        var lastToast by remember { mutableStateOf(state.toast) }
+        if (state.toast != null) {
+            lastToast = state.toast
+        }
+        AnimatedVisibility(
+            visible = state.toast != null,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = if (narrow) 132.dp else 96.dp),
+        ) {
+            val msg = state.toast ?: lastToast.orEmpty()
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(100.dp))
+                    .background(colors.backgroundColorPrimaryEnabledPopover)
+                    .border(1.dp, colors.outlineColorPrimaryDisabled, RoundedCornerShape(100.dp))
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = msg,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = YaWaveTheme.typography.fontSizeLabelM,
+                )
+            }
+        }
+    }
+    }
+}

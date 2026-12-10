@@ -1,0 +1,1953 @@
+package com.yawave.app.ui.screens
+
+import androidx.compose.animation.AnimatedContent
+import com.yawave.app.ui.i18n.LocalStrings
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.MarqueeAnimationMode
+import androidx.compose.foundation.MarqueeSpacing
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.yawave.app.network.ApiTarget
+import com.yawave.app.network.Fmt
+import com.yawave.app.network.model.RgbColor as ApiRgbColor
+import com.yawave.app.network.model.WheelItem
+import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.components.resolveCoverUrl
+import com.yawave.app.ui.components.LocalTrackMenuCallbacks
+import com.yawave.app.ui.components.TrackDropdownMenu
+import com.yawave.app.ui.components.WaveTuneDropdown
+import com.yawave.app.ui.components.WaveVibeDropdownMenu
+import com.yawave.app.ui.components.YaAnchoredPopup
+import com.yawave.app.ui.components.YaCircleButton
+import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.YaIconButton
+import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.YaVerticalVolumeSlider
+import com.yawave.app.ui.state.ActiveModal
+import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.WaveAnimationStyle
+import com.yawave.app.ui.theme.YaWaveTheme
+import com.yawave.app.ui.wave.OriginalVibeRenderer
+import com.yawave.app.ui.wave.VibePalette
+import com.yawave.app.ui.wave.VibeUniforms
+import com.yawave.app.ui.wave.VibeWorkerState
+import com.yawave.app.ui.wave.createPremulRgbaBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+internal data class WaveDesktopLayout(
+    val headerY: Dp,
+    val titleTop: Dp,
+    val titleAreaH: Dp,
+    val coverSize: Dp,
+    val coverY: Dp,
+    val pillY: Dp,
+    val transportY: Dp,
+    val tuneY: Dp,
+    val auraCenterY: Float,
+)
+
+internal fun computeWaveDesktopLayout(maxHeight: Dp, canPinWave: Boolean): WaveDesktopLayout {
+    val wh = maxHeight + 20.dp
+    val dpShift = maxOf(wh - 248.dp, minOf(wh - 200.dp, 600.dp)) - 600.dp
+    val dbShift = maxOf(wh / 2f - 458.dp, minOf(wh / 2f - 442.dp, (-42).dp)) + 42.dp
+    val auraCenterY = if (maxHeight > 0.dp) ((284.dp + dbShift) / maxHeight).coerceIn(0.25f, 0.65f) else 0.42f
+    val defaultHeaderY = if (canPinWave) 24.dp else 38.dp
+    val defaultTitleTop = if (canPinWave) 84.dp else 98.dp
+    val defaultCoverY = (384.dp + dpShift).coerceAtLeast(defaultTitleTop + 96.dp)
+    val defaultPillY = defaultCoverY + 112.dp
+    val defaultTransportY = defaultCoverY + 196.dp
+    val defaultTuneY = defaultCoverY + 280.dp
+    val tunePillHeight = 38.dp
+    val bottomMargin = 16.dp
+
+    if (defaultTuneY + tunePillHeight + bottomMargin <= maxHeight) {
+        return WaveDesktopLayout(
+            headerY = defaultHeaderY,
+            titleTop = defaultTitleTop,
+            titleAreaH = (defaultCoverY - 2.dp - defaultTitleTop).coerceAtLeast(72.dp),
+            coverSize = 96.dp,
+            coverY = defaultCoverY,
+            pillY = defaultPillY,
+            transportY = defaultTransportY,
+            tuneY = defaultTuneY,
+            auraCenterY = auraCenterY,
+        )
+    }
+
+    val headerY = if (maxHeight < 480.dp) 12.dp else 20.dp
+    val tuneY = (maxHeight - bottomMargin - tunePillHeight).coerceAtLeast(180.dp)
+    val transportGap = if (maxHeight < 480.dp) 10.dp else 18.dp
+    val transportY = (tuneY - 64.dp - transportGap).coerceAtLeast(108.dp)
+    val pillGap = if (maxHeight < 480.dp) 10.dp else 16.dp
+    val pillY = (transportY - 64.dp - pillGap).coerceAtLeast(52.dp)
+    val coverGap = if (maxHeight < 480.dp) 8.dp else 14.dp
+
+    val coverSize = when {
+        maxHeight < 460.dp -> 56.dp
+        maxHeight < 520.dp -> 72.dp
+        else -> 86.dp
+    }
+    val coverY = (pillY - coverSize - coverGap).coerceAtLeast(headerY + 24.dp)
+    val titleTop = (headerY + 28.dp).coerceAtMost((coverY - 32.dp).coerceAtLeast(headerY + 18.dp))
+    val titleAreaH = (coverY - 4.dp - titleTop).coerceAtLeast(32.dp)
+    return WaveDesktopLayout(
+        headerY = headerY,
+        titleTop = titleTop,
+        titleAreaH = titleAreaH,
+        coverSize = coverSize,
+        coverY = coverY,
+        pillY = pillY,
+        transportY = transportY,
+        tuneY = tuneY,
+        auraCenterY = auraCenterY,
+    )
+}
+
+@Composable
+fun WavePage(
+    state: AppUiState,
+    store: AppStore,
+    narrow: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val wave = state.wave
+    val selected = wave.selectedItem
+    val currentTrack = state.player.currentTrack
+    val isPlayingWave = state.player.isPlaying && currentTrack != null
+    val sourceLabel = state.player.sourceTitle.ifEmpty {
+        selected?.name?.ifEmpty { strings.myWave } ?: strings.myWave
+    }
+    val stageTitle = if (isPlayingWave && currentTrack.artists.isNotBlank()) {
+        currentTrack.artists
+    } else {
+        selected?.name?.ifEmpty { strings.myWave } ?: strings.myWave
+    }
+    var tuneOpen by remember { mutableStateOf(false) }
+    var volumeOpen by remember { mutableStateOf(false) }
+    var volumeIconHovered by remember { mutableStateOf(false) }
+    var volumePopupHovered by remember { mutableStateOf(false) }
+    var volumeDragging by remember { mutableStateOf(false) }
+    var trackMenuOpen by remember { mutableStateOf(false) }
+    val trackMenuCallbacks = LocalTrackMenuCallbacks.current
+    val currentVolume by rememberUpdatedState(state.player.volume)
+    val currentMuted by rememberUpdatedState(state.player.muted)
+    LaunchedEffect(volumeIconHovered, volumePopupHovered, volumeDragging) {
+        if (volumeIconHovered || volumePopupHovered || volumeDragging) {
+            volumeOpen = true
+        } else {
+            kotlinx.coroutines.delay(200)
+            volumeOpen = false
+        }
+    }
+    val activeStation = wave.activeStation
+    val canPinWave = activeStation.isNotBlank() && activeStation != com.yawave.app.network.model.WAVE
+    val isWavePinned = canPinWave && state.pins.any { it.target == "station:$activeStation" }
+    val topHeaderLabel = remember(state.player.sourceHeader, state.player.sourceTitle, sourceLabel) {
+        val h = state.player.sourceHeader
+        val t = state.player.sourceTitle
+        when {
+            h.isNotBlank() && t.isNotBlank() && h != t -> "$h «$t»"
+            t.isNotBlank() -> t
+            else -> sourceLabel
+        }
+    }
+
+    val isLiked = currentTrack?.id in state.likedTrackIds
+    val isDisliked = currentTrack?.id in state.dislikedTrackIds
+    var likePulseCount by remember { mutableIntStateOf(0) }
+    var prevLikedTrackId by remember { mutableStateOf<String?>(null) }
+    var prevWasLiked by remember { mutableStateOf(false) }
+    LaunchedEffect(currentTrack?.id, isLiked) {
+        val id = currentTrack?.id
+        if (id != null && id == prevLikedTrackId && !prevWasLiked && isLiked) {
+            likePulseCount++
+        }
+        prevLikedTrackId = id
+        prevWasLiked = isLiked
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        if (narrow) {
+            WaveBackgroundAnimation(
+                style = state.waveAnimationStyle,
+                accentRgb = state.activeWaveColor,
+                isPlaying = isPlayingWave,
+                likePulseCount = likePulseCount,
+                centerXFraction = 0.5f,
+                centerYFraction = 0.42f,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Column(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = sourceLabel,
+                    fontFamily = typo.headlineFontFamily,
+                    color = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.85f),
+                    fontSize = typo.fontSizeLabelL,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    FitWaveTitle(
+                        text = stageTitle,
+                        maxLines = 2,
+                        compact = true,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    )
+                    if (currentTrack != null) {
+                        Spacer(Modifier.height(14.dp))
+                        CoverImage(
+                            url = currentTrack.cover,
+                            size = 76.dp,
+                            cornerRadius = 8.dp,
+                            requestPx = 200,
+                            modifier = Modifier
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { store.setFullscreen(true) },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        val narrowTitleHover = remember { MutableInteractionSource() }
+                        val narrowTitleHovered by narrowTitleHover.collectIsHoveredAsState()
+                        val narrowShowTime = narrowTitleHovered && state.player.durationSec > 0f
+                        val narrowDisplayTitle = if (!state.player.isPlaying && currentTrack.artists.isNotBlank()) {
+                            "${currentTrack.artists} - ${currentTrack.title}"
+                        } else {
+                            currentTrack.title
+                        }
+                        val narrowTitleTarget: String? = if (narrowShowTime) null else narrowDisplayTitle
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .hoverable(narrowTitleHover),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AnimatedContent(
+                                targetState = narrowTitleTarget,
+                                transitionSpec = {
+                                    (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                        slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 3 })
+                                        .togetherWith(
+                                            fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+                                                slideOutVertically(tween(130, easing = FastOutSlowInEasing)) { -it / 3 },
+                                        )
+                                        .using(null)
+                                },
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                                label = "waveNarrowTitleTransition",
+                            ) { targetTitle ->
+                                if (targetTitle == null) {
+                                    Text(
+                                        text = "${Fmt.mmss(state.player.positionSec)} / ${Fmt.mmss(state.player.durationSec)}",
+                                        fontFamily = typo.headlineFontFamily,
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        fontSize = typo.fontSizeLabelL,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                } else {
+                                    key(currentTrack.id, targetTitle) {
+                                        Text(
+                                            text = targetTitle,
+                                            fontFamily = typo.headlineFontFamily,
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            fontSize = typo.fontSizeLabelL,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.basicMarquee(
+                                                iterations = Int.MAX_VALUE,
+                                                animationMode = MarqueeAnimationMode.Immediately,
+                                                repeatDelayMillis = 1200,
+                                                initialDelayMillis = 1200,
+                                                spacing = MarqueeSpacing(40.dp),
+                                                velocity = 36.dp,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    ) {
+                        YaIconButton(
+                            icon = YaIconId.Prev,
+                            onClick = store::prevTrack,
+                            onHoldRepeat = { store.seekBy(-0.5f) },
+                            size = 40.dp,
+                            iconSize = 22.dp,
+                            tint = Color.White.copy(alpha = 0.8f),
+                        )
+                        WavePlayButton(
+                            isPlaying = isPlayingWave,
+                            onClick = {
+                                if (currentTrack != null) store.togglePlayPause() else store.playWave()
+                            },
+                        )
+                        YaIconButton(
+                            icon = YaIconId.Next,
+                            onClick = store::nextTrack,
+                            onHoldRepeat = { store.seekBy(0.5f) },
+                            size = 40.dp,
+                            iconSize = 22.dp,
+                            tint = Color.White.copy(alpha = 0.8f),
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Box {
+                        WaveTunePill(
+                            badgeCount = wave.selectedSettings.size,
+                            onClick = {
+                                tuneOpen = !tuneOpen
+                                if (tuneOpen && wave.settingGroups.isEmpty()) {
+                                    store.loadWaveSettings()
+                                }
+                            },
+                        )
+                        WaveTuneDropdown(
+                            expanded = tuneOpen,
+                            onDismiss = { tuneOpen = false },
+                            settingGroups = wave.settingGroups,
+                            selectedSettings = wave.selectedSettings,
+                            onToggleSetting = store::toggleWaveSetting,
+                            onApply = { store.playWave() },
+                            onClear = store::clearWaveSettings,
+                            onSelectOption = store::selectWaveSettingOption,
+                            loading = wave.settingsLoading,
+                            error = wave.settingsError,
+                            onRetry = store::loadWaveSettings,
+                        )
+                    }
+                }
+
+                if (wave.wheel.isNotEmpty()) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        itemsIndexed(wave.wheel) { idx, item ->
+                            WheelCard(
+                                item = item,
+                                selected = idx == wave.selectedWheelIndex,
+                                onClick = {
+                                    store.selectWheelItem(idx)
+                                    store.playWave(item.seeds, titleOverride = item.name)
+                                },
+                            )
+                        }
+                    }
+                } else if (wave.loading) {
+                    YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                }
+            }
+            return
+        }
+
+        // Desktop: Exact yamusic-rs vertical layout formulas with responsive compression so buttons never disappear
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val pageWidth = maxWidth
+            val layout = computeWaveDesktopLayout(maxHeight = maxHeight, canPinWave = canPinWave)
+
+            val wheelWeight = when {
+                pageWidth < 520.dp -> 0.26f
+                pageWidth < 860.dp -> 0.34f
+                else -> 0.40f
+            }
+            val stageWeight = 1f - wheelWeight
+
+            // Full-bleed animated Wave background centered on the right stage
+            WaveBackgroundAnimation(
+                style = state.waveAnimationStyle,
+                accentRgb = state.activeWaveColor,
+                isPlaying = isPlayingWave,
+                likePulseCount = likePulseCount,
+                centerXFraction = wheelWeight + stageWeight / 2f,
+                centerYFraction = layout.auraCenterY,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            Row(modifier = Modifier.fillMaxSize()) {
+            // Left: Curved Arc Vibe Wheel (exact Yandex Music geometry)
+            Box(
+                modifier = Modifier
+                    .weight(wheelWeight)
+                    .fillMaxHeight(),
+            ) {
+                if (wave.loading && wave.wheel.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                    }
+                } else if (wave.wheel.isNotEmpty()) {
+                    WaveArcWheel(
+                        items = wave.wheel,
+                        selectedIndex = wave.selectedWheelIndex,
+                        onSelect = { idx, item ->
+                            store.selectWheelItem(idx)
+                            store.playWave(item.seeds, titleOverride = item.name)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+
+            // Right: Wave Stage positioned with exact yamusic-rs coordinates + responsive shrink protection
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(stageWeight)
+                    .fillMaxHeight()
+                    .padding(horizontal = if (pageWidth < 860.dp) 12.dp else 32.dp),
+            ) {
+                val stageCompact = maxWidth < 460.dp
+                val stageTight = maxWidth < 380.dp
+                val stageUltraTight = maxWidth < 310.dp
+
+                val controlCircleSize = when {
+                    stageUltraTight -> 34.dp
+                    stageTight -> 40.dp
+                    else -> 48.dp
+                }
+
+                val pillSpacing = when {
+                    stageUltraTight -> 3.dp
+                    else -> 4.dp
+                }
+
+                // Top source label
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = layout.headerY),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = topHeaderLabel,
+                        fontFamily = typo.headlineFontFamily,
+                        color = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.85f),
+                        fontSize = typo.fontSizeHeadlineXs,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 360.dp),
+                    )
+                    if (canPinWave) {
+                        YaIconButton(
+                            icon = YaIconId.CloseSmall,
+                            onClick = { store.playWave(seedOverride = listOf(com.yawave.app.network.model.WAVE), titleOverride = strings.myWave, headerOverride = strings.myWave) },
+                            size = 24.dp,
+                            iconSize = 14.dp,
+                            tint = Color.White.copy(alpha = 0.7f),
+                            hoverTint = Color.White,
+                            contentDescription = strings.backToMyWave,
+                        )
+                    }
+                }
+
+                // Giant Wave Title centered between titleTop and coverY
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = layout.titleTop)
+                        .fillMaxWidth()
+                        .height(layout.titleAreaH),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AnimatedContent(
+                        targetState = stageTitle,
+                        transitionSpec = {
+                            fadeIn(tween(320, easing = FastOutSlowInEasing))
+                                .togetherWith(fadeOut(tween(180, easing = FastOutSlowInEasing)))
+                        },
+                        label = "waveStageTitleFade",
+                    ) { titleText ->
+                        FitWaveTitle(
+                            text = titleText,
+                            maxLines = 2,
+                            compact = layout.titleAreaH < 64.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                // Track cover
+                if (currentTrack != null) {
+                    val coverInteraction = remember { MutableInteractionSource() }
+                    val coverHovered by coverInteraction.collectIsHoveredAsState()
+
+                    val coverScale by animateFloatAsState(
+                        targetValue = if (coverHovered) 1.02f else 1f,
+                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                        label = "waveCoverHoverScale",
+                    )
+                    CoverImage(
+                        url = currentTrack.cover,
+                        size = layout.coverSize,
+                        cornerRadius = 10.dp,
+                        requestPx = 200,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = layout.coverY)
+                            .scale(coverScale)
+                            .hoverable(coverInteraction)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(interactionSource = coverInteraction, indication = null) {
+                                if (!currentTrack.albumId.isNullOrBlank()) {
+                                    store.openTarget(ApiTarget.album(currentTrack.albumId), currentTrack.albumTitle)
+                                } else {
+                                    store.setFullscreen(true)
+                                }
+                            },
+                    )
+
+                    // Translucent pill bar: [Volume] [Dislike] [   Track Title   ] [Like] [More ...]
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = layout.pillY)
+                            .fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(pillSpacing, Alignment.CenterHorizontally),
+                    ) {
+                            Box(
+                                modifier = Modifier.pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            when (event.type) {
+                                                PointerEventType.Enter, PointerEventType.Move -> volumeIconHovered = true
+                                                PointerEventType.Exit -> volumeIconHovered = false
+                                                PointerEventType.Scroll -> {
+                                                    val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                                                    if (dy != 0f) {
+                                                        event.changes.forEach { it.consume() }
+                                                        val base = if (currentMuted) 0f else currentVolume
+                                                        val delta = if (dy < 0f) 0.05f else -0.05f
+                                                        store.setVolume((base + delta).coerceIn(0f, 1f))
+                                                    }
+                                                }
+                                                else -> Unit
+                                            }
+                                        }
+                                    }
+                                },
+                            ) {
+                                WaveControlCircle(
+                                    icon = if (state.player.muted || state.player.volume <= 0f) YaIconId.VolumeOff else YaIconId.Volume,
+                                    onClick = store::toggleMute,
+                                    size = controlCircleSize,
+                                    contentDescription = strings.volume,
+                                )
+                                YaAnchoredPopup(
+                                    expanded = volumeOpen,
+                                    onDismissRequest = {
+                                        volumeIconHovered = false
+                                        volumePopupHovered = false
+                                        volumeDragging = false
+                                        volumeOpen = false
+                                    },
+                                    preferAbove = true,
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    gap = 0.dp,
+                                    focusable = false,
+                                ) {
+                                    DisposableEffect(Unit) {
+                                        onDispose {
+                                            volumePopupHovered = false
+                                            volumeDragging = false
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .pointerInput(Unit) {
+                                                awaitPointerEventScope {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                        when (event.type) {
+                                                            PointerEventType.Enter, PointerEventType.Move -> {
+                                                                val pos = event.changes.firstOrNull()?.position
+                                                                volumePopupHovered = pos != null &&
+                                                                    pos.x in 0f..size.width.toFloat() &&
+                                                                    pos.y in 0f..size.height.toFloat()
+                                                            }
+                                                            PointerEventType.Exit -> volumePopupHovered = false
+                                                            PointerEventType.Release -> {
+                                                                val pos = event.changes.firstOrNull()?.position
+                                                                if (pos == null ||
+                                                                    pos.x !in 0f..size.width.toFloat() ||
+                                                                    pos.y !in 0f..size.height.toFloat()
+                                                                ) {
+                                                                    volumePopupHovered = false
+                                                                }
+                                                            }
+                                                            else -> Unit
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            .padding(bottom = 8.dp),
+                                    ) {
+                                        YaVerticalVolumeSlider(
+                                            volume = state.player.volume,
+                                            muted = state.player.muted,
+                                            onVolumeChange = store::setVolume,
+                                            onToggleMute = store::toggleMute,
+                                            onDraggingChange = { volumeDragging = it },
+                                        )
+                                    }
+                                }
+                            }
+
+                            WaveControlCircle(
+                                icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
+                                tint = if (isDisliked) colors.messageColorErrorTextEnabled else Color.White.copy(alpha = 0.85f),
+                                onClick = { store.toggleDislike(currentTrack) },
+                                size = controlCircleSize,
+                                contentDescription = strings.dislike,
+                            )
+
+                            // Track title pill: click opens fullscreen, hold or drag scrubs following cursor
+                            WaveTrackTitlePill(
+                                trackId = currentTrack.id,
+                                title = currentTrack.title,
+                                artists = currentTrack.artists,
+                                progress = state.player.progress,
+                                durationSec = state.player.durationSec,
+                                isPlaying = state.player.isPlaying,
+                                stageTight = stageTight,
+                                stageUltraTight = stageUltraTight,
+                                onSeek = store::seekTo,
+                                onClick = { store.setFullscreen(true) },
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .widthIn(min = if (stageUltraTight) 64.dp else 120.dp, max = 346.dp),
+                            )
+
+                            WaveControlCircle(
+                                icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                                tint = Color.White.copy(alpha = 0.72f),
+                                onClick = { store.toggleLike(currentTrack) },
+                                size = controlCircleSize,
+                                contentDescription = strings.like,
+                            )
+
+                            Box {
+                                WaveControlCircle(
+                                    icon = YaIconId.More,
+                                    onClick = { trackMenuOpen = !trackMenuOpen },
+                                    size = controlCircleSize,
+                                    contentDescription = strings.trackMenu,
+                                )
+                                if (trackMenuCallbacks != null) {
+                                    WaveVibeDropdownMenu(
+                                        track = currentTrack,
+                                        expanded = trackMenuOpen,
+                                        onDismiss = { trackMenuOpen = false },
+                                        canPinWave = canPinWave,
+                                        isWavePinned = isWavePinned,
+                                        repeatMode = state.player.repeatMode,
+                                        callbacks = trackMenuCallbacks,
+                                        onTogglePinWave = { store.togglePin("station:$activeStation") },
+                                        onCycleRepeat = store::cycleRepeat,
+                                        onOpenSoundSettings = { store.openModal(ActiveModal.SoundSettings) },
+                                        preferAbove = true,
+                                        horizontalAlignment = Alignment.End,
+                                    )
+                                }
+                            }
+                    }
+                }
+
+                // Prev / Big Play-Pause / Next
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = layout.transportY),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (stageTight) 16.dp else 28.dp),
+                ) {
+                    YaIconButton(
+                        icon = YaIconId.Prev,
+                        onClick = store::prevTrack,
+                        onHoldRepeat = { store.seekBy(-0.5f) },
+                        enabled = state.player.index > 0,
+                        size = 40.dp,
+                        iconSize = 22.dp,
+                        tint = if (state.player.index > 0) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.25f),
+                        contentDescription = strings.previous,
+                    )
+                    WavePlayButton(
+                        isPlaying = isPlayingWave,
+                        onClick = {
+                            if (currentTrack != null) store.togglePlayPause() else store.playWave()
+                        },
+                    )
+                    YaIconButton(
+                        icon = YaIconId.Next,
+                        onClick = store::nextTrack,
+                        onHoldRepeat = { store.seekBy(0.5f) },
+                        enabled = currentTrack != null,
+                        size = 40.dp,
+                        iconSize = 22.dp,
+                        tint = if (currentTrack != null) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.25f),
+                        contentDescription = strings.next,
+                    )
+                }
+
+                // Anchored strings.tuneWaveShort pill button + WaveTuneDropdown popover
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = layout.tuneY),
+                ) {
+                    WaveTunePill(
+                        badgeCount = wave.selectedSettings.size,
+                        onClick = {
+                            tuneOpen = !tuneOpen
+                            if (tuneOpen && wave.settingGroups.isEmpty()) {
+                                store.loadWaveSettings()
+                            }
+                        },
+                    )
+                    WaveTuneDropdown(
+                        expanded = tuneOpen,
+                        onDismiss = { tuneOpen = false },
+                        settingGroups = wave.settingGroups,
+                        selectedSettings = wave.selectedSettings,
+                        onToggleSetting = store::toggleWaveSetting,
+                        onApply = { store.playWave() },
+                        onClear = store::clearWaveSettings,
+                        onSelectOption = store::selectWaveSettingOption,
+                        loading = wave.settingsLoading,
+                        error = wave.settingsError,
+                        onRetry = store::loadWaveSettings,
+                        preferAbove = true,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        openToRight = true,
+                    )
+                }
+
+                if (wave.error != null) {
+                    Text(
+                        text = wave.error,
+                        color = colors.messageColorErrorTextEnabled,
+                        fontSize = typo.fontSizeLabelS,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = layout.tuneY + 42.dp),
+                    )
+                }
+            }
+            }
+        }
+    }
+}
+
+internal val WheelEaseInOut = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
+
+/**
+ * Duration of a smooth wheel step based on scroll delta.
+ */
+internal fun wheelScrollDurationMs(deltaSlides: Float, slideHeightPx: Float): Int {
+    val deltaPx = abs(deltaSlides) * slideHeightPx.coerceAtLeast(48f)
+    val frames = (14f - deltaPx / 60f).coerceIn(6f, 12f)
+    return (frames * (1000f / 60f)).roundToInt().coerceIn(100, 220)
+}
+
+internal data class WheelRetargetSpec(
+    val durationMs: Int,
+    val initialSlope: Float,
+    val easing: CubicBezierEasing,
+)
+
+/**
+ * Retargeting parameters for the wheel animation while preserving current velocity.
+ */
+internal fun wheelRetargetSpec(
+    remainingDeltaSlides: Float,
+    currentVelocitySlidesPerSec: Float,
+    slideHeightPx: Float,
+): WheelRetargetSpec {
+    val baseDurationMs = wheelScrollDurationMs(remainingDeltaSlides, slideHeightPx)
+    if (abs(remainingDeltaSlides) < 0.001f || abs(currentVelocitySlidesPerSec) < 0.01f) {
+        return WheelRetargetSpec(baseDurationMs, 0f, WheelEaseInOut)
+    }
+    val baseSec = baseDurationMs / 1000f
+    val boundSec = remainingDeltaSlides / currentVelocitySlidesPerSec * 2.5f
+    val durationSec = if (boundSec > 0f) minOf(baseSec, boundSec).coerceIn(0.05f, 0.22f) else baseSec
+    val slope = (currentVelocitySlidesPerSec * (durationSec / remainingDeltaSlides)).coerceIn(-10f, 10f)
+    return WheelRetargetSpec(
+        durationMs = (durationSec * 1000f).roundToInt().coerceIn(50, 220),
+        initialSlope = slope,
+        easing = CubicBezierEasing(0.42f, 0.42f * slope, 0.58f, 1f),
+    )
+}
+
+/**
+ * Nearest ordinal for the target index on the infinite wheel to avoid jumping across the list.
+ */
+internal fun shortestWheelTarget(currentOffset: Float, targetIndex: Int, itemCount: Int): Float {
+    if (itemCount <= 0) return currentOffset
+    val normalizedTarget = ((targetIndex % itemCount) + itemCount) % itemCount
+    val curMod = ((currentOffset % itemCount) + itemCount) % itemCount
+    var diff = normalizedTarget - curMod
+    if (diff > itemCount / 2f) diff -= itemCount
+    if (diff < -itemCount / 2f) diff += itemCount
+    return currentOffset + diff
+}
+
+/**
+ * Infinite curved vibe wheel.
+ */
+@Composable
+private fun WaveArcWheel(
+    items: List<WheelItem>,
+    selectedIndex: Int,
+    onSelect: (Int, WheelItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val typo = YaWaveTheme.typography
+    val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
+    val scrollAnim = remember { Animatable(selectedIndex.toFloat()) }
+    var targetOffset by remember { mutableFloatStateOf(selectedIndex.toFloat()) }
+    var scrollAnimJob by remember { mutableStateOf<Job?>(null) }
+    var lastSlideHPx by remember { mutableFloatStateOf(96f) }
+    val currentSlideHPx by rememberUpdatedState(lastSlideHPx)
+    val scrollOffset = scrollAnim.value
+
+    LaunchedEffect(selectedIndex, items.size) {
+        val n = items.size
+        if (n > 0) {
+            val currentIdx = ((scrollAnim.value.roundToInt() % n) + n) % n
+            if (currentIdx != selectedIndex) {
+                val dest = shortestWheelTarget(scrollAnim.value, selectedIndex, n)
+                targetOffset = dest
+                scrollAnimJob?.cancel()
+                scrollAnimJob = launch {
+                    scrollAnim.animateTo(
+                        targetValue = dest,
+                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                    )
+                }
+            }
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .pointerInput(items.size) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type == PointerEventType.Scroll) {
+                            val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                            if (dy != 0f) {
+                                event.changes.forEach { it.consume() }
+                                val step = dy * 0.45f
+                                val currentVal = scrollAnim.value
+                                val currentVel = scrollAnim.velocity
+                                // If previous animation finished or was idle, start from current settled position
+                                if (scrollAnimJob?.isActive != true) {
+                                    targetOffset = currentVal
+                                }
+                                targetOffset += step
+                                val dest = targetOffset
+                                val spec = wheelRetargetSpec(
+                                    remainingDeltaSlides = dest - currentVal,
+                                    currentVelocitySlidesPerSec = currentVel,
+                                    slideHeightPx = currentSlideHPx,
+                                )
+                                scrollAnimJob?.cancel()
+                                scrollAnimJob = coroutineScope.launch {
+                                    scrollAnim.animateTo(
+                                        targetValue = dest,
+                                        animationSpec = tween(durationMillis = spec.durationMs, easing = spec.easing),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .pointerInput(items.size) {
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        scrollAnimJob?.cancel()
+                        targetOffset = scrollAnim.value
+                    },
+                ) { change, dragAmount ->
+                    change.consume()
+                    scrollAnimJob?.cancel()
+                    val next = targetOffset - dragAmount / currentSlideHPx.coerceAtLeast(48f)
+                    targetOffset = next
+                    coroutineScope.launch {
+                        scrollAnim.snapTo(next)
+                    }
+                }
+            },
+    ) {
+        val n = items.size
+        if (n == 0) return@BoxWithConstraints
+        val areaW = maxWidth
+        val areaH = maxHeight
+        val areaHPx = with(density) { areaH.toPx() }
+        val perView = (areaH.value / 106f).toInt().coerceIn(4, 9)
+        val slideH = areaH / perView
+        val slideHPx = with(density) { slideH.toPx() }
+        lastSlideHPx = slideHPx
+        val wrapX = (areaW - minOf(areaW * 0.80f, 600.dp)).coerceAtLeast(8.dp)
+        val firstOrdinal = floor(scrollOffset).toInt() - (perView / 2) - 1
+        val slotCount = perView + 4
+
+        for (k in 0 until slotCount) {
+            val ordinal = firstOrdinal + k
+            val idx = ((ordinal % n) + n) % n
+            val item = items[idx]
+            val p = ordinal - scrollOffset
+            val t = abs(p) / 4f
+
+            val f = when {
+                t <= 1f -> PI - t * (PI / 2.0)
+                t <= 2f -> (PI / 2.0) - (t - 1f) * (PI / 2.0)
+                else -> 0.0
+            }
+            val a = minOf(t / 2f, 1f)
+            val s = ((a - 0.42f) / 0.58f).coerceIn(0f, 1f)
+            val ycPx = areaHPx / 2f + p * slideHPx
+
+            val edge = when {
+                ycPx < areaHPx * 0.15f -> ycPx / (areaHPx * 0.15f)
+                ycPx > areaHPx * 0.85f -> (areaHPx - ycPx) / (areaHPx * 0.15f)
+                else -> 1f
+            }
+            val itemAlpha = (edge.coerceAtLeast(0f) * (1f - 0.86f * s * s * (3f - 2f * s))).coerceIn(0f, 1f)
+            if (itemAlpha <= 0.02f) continue
+
+            val arcX = wrapX + 120.dp * (1f + cos(f).toFloat())
+            val slotY = with(density) { (ycPx - 40.dp.toPx()).roundToInt() }
+            val slotX = with(density) { arcX.toPx().roundToInt() }
+            val isSelected = idx == selectedIndex
+
+            key(ordinal) {
+                val rowInteraction = remember { MutableInteractionSource() }
+                val hovered by rowInteraction.collectIsHoveredAsState()
+                val iconInteraction = remember { MutableInteractionSource() }
+                val iconHovered by iconInteraction.collectIsHoveredAsState()
+                val showPlay = !item.controlAccent && (hovered || iconHovered) && abs(p) < 2.5f
+
+                val playAlpha by animateFloatAsState(
+                    targetValue = if (showPlay) 1f else 0f,
+                    animationSpec = tween(durationMillis = 150),
+                    label = "wheelPlayReveal",
+                )
+
+                val playScale by animateFloatAsState(
+                    targetValue = if (iconHovered && abs(p) < 2.5f) 1.08f else 1f,
+                    animationSpec = tween(durationMillis = 150),
+                    label = "wheelPlayScale",
+                )
+
+                Row(
+                    modifier = Modifier
+                        .offset { IntOffset(slotX, slotY) }
+                        .width((areaW - arcX).coerceAtLeast(160.dp))
+                        .height(80.dp)
+                        .alpha(itemAlpha)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(interactionSource = rowInteraction, indication = null) {
+                            if (abs(p) >= 2.2f) {
+                                val dest = ordinal.toFloat()
+                                targetOffset = dest
+                                scrollAnimJob?.cancel()
+                                scrollAnimJob = coroutineScope.launch {
+                                    scrollAnim.animateTo(
+                                        targetValue = dest,
+                                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                                    )
+                                }
+                            } else {
+                                onSelect(idx, item)
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(80.dp)
+                            .hoverable(iconInteraction),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val resolvedCover = resolveCoverUrl(item.cover, requestPx = 240)
+                        if (resolvedCover != null) {
+                            AsyncImage(
+                                model = resolvedCover,
+                                contentDescription = item.name,
+                                contentScale = if (item.round) ContentScale.Crop else ContentScale.Fit,
+                                filterQuality = FilterQuality.Medium,
+                                modifier = Modifier
+                                    .size(80.dp)
+                                    .then(if (item.round) Modifier.clip(CircleShape) else Modifier),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                YaIcon(icon = YaIconId.NavWave, size = 28.dp, tint = Color.White)
+                            }
+                        }
+                        if (playAlpha > 0.01f) {
+                            YaIcon(
+                                icon = YaIconId.PlayFilled,
+                                size = 40.dp,
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .alpha(playAlpha)
+                                    .scale(playScale),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (item.description.isNotEmpty()) {
+                            Text(
+                                text = item.description,
+                                color = Color.White.copy(alpha = 0.50f),
+                                fontSize = typo.fontSizeLabelM,
+                                lineHeight = 18.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = item.name,
+                            color = if (hovered || isSelected) Color.White else Color.White.copy(alpha = 0.92f),
+                            fontSize = typo.fontSizeLabelL,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Adaptive wave title that picks the largest font size without mid-word breaks within the max line count.
+ */
+internal fun measureFitWaveFontSize(
+    text: String,
+    maxLines: Int,
+    compact: Boolean,
+    availWidthPx: Int,
+    fontFamily: FontFamily?,
+    textMeasurer: TextMeasurer,
+): Int {
+    val candidates = if (compact) {
+        listOf(56, 48, 42, 36, 32, 28, 24)
+    } else {
+        listOf(96, 88, 80, 72, 64, 56, 48, 40, 34, 28)
+    }
+    val longestWord = text.trim().split(Regex("\\s+")).maxByOrNull { it.length }.orEmpty()
+    val widthPx = availWidthPx.coerceAtLeast(1)
+    return candidates.firstOrNull { sp ->
+        val style = TextStyle(
+            fontFamily = fontFamily,
+            fontSize = sp.sp,
+            lineHeight = (sp * 1.06f).sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+        )
+        val wordWidth = if (longestWord.isNotEmpty()) {
+            textMeasurer.measure(
+                text = longestWord,
+                style = style,
+                maxLines = 1,
+                softWrap = false,
+            ).size.width
+        } else {
+            0
+        }
+        if (wordWidth > widthPx) {
+            false
+        } else {
+            val layout = textMeasurer.measure(
+                text = text,
+                style = style,
+                constraints = Constraints(maxWidth = widthPx),
+            )
+            layout.lineCount <= maxLines && !layout.hasVisualOverflow
+        }
+    } ?: candidates.last()
+}
+
+@Composable
+internal fun FitWaveTitle(
+    text: String,
+    maxLines: Int,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val typo = YaWaveTheme.typography
+    val textMeasurer = rememberTextMeasurer()
+
+    BoxWithConstraints(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        val availWidthPx = constraints.maxWidth.coerceAtLeast(1)
+        val chosenSize = remember(text, availWidthPx, compact, typo.headlineFontFamily, maxLines) {
+            measureFitWaveFontSize(
+                text = text,
+                maxLines = maxLines,
+                compact = compact,
+                availWidthPx = availWidthPx,
+                fontFamily = typo.headlineFontFamily,
+                textMeasurer = textMeasurer,
+            )
+        }
+
+        Text(
+            text = text,
+            fontFamily = typo.headlineFontFamily,
+            color = Color.White,
+            fontSize = chosenSize.sp,
+            lineHeight = (chosenSize * 1.06f).sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun WaveBackgroundAnimation(
+    style: WaveAnimationStyle,
+    accentRgb: ApiRgbColor?,
+    isPlaying: Boolean,
+    likePulseCount: Int,
+    centerXFraction: Float,
+    centerYFraction: Float,
+    modifier: Modifier = Modifier,
+) {
+    when (style) {
+        WaveAnimationStyle.Original -> OriginalWaveVibeCanvas(
+            accentRgb = accentRgb,
+            isPlaying = isPlaying,
+            likePulseCount = likePulseCount,
+            centerXFraction = centerXFraction,
+            centerYFraction = centerYFraction,
+            modifier = modifier,
+        )
+        WaveAnimationStyle.Aura -> WaveAuraCanvas(
+            accentRgb = accentRgb,
+            isPlaying = isPlaying,
+            centerXFraction = centerXFraction,
+            centerYFraction = centerYFraction,
+            modifier = modifier,
+        )
+    }
+}
+
+/**
+ * My Vibe animation powered by the procedural vibe renderer.
+ */
+@Composable
+private fun OriginalWaveVibeCanvas(
+    accentRgb: ApiRgbColor?,
+    isPlaying: Boolean,
+    likePulseCount: Int,
+    centerXFraction: Float,
+    centerYFraction: Float,
+    modifier: Modifier = Modifier,
+) {
+    val palette = remember(accentRgb) {
+        if (accentRgb != null) VibePalette.fromRgb(accentRgb) else VibePalette.DEFAULT
+    }
+    val currentPalette by rememberUpdatedState(palette)
+    val currentPlaying by rememberUpdatedState(isPlaying)
+    val currentLikePulse by rememberUpdatedState(likePulseCount)
+    var frameBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(Unit) {
+        val renderer = OriginalVibeRenderer(res = OriginalVibeRenderer.DEFAULT_RES, grid = 4)
+        val workerState = VibeWorkerState()
+        val uniforms = VibeUniforms()
+        var handledLikePulse = currentLikePulse
+        while (isActive) {
+            workerState.setPlaying(currentPlaying)
+            workerState.setPalette(currentPalette)
+            if (currentLikePulse != handledLikePulse) {
+                handledLikePulse = currentLikePulse
+                workerState.triggerLike()
+            }
+            val bmp = withContext(Dispatchers.Default) {
+                workerState.step(40.0, uniforms)
+                renderer.renderFrame(uniforms)
+                createPremulRgbaBitmap(renderer.res, renderer.res, renderer.rgbaBuffer)
+            }
+            frameBitmap = bmp
+            delay(40L)
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        val bmp = frameBitmap ?: return@Canvas
+        val cx = size.width * centerXFraction
+        val cy = size.height * centerYFraction
+        val side = maxOf(size.width * 0.6f * 2.35f, size.height * 1.45f).roundToInt().coerceAtLeast(1)
+        val dstLeft = (cx - side / 2f).roundToInt()
+        val dstTop = (cy - side / 2f).roundToInt()
+        drawImage(
+            image = bmp,
+            dstOffset = IntOffset(dstLeft, dstTop),
+            dstSize = IntSize(side, side),
+            filterQuality = FilterQuality.Medium,
+        )
+    }
+}
+
+/**
+ * Multi-layered My Vibe aura animation.
+ */
+@Composable
+private fun WaveAuraCanvas(
+    accentRgb: ApiRgbColor?,
+    isPlaying: Boolean,
+    centerXFraction: Float,
+    centerYFraction: Float,
+    modifier: Modifier = Modifier,
+) {
+    val transition = rememberInfiniteTransition(label = "waveAura")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isPlaying) 14000 else 22000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "waveAuraPhase",
+    )
+
+    val c1 = if (accentRgb != null) {
+        Color(accentRgb.r, accentRgb.g, accentRgb.b)
+    } else {
+        Color(0xFFFF6E00) // Warm official Yandex Wave orange
+    }
+    val c2 = if (accentRgb != null) {
+        Color(
+            red = (accentRgb.r * 0.85f + 255f * 0.15f).toInt().coerceIn(0, 255),
+            green = (accentRgb.g * 0.7f + 210f * 0.3f).toInt().coerceIn(0, 255),
+            blue = (accentRgb.b * 0.5f + 40f * 0.5f).toInt().coerceIn(0, 255),
+        )
+    } else {
+        Color(0xFFFFD600) // Golden yellow core
+    }
+    val c3 = if (accentRgb != null) {
+        Color(
+            red = (accentRgb.r * 0.6f + 220f * 0.4f).toInt().coerceIn(0, 255),
+            green = (accentRgb.g * 0.3f + 30f * 0.7f).toInt().coerceIn(0, 255),
+            blue = (accentRgb.b * 0.7f + 160f * 0.3f).toInt().coerceIn(0, 255),
+        )
+    } else {
+        Color(0xFFD9167F) // Magenta / purple halo
+    }
+
+    Canvas(modifier = modifier) {
+        val cx = size.width * centerXFraction
+        val cy = size.height * centerYFraction
+        val base = minOf(size.width * 0.62f, size.height * 0.92f).coerceAtLeast(300f)
+
+        // Outer magenta/purple halo
+        val ox1 = cx + base * 0.08f * cos(phase)
+        val oy1 = cy + base * 0.06f * sin(phase * 1.2f)
+        val r1 = base * (0.78f + 0.04f * sin(phase))
+        withTransform({
+            scale(
+                scaleX = 1.12f + 0.08f * sin(phase),
+                scaleY = 0.94f - 0.06f * sin(phase),
+                pivot = Offset(ox1, oy1),
+            )
+            rotate(degrees = phase * 18f, pivot = Offset(ox1, oy1))
+        }) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to c3.copy(alpha = 0.72f),
+                        0.45f to c3.copy(alpha = 0.34f),
+                        0.72f to c1.copy(alpha = 0.12f),
+                        1.0f to Color.Transparent,
+                    ),
+                    center = Offset(ox1, oy1),
+                    radius = r1,
+                ),
+                radius = r1,
+                center = Offset(ox1, oy1),
+            )
+        }
+
+        // Mid warm orange/amber cloud
+        val ox2 = cx - base * 0.06f * sin(phase * 1.3f)
+        val oy2 = cy - base * 0.05f * cos(phase * 0.9f)
+        val r2 = base * (0.60f + 0.05f * cos(phase * 1.5f))
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to c1.copy(alpha = 0.88f),
+                    0.50f to c1.copy(alpha = 0.48f),
+                    0.78f to c3.copy(alpha = 0.14f),
+                    1.0f to Color.Transparent,
+                ),
+                center = Offset(ox2, oy2),
+                radius = r2,
+            ),
+            radius = r2,
+            center = Offset(ox2, oy2),
+        )
+
+        // Bright golden-yellow core
+        val ox3 = cx + base * 0.05f * sin(phase * 1.7f + 1.4f)
+        val oy3 = cy + base * 0.06f * cos(phase * 1.1f + 0.8f)
+        val r3 = base * (0.44f + 0.04f * sin(phase * 2f))
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to c2.copy(alpha = 0.85f),
+                    0.55f to c2.copy(alpha = 0.38f),
+                    1.0f to Color.Transparent,
+                ),
+                center = Offset(ox3, oy3),
+                radius = r3,
+            ),
+            radius = r3,
+            center = Offset(ox3, oy3),
+        )
+    }
+}
+
+internal fun doesWaveCapsuleTitleOverflow(
+    title: String,
+    availWidthPx: Int,
+    style: TextStyle,
+    textMeasurer: TextMeasurer,
+): Boolean {
+    if (title.isEmpty() || availWidthPx <= 0) return false
+    val measured = textMeasurer.measure(
+        text = title,
+        style = style,
+        maxLines = 1,
+        softWrap = false,
+    ).size.width
+    return measured > availWidthPx
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+internal fun WaveTrackTitlePill(
+    trackId: String,
+    title: String,
+    progress: Float,
+    durationSec: Float,
+    stageTight: Boolean,
+    stageUltraTight: Boolean,
+    onSeek: (Float) -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    artists: String = "",
+    isPlaying: Boolean = true,
+) {
+    val typo = YaWaveTheme.typography
+    val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
+    val hoverInteraction = remember { MutableInteractionSource() }
+    val hovered by hoverInteraction.collectIsHoveredAsState()
+    var pillWidthPx by remember { mutableFloatStateOf(1f) }
+    var seekActive by remember(trackId) { mutableStateOf(false) }
+    var dragProgress by remember(trackId) { mutableStateOf<Float?>(null) }
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    val currentOnClick by rememberUpdatedState(onClick)
+    val pillHeight = if (stageUltraTight) 54.dp else 64.dp
+    val pillRadius = pillHeight / 2
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    val smoothProgress = remember(trackId) { Animatable(clampedProgress) }
+
+    LaunchedEffect(trackId, clampedProgress, isPlaying, seekActive, dragProgress, durationSec) {
+        if (seekActive && dragProgress != null) {
+            smoothProgress.snapTo(dragProgress!!.coerceIn(0f, 1f))
+            return@LaunchedEffect
+        }
+
+        if (!isPlaying || durationSec <= 0f) {
+            if (abs(smoothProgress.value - clampedProgress) > 0.001f) {
+                smoothProgress.animateTo(
+                    targetValue = clampedProgress,
+                    animationSpec = tween(durationMillis = 120, easing = LinearEasing),
+                )
+            }
+            return@LaunchedEffect
+        }
+
+        val drift = abs(smoothProgress.value - clampedProgress)
+        if (drift > 0.03f) {
+            smoothProgress.snapTo(clampedProgress)
+        } else if (drift > 0.002f) {
+            smoothProgress.animateTo(
+                targetValue = clampedProgress,
+                animationSpec = tween(durationMillis = 140, easing = LinearEasing),
+            )
+        }
+
+        val remainingFraction = (1f - smoothProgress.value).coerceIn(0f, 1f)
+        val remainingMs = (remainingFraction * durationSec * 1000f).roundToInt()
+        if (remainingMs > 0) {
+            smoothProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = remainingMs, easing = LinearEasing),
+            )
+        }
+    }
+
+    val shownProgress = if (seekActive && dragProgress != null) {
+        dragProgress!!.coerceIn(0f, 1f)
+    } else {
+        smoothProgress.value.coerceIn(0f, 1f)
+    }
+    val displayTitle = if (!isPlaying && artists.isNotBlank()) {
+        "$artists - $title"
+    } else {
+        title
+    }
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(pillHeight)
+                .clip(RoundedCornerShape(pillRadius))
+                .background(Color.White.copy(alpha = 0.12f))
+                .hoverable(hoverInteraction)
+                .onSizeChanged { pillWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerHoverIcon(PointerIcon.Hand)
+                .pointerInput(trackId) {
+                    var isPressed = false
+                    var pressedX = 0f
+                    var latestX = 0f
+                    var holdJob: Job? = null
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull() ?: continue
+                            when (event.type) {
+                                PointerEventType.Press -> {
+                                    if (event.button == PointerButton.Primary || event.buttons.isPrimaryPressed) {
+                                        isPressed = true
+                                        pressedX = change.position.x
+                                        latestX = change.position.x
+                                        holdJob?.cancel()
+                                        holdJob = coroutineScope.launch {
+                                            delay(200L)
+                                            if (isPressed) {
+                                                seekActive = true
+                                                dragProgress = (latestX / pillWidthPx).coerceIn(0f, 1f)
+                                            }
+                                        }
+                                    }
+                                }
+                                PointerEventType.Move, PointerEventType.Enter -> {
+                                    if (isPressed) {
+                                        latestX = change.position.x
+                                        if (!seekActive && abs(latestX - pressedX) > 8f) {
+                                            holdJob?.cancel()
+                                            seekActive = true
+                                        }
+                                        if (seekActive) {
+                                            dragProgress = (latestX / pillWidthPx).coerceIn(0f, 1f)
+                                            change.consume()
+                                        }
+                                    }
+                                }
+                                PointerEventType.Release -> {
+                                    if (isPressed) {
+                                        isPressed = false
+                                        holdJob?.cancel()
+                                        holdJob = null
+                                        if (seekActive) {
+                                            val target = (dragProgress ?: (change.position.x / pillWidthPx)).coerceIn(0f, 1f)
+                                            seekActive = false
+                                            dragProgress = null
+                                            currentOnSeek(target)
+                                            change.consume()
+                                        } else if (
+                                            change.position.x in 0f..size.width.toFloat() &&
+                                            change.position.y in 0f..size.height.toFloat()
+                                        ) {
+                                            currentOnClick()
+                                        }
+                                    }
+                                }
+                                else -> Unit
+                            }
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            val fillColor = Color.White.copy(alpha = if (seekActive) 0.16f else 0.10f)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val fillW = (size.width * shownProgress).coerceIn(0f, size.width)
+                if (fillW > 0f) {
+                    drawRect(
+                        color = fillColor,
+                        size = Size(fillW, size.height),
+                    )
+                }
+            }
+
+            val textMeasurer = rememberTextMeasurer()
+            val titleStyle = remember(typo) {
+                TextStyle(
+                    fontFamily = typo.headlineFontFamily,
+                    fontSize = typo.fontSizeHeadlineXs,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            val showTimeInPill = durationSec > 0f && (hovered || (seekActive && dragProgress != null))
+            val pillContentTarget: String? = if (showTimeInPill) null else displayTitle
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (stageTight) 12.dp else 20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val availPx = constraints.maxWidth
+
+                AnimatedContent(
+                    targetState = pillContentTarget,
+                    transitionSpec = {
+                        (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                            slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 4 })
+                            .togetherWith(
+                                fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+                                    slideOutVertically(tween(130, easing = FastOutSlowInEasing)) { -it / 4 },
+                            )
+                            .using(null)
+                    },
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = "wavePillTitleOrTime",
+                ) { targetTitle ->
+                    if (targetTitle == null) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "${Fmt.mmss(shownProgress * durationSec)} / ${Fmt.mmss(durationSec)}",
+                                fontFamily = typo.headlineFontFamily,
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = typo.fontSizeHeadlineXs,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    } else {
+                        val overflows = remember(targetTitle, availPx, titleStyle) {
+                            doesWaveCapsuleTitleOverflow(targetTitle, availPx, titleStyle, textMeasurer)
+                        }
+                        val edgeFadeMod = if (overflows) {
+                            Modifier
+                                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                .drawWithContent {
+                                    drawContent()
+                                    val fadeFraction = (16.dp.toPx() / size.width.coerceAtLeast(1f)).coerceIn(0.02f, 0.18f)
+
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            0f to Color.Transparent,
+                                            fadeFraction to Color.Black,
+                                            1f - fadeFraction to Color.Black,
+                                            1f to Color.Transparent,
+                                        ),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                        } else {
+                            Modifier
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(edgeFadeMod),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            key(trackId, targetTitle) {
+                                Text(
+                                    text = targetTitle,
+                                    fontFamily = typo.headlineFontFamily,
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    fontSize = typo.fontSizeHeadlineXs,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = if (overflows) {
+                                        Modifier.basicMarquee(
+                                            iterations = Int.MAX_VALUE,
+                                            animationMode = MarqueeAnimationMode.Immediately,
+                                            repeatDelayMillis = 1200,
+                                            initialDelayMillis = 1200,
+                                            spacing = MarqueeSpacing(40.dp),
+                                            velocity = 36.dp,
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WaveControlCircle(
+    icon: YaIconId,
+    onClick: () -> Unit,
+    size: Dp = 48.dp,
+    tint: Color = Color.White.copy(alpha = 0.85f),
+    contentDescription: String? = null,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+
+    val bg by animateColorAsState(
+        targetValue = Color.White.copy(alpha = if (pressed) 0.26f else if (hovered) 0.20f else 0.12f),
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "waveControlBg",
+    )
+
+    val btnScale by animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.93f
+            hovered -> 1.04f
+            else -> 1f
+        },
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "waveControlScale",
+    )
+    Box(
+        modifier = Modifier
+            .size(size)
+            .scale(btnScale)
+            .clip(CircleShape)
+            .background(bg)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        YaIcon(icon = icon, size = if (size < 40.dp) 18.dp else 24.dp, tint = tint, contentDescription = contentDescription)
+    }
+}
+
+@Composable
+private fun WavePlayButton(
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val targetBg = if (isPlaying) {
+        Color.White.copy(alpha = if (hovered) 0.32f else 0.24f)
+    } else {
+        if (hovered) colors.controlsColorPrimaryDefaultHovered else colors.controlsColorPrimaryDefaultEnabled
+    }
+    val targetFg = if (isPlaying) Color.White else colors.controlsColorPrimaryOnDefaultEnabled
+
+    val bg by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+        label = "wavePlayBg",
+    )
+
+    val fg by animateColorAsState(
+        targetValue = targetFg,
+        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+        label = "wavePlayFg",
+    )
+
+    val btnScale by animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.92f
+            hovered -> 1.05f
+            else -> 1f
+        },
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "wavePlayScale",
+    )
+    Box(
+        modifier = Modifier
+            .size(64.dp)
+            .scale(btnScale)
+            .clip(CircleShape)
+            .background(bg)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = isPlaying,
+            transitionSpec = {
+                (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
+                    .togetherWith(
+                        fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
+                    )
+            },
+            label = "wavePlayPauseIcon",
+        ) { playing ->
+            YaIcon(
+                icon = if (playing) YaIconId.PauseBig else YaIconId.PlayBig,
+                size = 30.dp,
+                tint = fg,
+                contentDescription = if (playing) strings.pause else strings.play,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WaveTunePill(
+    badgeCount: Int,
+    onClick: () -> Unit,
+) {
+    val strings = LocalStrings.current
+    val typo = YaWaveTheme.typography
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+
+    val bg by animateColorAsState(
+        targetValue = Color.White.copy(alpha = if (hovered) 0.20f else 0.12f),
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "waveTuneBg",
+    )
+    Row(
+        modifier = Modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(19.dp))
+            .background(bg)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        YaIcon(icon = YaIconId.Settings, size = 16.dp, tint = Color.White.copy(alpha = 0.90f))
+        Text(
+            text = if (badgeCount > 0) strings.tuneWaveWithCount(badgeCount) else strings.tuneWaveShort,
+            color = Color.White.copy(alpha = 0.92f),
+            fontSize = typo.fontSizeLabelM,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+private fun WheelCard(
+    item: WheelItem,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    Column(
+        modifier = Modifier
+            .width(98.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(onClick = onClick)
+            .padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        CoverImage(
+            url = item.cover,
+            size = 86.dp,
+            round = item.round,
+            cornerRadius = 14.dp,
+            requestPx = 200,
+            modifier = if (selected) {
+                Modifier.border(
+                    2.dp,
+                    colors.controlsColorPrimaryDefaultEnabled,
+                    if (item.round) CircleShape else RoundedCornerShape(14.dp),
+                )
+            } else {
+                Modifier
+            },
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = item.name,
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.7f),
+            fontSize = typo.fontSizeLabelS,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
