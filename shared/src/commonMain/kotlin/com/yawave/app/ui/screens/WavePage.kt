@@ -85,7 +85,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerButton
+import com.yawave.app.ui.shell.isPrimaryPointerPress
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -1871,7 +1871,7 @@ internal fun WaveTrackTitlePill(
                             val change = event.changes.firstOrNull() ?: continue
                             when (event.type) {
                                 PointerEventType.Press -> {
-                                    if (event.button == PointerButton.Primary || event.buttons.isPrimaryPressed) {
+                                    if (event.isPrimaryPointerPress()) {
                                         isPressed = true
                                         pressedX = change.position.x
                                         latestX = change.position.x

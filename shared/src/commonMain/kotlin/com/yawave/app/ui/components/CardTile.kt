@@ -46,6 +46,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -837,6 +839,7 @@ fun YaTextField(
     leadingIcon: YaIconId? = YaIconId.Search,
     height: Dp = 42.dp,
     searchGlow: Boolean = false,
+    focusRequester: FocusRequester? = null,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -956,6 +959,7 @@ fun YaTextField(
                 cursorBrush = SolidColor(colors.controlsColorPrimaryDefaultEnabled),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                     .onFocusChanged { focusState ->
                         focused = focusState.isFocused
                         focusTracker?.setFocused(focusToken, focusState.isFocused)

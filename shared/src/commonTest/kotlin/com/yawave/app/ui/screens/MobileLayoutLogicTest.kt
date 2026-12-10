@@ -7,6 +7,8 @@ import com.yawave.app.network.artistFull
 import com.yawave.app.network.collection
 import com.yawave.app.network.collectionLikes
 import com.yawave.app.ui.components.chunkIntoMobileColumns
+import com.yawave.app.ui.shell.MobileTopBarController
+import com.yawave.app.ui.shell.MobileTopBarSearchConfig
 import com.yawave.app.ui.shell.isHorizontalRightSwipe
 import com.yawave.app.ui.shell.isMobileTopLevelRoute
 import com.yawave.app.ui.shell.isSwipeBackEdgeHit
@@ -150,6 +152,65 @@ class MobileLayoutLogicTest {
         assertFalse(isMobileTopLevelRoute(AppRoute.Settings))
         assertFalse(isMobileTopLevelRoute(AppRoute.History))
         assertFalse(isMobileTopLevelRoute(AppRoute.Chart))
+    }
+
+    @Test
+    fun mobileTopBarControllerIsolatesEnteringScreenFromExitingScreenDuringAnimatedContent() {
+        val listRoute = AppRoute.ListPage("likes", "Likes")
+        val searchRoute = AppRoute.Search
+        val collectionRoute = AppRoute.Collection
+        val controller = MobileTopBarController(initialRoute = listRoute)
+
+        val tokenList = Any()
+        val tokenSearch = Any()
+
+        // 1. ListPage mounts and registers
+        controller.update(
+            token = tokenList,
+            route = listRoute,
+            title = "Likes",
+            transparentBackground = true,
+            searchConfig = MobileTopBarSearchConfig(query = "", placeholder = "Filter", onQueryChange = {}, clearOnCollapse = true),
+        )
+        assertEquals("Likes", controller.title)
+        assertTrue(controller.transparentBackground)
+
+        // 2. Navigate to SearchPage (both ListPage and SearchPage live simultaneously in AnimatedContent)
+        controller.syncRoute(searchRoute)
+        assertTrue(controller.searchExpanded)
+        assertEquals(null, controller.title) // exiting ListPage immediately isolated
+
+        controller.update(
+            token = tokenSearch,
+            route = searchRoute,
+            title = "Search",
+            transparentBackground = false,
+            searchConfig = MobileTopBarSearchConfig(query = "rock", placeholder = "Search", onQueryChange = {}, searchGlow = true),
+        )
+        assertEquals("Search", controller.title)
+        assertEquals("rock", controller.searchConfig?.query)
+
+        // 3. Exiting ListPage recomposes on a player tick (with searchConfig = null) and then disposes
+        controller.update(
+            token = tokenList,
+            route = listRoute,
+            title = "Likes stale",
+            transparentBackground = true,
+            searchConfig = null,
+        )
+        controller.clear(tokenList)
+
+        // SearchPage's top bar state must remain completely intact
+        assertEquals("Search", controller.title)
+        assertFalse(controller.transparentBackground)
+        assertEquals("rock", controller.searchConfig?.query)
+        assertTrue(controller.searchExpanded)
+
+        // 4. Navigate to Collection (which does not register a custom top bar)
+        controller.syncRoute(collectionRoute)
+        assertEquals(null, controller.title)
+        assertEquals(null, controller.searchConfig)
+        assertFalse(controller.searchExpanded)
     }
 
     // --- API track limits (up to 12 tracks for 3x4 mobile grid) ---

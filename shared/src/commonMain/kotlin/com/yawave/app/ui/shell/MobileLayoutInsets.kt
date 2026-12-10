@@ -5,6 +5,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -22,33 +23,52 @@ data class MobileTopBarSearchConfig(
     val placeholder: String,
     val onQueryChange: (String) -> Unit,
     val searchGlow: Boolean = false,
+    val clearOnCollapse: Boolean = false,
 )
 
-class MobileTopBarController {
-    private var ownerToken: Any? = null
+private data class MobileTopBarRegistration(
+    val route: AppRoute,
+    val order: Long,
+    val title: String?,
+    val transparentBackground: Boolean,
+    val searchConfig: MobileTopBarSearchConfig?,
+    val waveContextPill: (@Composable () -> Unit)?,
+    val contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)?,
+)
 
-    var title: String? by mutableStateOf(null)
+class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
+    private var nextOrder = 1L
+    private val registrations = mutableStateMapOf<Any, MobileTopBarRegistration>()
+
+    var currentRoute: AppRoute by mutableStateOf(initialRoute)
         private set
 
-    var transparentBackground: Boolean by mutableStateOf(false)
-        private set
+    var searchExpanded: Boolean by mutableStateOf(initialRoute == AppRoute.Search)
 
-    var searchConfig: MobileTopBarSearchConfig? by mutableStateOf(null)
-        private set
+    private val activeRegistration: MobileTopBarRegistration?
+        get() = registrations.values
+            .asSequence()
+            .filter { it.route == currentRoute }
+            .maxByOrNull { it.order }
 
-    var searchExpanded: Boolean by mutableStateOf(false)
+    val title: String?
+        get() = activeRegistration?.title
 
-    var waveContextPill: (@Composable () -> Unit)? by mutableStateOf(null)
-        private set
+    val transparentBackground: Boolean
+        get() = activeRegistration?.transparentBackground ?: false
 
-    var contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)? by mutableStateOf(null)
-        private set
+    val searchConfig: MobileTopBarSearchConfig?
+        get() = activeRegistration?.searchConfig
 
-    private var lastRoute: AppRoute? = null
+    val waveContextPill: (@Composable () -> Unit)?
+        get() = activeRegistration?.waveContextPill
 
-    fun onRouteChanged(route: AppRoute) {
-        if (lastRoute != route) {
-            lastRoute = route
+    val contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)?
+        get() = activeRegistration?.contextMenu
+
+    fun syncRoute(route: AppRoute) {
+        if (currentRoute != route) {
+            currentRoute = route
             searchExpanded = route == AppRoute.Search
         }
     }
@@ -59,31 +79,31 @@ class MobileTopBarController {
 
     fun update(
         token: Any,
+        route: AppRoute = currentRoute,
         title: String? = null,
         transparentBackground: Boolean = false,
         searchConfig: MobileTopBarSearchConfig? = null,
         waveContextPill: (@Composable () -> Unit)? = null,
         contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)? = null,
     ) {
-        ownerToken = token
-        this.title = title
-        this.transparentBackground = transparentBackground
-        this.searchConfig = searchConfig
-        this.waveContextPill = waveContextPill
-        this.contextMenu = contextMenu
-        if (searchConfig == null) {
+        val existingOrder = registrations[token]?.order ?: nextOrder++
+        registrations[token] = MobileTopBarRegistration(
+            route = route,
+            order = existingOrder,
+            title = title,
+            transparentBackground = transparentBackground,
+            searchConfig = searchConfig,
+            waveContextPill = waveContextPill,
+            contextMenu = contextMenu,
+        )
+        if (route == currentRoute && searchConfig == null && currentRoute != AppRoute.Search) {
             searchExpanded = false
         }
     }
 
     fun clear(token: Any) {
-        if (ownerToken === token) {
-            ownerToken = null
-            title = null
-            transparentBackground = false
-            searchConfig = null
-            waveContextPill = null
-            contextMenu = null
+        val removed = registrations.remove(token)
+        if (removed != null && removed.route == currentRoute && activeRegistration?.searchConfig == null && currentRoute != AppRoute.Search) {
             searchExpanded = false
         }
     }
@@ -102,11 +122,13 @@ fun RegisterMobileTopBar(
 ) {
     val controller = LocalMobileTopBarController.current ?: return
     val token = remember { Any() }
+    val boundRoute = remember(controller) { controller.currentRoute }
 
     SideEffect {
         if (enabled) {
             controller.update(
                 token = token,
+                route = boundRoute,
                 title = title,
                 transparentBackground = transparentBackground,
                 searchConfig = searchConfig,

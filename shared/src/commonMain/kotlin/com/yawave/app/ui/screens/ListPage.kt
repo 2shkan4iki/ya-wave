@@ -239,6 +239,7 @@ fun ListPage(
                 query = page.filterQuery,
                 placeholder = strings.searchTrackPlaceholder,
                 onQueryChange = store::updateListFilter,
+                clearOnCollapse = true,
             )
         } else {
             null

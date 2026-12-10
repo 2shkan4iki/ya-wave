@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -83,13 +85,19 @@ fun MobileSwipeBackContainer(
     val colors = YaWaveTheme.colors
     val isDark = YaWaveTheme.isDark
 
+    LaunchedEffect(enabled) {
+        if (!enabled && offsetX.value != 0f) {
+            offsetX.snapTo(0f)
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .onSizeChanged { containerWidthPx = it.width.toFloat() }
             .pointerInput(edgeWidthPx, velocityThresholdPx) {
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     if (!currentEnabled || !isSwipeBackEdgeHit(down.position.x, edgeWidthPx)) {
                         return@awaitEachGesture
                     }
@@ -101,7 +109,7 @@ fun MobileSwipeBackContainer(
                     var currentOffset = 0f
 
                     while (true) {
-                        val event = awaitPointerEvent()
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
 

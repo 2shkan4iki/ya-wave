@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -148,10 +150,17 @@ fun MobileTopBar(
     }
 
     val iconTint = if (isWave) Color.White else colors.controlsColorPrimaryTextEnabledVariant
-    val buttonBg = if (isWave || controller.transparentBackground) {
-        Color.Black.copy(alpha = 0.28f)
-    } else {
-        Color.Transparent
+    val buttonBg = when {
+        isWave -> Color.Black.copy(alpha = 0.28f)
+        isTransparent -> colors.backgroundColorPrimaryEnabledContent.copy(alpha = 0.72f)
+        else -> Color.Transparent
+    }
+    val searchFocusRequester = remember { FocusRequester() }
+    val activeSearch = controller.searchConfig
+    LaunchedEffect(controller.searchExpanded, activeSearch != null) {
+        if (controller.searchExpanded && activeSearch != null) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
     }
 
     Box(
@@ -259,7 +268,6 @@ fun MobileTopBar(
             }
 
             // Center: Expanded Search field, Wave context pill, or page title
-            val activeSearch = controller.searchConfig
             Box(
                 modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.Center,
@@ -273,6 +281,7 @@ fun MobileTopBar(
                             leadingIcon = YaIconId.Search,
                             height = 36.dp,
                             searchGlow = activeSearch.searchGlow,
+                            focusRequester = searchFocusRequester,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -308,7 +317,11 @@ fun MobileTopBar(
                 MobileTopBarIconButton(
                     onClick = {
                         if (activeSearch != null) {
-                            controller.searchExpanded = !controller.searchExpanded
+                            val collapsing = controller.searchExpanded
+                            controller.searchExpanded = !collapsing
+                            if (collapsing && activeSearch.clearOnCollapse && activeSearch.query.isNotEmpty()) {
+                                activeSearch.onQueryChange("")
+                            }
                         } else {
                             controller.openSearchExpanded()
                             onOpenSearch()

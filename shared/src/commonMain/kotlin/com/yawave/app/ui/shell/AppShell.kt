@@ -59,7 +59,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isBackPressed
@@ -99,23 +98,6 @@ internal class MouseNavDebounce(
         if (lastMark.elapsedNow() < minIntervalMs.milliseconds) return false
         lastMark = TimeSource.Monotonic.markNow()
         return true
-    }
-}
-
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-internal fun classifyMouseNavButton(
-    button: PointerButton?,
-    isBackPressed: Boolean,
-    isForwardPressed: Boolean,
-): MouseNavDirection? {
-    // Windows/Wayland: AWT button 4/5 -> PointerButton(3)/PointerButton(4) (Back/Forward).
-    // Linux X11: AWT button 8/9 -> PointerButton(7)/PointerButton(8).
-    val isBack = button == PointerButton.Back || button == PointerButton(7) || isBackPressed
-    val isForward = button == PointerButton.Forward || button == PointerButton(8) || isForwardPressed
-    return when {
-        isBack -> MouseNavDirection.Back
-        isForward -> MouseNavDirection.Forward
-        else -> null
     }
 }
 
@@ -254,11 +236,7 @@ fun AppShell(
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.type == PointerEventType.Press) {
-                                val navDir = classifyMouseNavButton(
-                                    button = event.button,
-                                    isBackPressed = event.buttons.isBackPressed,
-                                    isForwardPressed = event.buttons.isForwardPressed,
-                                )
+                                val navDir = event.platformMouseNavDirection()
                                 if (navDir != null) {
                                     handleMouseNav(navDir)
                                     event.changes.forEach { it.consume() }
@@ -375,10 +353,8 @@ fun AppShell(
         val narrow = shellWidth < 680.dp
 
         if (narrow) {
-            val mobileTopBarController = remember { MobileTopBarController() }
-            LaunchedEffect(state.route) {
-                mobileTopBarController.onRouteChanged(state.route)
-            }
+            val mobileTopBarController = remember { MobileTopBarController(initialRoute = state.route) }
+            mobileTopBarController.syncRoute(state.route)
             val safePadding = WindowInsets.safeDrawing.asPaddingValues()
             val showMiniPlayer = state.route !is AppRoute.Wave
             val topOverlayPadding = MOBILE_TOP_BAR_HEIGHT + safePadding.calculateTopPadding()
