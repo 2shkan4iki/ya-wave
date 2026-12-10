@@ -21,6 +21,8 @@ import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.TrackRow
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -37,17 +39,23 @@ fun HistoryPage(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val hist = state.history
+    val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
+    val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
 
     Column(modifier = modifier.fillMaxSize()) {
-        NavArrows(
-            canBack = state.canBack,
-            canForward = state.canForward,
-            onBack = store::back,
-            onForward = store::forward,
-            title = strings.listeningHistory,
-            showBack = !narrow,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp),
-        )
+        if (!narrow) {
+            NavArrows(
+                canBack = state.canBack,
+                canForward = state.canForward,
+                onBack = store::back,
+                onForward = store::forward,
+                title = strings.listeningHistory,
+                showBack = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp),
+            )
+        } else {
+            Spacer(Modifier.height(topOverlay + 12.dp))
+        }
 
         if (hist.loading && hist.days.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -75,7 +83,12 @@ fun HistoryPage(
         val day = hist.days[dayIdx]
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(
+                start = if (narrow) 16.dp else 24.dp,
+                end = if (narrow) 16.dp else 24.dp,
+                top = 8.dp,
+                bottom = if (narrow) bottomOverlay + 24.dp else 8.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             day.groups.forEachIndexed { gIdx, group ->

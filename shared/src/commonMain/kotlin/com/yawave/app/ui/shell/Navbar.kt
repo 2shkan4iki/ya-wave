@@ -549,9 +549,24 @@ fun DesktopNavbar(
 @Composable
 fun MobileNavbar(
     currentRoute: AppRoute,
+    accountName: String = "",
+    accountLogin: String = "",
+    avatarUrl: String? = null,
+    hasPlus: Boolean = false,
+    darkTheme: Boolean = true,
+    themeMode: com.yawave.app.ui.state.ThemeMode = if (darkTheme) com.yawave.app.ui.state.ThemeMode.Dark else com.yawave.app.ui.state.ThemeMode.Light,
+    lang: String = "ru",
     hideNavTrends: Boolean = false,
     hideNavConcerts: Boolean = false,
     onSelectRoute: (AppRoute) -> Unit,
+    onOpenHistory: () -> Unit = {},
+    onToggleTheme: () -> Unit = {},
+    onSetDarkTheme: ((Boolean) -> Unit)? = null,
+    onSetThemeMode: ((com.yawave.app.ui.state.ThemeMode) -> Unit)? = null,
+    onSelectLang: (String) -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenShortcuts: () -> Unit = {},
+    onLogout: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors

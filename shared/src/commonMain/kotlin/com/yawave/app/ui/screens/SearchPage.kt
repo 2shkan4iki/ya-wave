@@ -44,12 +44,18 @@ import com.yawave.app.ui.components.CardTile
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.isTargetPinned
 import com.yawave.app.ui.components.ChartRow
+import com.yawave.app.ui.components.MobileItemColumnsGrid
+import com.yawave.app.ui.components.MobileTrackColumnsGrid
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.Shelf
 import com.yawave.app.ui.components.TrackRow
 import com.yawave.app.ui.components.YaTextField
+import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.MobileTopBarSearchConfig
+import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -67,31 +73,46 @@ fun SearchPage(
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val search = state.search
+    val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
+    val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
+
+    RegisterMobileTopBar(
+        enabled = narrow,
+        title = strings.navSearch,
+        searchConfig = MobileTopBarSearchConfig(
+            query = search.query,
+            placeholder = strings.searchPlaceholder,
+            onQueryChange = store::updateSearchQuery,
+            searchGlow = true,
+        ),
+    )
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Sticky header with NavArrows + 42dp search pill
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (!narrow) {
+        if (!narrow) {
+            // Sticky header with NavArrows + 42dp search pill
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 NavArrows(
                     canBack = state.canBack || search.query.isNotEmpty(),
                     canForward = state.canForward,
                     onBack = store::back,
                     onForward = store::forward,
                 )
+                YaTextField(
+                    value = search.query,
+                    onValueChange = store::updateSearchQuery,
+                    placeholder = strings.searchPlaceholder,
+                    searchGlow = true,
+                    modifier = Modifier.weight(1f),
+                )
             }
-            YaTextField(
-                value = search.query,
-                onValueChange = store::updateSearchQuery,
-                placeholder = strings.searchPlaceholder,
-                searchGlow = true,
-                modifier = Modifier.weight(1f),
-            )
+        } else {
+            Spacer(Modifier.height(topOverlay + 8.dp))
         }
 
         AnimatedVisibility(
@@ -149,7 +170,7 @@ fun SearchPage(
         ) { isSearchHome ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(bottom = if (narrow) bottomOverlay + 24.dp else 24.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             if (isSearchHome) {
@@ -321,30 +342,42 @@ fun SearchPage(
                         }
                         if (landing.chart.isNotEmpty()) {
                             item {
-                                Column(modifier = Modifier.padding(horizontal = 24.dp)) {
-                                    BlockHeader(
-                                        title = strings.chart,
-                                        onMoreClick = { store.navigate(AppRoute.Chart) },
-                                    )
-                                    Spacer(Modifier.height(12.dp))
-                                    val top10 = landing.chart.take(10)
-                                    val chartTracks = top10.map { it.track }
-                                    if (narrow) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            top10.forEachIndexed { idx, ct ->
-                                                ChartRow(
-                                                    chartTrack = ct,
-                                                    isCurrent = state.player.currentTrack?.id == ct.track.id,
-                                                    isPlaying = state.player.isPlaying,
-                                                    isLiked = ct.track.id in state.likedTrackIds,
-                                                    onPlay = { store.playOrToggleQueueTrack(chartTracks, idx, strings.chart) },
-                                                    onLike = { store.toggleLike(ct.track) },
-                                                    onMore = { store.openModal(ActiveModal.TrackMenu(ct.track)) },
-                                                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
-                                                )
-                                            }
+                                if (narrow) {
+                                    val chartEntries = landing.chart.take(12)
+                                    val chartTracks = chartEntries.map { it.track }
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        BlockHeader(
+                                            title = strings.chart,
+                                            onMoreClick = { store.navigate(AppRoute.Chart) },
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                        )
+                                        Spacer(Modifier.height(12.dp))
+                                        MobileItemColumnsGrid(
+                                            items = chartEntries,
+                                            rowsPerColumn = 4,
+                                            maxColumns = 3,
+                                        ) { idx, ct ->
+                                            ChartRow(
+                                                chartTrack = ct,
+                                                isCurrent = state.player.currentTrack?.id == ct.track.id,
+                                                isPlaying = state.player.isPlaying,
+                                                isLiked = ct.track.id in state.likedTrackIds,
+                                                onPlay = { store.playOrToggleQueueTrack(chartTracks, idx, strings.chart) },
+                                                onLike = { store.toggleLike(ct.track) },
+                                                onMore = { store.openModal(ActiveModal.TrackMenu(ct.track)) },
+                                                onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                            )
                                         }
-                                    } else {
+                                    }
+                                } else {
+                                    Column(modifier = Modifier.padding(horizontal = 24.dp)) {
+                                        BlockHeader(
+                                            title = strings.chart,
+                                            onMoreClick = { store.navigate(AppRoute.Chart) },
+                                        )
+                                        Spacer(Modifier.height(12.dp))
+                                        val top10 = landing.chart.take(10)
+                                        val chartTracks = top10.map { it.track }
                                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                 top10.take(5).forEachIndexed { idx, ct ->
@@ -424,62 +457,67 @@ fun SearchPage(
                 } else if (res != null) {
                     if (res.tracks.isNotEmpty()) {
                         item {
-                            Column(modifier = Modifier.padding(horizontal = 24.dp)) {
-                                BlockHeader(title = strings.tracks)
-                                Spacer(Modifier.height(10.dp))
-                                val preview = res.tracks.take(8)
-                                if (narrow || preview.size <= 4) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        preview.forEachIndexed { idx, track ->
-                                            TrackRow(
-                                                track = track,
-                                                isCurrent = state.player.currentTrack?.id == track.id,
-                                                isPlaying = state.player.isPlaying,
-                                                isLiked = track.id in state.likedTrackIds,
-                                                compact = narrow,
-                                                onPlay = {
-                                                    if (state.player.currentTrack?.id != track.id) {
-                                                        store.recordSearchClick(
-                                                            blockType = "track",
-                                                            rawId = track.id,
-                                                            clickType = "play",
-                                                            blockPosition = 0,
-                                                            position = idx,
-                                                            track = track,
-                                                        )
-                                                    }
-                                                    store.playOrToggleQueueTrack(res.tracks, idx, strings.searchTitle(search.query))
-                                                },
-                                                onLike = {
+                            if (narrow) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    BlockHeader(
+                                        title = strings.tracks,
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    MobileTrackColumnsGrid(
+                                        tracks = res.tracks,
+                                        rowsPerColumn = 4,
+                                        maxColumns = 3,
+                                    ) { idx, track ->
+                                        TrackRow(
+                                            track = track,
+                                            isCurrent = state.player.currentTrack?.id == track.id,
+                                            isPlaying = state.player.isPlaying,
+                                            isLiked = track.id in state.likedTrackIds,
+                                            compact = true,
+                                            onPlay = {
+                                                if (state.player.currentTrack?.id != track.id) {
                                                     store.recordSearchClick(
                                                         blockType = "track",
                                                         rawId = track.id,
-                                                        clickType = "like",
+                                                        clickType = "play",
                                                         blockPosition = 0,
                                                         position = idx,
                                                         track = track,
                                                     )
-                                                    store.toggleLike(track)
-                                                },
-                                                onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
-                                                onArtistClick = { store.navigate(AppRoute.Artist(it)) },
-                                            )
-                                        }
+                                                }
+                                                store.playOrToggleQueueTrack(res.tracks, idx, strings.searchTitle(search.query))
+                                            },
+                                            onLike = {
+                                                store.recordSearchClick(
+                                                    blockType = "track",
+                                                    rawId = track.id,
+                                                    clickType = "like",
+                                                    blockPosition = 0,
+                                                    position = idx,
+                                                    track = track,
+                                                )
+                                                store.toggleLike(track)
+                                            },
+                                            onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                            onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                        )
                                     }
-                                } else {
-                                    val left = preview.take(4)
-                                    val right = preview.drop(4)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                                        ) {
-                                            left.forEachIndexed { idx, track ->
+                                }
+                            } else {
+                                Column(modifier = Modifier.padding(horizontal = 24.dp)) {
+                                    BlockHeader(title = strings.tracks)
+                                    Spacer(Modifier.height(10.dp))
+                                    val preview = res.tracks.take(8)
+                                    if (preview.size <= 4) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            preview.forEachIndexed { idx, track ->
                                                 TrackRow(
                                                     track = track,
                                                     isCurrent = state.player.currentTrack?.id == track.id,
                                                     isPlaying = state.player.isPlaying,
                                                     isLiked = track.id in state.likedTrackIds,
+                                                    compact = false,
                                                     onPlay = {
                                                         if (state.player.currentTrack?.id != track.id) {
                                                             store.recordSearchClick(
@@ -509,43 +547,87 @@ fun SearchPage(
                                                 )
                                             }
                                         }
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                                        ) {
-                                            right.forEachIndexed { idx, track ->
-                                                TrackRow(
-                                                    track = track,
-                                                    isCurrent = state.player.currentTrack?.id == track.id,
-                                                    isPlaying = state.player.isPlaying,
-                                                    isLiked = track.id in state.likedTrackIds,
-                                                    onPlay = {
-                                                        if (state.player.currentTrack?.id != track.id) {
+                                    } else {
+                                        val left = preview.take(4)
+                                        val right = preview.drop(4)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                left.forEachIndexed { idx, track ->
+                                                    TrackRow(
+                                                        track = track,
+                                                        isCurrent = state.player.currentTrack?.id == track.id,
+                                                        isPlaying = state.player.isPlaying,
+                                                        isLiked = track.id in state.likedTrackIds,
+                                                        onPlay = {
+                                                            if (state.player.currentTrack?.id != track.id) {
+                                                                store.recordSearchClick(
+                                                                    blockType = "track",
+                                                                    rawId = track.id,
+                                                                    clickType = "play",
+                                                                    blockPosition = 0,
+                                                                    position = idx,
+                                                                    track = track,
+                                                                )
+                                                            }
+                                                            store.playOrToggleQueueTrack(res.tracks, idx, strings.searchTitle(search.query))
+                                                        },
+                                                        onLike = {
                                                             store.recordSearchClick(
                                                                 blockType = "track",
                                                                 rawId = track.id,
-                                                                clickType = "play",
+                                                                clickType = "like",
+                                                                blockPosition = 0,
+                                                                position = idx,
+                                                                track = track,
+                                                            )
+                                                            store.toggleLike(track)
+                                                        },
+                                                        onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                                        onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                                    )
+                                                }
+                                            }
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                right.forEachIndexed { idx, track ->
+                                                    TrackRow(
+                                                        track = track,
+                                                        isCurrent = state.player.currentTrack?.id == track.id,
+                                                        isPlaying = state.player.isPlaying,
+                                                        isLiked = track.id in state.likedTrackIds,
+                                                        onPlay = {
+                                                            if (state.player.currentTrack?.id != track.id) {
+                                                                store.recordSearchClick(
+                                                                    blockType = "track",
+                                                                    rawId = track.id,
+                                                                    clickType = "play",
+                                                                    blockPosition = 0,
+                                                                    position = idx + 4,
+                                                                    track = track,
+                                                                )
+                                                            }
+                                                            store.playOrToggleQueueTrack(res.tracks, idx + 4, strings.searchTitle(search.query))
+                                                        },
+                                                        onLike = {
+                                                            store.recordSearchClick(
+                                                                blockType = "track",
+                                                                rawId = track.id,
+                                                                clickType = "like",
                                                                 blockPosition = 0,
                                                                 position = idx + 4,
                                                                 track = track,
                                                             )
-                                                        }
-                                                        store.playOrToggleQueueTrack(res.tracks, idx + 4, strings.searchTitle(search.query))
-                                                    },
-                                                    onLike = {
-                                                        store.recordSearchClick(
-                                                            blockType = "track",
-                                                            rawId = track.id,
-                                                            clickType = "like",
-                                                            blockPosition = 0,
-                                                            position = idx + 4,
-                                                            track = track,
-                                                        )
-                                                        store.toggleLike(track)
-                                                    },
-                                                    onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
-                                                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
-                                                )
+                                                            store.toggleLike(track)
+                                                        },
+                                                        onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                                        onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                                    )
+                                                }
                                             }
                                         }
                                     }

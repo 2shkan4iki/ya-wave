@@ -9,10 +9,12 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,6 +30,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -89,6 +92,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -129,6 +133,9 @@ import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaIconButton
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaVerticalVolumeSlider
+import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
@@ -149,6 +156,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -314,6 +322,33 @@ fun WavePage(
             .background(Color.Black),
     ) {
         if (narrow) {
+            val topOverlayPadding = LocalMobileTopOverlayPadding.current
+            val bottomOverlayPadding = LocalMobileBottomOverlayPadding.current
+
+            RegisterMobileTopBar(
+                enabled = true,
+                title = "",
+                transparentBackground = true,
+                waveContextPill = if (canPinWave) {
+                    {
+                        WaveContextPill(
+                            text = topHeaderLabel,
+                            onReset = {
+                                store.playWave(
+                                    seedOverride = listOf(com.yawave.app.network.model.WAVE),
+                                    titleOverride = strings.myWave,
+                                    headerOverride = strings.myWave,
+                                )
+                            },
+                            closeContentDescription = strings.backToMyWave,
+                            compact = true,
+                        )
+                    }
+                } else {
+                    null
+                },
+            )
+
             WaveBackgroundLayers(
                 state = state,
                 accentRgb = state.activeWaveColor,
@@ -329,21 +364,20 @@ fun WavePage(
                 modifier = Modifier.fillMaxSize(),
             )
             Column(
-                modifier = Modifier.fillMaxSize().padding(16.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = topOverlayPadding, bottom = bottomOverlayPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = sourceLabel,
-                    fontFamily = typo.headlineFontFamily,
-                    color = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.85f),
-                    fontSize = typo.fontSizeLabelL,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Spacer(Modifier.height(4.dp))
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     FitWaveTitle(
                         text = stageTitle,
                         maxLines = 2,
@@ -484,23 +518,26 @@ fun WavePage(
                 }
 
                 if (wave.wheel.isNotEmpty()) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        itemsIndexed(wave.wheel) { idx, item ->
-                            WheelCard(
-                                item = item,
-                                selected = idx == wave.selectedWheelIndex,
-                                onClick = {
-                                    store.selectWheelItem(idx)
-                                    store.playWave(item.seeds, titleOverride = item.name)
-                                },
-                            )
-                        }
-                    }
+                    MobileHorizontalWaveArcWheel(
+                        items = wave.wheel,
+                        selectedIndex = wave.selectedWheelIndex,
+                        onSelect = { idx, item ->
+                            store.selectWheelItem(idx)
+                            store.playWave(item.seeds, titleOverride = item.name)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(168.dp),
+                    )
                 } else if (wave.loading) {
-                    YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(168.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
+                    }
                 }
             }
             return
@@ -1307,9 +1344,14 @@ private fun WaveContextPill(
     onReset: () -> Unit,
     closeContentDescription: String,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val pillHeight = if (compact) 36.dp else 48.dp
+    val pillRadius = if (compact) 18.dp else 24.dp
+    val pillHorizontalPadding = if (compact) 14.dp else 24.dp
+    val pillMaxWidth = if (compact) 210.dp else 360.dp
 
     val pillInteraction = remember { MutableInteractionSource() }
     val pillHovered by pillInteraction.collectIsHoveredAsState()
@@ -1330,15 +1372,15 @@ private fun WaveContextPill(
     )
 
     Row(
-        modifier = modifier.height(48.dp),
+        modifier = modifier.height(pillHeight),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(
             modifier = Modifier
-                .height(48.dp)
-                .widthIn(max = 360.dp)
-                .clip(RoundedCornerShape(24.dp))
+                .height(pillHeight)
+                .widthIn(max = pillMaxWidth)
+                .clip(RoundedCornerShape(pillRadius))
                 .background(pillBg)
                 .hoverable(pillInteraction)
                 .pointerHoverIcon(PointerIcon.Hand)
@@ -1347,14 +1389,14 @@ private fun WaveContextPill(
                     indication = null,
                     onClick = onReset,
                 )
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = pillHorizontalPadding),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = text,
                 fontFamily = typo.headlineFontFamily,
                 color = colors.logoColorPrimaryPlayer,
-                fontSize = typo.fontSizeHeadlineXs,
+                fontSize = if (compact) typo.fontSizeLabelM else typo.fontSizeHeadlineXs,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1363,7 +1405,7 @@ private fun WaveContextPill(
 
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(pillHeight)
                 .clip(CircleShape)
                 .background(closeBg)
                 .hoverable(closeInteraction)
@@ -1377,7 +1419,7 @@ private fun WaveContextPill(
         ) {
             YaIcon(
                 icon = YaIconId.CloseSmall,
-                size = 24.dp,
+                size = if (compact) 18.dp else 24.dp,
                 tint = closeTint,
                 contentDescription = closeContentDescription,
             )
@@ -2147,6 +2189,237 @@ private fun WaveTunePill(
             fontSize = typo.fontSizeLabelM,
             fontWeight = FontWeight.Medium,
         )
+    }
+}
+
+internal fun mobileWaveCyclicIndex(ordinal: Int, count: Int): Int {
+    if (count <= 0) return 0
+    return ((ordinal % count) + count) % count
+}
+
+internal fun mobileWaveArcYDp(p: Float): Float {
+    val t = (abs(p) / 2.2f).coerceAtMost(2f)
+    val f = if (t <= 1f) PI - t * (PI / 2.0) else (PI / 2.0) - (t - 1f) * (PI / 2.0)
+    return 8f + 54f * (1f + cos(f).toFloat())
+}
+
+internal fun mobileWaveSlotAlpha(xcPx: Float, areaWPx: Float, p: Float): Float {
+    if (areaWPx <= 0f) return 0f
+    val edgeBand = areaWPx * 0.12f
+    val edge = when {
+        xcPx < edgeBand -> xcPx / edgeBand
+        xcPx > areaWPx - edgeBand -> (areaWPx - xcPx) / edgeBand
+        else -> 1f
+    }
+    val t = (abs(p) / 2.2f).coerceAtMost(2f)
+    val a = minOf(t / 2f, 1f)
+    val s = ((a - 0.42f) / 0.58f).coerceIn(0f, 1f)
+    return (edge.coerceAtLeast(0f) * (1f - 0.86f * s * s * (3f - 2f * s))).coerceIn(0f, 1f)
+}
+
+internal fun mobileWaveSnapTarget(
+    currentOffset: Float,
+    velocityXPxPerSec: Float,
+    slideWPx: Float,
+): Float {
+    val safeSlide = slideWPx.coerceAtLeast(48f)
+    return round(currentOffset - (velocityXPxPerSec / safeSlide) * 0.12f)
+}
+
+@Composable
+private fun MobileHorizontalWaveArcWheel(
+    items: List<WheelItem>,
+    selectedIndex: Int,
+    onSelect: (Int, WheelItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val typo = YaWaveTheme.typography
+    val strings = LocalStrings.current
+    val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
+    val scrollAnim = remember { Animatable(selectedIndex.toFloat()) }
+    var targetOffset by remember { mutableFloatStateOf(selectedIndex.toFloat()) }
+    var scrollAnimJob by remember { mutableStateOf<Job?>(null) }
+    var lastSlideWPx by remember { mutableFloatStateOf(118f) }
+    val currentSlideWPx by rememberUpdatedState(lastSlideWPx)
+    val scrollOffset = scrollAnim.value
+
+    LaunchedEffect(selectedIndex, items.size) {
+        val n = items.size
+        if (n > 0) {
+            val currentIdx = mobileWaveCyclicIndex(scrollAnim.value.roundToInt(), n)
+            if (currentIdx != selectedIndex) {
+                val dest = shortestWheelTarget(scrollAnim.value, selectedIndex, n)
+                targetOffset = dest
+                scrollAnimJob?.cancel()
+                scrollAnimJob = launch {
+                    scrollAnim.animateTo(
+                        targetValue = dest,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+                    )
+                }
+            }
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .pointerInput(items.size) {
+                val velocityTracker = VelocityTracker()
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        velocityTracker.resetTracking()
+                        scrollAnimJob?.cancel()
+                        targetOffset = scrollAnim.value
+                    },
+                    onDragEnd = {
+                        val velocityX = velocityTracker.calculateVelocity().x
+                        val snapped = mobileWaveSnapTarget(
+                            currentOffset = targetOffset,
+                            velocityXPxPerSec = velocityX,
+                            slideWPx = currentSlideWPx,
+                        )
+                        targetOffset = snapped
+                        scrollAnimJob?.cancel()
+                        scrollAnimJob = coroutineScope.launch {
+                            scrollAnim.animateTo(
+                                targetValue = snapped,
+                                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                            )
+                        }
+                    },
+                    onDragCancel = {
+                        val snapped = round(targetOffset)
+                        targetOffset = snapped
+                        scrollAnimJob?.cancel()
+                        scrollAnimJob = coroutineScope.launch {
+                            scrollAnim.animateTo(
+                                targetValue = snapped,
+                                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                            )
+                        }
+                    },
+                ) { change, dragAmount ->
+                    change.consume()
+                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                    scrollAnimJob?.cancel()
+                    val next = targetOffset - dragAmount / currentSlideWPx.coerceAtLeast(48f)
+                    targetOffset = next
+                    coroutineScope.launch {
+                        scrollAnim.snapTo(next)
+                    }
+                }
+            },
+    ) {
+        val n = items.size
+        if (n == 0) return@BoxWithConstraints
+        val areaW = maxWidth
+        val areaWPx = with(density) { areaW.toPx() }
+        val perView = (areaW.value / 118f).toInt().coerceIn(3, 5)
+        val slideWPx = areaWPx / perView
+        lastSlideWPx = slideWPx
+
+        val slotWidth = 104.dp
+        val slotWidthPx = with(density) { slotWidth.toPx() }
+        val firstOrdinal = floor(scrollOffset).toInt() - (perView / 2) - 2
+        val slotCount = perView + 5
+
+        for (k in 0 until slotCount) {
+            val ordinal = firstOrdinal + k
+            val idx = mobileWaveCyclicIndex(ordinal, n)
+            val item = items[idx]
+            val p = ordinal - scrollOffset
+            val xcPx = areaWPx / 2f + p * slideWPx
+            val itemAlpha = mobileWaveSlotAlpha(xcPx = xcPx, areaWPx = areaWPx, p = p)
+            if (itemAlpha <= 0.02f) continue
+
+            val arcY = mobileWaveArcYDp(p).dp
+            val slotX = (xcPx - slotWidthPx / 2f).roundToInt()
+            val slotY = with(density) { arcY.toPx().roundToInt() }
+            val isSelected = idx == selectedIndex
+            val glowColor = item.color?.let { Color(it.r, it.g, it.b) } ?: Color.White
+
+            key(ordinal) {
+                Column(
+                    modifier = Modifier
+                        .offset { IntOffset(slotX, slotY) }
+                        .width(slotWidth)
+                        .alpha(itemAlpha)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            if (abs(p) >= 0.6f) {
+                                val dest = ordinal.toFloat()
+                                targetOffset = dest
+                                scrollAnimJob?.cancel()
+                                scrollAnimJob = coroutineScope.launch {
+                                    scrollAnim.animateTo(
+                                        targetValue = dest,
+                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                    )
+                                }
+                            } else {
+                                onSelect(idx, item)
+                            }
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier.size(74.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(74.dp)
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            glowColor.copy(alpha = if (isSelected) 0.48f else 0.24f),
+                                            Color.Transparent,
+                                        ),
+                                    ),
+                                    shape = CircleShape,
+                                ),
+                        )
+                        val resolvedCover = resolveCoverUrl(item.cover, requestPx = 200)
+                        if (resolvedCover != null) {
+                            AsyncImage(
+                                model = resolvedCover,
+                                contentDescription = item.name,
+                                contentScale = if (item.round) ContentScale.Crop else ContentScale.Fit,
+                                filterQuality = FilterQuality.Medium,
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .then(if (item.round) Modifier.clip(CircleShape) else Modifier),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                YaIcon(icon = YaIconId.NavWave, size = 26.dp, tint = Color.White)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = localizeWaveText(item.name, strings.langCode),
+                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.78f),
+                        fontSize = typo.fontSizeLabelS,
+                        lineHeight = 15.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
     }
 }
 

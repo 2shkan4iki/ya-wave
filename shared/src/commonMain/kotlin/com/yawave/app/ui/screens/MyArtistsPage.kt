@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +38,8 @@ import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
@@ -54,17 +57,31 @@ fun MyArtistsPage(
     val typo = YaWaveTheme.typography
     val page = state.myArtists
     val topArtists = state.collection.data?.topArtists.orEmpty()
+    val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
+    val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
 
-    Column(modifier = modifier.fillMaxSize().padding(24.dp)) {
-        NavArrows(
-            canBack = state.canBack,
-            canForward = state.canForward,
-            onBack = store::back,
-            onForward = store::forward,
-            title = strings.favoriteArtists,
-            showBack = !narrow,
-        )
-        Spacer(Modifier.height(20.dp))
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .then(
+                if (narrow) {
+                    Modifier.padding(start = 16.dp, end = 16.dp, top = topOverlay + 12.dp)
+                } else {
+                    Modifier.padding(24.dp)
+                },
+            ),
+    ) {
+        if (!narrow) {
+            NavArrows(
+                canBack = state.canBack,
+                canForward = state.canForward,
+                onBack = store::back,
+                onForward = store::forward,
+                title = strings.favoriteArtists,
+                showBack = true,
+            )
+            Spacer(Modifier.height(20.dp))
+        }
         when {
             page.loading && topArtists.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
@@ -73,9 +90,10 @@ fun MyArtistsPage(
                 Text(strings.noFavoriteArtists, color = colors.controlsColorPrimaryTextEnabled)
             }
             else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 190.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                columns = GridCells.Adaptive(minSize = if (narrow) 156.dp else 190.dp),
+                contentPadding = PaddingValues(bottom = if (narrow) bottomOverlay + 24.dp else 0.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (narrow) 12.dp else 20.dp),
+                verticalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 20.dp),
             ) {
                 if (topArtists.isNotEmpty()) {
                     items(topArtists.size, key = { "top_${topArtists[it].artist.id}_$it" }) { idx ->

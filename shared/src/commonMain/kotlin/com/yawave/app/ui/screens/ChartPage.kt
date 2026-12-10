@@ -87,6 +87,8 @@ import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.isNonMusicAlbumCard
 import com.yawave.app.ui.components.isTargetPinned
 import com.yawave.app.ui.components.resolveCoverUrl
+import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -105,26 +107,35 @@ fun ChartPage(
     val colors = YaWaveTheme.colors
     val chart = state.chart
     val allTracks = chart.tracks.map { it.track }
+    val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
+    val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 20.dp),
+        contentPadding = PaddingValues(
+            start = if (narrow) 16.dp else 24.dp,
+            end = if (narrow) 16.dp else 24.dp,
+            top = if (narrow) topOverlay + 12.dp else 20.dp,
+            bottom = if (narrow) bottomOverlay + 24.dp else 20.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = if (narrow) Arrangement.Start else Arrangement.SpaceBetween,
             ) {
-                NavArrows(
-                    canBack = state.canBack,
-                    canForward = state.canForward,
-                    onBack = store::back,
-                    onForward = store::forward,
-                    title = strings.chart,
-                    showBack = !narrow,
-                )
+                if (!narrow) {
+                    NavArrows(
+                        canBack = state.canBack,
+                        canForward = state.canForward,
+                        onBack = store::back,
+                        onForward = store::forward,
+                        title = strings.chart,
+                        showBack = true,
+                    )
+                }
                 YaPillButton(
                     text = strings.listen,
                     icon = YaIconId.PlaySmall,

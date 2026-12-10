@@ -64,16 +64,16 @@ suspend fun YaMusicApi.likesCover(uid: String): String? =
         ?: runCatching { get("/users/$uid/playlists/3", listOf("rich-tracks" to "false")) }.getOrNull()?.let(::extractLikesCover)
         ?: runCatching { get("/users/$uid/playlists/3") }.getOrNull()?.let(::extractLikesCover)
 
-suspend fun YaMusicApi.collectionLikes(): Result<Pair<Long, List<Track>>> = runCatching {
+suspend fun YaMusicApi.collectionLikes(limit: Int = 8): Result<Pair<Long, List<Track>>> = runCatching {
     val likes = getRaw("/landing-blocks/collection/playlist-with-likes?count=16")
     val count = likes.pointer("/summary/count").asLong() ?: 0L
-    val tracks = likes.asObj()?.get("tracks").asArr().orEmpty().mapNotNull(::parseTrack).take(8)
+    val tracks = likes.asObj()?.get("tracks").asArr().orEmpty().mapNotNull(::parseTrack).take(limit)
     count to tracks
 }
 
 /** Collection page sections with `count` items per tab. */
 suspend fun YaMusicApi.collection(uid: String, count: Int = 8): Result<UserCollection> = runCatching {
-    val (likesCount, likesPreview) = collectionLikes().getOrThrow()
+    val (likesCount, likesPreview) = collectionLikes(limit = 12).getOrThrow()
     val top = runCatching { getRaw("/personal/top/artists/month?count=5") }.getOrDefault(JsonNull)
     val pls = runCatching {
         getRaw("/landing-blocks/collection/playlists-liked-and-playlists-created?count=$count")

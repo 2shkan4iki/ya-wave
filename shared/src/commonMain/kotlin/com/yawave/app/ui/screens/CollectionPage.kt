@@ -42,6 +42,7 @@ import com.yawave.app.ui.components.CardTile
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.LikesCover
+import com.yawave.app.ui.components.MobileTrackColumnsGrid
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PillTabs
@@ -53,6 +54,8 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaHeaderButton
+import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -71,22 +74,29 @@ fun CollectionPage(
     val typo = YaWaveTheme.typography
     val col = state.collection
     val data = col.data
+    val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
+    val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 24.dp),
+        contentPadding = PaddingValues(
+            top = if (narrow) topOverlay + 12.dp else 24.dp,
+            bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(32.dp),
     ) {
-        item {
-            NavArrows(
-                canBack = state.canBack,
-                canForward = state.canForward,
-                onBack = store::back,
-                onForward = store::forward,
-                title = strings.navCollection,
-                showBack = !narrow,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-            )
+        if (!narrow) {
+            item {
+                NavArrows(
+                    canBack = state.canBack,
+                    canForward = state.canForward,
+                    onBack = store::back,
+                    onForward = store::forward,
+                    title = strings.navCollection,
+                    showBack = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                )
+            }
         }
 
         if (col.loading && data == null) {
@@ -112,55 +122,80 @@ fun CollectionPage(
 
         // Liked tracks section
         item {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable { store.openTarget("likes", strings.likesTitle) },
-                ) {
-                    LikesCover(
-                        url = state.resolvedLikesCover ?: data.likesCover?.takeIf { it.isNotBlank() },
-                        size = 58.dp,
-                        cornerRadius = 10.dp,
-                        requestPx = 200,
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    BlockHeader(
-                        title = strings.likesTitle,
-                        subtitle = Fmt.tracksWord(data.likesCount),
-                        onMoreClick = { store.openTarget("likes", strings.likesTitle) },
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                val preview = data.likesPreview.take(8)
-                if (narrow || preview.size <= 4) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        preview.forEachIndexed { idx, track ->
-                            TrackRow(
-                                track = track,
-                                isCurrent = state.player.currentTrack?.id == track.id,
-                                isPlaying = state.player.isPlaying,
-                                isLiked = track.id in state.likedTrackIds,
-                                compact = narrow,
-                                onPlay = { store.playOrToggleQueueTrack(preview, idx, strings.likesTitle) },
-                                onLike = { store.toggleLike(track) },
-                                onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
-                                onArtistClick = { store.navigate(AppRoute.Artist(it)) },
-                            )
-                        }
+            if (narrow) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable { store.openTarget("likes", strings.likesTitle) },
+                    ) {
+                        LikesCover(
+                            url = state.resolvedLikesCover ?: data.likesCover?.takeIf { it.isNotBlank() },
+                            size = 54.dp,
+                            cornerRadius = 10.dp,
+                            requestPx = 200,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        BlockHeader(
+                            title = strings.likesTitle,
+                            subtitle = Fmt.tracksWord(data.likesCount),
+                            onMoreClick = { store.openTarget("likes", strings.likesTitle) },
+                        )
                     }
-                } else {
-                    val left = preview.take(4)
-                    val right = preview.drop(4)
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            left.forEachIndexed { idx, track ->
+                    Spacer(Modifier.height(12.dp))
+                    val mobilePreview = data.likesPreview.take(12)
+                    MobileTrackColumnsGrid(
+                        tracks = mobilePreview,
+                        rowsPerColumn = 4,
+                        maxColumns = 3,
+                    ) { idx, track ->
+                        TrackRow(
+                            track = track,
+                            isCurrent = state.player.currentTrack?.id == track.id,
+                            isPlaying = state.player.isPlaying,
+                            isLiked = track.id in state.likedTrackIds,
+                            compact = true,
+                            onPlay = { store.playOrToggleQueueTrack(mobilePreview, idx, strings.likesTitle) },
+                            onLike = { store.toggleLike(track) },
+                            onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                            onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                        )
+                    }
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable { store.openTarget("likes", strings.likesTitle) },
+                    ) {
+                        LikesCover(
+                            url = state.resolvedLikesCover ?: data.likesCover?.takeIf { it.isNotBlank() },
+                            size = 58.dp,
+                            cornerRadius = 10.dp,
+                            requestPx = 200,
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        BlockHeader(
+                            title = strings.likesTitle,
+                            subtitle = Fmt.tracksWord(data.likesCount),
+                            onMoreClick = { store.openTarget("likes", strings.likesTitle) },
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    val preview = data.likesPreview.take(8)
+                    if (preview.size <= 4) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            preview.forEachIndexed { idx, track ->
                                 TrackRow(
                                     track = track,
                                     isCurrent = state.player.currentTrack?.id == track.id,
                                     isPlaying = state.player.isPlaying,
                                     isLiked = track.id in state.likedTrackIds,
+                                    compact = false,
                                     onPlay = { store.playOrToggleQueueTrack(preview, idx, strings.likesTitle) },
                                     onLike = { store.toggleLike(track) },
                                     onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
@@ -168,18 +203,37 @@ fun CollectionPage(
                                 )
                             }
                         }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            right.forEachIndexed { idx, track ->
-                                TrackRow(
-                                    track = track,
-                                    isCurrent = state.player.currentTrack?.id == track.id,
-                                    isPlaying = state.player.isPlaying,
-                                    isLiked = track.id in state.likedTrackIds,
-                                    onPlay = { store.playOrToggleQueueTrack(preview, idx + 4, strings.likesTitle) },
-                                    onLike = { store.toggleLike(track) },
-                                    onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
-                                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
-                                )
+                    } else {
+                        val left = preview.take(4)
+                        val right = preview.drop(4)
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                left.forEachIndexed { idx, track ->
+                                    TrackRow(
+                                        track = track,
+                                        isCurrent = state.player.currentTrack?.id == track.id,
+                                        isPlaying = state.player.isPlaying,
+                                        isLiked = track.id in state.likedTrackIds,
+                                        onPlay = { store.playOrToggleQueueTrack(preview, idx, strings.likesTitle) },
+                                        onLike = { store.toggleLike(track) },
+                                        onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                        onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                right.forEachIndexed { idx, track ->
+                                    TrackRow(
+                                        track = track,
+                                        isCurrent = state.player.currentTrack?.id == track.id,
+                                        isPlaying = state.player.isPlaying,
+                                        isLiked = track.id in state.likedTrackIds,
+                                        onPlay = { store.playOrToggleQueueTrack(preview, idx + 4, strings.likesTitle) },
+                                        onLike = { store.toggleLike(track) },
+                                        onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                        onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                    )
+                                }
                             }
                         }
                     }

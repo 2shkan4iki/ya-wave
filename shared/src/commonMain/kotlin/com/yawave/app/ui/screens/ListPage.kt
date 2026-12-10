@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import com.yawave.app.ui.components.YaSpinner
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +53,10 @@ import com.yawave.app.ui.components.TrackRow
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaTextField
+import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.MobileTopBarSearchConfig
+import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -217,8 +223,91 @@ fun ListPage(
     } else {
         colors.controlsColorSecondaryDefaultEnabled
     }
+    val listState = rememberLazyListState()
+    val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
+    val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
+    val scrolledPastHeader by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 100 }
+    }
+
+    RegisterMobileTopBar(
+        enabled = narrow,
+        title = if (scrolledPastHeader) page.title.ifEmpty { strings.trackListFallback } else "",
+        transparentBackground = !scrolledPastHeader,
+        searchConfig = if (page.tracks.size > 5 || page.filterQuery.isNotEmpty()) {
+            MobileTopBarSearchConfig(
+                query = page.filterQuery,
+                placeholder = strings.searchTrackPlaceholder,
+                onQueryChange = store::updateListFilter,
+            )
+        } else {
+            null
+        },
+        contextMenu = if (entityKind != null) {
+            { expanded, onDismiss ->
+                ListEntityDropdownMenu(
+                    kind = entityKind,
+                    expanded = expanded,
+                    onDismiss = onDismiss,
+                    isPinned = isPinned,
+                    isLiked = isLiked,
+                    isOwnPlaylist = entityKind == ListEntityKind.Playlist && page.isOwnPlaylist && page.playlist != null && page.playlist.kind != "3",
+                    hasDescription = entityKind == ListEntityKind.Playlist && !page.playlist?.description.isNullOrBlank(),
+                    ownPlaylists = ownPlaylists,
+                    shareLink = shareLink,
+                    shareHtml = shareHtml,
+                    onTogglePin = { store.togglePin(pinTarget) },
+                    onToggleLike = {
+                        when (entityKind) {
+                            ListEntityKind.Playlist -> page.playlist?.let(store::toggleLikePlaylist)
+                            ListEntityKind.Album -> page.album?.let(store::toggleLikeAlbum)
+                            ListEntityKind.Likes -> Unit
+                        }
+                    },
+                    onPlayTrailer = if (entityKind == ListEntityKind.Likes) { {} } else onPlayTrailer,
+                    onStartWave = onStartWave,
+                    onAddToPlaylist = { targetPl -> store.addTracksToPlaylist(page.tracks, targetPl) },
+                    onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
+                    onDownload = onDownload,
+                    onCopyLink = { link ->
+                        clipboard.setText(AnnotatedString(link))
+                        store.showToast(strings.linkCopied)
+                    },
+                    onCopyHtml = { html ->
+                        clipboard.setText(AnnotatedString(html))
+                        store.showToast(strings.htmlCodeCopied)
+                    },
+                    onEditTitle = {
+                        if (entityKind == ListEntityKind.Playlist) {
+                            page.playlist?.let { store.openModal(ActiveModal.EditPlaylist(it)) }
+                        }
+                    },
+                    onEditDescription = {
+                        if (entityKind == ListEntityKind.Playlist) {
+                            page.playlist?.let { store.openModal(ActiveModal.EditPlaylist(it)) }
+                        }
+                    },
+                    onEditCover = {
+                        if (entityKind == ListEntityKind.Playlist) {
+                            store.showToast(strings.changeCoverUnavailable)
+                        }
+                    },
+                    onDeletePlaylist = {
+                        if (entityKind == ListEntityKind.Playlist) {
+                            page.playlist?.let { store.deleteUserPlaylist(it.uid, it.kind) }
+                        }
+                    },
+                    preferAbove = false,
+                    horizontalAlignment = Alignment.End,
+                )
+            }
+        } else {
+            null
+        },
+    )
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(
@@ -228,7 +317,12 @@ fun ListPage(
                     1.0f to colors.backgroundColorPrimaryEnabledContent,
                 ),
             ),
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp),
+        contentPadding = PaddingValues(
+            start = if (narrow) 16.dp else 24.dp,
+            end = if (narrow) 16.dp else 24.dp,
+            top = if (narrow) topOverlay + 12.dp else 24.dp,
+            bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (!narrow) {
@@ -353,43 +447,45 @@ fun ListPage(
                                     onClick = { store.togglePin(pinTarget) },
                                     contentDescription = if (isPinned) strings.unpin else strings.pin,
                                 )
-                                Box {
-                                    YaCircleButton(
-                                        icon = YaIconId.MoreSmall,
-                                        onClick = { menuOpen = !menuOpen },
-                                        contentDescription = strings.more,
-                                    )
-                                    ListEntityDropdownMenu(
-                                        kind = ListEntityKind.Likes,
-                                        expanded = menuOpen,
-                                        onDismiss = { menuOpen = false },
-                                        isPinned = isPinned,
-                                        isLiked = false,
-                                        isOwnPlaylist = false,
-                                        hasDescription = false,
-                                        ownPlaylists = ownPlaylists,
-                                        shareLink = shareLink,
-                                        shareHtml = shareHtml,
-                                        onTogglePin = { store.togglePin(pinTarget) },
-                                        onToggleLike = {},
-                                        onPlayTrailer = {},
-                                        onStartWave = onStartWave,
-                                        onAddToPlaylist = { targetPl -> store.addTracksToPlaylist(page.tracks, targetPl) },
-                                        onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
-                                        onDownload = onDownload,
-                                        onCopyLink = { link ->
-                                            clipboard.setText(AnnotatedString(link))
-                                            store.showToast(strings.linkCopied)
-                                        },
-                                        onCopyHtml = { html ->
-                                            clipboard.setText(AnnotatedString(html))
-                                            store.showToast(strings.htmlCodeCopied)
-                                        },
-                                        onEditTitle = {},
-                                        onEditDescription = {},
-                                        onEditCover = {},
-                                        onDeletePlaylist = {},
-                                    )
+                                if (!narrow) {
+                                    Box {
+                                        YaCircleButton(
+                                            icon = YaIconId.MoreSmall,
+                                            onClick = { menuOpen = !menuOpen },
+                                            contentDescription = strings.more,
+                                        )
+                                        ListEntityDropdownMenu(
+                                            kind = ListEntityKind.Likes,
+                                            expanded = menuOpen,
+                                            onDismiss = { menuOpen = false },
+                                            isPinned = isPinned,
+                                            isLiked = false,
+                                            isOwnPlaylist = false,
+                                            hasDescription = false,
+                                            ownPlaylists = ownPlaylists,
+                                            shareLink = shareLink,
+                                            shareHtml = shareHtml,
+                                            onTogglePin = { store.togglePin(pinTarget) },
+                                            onToggleLike = {},
+                                            onPlayTrailer = {},
+                                            onStartWave = onStartWave,
+                                            onAddToPlaylist = { targetPl -> store.addTracksToPlaylist(page.tracks, targetPl) },
+                                            onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
+                                            onDownload = onDownload,
+                                            onCopyLink = { link ->
+                                                clipboard.setText(AnnotatedString(link))
+                                                store.showToast(strings.linkCopied)
+                                            },
+                                            onCopyHtml = { html ->
+                                                clipboard.setText(AnnotatedString(html))
+                                                store.showToast(strings.htmlCodeCopied)
+                                            },
+                                            onEditTitle = {},
+                                            onEditDescription = {},
+                                            onEditCover = {},
+                                            onDeletePlaylist = {},
+                                        )
+                                    }
                                 }
                                 YaCircleButton(
                                     icon = YaIconId.DownloadSmall,
@@ -416,43 +512,45 @@ fun ListPage(
                                     onClick = { store.togglePin(pinTarget) },
                                     contentDescription = if (isPinned) strings.unpin else strings.pin,
                                 )
-                                Box {
-                                    YaCircleButton(
-                                        icon = YaIconId.MoreSmall,
-                                        onClick = { menuOpen = !menuOpen },
-                                        contentDescription = strings.more,
-                                    )
-                                    ListEntityDropdownMenu(
-                                        kind = ListEntityKind.Playlist,
-                                        expanded = menuOpen,
-                                        onDismiss = { menuOpen = false },
-                                        isPinned = isPinned,
-                                        isLiked = isLiked,
-                                        isOwnPlaylist = page.isOwnPlaylist && page.playlist != null && page.playlist.kind != "3",
-                                        hasDescription = !page.playlist?.description.isNullOrBlank(),
-                                        ownPlaylists = ownPlaylists,
-                                        shareLink = shareLink,
-                                        shareHtml = shareHtml,
-                                        onTogglePin = { store.togglePin(pinTarget) },
-                                        onToggleLike = { page.playlist?.let(store::toggleLikePlaylist) },
-                                        onPlayTrailer = onPlayTrailer,
-                                        onStartWave = onStartWave,
-                                        onAddToPlaylist = { targetPl -> store.addTracksToPlaylist(page.tracks, targetPl) },
-                                        onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
-                                        onDownload = onDownload,
-                                        onCopyLink = { link ->
-                                            clipboard.setText(AnnotatedString(link))
-                                            store.showToast(strings.linkCopied)
-                                        },
-                                        onCopyHtml = { html ->
-                                            clipboard.setText(AnnotatedString(html))
-                                            store.showToast(strings.htmlCodeCopied)
-                                        },
-                                        onEditTitle = { page.playlist?.let { store.openModal(ActiveModal.EditPlaylist(it)) } },
-                                        onEditDescription = { page.playlist?.let { store.openModal(ActiveModal.EditPlaylist(it)) } },
-                                        onEditCover = { store.showToast(strings.changeCoverUnavailable) },
-                                        onDeletePlaylist = { page.playlist?.let { store.deleteUserPlaylist(it.uid, it.kind) } },
-                                    )
+                                if (!narrow) {
+                                    Box {
+                                        YaCircleButton(
+                                            icon = YaIconId.MoreSmall,
+                                            onClick = { menuOpen = !menuOpen },
+                                            contentDescription = strings.more,
+                                        )
+                                        ListEntityDropdownMenu(
+                                            kind = ListEntityKind.Playlist,
+                                            expanded = menuOpen,
+                                            onDismiss = { menuOpen = false },
+                                            isPinned = isPinned,
+                                            isLiked = isLiked,
+                                            isOwnPlaylist = page.isOwnPlaylist && page.playlist != null && page.playlist.kind != "3",
+                                            hasDescription = !page.playlist?.description.isNullOrBlank(),
+                                            ownPlaylists = ownPlaylists,
+                                            shareLink = shareLink,
+                                            shareHtml = shareHtml,
+                                            onTogglePin = { store.togglePin(pinTarget) },
+                                            onToggleLike = { page.playlist?.let(store::toggleLikePlaylist) },
+                                            onPlayTrailer = onPlayTrailer,
+                                            onStartWave = onStartWave,
+                                            onAddToPlaylist = { targetPl -> store.addTracksToPlaylist(page.tracks, targetPl) },
+                                            onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
+                                            onDownload = onDownload,
+                                            onCopyLink = { link ->
+                                                clipboard.setText(AnnotatedString(link))
+                                                store.showToast(strings.linkCopied)
+                                            },
+                                            onCopyHtml = { html ->
+                                                clipboard.setText(AnnotatedString(html))
+                                                store.showToast(strings.htmlCodeCopied)
+                                            },
+                                            onEditTitle = { page.playlist?.let { store.openModal(ActiveModal.EditPlaylist(it)) } },
+                                            onEditDescription = { page.playlist?.let { store.openModal(ActiveModal.EditPlaylist(it)) } },
+                                            onEditCover = { store.showToast(strings.changeCoverUnavailable) },
+                                            onDeletePlaylist = { page.playlist?.let { store.deleteUserPlaylist(it.uid, it.kind) } },
+                                        )
+                                    }
                                 }
                             }
 
@@ -471,43 +569,45 @@ fun ListPage(
                                     onClick = { store.togglePin(pinTarget) },
                                     contentDescription = if (isPinned) strings.unpin else strings.pin,
                                 )
-                                Box {
-                                    YaCircleButton(
-                                        icon = YaIconId.MoreSmall,
-                                        onClick = { menuOpen = !menuOpen },
-                                        contentDescription = strings.more,
-                                    )
-                                    ListEntityDropdownMenu(
-                                        kind = ListEntityKind.Album,
-                                        expanded = menuOpen,
-                                        onDismiss = { menuOpen = false },
-                                        isPinned = isPinned,
-                                        isLiked = isLiked,
-                                        isOwnPlaylist = false,
-                                        hasDescription = false,
-                                        ownPlaylists = ownPlaylists,
-                                        shareLink = shareLink,
-                                        shareHtml = shareHtml,
-                                        onTogglePin = { store.togglePin(pinTarget) },
-                                        onToggleLike = { album?.let(store::toggleLikeAlbum) },
-                                        onPlayTrailer = onPlayTrailer,
-                                        onStartWave = onStartWave,
-                                        onAddToPlaylist = { targetPl -> store.addTracksToPlaylist(page.tracks, targetPl) },
-                                        onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
-                                        onDownload = onDownload,
-                                        onCopyLink = { link ->
-                                            clipboard.setText(AnnotatedString(link))
-                                            store.showToast(strings.linkCopied)
-                                        },
-                                        onCopyHtml = { html ->
-                                            clipboard.setText(AnnotatedString(html))
-                                            store.showToast(strings.htmlCodeCopied)
-                                        },
-                                        onEditTitle = {},
-                                        onEditDescription = {},
-                                        onEditCover = {},
-                                        onDeletePlaylist = {},
-                                    )
+                                if (!narrow) {
+                                    Box {
+                                        YaCircleButton(
+                                            icon = YaIconId.MoreSmall,
+                                            onClick = { menuOpen = !menuOpen },
+                                            contentDescription = strings.more,
+                                        )
+                                        ListEntityDropdownMenu(
+                                            kind = ListEntityKind.Album,
+                                            expanded = menuOpen,
+                                            onDismiss = { menuOpen = false },
+                                            isPinned = isPinned,
+                                            isLiked = isLiked,
+                                            isOwnPlaylist = false,
+                                            hasDescription = false,
+                                            ownPlaylists = ownPlaylists,
+                                            shareLink = shareLink,
+                                            shareHtml = shareHtml,
+                                            onTogglePin = { store.togglePin(pinTarget) },
+                                            onToggleLike = { album?.let(store::toggleLikeAlbum) },
+                                            onPlayTrailer = onPlayTrailer,
+                                            onStartWave = onStartWave,
+                                            onAddToPlaylist = { targetPl -> store.addTracksToPlaylist(page.tracks, targetPl) },
+                                            onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
+                                            onDownload = onDownload,
+                                            onCopyLink = { link ->
+                                                clipboard.setText(AnnotatedString(link))
+                                                store.showToast(strings.linkCopied)
+                                            },
+                                            onCopyHtml = { html ->
+                                                clipboard.setText(AnnotatedString(html))
+                                                store.showToast(strings.htmlCodeCopied)
+                                            },
+                                            onEditTitle = {},
+                                            onEditDescription = {},
+                                            onEditCover = {},
+                                            onDeletePlaylist = {},
+                                        )
+                                    }
                                 }
                             }
 
@@ -527,8 +627,8 @@ fun ListPage(
             Spacer(Modifier.height(18.dp))
         }
 
-        // Filter bar
-        if (page.tracks.size > 5) {
+        // Filter bar (desktop only; on narrow it expands in MobileTopBar)
+        if (!narrow && page.tracks.size > 5) {
             item {
                 YaTextField(
                     value = page.filterQuery,

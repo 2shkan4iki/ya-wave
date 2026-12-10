@@ -220,7 +220,7 @@ suspend fun YaMusicApi.artistFull(id: String): Result<ArtistFull> = runCatching 
         cover = a.cover,
         color = a.color,
         listeners = info.pointer("/stats/lastMonthListeners").asLong(),
-        popular = tracks.asObj()?.get("tracks").asArr().orEmpty().mapNotNull(::parseTrack).take(5),
+        popular = tracks.asObj()?.get("tracks").asArr().orEmpty().mapNotNull(::parseTrack).take(12),
         familiarTracks = (fam.pointer("/collection/trackCount").asLong() ?: 0L) +
             (fam.pointer("/wave/trackCount").asLong() ?: 0L),
         familiarAlbums = fam.pointer("/collection/albumCount").asLong() ?: 0L,

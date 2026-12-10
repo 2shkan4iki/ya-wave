@@ -73,6 +73,7 @@ import com.yawave.app.ui.components.ChartRow
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LikesCover
+import com.yawave.app.ui.components.MobileTrackColumnsGrid
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.PlaylistCardMenuItems
@@ -215,6 +216,55 @@ internal fun TracksLandingBlock(
     val startOffset = safePage * pageSize
     val pageTracks = block.tracks.drop(startOffset).take(pageSize)
     val openTarget = def.moreTarget?.takeIf { it.isNotBlank() } ?: block.target?.takeIf { it.isNotBlank() }
+
+    if (narrow) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            BlockHeader(
+                title = def.title,
+                subtitle = def.desc,
+                onMoreClick = if (!openTarget.isNullOrBlank()) {
+                    { store.openTarget(openTarget, def.title) }
+                } else {
+                    null
+                },
+                leading = if (!block.cover.isNullOrBlank()) {
+                    {
+                        CoverImage(
+                            url = block.cover,
+                            size = 44.dp,
+                            cornerRadius = 10.dp,
+                            requestPx = 150,
+                        )
+                    }
+                } else {
+                    null
+                },
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            MobileTrackColumnsGrid(
+                tracks = block.tracks,
+                rowsPerColumn = 4,
+                maxColumns = 3,
+            ) { idx, track ->
+                val chartEntry = block.chart.getOrNull(idx)
+                TrackRow(
+                    track = track,
+                    isCurrent = state.player.currentTrack?.id == track.id,
+                    isPlaying = state.player.isPlaying,
+                    isLiked = track.id in state.likedTrackIds,
+                    compact = true,
+                    leadingNumber = chartEntry?.first?.takeIf { it > 0 },
+                    chartProgress = chartEntry?.second?.let(::chartProgressFromTrend),
+                    onPlay = { store.playOrToggleQueueTrack(block.tracks, idx, def.title) },
+                    onLike = { store.toggleLike(track) },
+                    onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                )
+            }
+        }
+        return
+    }
 
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
         BlockHeader(

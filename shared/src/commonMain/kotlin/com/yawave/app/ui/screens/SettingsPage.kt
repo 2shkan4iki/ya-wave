@@ -63,6 +63,8 @@ import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -638,38 +640,47 @@ private fun SettingsPageScaffold(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
+    val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 40.dp),
+            .padding(
+                start = if (narrow) 16.dp else 24.dp,
+                top = if (narrow) topOverlay + 12.dp else 24.dp,
+                end = if (narrow) 16.dp else 24.dp,
+                bottom = if (narrow) bottomOverlay + 32.dp else 40.dp,
+            ),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            if (showBack) {
-                YaCircleButton(
-                    icon = YaIconId.ArrowLeftSmall,
-                    onClick = onBack,
-                    size = 32.dp,
-                    iconSize = 16.dp,
-                    contentDescription = strings.back,
+        if (!narrow) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (showBack) {
+                    YaCircleButton(
+                        icon = YaIconId.ArrowLeftSmall,
+                        onClick = onBack,
+                        size = 32.dp,
+                        iconSize = 16.dp,
+                        contentDescription = strings.back,
+                    )
+                }
+                Text(
+                    text = title,
+                    fontFamily = typo.headlineFontFamily,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = typo.fontSizeHeadlineXl,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                text = title,
-                fontFamily = typo.headlineFontFamily,
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = typo.fontSizeHeadlineXl,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
 
-        Spacer(Modifier.height(if (narrow) 28.dp else 56.dp))
+            Spacer(Modifier.height(56.dp))
+        }
 
         Column(
             modifier = Modifier
