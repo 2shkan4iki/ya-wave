@@ -45,7 +45,7 @@ private class DesktopTokenStorage : TokenStorage {
             Files.writeString(deviceIdPath, generated)
             restrictPermissions(deviceIdPath)
         } catch (_: Exception) {
-            // Игнорируем ошибку записи, вернём сгенерированный ID для текущей сессии
+            // Ignore write errors and return the generated ID for the current session
         }
         return generated
     }
@@ -68,7 +68,7 @@ private class DesktopTokenStorage : TokenStorage {
             Files.writeString(sessionFallbackPath, payload)
             restrictPermissions(sessionFallbackPath)
         } catch (_: Exception) {
-            // Не роняем UI при ошибке файловой системы
+            // Do not crash the UI on filesystem errors
         }
     }
 
@@ -94,7 +94,7 @@ private class DesktopTokenStorage : TokenStorage {
                 ),
             )
         } catch (_: Exception) {
-            // На Windows POSIX-права не поддерживаются
+            // POSIX permissions are not supported on Windows
         }
     }
 
@@ -134,7 +134,7 @@ private class DesktopTokenStorage : TokenStorage {
                 "secret-tool", "clear", "service", "yawave", "account", "oauth_session",
             ).start().waitFor()
         } catch (_: Exception) {
-            // secret-tool может отсутствовать
+            // secret-tool may not be installed
         }
     }
 
@@ -151,7 +151,7 @@ private class DesktopTokenStorage : TokenStorage {
         try {
             Files.deleteIfExists(sessionFallbackPath)
         } catch (_: Exception) {
-            // Игнорируем
+            // Ignore
         }
     }
 }
@@ -165,7 +165,7 @@ actual fun openBrowserUrl(url: String): Boolean {
             return true
         }
     } catch (_: Exception) {
-        // Fallback на системную утилиту ниже
+        // Fall back to system opener below
     }
     val os = System.getProperty("os.name")?.lowercase() ?: ""
     return try {
@@ -183,3 +183,5 @@ actual fun openBrowserUrl(url: String): Boolean {
 }
 
 actual fun currentEpochSeconds(): Long = System.currentTimeMillis() / 1_000L
+
+actual fun currentEpochMillis(): Long = System.currentTimeMillis()

@@ -3,7 +3,7 @@ package com.yawave.app.auth
 import java.security.MessageDigest
 import java.security.SecureRandom
 
-// TODO: заменить на EncryptedSharedPreferences / DataStore при подключении Android Context
+// TODO: replace with EncryptedSharedPreferences or DataStore when Android Context is wired
 private class InMemoryAndroidTokenStorage : TokenStorage {
     private var cachedSession: AuthSession? = null
     private var cachedDeviceId: String? = null
@@ -33,3 +33,5 @@ actual fun createTokenStorage(): TokenStorage = InMemoryAndroidTokenStorage()
 actual fun openBrowserUrl(url: String): Boolean = false
 
 actual fun currentEpochSeconds(): Long = System.currentTimeMillis() / 1_000L
+
+actual fun currentEpochMillis(): Long = System.currentTimeMillis()

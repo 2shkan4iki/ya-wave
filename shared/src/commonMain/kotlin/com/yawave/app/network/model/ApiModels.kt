@@ -1,0 +1,472 @@
+package com.yawave.app.network.model
+
+import com.yawave.app.network.ApiTarget
+
+const val WAVE: String = "user:onyourwave"
+const val WAVE_SHADOWBAN_ERR: String = "Яндекс ограничил «Мою волну» на этом аккаунте"
+
+/** RGB color value. */
+data class RgbColor(val r: Int, val g: Int, val b: Int)
+
+/** Yandex image URL template where `%%` is replaced with target dimensions. */
+fun pic(uri: String, size: Int): String {
+    val clean = uri.removePrefix("https://").removePrefix("http://").removePrefix("//")
+
+    val resolvedSize = when {
+        clean.contains("/get-music-misc/") ->
+            listOf(30, 40, 50, 75, 80, 100, 150, 160, 200, 300, 400, 460, 600, 700, 800, 1000)
+                .firstOrNull { it >= size } ?: 1000
+        clean.contains("/get-yapic/") -> 200
+        clean.contains("/get-music-feed-promotion/") -> if (size <= 400) 400 else 800
+        else -> listOf(50, 100, 200, 300, 400, 600, 1000).firstOrNull { it >= size } ?: 1000
+    }
+    return "https://${clean.replace("%%", "${resolvedSize}x$resolvedSize")}"
+}
+
+/** Full promo image without square cropping. */
+fun picWide(uri: String): String =
+    if (uri.contains("/get-music-feed-promotion/")) {
+        "https://${uri.removePrefix("https://").removePrefix("http://").replace("%%", "m1000x1000")}"
+    } else {
+        pic(uri, 1000)
+    }
+
+data class Named(
+    val id: String,
+    val name: String,
+    val cover: String? = null,
+    val cutout: String? = null,
+    val various: Boolean = false,
+    val decomposed: List<Named> = emptyList(),
+)
+
+data class PlaylistSlot(
+    val revision: Long,
+    val index: Int,
+    val album: String? = null,
+)
+
+data class Mood(
+    val hue: Float,
+    val energy: Float,
+)
+
+data class Track(
+    val playlistSlot: PlaylistSlot? = null,
+    val id: String,
+    val albumId: String? = null,
+    val title: String,
+    val version: String = "",
+    val artists: String = "",
+    val artistList: List<Named> = emptyList(),
+    val durationMs: Long = 0L,
+    val cover: String? = null,
+    val cutout: String? = null,
+    val explicit: Boolean = false,
+    val lyrics: Boolean = false,
+    val best: Boolean = false,
+    val color: RgbColor? = null,
+    val albumTitle: String = "",
+    val year: Int? = null,
+    val position: Int? = null,
+    val batchId: String = "",
+    val mood: Mood? = null,
+    val kind: String = "",
+    val disk: Int? = null,
+    /** Release date in `YYYY-MM-DD` format when present. */
+    val pubDate: String? = null,
+    val rememberPosition: Boolean = false,
+    val streamProgress: Float? = null,
+    val backgroundVideoUri: String? = null,
+    val clipIds: List<String> = emptyList(),
+) {
+    fun matches(queryLower: String): Boolean =
+        queryLower.isEmpty() || title.lowercase().contains(queryLower) || artists.lowercase().contains(queryLower)
+
+    fun detached(): Track = copy(playlistSlot = null)
+
+    fun isEpisode(): Boolean = kind == "podcast-episode"
+
+    fun isChapter(): Boolean = kind == "audiobook"
+
+    fun isNonMusic(): Boolean = kind == "podcast-episode" || kind == "audiobook" || kind == "fairy-tale"
+
+    /** Composite `trackId:albumId` identifier for likes and wave feedback. */
+    fun fullId(): String = if (albumId != null) "$id:$albumId" else id
+
+    fun coverUrl(size: Int): String? = cover?.let { pic(it, size) }
+
+    fun allArtists(): List<Named> {
+        val out = mutableListOf<Named>()
+        fun push(list: List<Named>) {
+            for (a in list) {
+                val duplicate = out.any { x ->
+                    (a.id.isNotEmpty() && x.id == a.id) || (a.id.isEmpty() && x.name == a.name)
+                }
+                if (!a.various && !duplicate) {
+                    out.add(a)
+                }
+                push(a.decomposed)
+            }
+        }
+        push(artistList)
+        return out
+    }
+
+    fun cutoutUrls(): List<String> {
+        val all = allArtists()
+        if (all.isEmpty()) return emptyList()
+        fun fmt(uri: String): String = "https://${uri.removePrefix("https://").replace("%%", "orig")}"
+        if (cutout != null) return listOf(fmt(cutout))
+        val out = mutableListOf<String>()
+        for (a in all) {
+            val uri = a.cutout ?: continue
+            val url = fmt(uri)
+            if (url !in out) {
+                out.add(url)
+                if (out.size == 2) break
+            }
+        }
+        return out
+    }
+
+    fun cutoutUrl(): String? = cutoutUrls().firstOrNull()
+}
+
+data class Artist(
+    val id: String,
+    val name: String,
+    val cover: String? = null,
+    val color: RgbColor? = null,
+    val tracks: Long = 0L,
+    val genres: List<String> = emptyList(),
+)
+
+data class AlbumAbout(
+    val description: String = "",
+    val explicit: Boolean = false,
+    val durationSec: Long = 0L,
+    val labels: List<Pair<Long?, String>> = emptyList(),
+)
+
+data class Album(
+    val id: String,
+    val title: String,
+    val artists: String = "",
+    val year: Int? = null,
+    val kind: String = "",
+    val cover: String? = null,
+    val likes: Long = 0L,
+    val label: String = "",
+    val labelId: Long? = null,
+    val artistCover: String? = null,
+    val artistList: List<Named> = emptyList(),
+    val about: AlbumAbout? = null,
+)
+
+data class Playlist(
+    val uid: String = "",
+    val kind: String = "",
+    val title: String = "",
+    val owner: String = "",
+    val covers: List<String> = emptyList(),
+    val description: String = "",
+    val modified: String = "",
+    val color: RgbColor? = null,
+    val likes: Long = 0L,
+    val login: String = "",
+    val trackCount: Long = 0L,
+    val generated: Boolean = false,
+) {
+    fun seed(): String = "playlist:${uid}_$kind"
+}
+
+data class TopArtist(
+    val artist: Artist,
+    val seconds: Long,
+    val position: Int,
+    val progress: String,
+)
+
+data class VibeRoom(
+    val id: String,
+    val name: String,
+    val avatars: List<String?>,
+    val seeds: List<String>,
+) {
+    fun station(): String = seeds.joinToString(",")
+}
+
+data class UserCollection(
+    val likesCount: Long = 0L,
+    val likesCover: String? = null,
+    val likesPreview: List<Track> = emptyList(),
+    val topArtists: List<TopArtist> = emptyList(),
+    val playlistTabs: List<Pair<String, List<Playlist>>> = emptyList(),
+    val albumTabs: List<Pair<String, List<Album>>> = emptyList(),
+    val stash: LBlock? = null,
+    val vibeRooms: List<VibeRoom> = emptyList(),
+)
+
+data class WheelItem(
+    val name: String,
+    val description: String = "",
+    val cover: String? = null,
+    val round: Boolean = false,
+    val controlAccent: Boolean = false,
+    val seeds: List<String> = emptyList(),
+    val color: RgbColor? = null,
+) {
+    fun station(): String? {
+        val seed = seeds.firstOrNull()?.takeIf { it != WAVE } ?: return null
+        val idx = seed.indexOf(':')
+        if (idx > 0 && seed.substring(0, idx) == "artist-tracks") {
+            return ApiTarget.artist(seed.substring(idx + 1))
+        }
+        return seed
+    }
+}
+
+data class Pin(
+    val title: String,
+    val subtitle: String,
+    val cover: String? = null,
+    val round: Boolean = false,
+    val target: String,
+)
+
+data class SearchResult(
+    val tracks: List<Track> = emptyList(),
+    val artists: List<Artist> = emptyList(),
+    val albums: List<Album> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
+    val searchRequestId: String = "",
+)
+
+data class SyncLine(
+    val from: Float,
+    val to: Float?,
+    val text: String,
+)
+
+data class Lyrics(
+    val synced: List<SyncLine> = emptyList(),
+    val source: String = "",
+    val text: List<String> = emptyList(),
+    val writers: String = "",
+)
+
+data class TrackInfo(
+    val shortDescription: String = "",
+    val albumId: String? = null,
+    val albumTitle: String = "",
+)
+
+sealed interface WaveSession {
+    data object New : WaveSession
+    data class Tuned(val settings: List<String>) : WaveSession
+    data class Next(val id: String) : WaveSession
+    data class Clone(val id: String) : WaveSession
+}
+
+data class WaveSettingOption(
+    val name: String,
+    val seed: String,
+    val image: String? = null,
+    val any: Boolean = false,
+)
+
+data class WaveSettingGroup(
+    val name: String,
+    val options: List<WaveSettingOption>,
+)
+
+data class Batch(
+    val tracks: List<Track>,
+    val liked: List<String>,
+    val batchId: String,
+    val session: String,
+)
+
+data class Account(
+    val uid: String,
+    val login: String,
+    val hasPlus: Boolean,
+)
+
+data class Card(
+    val title: String = "",
+    val subtitle: String = "",
+    val year: String = "",
+    val likes: Long? = null,
+    val covers: List<String> = emptyList(),
+    val round: Boolean = false,
+    val explicit: Boolean = false,
+    val target: String = "",
+    val kind: String = "",
+    val lines: Pair<String, String> = "" to "",
+)
+
+data class RadioStation(
+    val id: String,
+    val name: String,
+    val icon: String? = null,
+    val color: RgbColor? = null,
+    val parent: String? = null,
+) {
+    fun kind(): String = id.substringBefore(':', "")
+}
+
+data class ChartTrack(
+    val track: Track,
+    val position: Int,
+    val progress: String,
+)
+
+data class SearchLanding(
+    val suggestions: List<String> = emptyList(),
+    val mixes: List<Card> = emptyList(),
+    val missed: List<Card> = emptyList(),
+    val newPlaylists: List<Card> = emptyList(),
+    val chart: List<ChartTrack> = emptyList(),
+    val history: List<Card> = emptyList(),
+)
+
+data class ArtistFull(
+    val id: String = "",
+    val name: String = "",
+    val cover: String? = null,
+    val color: RgbColor? = null,
+    val listeners: Long? = null,
+    val popular: List<Track> = emptyList(),
+    val familiarTracks: Long = 0L,
+    val familiarAlbums: Long = 0L,
+    val studio: List<Card> = emptyList(),
+    val albums: List<Card> = emptyList(),
+    val playlists: List<Card> = emptyList(),
+    val compilations: List<Card> = emptyList(),
+    val similar: List<Card> = emptyList(),
+    val release: Card? = null,
+)
+
+// ---------- Landing models ----------
+
+data class BlockDef(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val desc: String,
+    val uri: String? = null,
+    val more: Boolean = false,
+    val moreTarget: String? = null,
+    val text: String = "",
+    val lines: Int = 0,
+)
+
+data class LandingTab(
+    val title: String,
+    val subtitle: String = "",
+    val covers: List<String> = emptyList(),
+    val blocks: List<BlockDef> = emptyList(),
+)
+
+data class Skeleton(
+    val title: String = "",
+    val head: List<BlockDef> = emptyList(),
+    val tabs: List<LandingTab> = emptyList(),
+    val selected: Int = 0,
+    val inline: Map<String, LBlock> = emptyMap(),
+)
+
+data class LCard(
+    val title: String = "",
+    val subtitle: String = "",
+    val sub2: String = "",
+    val extra: String = "",
+    val covers: List<String> = emptyList(),
+    val round: Boolean = false,
+    val explicit: Boolean = false,
+    val likes: Long? = null,
+    val bg: RgbColor? = null,
+    val bg2: RgbColor? = null,
+    val fg: RgbColor? = null,
+    val date: Triple<String, String, String>? = null,
+    val pos: Int = 0,
+    val trend: Int = 0,
+    val target: String = "",
+    val kind: String = "",
+)
+
+data class Banner(
+    val title: String = "",
+    val subtitle: String = "",
+    val button: String = "",
+    val image: String? = null,
+    val buttonBg: RgbColor? = null,
+    val buttonFg: RgbColor? = null,
+    val text: RgbColor? = null,
+    val url: String = "",
+    val ad: Boolean = false,
+)
+
+data class LBlock(
+    val cards: List<LCard> = emptyList(),
+    val tabs: List<Triple<String, String?, List<LCard>>> = emptyList(),
+    val tracks: List<Track> = emptyList(),
+    val chart: List<Pair<Int, Int>> = emptyList(),
+    val playlist: Playlist? = null,
+    val cover: String? = null,
+    val target: String? = null,
+    val banner: Banner? = null,
+)
+
+// ---------- History models ----------
+
+enum class HistoryKind {
+    Wave, Album, Playlist, Artist, Other
+}
+
+data class HistoryGroup(
+    val kind: HistoryKind = HistoryKind.Other,
+    val target: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val cover: String? = null,
+    val bg: RgbColor? = null,
+    val tracks: List<Track> = emptyList(),
+)
+
+data class HistoryDay(
+    val date: String,
+    val groups: List<HistoryGroup>,
+)
+
+// ---------- Upload & Stream models ----------
+
+enum class UploadResult {
+    Sent,
+    TooManyFiles,
+}
+
+sealed interface StreamAgain {
+    data class Variant(val codec: String, val bitrate: Long, val preview: Boolean) : StreamAgain
+    data class File(val quality: String, val codec: String) : StreamAgain
+    data class Direct(val url: String) : StreamAgain
+}
+
+data class StreamUrl(
+    val url: String,
+    val format: String,
+    internal val again: StreamAgain,
+) {
+    fun expectsFlac(): Boolean {
+        val codec = when (again) {
+            is StreamAgain.Variant -> again.codec
+            is StreamAgain.File -> again.codec
+            is StreamAgain.Direct -> return false
+        }
+        return codec.equals("flac", ignoreCase = true) || codec.equals("flac-mp4", ignoreCase = true)
+    }
+
+    fun isDirect(): Boolean = again is StreamAgain.Direct
+}

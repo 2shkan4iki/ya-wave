@@ -6,7 +6,7 @@ import platform.Foundation.NSUserDefaults
 import platform.Foundation.timeIntervalSince1970
 import kotlin.random.Random
 
-// TODO: перенести хранение сессии в iOS Keychain перед релизом
+// TODO: migrate session storage to iOS Keychain before release
 private class IosTokenStorage : TokenStorage {
     private val sessionKey = "yawave_oauth_session"
     private val deviceIdKey = "yawave_device_id"
@@ -44,3 +44,5 @@ actual fun createTokenStorage(): TokenStorage = IosTokenStorage()
 actual fun openBrowserUrl(url: String): Boolean = false
 
 actual fun currentEpochSeconds(): Long = NSDate().timeIntervalSince1970.toLong()
+
+actual fun currentEpochMillis(): Long = (NSDate().timeIntervalSince1970 * 1000.0).toLong()

@@ -1,0 +1,191 @@
+package com.yawave.app.network
+
+import com.yawave.app.network.model.Lyrics
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.parameter
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.isSuccess
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlin.concurrent.Volatile
+import kotlin.math.abs
+
+/**
+ * LRCLIB lyrics API client.
+ * Requests are sent without Yandex authorization headers.
+ */
+class LrclibApi(
+    private val client: HttpClient = HttpClientFactory.create(),
+) {
+    companion object {
+        const val API_BASE = "https://lrclib.net/api"
+        const val MAX_CACHE_ENTRIES = 1000
+        const val REQUEST_TIMEOUT_MS = 3_500L
+        const val USER_AGENT = "YaWave/1.0"
+    }
+
+    @Volatile
+    var enabled: Boolean = true
+
+    @Serializable
+    internal data class LrclibItem(
+        @SerialName("trackName") val trackName: String = "",
+        @SerialName("artistName") val artistName: String = "",
+        val duration: Double? = null,
+        val instrumental: Boolean = false,
+        @SerialName("syncedLyrics") val syncedLyrics: String? = null,
+        @SerialName("plainLyrics") val plainLyrics: String? = null,
+    )
+
+    private data class CachedLyrics(val synced: String?, val plain: String?)
+
+    private val cache = mutableMapOf<String, CachedLyrics>()
+
+    private fun nonEmpty(s: String?): String? = s?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun toLyrics(synced: String?, @Suppress("UNUSED_PARAMETER") plain: String?): Lyrics? {
+        val syncedLines = synced?.let(JsonParsers::parseLrc).orEmpty()
+        if (syncedLines.none { it.text.isNotBlank() }) return null
+        return Lyrics(synced = syncedLines, source = "LRCLIB", text = emptyList())
+    }
+
+    internal fun scoreCandidate(
+        item: LrclibItem,
+        title: String,
+        primaryArtist: String,
+        durationSecs: Double?,
+    ): Int {
+        if (item.instrumental) return Int.MIN_VALUE
+        val hasSynced = !item.syncedLyrics.isNullOrBlank()
+        if (!hasSynced) return Int.MIN_VALUE
+
+        var score = 100
+        if (durationSecs != null && item.duration != null) {
+            val diff = abs(durationSecs - item.duration)
+            when {
+                diff <= 3.0 -> score += 30
+                diff <= 10.0 -> score += 15
+                diff > 30.0 -> score -= 40
+            }
+        }
+        val wantTitle = title.trim().lowercase()
+        if (wantTitle.isNotEmpty() && item.trackName.trim().lowercase() == wantTitle) {
+            score += 20
+        }
+        val wantArtist = primaryArtist.trim().lowercase()
+        if (wantArtist.isNotEmpty() && item.artistName.lowercase().contains(wantArtist)) {
+            score += 20
+        }
+        return score
+    }
+
+    internal fun pickBest(
+        items: List<LrclibItem>,
+        title: String,
+        primaryArtist: String,
+        durationSecs: Double?,
+    ): LrclibItem? = items
+        .map { it to scoreCandidate(it, title, primaryArtist, durationSecs) }
+        .filter { it.second > Int.MIN_VALUE }
+        .maxByOrNull { it.second }
+        ?.first
+
+    private suspend fun queryGet(artist: String, title: String, album: String, durationSecs: Long?): LrclibItem? {
+        val resp = runCatching {
+            client.get("$API_BASE/get") {
+                header(HttpHeaders.UserAgent, USER_AGENT)
+                parameter("artist_name", artist)
+                parameter("track_name", title)
+                if (album.trim().isNotEmpty()) parameter("album_name", album.trim())
+                if (durationSecs != null && durationSecs > 0L) parameter("duration", durationSecs.toString())
+                timeout {
+                    requestTimeoutMillis = REQUEST_TIMEOUT_MS
+                    connectTimeoutMillis = 3_000L
+                }
+            }
+        }.getOrNull() ?: return null
+        if (!resp.status.isSuccess()) return null
+        val item = runCatching {
+            HttpClientFactory.json.decodeFromString<LrclibItem>(resp.bodyAsText())
+        }.getOrNull() ?: return null
+        if (item.instrumental) return null
+        if (nonEmpty(item.syncedLyrics) == null) return null
+        return item
+    }
+
+    private suspend fun querySearch(
+        params: List<Pair<String, String>>,
+        title: String,
+        primaryArtist: String,
+        durationSecs: Double?,
+    ): LrclibItem? {
+        val resp = runCatching {
+            client.get("$API_BASE/search") {
+                header(HttpHeaders.UserAgent, USER_AGENT)
+                for ((k, v) in params) parameter(k, v)
+                timeout {
+                    requestTimeoutMillis = REQUEST_TIMEOUT_MS
+                    connectTimeoutMillis = 3_000L
+                }
+            }
+        }.getOrNull() ?: return null
+        if (!resp.status.isSuccess()) return null
+        val items = runCatching {
+            HttpClientFactory.json.decodeFromString<List<LrclibItem>>(resp.bodyAsText())
+        }.getOrNull() ?: return null
+        return pickBest(items, title, primaryArtist, durationSecs)
+    }
+
+    suspend fun fetch(
+        trackId: String,
+        title: String,
+        artists: String,
+        album: String,
+        durationMs: Long,
+    ): Lyrics? {
+        val cleanTitle = title.trim()
+        val cleanArtists = artists.trim()
+        if (cleanTitle.isEmpty()) return null
+
+        val cacheKey = trackId.ifEmpty { "${cleanArtists.lowercase()}::${cleanTitle.lowercase()}" }
+        cache[cacheKey]?.let { hit -> return toLyrics(hit.synced, hit.plain) }
+
+        val primaryArtist = cleanArtists.substringBefore(',').trim()
+        val durationSecs = if (durationMs > 0L) (durationMs + 500L) / 1_000L else null
+        val durationDouble = if (durationMs > 0L) durationMs.toDouble() / 1_000.0 else null
+
+        var found = if (cleanArtists.isNotEmpty()) {
+            queryGet(primaryArtist, cleanTitle, album, durationSecs)
+        } else {
+            null
+        }
+        if (found == null && primaryArtist.isNotEmpty()) {
+            found = querySearch(
+                listOf("track_name" to cleanTitle, "artist_name" to primaryArtist),
+                cleanTitle,
+                primaryArtist,
+                durationDouble,
+            )
+        }
+        if (found == null) {
+            val q = if (primaryArtist.isEmpty()) cleanTitle else "$primaryArtist $cleanTitle"
+            found = querySearch(listOf("q" to q), cleanTitle, primaryArtist, durationDouble)
+        }
+
+        val entry = if (found != null) {
+            CachedLyrics(nonEmpty(found.syncedLyrics), nonEmpty(found.plainLyrics))
+        } else {
+            CachedLyrics(null, null)
+        }
+        if (cache.size >= MAX_CACHE_ENTRIES) {
+            val keys = cache.keys.take(cache.size / 4)
+            keys.forEach(cache::remove)
+        }
+        cache[cacheKey] = entry
+        return toLyrics(entry.synced, entry.plain)
+    }
+}

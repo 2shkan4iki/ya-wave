@@ -142,6 +142,7 @@ class AuthController(
         val tokenToRevoke = currentSession?.accessToken ?: storage.loadSession()?.accessToken
         storage.clearSession()
         currentSession = null
+        api.clearToken()
         _state.value = AuthUiState.LoggedOut()
 
         if (!tokenToRevoke.isNullOrBlank()) {

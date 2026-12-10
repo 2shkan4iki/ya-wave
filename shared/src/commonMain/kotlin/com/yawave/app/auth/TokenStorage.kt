@@ -21,3 +21,5 @@ expect fun createTokenStorage(): TokenStorage
 expect fun openBrowserUrl(url: String): Boolean
 
 expect fun currentEpochSeconds(): Long
+
+expect fun currentEpochMillis(): Long

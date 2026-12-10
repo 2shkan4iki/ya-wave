@@ -1,20 +1,50 @@
 package com.yawave.app.network
 
+import com.yawave.app.auth.currentEpochSeconds
+import com.yawave.app.getPlatform
+import com.yawave.app.network.JsonParsers.asArr
+import com.yawave.app.network.JsonParsers.asBool
+import com.yawave.app.network.JsonParsers.asLong
+import com.yawave.app.network.JsonParsers.asObj
+import com.yawave.app.network.JsonParsers.asStr
+import com.yawave.app.network.JsonParsers.pointer
+import com.yawave.app.network.JsonParsers.s
+import com.yawave.app.network.JsonParsers.strOf
+import com.yawave.app.network.model.Account
 import com.yawave.app.network.model.AccountStatusResponse
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.DeviceCodeResponse
 import com.yawave.app.network.model.OAuthTokenResponse
+import com.yawave.app.network.model.StreamAgain
+import com.yawave.app.network.model.StreamUrl
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.forms.FormDataContent
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.parameter
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.Parameters
 import io.ktor.http.URLProtocol
 import io.ktor.http.Url
+import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.http.parameters
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlin.concurrent.Volatile
 
 data class OAuthConfig(
     val clientId: String = DEFAULT_CLIENT_ID,
@@ -41,76 +71,395 @@ sealed interface DevicePollResult {
     data class Failed(val message: String) : DevicePollResult
 }
 
+/**
+ * HTTP client for the Yandex Music API.
+ * Catalog, collection, wave, landing, and history methods are implemented as extensions on `YaMusicApi`.
+ */
 class YaMusicApi(
-    private val client: HttpClient = HttpClientFactory.create(),
+    internal val client: HttpClient = HttpClientFactory.create(),
     val oauthConfig: OAuthConfig = OAuthConfig(),
-    private val apiProxyUrl: String? = null,
+    apiProxyUrl: String? = null,
+    initialToken: String = "",
+    private val deviceIdProvider: () -> String = { DEFAULT_DEVICE_ID },
+    private val isAndroid: Boolean = runCatching { getPlatform().isAndroid }.getOrDefault(false),
+    val lrclib: LrclibApi = LrclibApi(client),
 ) {
     companion object {
-        private const val API_BASE = "https://api.music.yandex.net"
-        private const val OAUTH_BASE = "https://oauth.yandex.ru"
-        private const val CLIENT_HEADER = "YandexMusicAndroid/24023621"
+        const val API_BASE = "https://api.music.yandex.net"
+        const val BYPASS_451_PROXY_URL = "https://censor.kajitsy.xyz/ym-api"
+        const val OAUTH_BASE = "https://oauth.yandex.ru"
+        const val ANDROID_CLIENT = "YandexMusicAndroid/24023621"
+        const val ANDROID_APP_CLIENT = "YandexMusicAndroid/24026572"
+        const val DESKTOP_VERSION = "5.126.1"
+        const val DESKTOP_CLIENT = "YandexMusicDesktopAppWindows/$DESKTOP_VERSION"
+        const val UPLOAD_LIMIT: Long = 400L shl 20
+        const val STREAM_TIMEOUT_MS: Long = 30_000L
+        private const val DEFAULT_DEVICE_ID = "0123456789abcdef0123456789abcdef"
+
+        /** Normalize a REST API proxy URL. */
+        fun normalizeApiProxy(raw: String): String? {
+            val trimmed = raw.trim().trimEnd('/')
+            if (trimmed.isEmpty()) return null
+            val parsed = runCatching { Url(trimmed) }.getOrNull() ?: return null
+            if (parsed.protocol != URLProtocol.HTTPS && parsed.protocol != URLProtocol.HTTP) return null
+            if (parsed.host.isEmpty() || parsed.user != null || parsed.password != null) return null
+            return trimmed
+        }
+
+        internal fun shortText(s: String): String = s.take(200)
     }
 
-    private val effectiveApiBase: String
-        get() = apiProxyUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: API_BASE
+    @Volatile
+    private var _token: String = initialToken.trim().removePrefix("OAuth ").trim()
+
+    @Volatile
+    private var _apiProxy: String? = apiProxyUrl?.let(::normalizeApiProxy)
+
+    @Volatile
+    private var _lang: String = "ru"
+
+    /** Plus subscription state: 0 = unknown, 1 = none, 2 = active. */
+    @Volatile
+    private var _plusState: Int = 0
+
+    /** Audio quality: 0 = superb, 1 = optimal, 2 = data saver. */
+    @Volatile
+    var quality: Int = 0
+
+    /** Append newly added tracks to the end of playlists. */
+    @Volatile
+    var addToEnd: Boolean = false
+
+    /** Send `X-Yandex-Music-AI-Content-Rate: reduced` on rotor requests. */
+    @Volatile
+    var lessAi: Boolean = false
+
+    /** Allow explicit tracks in new wave sessions. */
+    @Volatile
+    var allowExplicit: Boolean = true
+
+    /** Callback invoked when HTTP 451 bypass is enabled automatically. */
+    @Volatile
+    var onAutoBypass451: (() -> Unit)? = null
+
+    /** Cached genre titles keyed by genre ID. */
+    @Volatile
+    internal var genresMap: Map<String, String> = emptyMap()
+
+    val token: String get() = _token
+
+    fun setToken(newToken: String) {
+        _token = newToken.trim().removePrefix("OAuth ").trim()
+    }
+
+    fun clearToken() {
+        _token = ""
+        _plusState = 0
+    }
+
+    fun setApiProxy(raw: String?) {
+        _apiProxy = raw?.let(::normalizeApiProxy)
+    }
+
+    fun setBypass451(on: Boolean) {
+        _apiProxy = if (on) BYPASS_451_PROXY_URL else null
+    }
+
+    val bypass451: Boolean get() = _apiProxy != null
+
+    val effectiveApiBase: String get() = _apiProxy ?: API_BASE
+
+    fun setLang(l: String) {
+        _lang = l.trim().ifEmpty { "ru" }
+    }
+
+    val lang: String get() = _lang.ifEmpty { "ru" }
+
+    fun setHasPlus(hasPlus: Boolean) {
+        _plusState = if (hasPlus) 2 else 1
+    }
+
+    val hasPlusKnownFalse: Boolean get() = _plusState == 1
+
+    fun userAgent(): String =
+        if (isAndroid) {
+            "okhttp/4.12.0"
+        } else {
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) YandexMusic/$DESKTOP_VERSION Chrome/130.0.0.0 Electron/33.2.0 Safari/537.36"
+        }
+
+    internal fun deviceId(): String = deviceIdProvider()
+
+    fun deviceHeader(): String {
+        val raw = deviceIdProvider().filter { it.isLetterOrDigit() }.padEnd(32, '0').take(32)
+        val uuid = "${raw.substring(0, 8)}-${raw.substring(8, 12)}-${raw.substring(12, 16)}-${raw.substring(16, 20)}-${raw.substring(20, 32)}"
+        val deviceHash = ApiCrypto.sha256Hex(raw)
+        return "manufacturer=; model=; uuid=$uuid; os=win32; os_version=10.0.19045; device_id=$deviceHash; clid=0"
+    }
+
+    fun mobileDeviceHeader(): String =
+        deviceHeader().replace("os=win32; os_version=10.0.19045", "os=Android; os_version=15")
 
     /**
-     * Проверяет, разрешено ли отправлять OAuth-токен на указанный URL:
-     * только HTTPS-домены yandex.ru / yandex.net (и их поддомены) или явно заданный apiProxyUrl.
+     * Sends the auth token only over HTTPS to Yandex hosts or an explicit REST API proxy.
      */
     fun tokenAllowed(rawUrl: String): Boolean {
         val url = runCatching { Url(rawUrl) }.getOrNull() ?: return false
-        val host = url.host.lowercase()
-        val isHttpsYandex = url.protocol == URLProtocol.HTTPS && (
-            host == "yandex.ru" ||
-                host.endsWith(".yandex.ru") ||
-                host == "yandex.net" ||
-                host.endsWith(".yandex.net")
-            )
-        if (isHttpsYandex) return true
-
-        val proxy = apiProxyUrl?.trim()?.takeIf { it.isNotEmpty() }
-            ?.let { runCatching { Url(it) }.getOrNull() }
-            ?: return false
-
-        return url.protocol == proxy.protocol &&
-            host == proxy.host.lowercase() &&
-            url.port == proxy.port
-    }
-
-    private fun HttpRequestBuilder.applyAuthHeaderIfAllowed(url: String, token: String) {
-        require(tokenAllowed(url)) {
-            "Отправка OAuth-токена на недоверенный URL заблокирована: $url"
+        val proxyRaw = _apiProxy
+        if (proxyRaw != null) {
+            val p = runCatching { Url(proxyRaw) }.getOrNull()
+            if (p != null &&
+                url.protocol == p.protocol &&
+                url.host.equals(p.host, ignoreCase = true) &&
+                url.port == p.port
+            ) {
+                val prefix = p.encodedPath.trimEnd('/')
+                val urlPath = url.encodedPath
+                if (prefix.isEmpty() || urlPath == prefix || urlPath.startsWith("$prefix/")) {
+                    return true
+                }
+            }
         }
-        header(HttpHeaders.Authorization, "OAuth $token")
+        if (url.protocol != URLProtocol.HTTPS) return false
+        val host = url.host.lowercase()
+        return host == "yandex.net" || host.endsWith(".yandex.net") ||
+            host == "yandex.ru" || host.endsWith(".yandex.ru")
     }
+
+    internal fun resolveUrl(pathOrUrl: String): String {
+        val base = effectiveApiBase
+        return if (pathOrUrl.startsWith("https://") || pathOrUrl.startsWith("http://")) {
+            val rest = when {
+                pathOrUrl.startsWith("https://api.music.yandex.net") -> pathOrUrl.removePrefix("https://api.music.yandex.net")
+                pathOrUrl.startsWith("https://api.music.yandex.ru") -> pathOrUrl.removePrefix("https://api.music.yandex.ru")
+                else -> null
+            }
+            if (rest != null && base != API_BASE) "$base$rest" else pathOrUrl
+        } else {
+            "$base$pathOrUrl"
+        }
+    }
+
+    private fun triggerAutoBypass451(): Boolean {
+        if (bypass451) return false
+        setBypass451(true)
+        onAutoBypass451?.invoke()
+        return true
+    }
+
+    private fun HttpRequestBuilder.applyBaseHeaders(
+        targetUrl: String,
+        clientHeader: String,
+        tokenOverride: String? = null,
+    ) {
+        header(HttpHeaders.UserAgent, userAgent())
+        header("X-Yandex-Music-Client", clientHeader)
+        header(HttpHeaders.AcceptLanguage, lang)
+        val effectiveToken = (tokenOverride ?: _token).trim().removePrefix("OAuth ").trim()
+        if (effectiveToken.isNotEmpty() && tokenAllowed(targetUrl)) {
+            header(HttpHeaders.Authorization, "OAuth $effectiveToken")
+        }
+    }
+
+    internal fun HttpRequestBuilder.applyDesktopHeaders(
+        targetUrl: String,
+        tokenOverride: String? = null,
+    ) {
+        applyBaseHeaders(targetUrl, DESKTOP_CLIENT, tokenOverride)
+        header("X-Yandex-Music-Without-Invocation-Info", "1")
+        if (!hasPlusKnownFalse) {
+            header("X-Yandex-Music-Device", deviceHeader())
+        }
+    }
+
+    /**
+     * Execute a request and return `(status, text)` with automatic HTTP 451 proxy fallback.
+     */
+    internal suspend fun executeText(
+        httpMethod: HttpMethod,
+        pathOrUrl: String,
+        clientHeader: String = ANDROID_CLIENT,
+        desktop: Boolean = false,
+        androidRaw: Boolean = false,
+        tokenOverride: String? = null,
+        configure: HttpRequestBuilder.() -> Unit = {},
+    ): Pair<HttpStatusCode, String> {
+        suspend fun sendOnce(url: String): Pair<HttpStatusCode, String> {
+            val resp = client.request(url) {
+                method = httpMethod
+                when {
+                    desktop -> applyDesktopHeaders(url, tokenOverride)
+                    androidRaw -> {
+                        applyBaseHeaders(url, ANDROID_APP_CLIENT, tokenOverride)
+                        if (!hasPlusKnownFalse) {
+                            header("X-Yandex-Music-Device", mobileDeviceHeader())
+                        }
+                    }
+                    else -> applyBaseHeaders(url, clientHeader, tokenOverride)
+                }
+                configure()
+            }
+            return resp.status to resp.bodyAsText()
+        }
+
+        val targetUrl = resolveUrl(pathOrUrl)
+        val parsed = runCatching { Url(targetUrl) }.getOrNull()
+        val host = parsed?.host?.lowercase() ?: ""
+        val isYandexApi = host == "api.music.yandex.net" || host == "api.music.yandex.ru"
+
+        val (status, text) = sendOnce(targetUrl)
+        if (status.value == 451 && isYandexApi) {
+            triggerAutoBypass451()
+
+            val rest = when {
+                targetUrl.startsWith("https://api.music.yandex.net") -> targetUrl.removePrefix("https://api.music.yandex.net")
+                targetUrl.startsWith("https://api.music.yandex.ru") -> targetUrl.removePrefix("https://api.music.yandex.ru")
+                else -> null
+            }
+            if (rest != null) {
+                return sendOnce("$BYPASS_451_PROXY_URL$rest")
+            }
+        }
+        return status to text
+    }
+
+    /** Execute an API request and return the `result` JSON field. */
+    internal suspend fun send(
+        method: HttpMethod,
+        pathOrUrl: String,
+        query: List<Pair<String, String>> = emptyList(),
+        form: List<Pair<String, String>>? = null,
+        jsonBody: JsonElement? = null,
+        extraHeaders: List<Pair<String, String>> = emptyList(),
+    ): JsonElement {
+        val (status, text) = executeText(method, pathOrUrl) {
+            for ((k, v) in query) parameter(k, v)
+            for ((k, v) in extraHeaders) header(k, v)
+            if (form != null) {
+                setBody(FormDataContent(Parameters.build { form.forEach { (k, v) -> append(k, v) } }))
+            } else if (jsonBody != null) {
+                contentType(ContentType.Application.Json)
+                setBody(HttpClientFactory.json.encodeToString(JsonElement.serializer(), jsonBody))
+            }
+        }
+        val parsed = runCatching { HttpClientFactory.json.parseToJsonElement(text) }
+            .getOrElse { error("HTTP ${status.value}: ${shortText(text)}") }
+        if (!status.isSuccess()) {
+            val msg = parsed.pointer("/error/message").asStr()
+                ?: parsed.pointer("/error/name").asStr()
+                ?: ""
+            if (status.value == 401 || status.value == 403) {
+                error("нет доступа (HTTP ${status.value}) — токен не подошёл или истёк. $msg")
+            }
+            error("HTTP ${status.value}: $msg")
+        }
+        return parsed.asObj()?.get("result") ?: JsonNull
+    }
+
+    internal suspend fun get(path: String, query: List<Pair<String, String>> = emptyList()): JsonElement =
+        send(HttpMethod.Get, path, query = query)
+
+    /** Fetch landing blocks using platform-appropriate client headers. */
+    suspend fun getRaw(path: String): JsonElement =
+        sendRaw(HttpMethod.Get, path, desktop = !isAndroid, androidRaw = isAndroid)
+
+    suspend fun postRaw(path: String, body: JsonElement): JsonElement =
+        sendRaw(HttpMethod.Post, path, desktop = true, jsonBody = body)
+
+    internal suspend fun sendRaw(
+        method: HttpMethod,
+        pathOrUrl: String,
+        desktop: Boolean = true,
+        androidRaw: Boolean = false,
+        query: List<Pair<String, String>> = emptyList(),
+        jsonBody: JsonElement? = null,
+        extraHeaders: List<Pair<String, String>> = emptyList(),
+    ): JsonElement {
+        val (status, text) = executeText(method, pathOrUrl, desktop = desktop, androidRaw = androidRaw) {
+            for ((k, v) in query) parameter(k, v)
+            for ((k, v) in extraHeaders) header(k, v)
+            if (jsonBody != null) {
+                contentType(ContentType.Application.Json)
+                setBody(HttpClientFactory.json.encodeToString(JsonElement.serializer(), jsonBody))
+            }
+        }
+        if (!status.isSuccess()) {
+            error("HTTP ${status.value}: ${shortText(text)}")
+        }
+        val parsed = HttpClientFactory.json.parseToJsonElement(text)
+        return parsed.asObj()?.get("result") ?: parsed
+    }
+
+    // ---------- Account & OAuth ----------
 
     suspend fun getAccountStatus(token: String): Result<AccountStatusResult> = runCatching {
         val cleanToken = token.trim().removePrefix("OAuth ").trim()
         require(cleanToken.isNotEmpty()) { "Токен не может быть пустым" }
 
-        val targetUrl = "$effectiveApiBase/account/status"
-        val response = client.get(targetUrl) {
-            applyAuthHeaderIfAllowed(targetUrl, cleanToken)
-            header("X-Yandex-Music-Client", CLIENT_HEADER)
-            header(HttpHeaders.AcceptLanguage, "ru")
+        val targetUrl = resolveUrl("/account/status")
+        require(tokenAllowed(targetUrl)) {
+            "Отправка OAuth-токена на недоверенный URL заблокирована: $targetUrl"
         }
 
-        if (!response.status.isSuccess()) {
-            error("Ошибка API (${response.status.value}): токен недействителен или истёк")
+        val (status, text) = executeText(
+            httpMethod = HttpMethod.Get,
+            pathOrUrl = "/account/status",
+            tokenOverride = cleanToken,
+        )
+        if (!status.isSuccess()) {
+            error("Ошибка API (${status.value}): токен недействителен или истёк")
         }
 
-        val parsed = response.body<AccountStatusResponse>()
+        val parsed = HttpClientFactory.json.decodeFromString<AccountStatusResponse>(text)
         val result = parsed.result ?: error("Пустой ответ от /account/status")
         if (result.account?.uid == null) {
             error("Токен недействителен или аккаунт не авторизован")
         }
+        setToken(cleanToken)
+        setHasPlus(result.plus?.hasPlus == true)
         result
     }
 
+    suspend fun account(): Result<Account> = runCatching {
+        val v = get("/account/status")
+        val acc = v.asObj()?.get("account") ?: error("в ответе нет account")
+        val uid = s(acc.asObj()?.get("uid")) ?: error("Яндекс не узнал токен — нужно войти заново")
+        val hasPlus = v.pointer("/plus/hasPlus").asBool() ?: false
+        setHasPlus(hasPlus)
+        Account(
+            uid = uid,
+            login = strOf(acc, "login"),
+            hasPlus = hasPlus,
+        )
+    }
+
+    /** Display name and avatar URL from `/account/about`. */
+    suspend fun about(): Result<Pair<String, String?>> = runCatching {
+        val v = get("/account/about")
+        val name = s(v.asObj()?.get("publicName"))?.takeIf { it.isNotEmpty() } ?: strOf(v, "login")
+        val avatar = s(v.asObj()?.get("avatarId"))?.let { id ->
+            "https://avatars.yandex.net/get-yapic/$id/islands-retina-50"
+        }
+        name to avatar
+    }
+
+    /** Account settings including `aiContentReductionEnabled`. */
+    suspend fun accountSettings(): Result<JsonElement> = runCatching {
+        get("/account/settings")
+    }
+
+    suspend fun setAccountSetting(key: String, value: String): Result<Unit> = runCatching {
+        send(HttpMethod.Post, "/account/settings", form = listOf(key to value)).let {}
+    }
+
+    /** Enabled server-side feature flags. */
+    suspend fun experimentsOn(): Result<Set<String>> = runCatching {
+        val v = getRaw("/account/experiments/details")
+        JsonParsers.experimentsOn(v)
+    }
+
     /**
-     * Авторизация на oauth.yandex.ru всегда идёт напрямую, мимо apiProxyUrl.
+     * OAuth requests to oauth.yandex.ru always go directly, bypassing `apiProxyUrl`.
      */
     suspend fun requestDeviceCode(
         deviceId: String,
@@ -125,11 +474,9 @@ class YaMusicApi(
                 append("scope", oauthConfig.scope)
             },
         )
-
         if (!response.status.isSuccess()) {
             error("Не удалось запросить код устройства (HTTP ${response.status.value})")
         }
-
         response.body<DeviceCodeResponse>()
     }
 
@@ -192,8 +539,200 @@ class YaMusicApi(
                 append("client_id", oauthConfig.clientId)
                 append("client_secret", oauthConfig.clientSecret)
             },
-        )
-        Unit
+        ).let {}
+    }
+
+    // ---------- Audio Streams ----------
+
+    /** Resolve stream URL and format label. Uses lossless when `quality == 0` and Plus is active. */
+    suspend fun streamUrl(trackId: String, quality: Int = this.quality): Result<StreamUrl> = runCatching {
+        if (quality == 0 && !hasPlusKnownFalse) {
+            val flac = runCatching { fileInfo(trackId, "lossless", "flac-mp4,flac") }.getOrNull()
+            if (flac != null && flac.first.startsWith("flac")) {
+                return@runCatching StreamUrl(
+                    url = flac.second,
+                    format = "FLAC",
+                    again = StreamAgain.File(quality = "lossless", codec = flac.first),
+                )
+            }
+        }
+        mp3Url(trackId, quality).getOrThrow()
+    }
+
+    /** Resolve direct MP3/AAC URL and format label via download-info and get-file-info. */
+    suspend fun mp3Url(trackId: String, quality: Int = this.quality): Result<StreamUrl> = runCatching {
+        val legacy = runCatching { streamUrlLegacy(trackId, quality) }
+        legacy.getOrElse { e1 ->
+
+            val preferredQuality = when (quality) {
+                0 -> "hq"
+                1 -> "nq"
+                else -> "lq"
+            }
+            val preferredCodecs = if (quality == 2) "mp3,aac,he-aac" else "mp3,aac-mp4,aac"
+            val primary = runCatching { fileInfo(trackId, preferredQuality, preferredCodecs) }
+            val (usedQuality, pair) = primary.map { preferredQuality to it }.getOrElse {
+                val fallback = runCatching { fileInfo(trackId, "nq", "mp3,aac-mp4,aac,he-aac") }
+                "nq" to fallback.getOrElse { e2 ->
+                    error("download-info: ${e1.message}; get-file-info: ${e2.message}")
+                }
+            }
+            val (codec, url) = pair
+            val baseFormat = codec
+                .removeSuffix("-mp4")
+                .replace("he-", "HE-")
+                .uppercase()
+            val format = if (usedQuality == "hq" && !baseFormat.contains(" ")) "$baseFormat HQ" else baseFormat
+            StreamUrl(
+                url = url,
+                format = format,
+                again = StreamAgain.File(quality = usedQuality, codec = codec),
+            )
+        }
+    }
+
+    /** Refresh signature for an existing stream link. */
+    suspend fun streamAgain(trackId: String, link: StreamUrl): Result<String> = runCatching {
+        when (val again = link.again) {
+            is StreamAgain.Variant -> {
+                val v = get("/tracks/$trackId/download-info")
+                val arr = v.asArr() ?: error("пустой download-info")
+                val pick = arr.firstOrNull { variantKey(it) == again }
+                    ?: error("вариант файла больше не отдаётся")
+                val infoUrl = pick.asObj()?.get("downloadInfoUrl").asStr() ?: error("нет downloadInfoUrl")
+                mp3FromInfo(infoUrl)
+            }
+            is StreamAgain.File -> {
+                val codecs = again.codec.ifEmpty { "mp3,aac,he-aac" }
+                val (got, url) = fileInfo(trackId, again.quality, codecs)
+                if (again.codec.isNotEmpty() && !got.equals(again.codec, ignoreCase = true)) {
+                    error("докачка получила кодек $got")
+                }
+                url
+            }
+            is StreamAgain.Direct -> again.url
+        }
+    }
+
+    /** Resolve unencrypted FLAC-in-MP4 stream URL, or null if unavailable. */
+    suspend fun flacUrl(trackId: String): Result<String?> = runCatching {
+        if (hasPlusKnownFalse) return@runCatching null
+        val (codec, url) = fileInfo(trackId, "lossless", "flac-mp4,flac")
+        if (codec.startsWith("flac")) url else null
+    }
+
+    private fun variantKey(x: JsonElement): StreamAgain.Variant = StreamAgain.Variant(
+        codec = x.asObj()?.get("codec").asStr() ?: "mp3",
+        bitrate = x.asObj()?.get("bitrateInKbps").asLong() ?: 0L,
+        preview = x.asObj()?.get("preview").asBool() ?: false,
+    )
+
+    private fun pickVariant(arr: List<JsonElement>, quality: Int): JsonElement? {
+        fun isFull(x: JsonElement): Boolean = !(x.asObj()?.get("preview").asBool() ?: false)
+        fun bitrate(x: JsonElement): Long = x.asObj()?.get("bitrateInKbps").asLong() ?: 0L
+        fun isMp3(x: JsonElement): Boolean = x.asObj()?.get("codec").asStr() == "mp3"
+        val rankComparator = compareBy<JsonElement>({ isFull(it) }, { bitrate(it) })
+
+        val mp3List = arr.filter(::isMp3)
+
+        val picked = when (quality) {
+            2 -> mp3List.filter(::isFull).minByOrNull(::bitrate)
+            1 -> mp3List.filter { isFull(it) && bitrate(it) <= 192L }.maxByOrNull(::bitrate)
+            else -> null
+        }
+        return picked
+            ?: mp3List.maxWithOrNull(rankComparator)
+            ?: arr.maxWithOrNull(rankComparator)
+    }
+
+    private suspend fun streamUrlLegacy(trackId: String, quality: Int): StreamUrl {
+        val v = get("/tracks/$trackId/download-info")
+        val arr = v.asArr() ?: error("пустой download-info")
+        val pick = pickVariant(arr, quality) ?: error("нет вариантов загрузки")
+        val key = variantKey(pick)
+        val codec = key.codec.uppercase()
+        val format = if (key.bitrate == 0L) codec else "$codec ${key.bitrate}"
+        val infoUrl = pick.asObj()?.get("downloadInfoUrl").asStr() ?: error("нет downloadInfoUrl")
+        return StreamUrl(url = mp3FromInfo(infoUrl), format = format, again = key)
+    }
+
+    private suspend fun mp3FromInfo(infoUrl: String): String {
+        if (!tokenAllowed(infoUrl)) {
+            error("download-info: адрес не на сервере Яндекса")
+        }
+        val (status, xml) = executeText(HttpMethod.Get, infoUrl)
+        if (!status.isSuccess()) {
+            error("download-info HTTP ${status.value}")
+        }
+        return ApiCrypto.directMp3(xml)
+    }
+
+    /** Resolve codec and URL from `/get-file-info` while filtering out audio ads. */
+    internal suspend fun fileInfo(trackId: String, quality: String, codecs: String): Pair<String, String> {
+        val transports = "raw"
+        for (attempt in 0 until 3) {
+            val ts = currentEpochSeconds().toString()
+            val payload = "$ts$trackId$quality$codecs$transports".replace(",", "")
+            val fullSign = ApiCrypto.sign(payload)
+            val sg = if (fullSign.isNotEmpty()) fullSign.dropLast(1) else fullSign
+            val v = get(
+                "/get-file-info",
+                listOf(
+                    "ts" to ts,
+                    "trackId" to trackId,
+                    "quality" to quality,
+                    "codecs" to codecs,
+                    "transports" to transports,
+                    "sign" to sg,
+                ),
+            )
+            val di = v.asObj()?.get("downloadInfo") ?: error("нет downloadInfo")
+            val gotId = s(di.asObj()?.get("trackId"))
+            if (!gotId.isNullOrEmpty() && gotId != trackId) {
+                if (attempt < 2) {
+                    delay(300L)
+                    continue
+                }
+                error("сервер подменил трек рекламой")
+            }
+            val url = di.asObj()?.get("url").asStr()
+                ?: di.pointer("/urls/0").asStr()
+                ?: error("нет url в downloadInfo")
+            return strOf(di, "codec") to url
+        }
+        error("сервер подменил трек рекламой")
+    }
+
+    /** Open an audio stream starting at byte offset `from`. */
+    suspend fun openFrom(url: String, from: Long = 0L): Result<HttpResponse> = runCatching {
+        val resp = client.get(url) {
+            header(HttpHeaders.UserAgent, userAgent())
+            header(HttpHeaders.AcceptEncoding, "identity")
+            if (from > 0L) {
+                header(HttpHeaders.Range, "bytes=$from-")
+            }
+            timeout {
+                requestTimeoutMillis = STREAM_TIMEOUT_MS
+                socketTimeoutMillis = STREAM_TIMEOUT_MS
+            }
+        }
+        if (!resp.status.isSuccess()) {
+            error("HTTP ${resp.status.value}")
+        }
+        if (from > 0L && resp.status != HttpStatusCode.PartialContent) {
+            error("сервер не отдаёт файл с середины")
+        }
+        resp
+    }
+
+    suspend fun fetchBytes(url: String): Result<ByteArray> = runCatching {
+        val resp = client.get(url) {
+            header(HttpHeaders.UserAgent, userAgent())
+        }
+        if (!resp.status.isSuccess()) {
+            error("HTTP ${resp.status.value}")
+        }
+        resp.bodyAsBytes()
     }
 
     fun close() {
