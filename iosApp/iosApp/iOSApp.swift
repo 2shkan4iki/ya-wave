@@ -30,7 +30,7 @@ private final class AnimatedArtworkBridgeAdapter: NSObject, IosAnimatedArtworkHa
             trackId: trackId,
             videoURL: videoUrl,
             videoResolved: videoResolved,
-            staticCoverImage: staticCoverImage
+            staticCover: staticCoverImage
         )
         return enriched as [AnyHashable: Any]
     }

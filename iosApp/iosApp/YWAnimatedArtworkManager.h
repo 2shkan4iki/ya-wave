@@ -13,7 +13,8 @@ NS_ASSUME_NONNULL_BEGIN
                                                             trackId:(NSString *)trackId
                                                            videoURL:(nullable NSString *)videoURL
                                                       videoResolved:(BOOL)videoResolved
-                                                   staticCoverImage:(nullable UIImage *)staticCoverImage;
+                                                   staticCoverImage:(nullable UIImage *)staticCoverImage
+    NS_SWIFT_NAME(nowPlayingInfo(withAnimatedArtwork:trackId:videoURL:videoResolved:staticCover:));
 
 - (void)clearActiveState;
 - (NSUInteger)clearCache;
