@@ -85,6 +85,11 @@ internal class MpvAudioPlayer : AudioPlayer {
     }
     private val released = AtomicBoolean(false)
     private val requestId = AtomicInteger(1)
+    private val ipcSessionId = AtomicLong(0L)
+    private val loadSeq = AtomicLong(0L)
+
+    @Volatile
+    private var currentProcessSessionId: Long = 0L
 
     @Volatile
     private var volume: Float = 0.8f
@@ -150,6 +155,7 @@ internal class MpvAudioPlayer : AudioPlayer {
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
         if (released.get()) return
+        val myLoadSeq = loadSeq.incrementAndGet()
         desiredPlaying = autoPlay
         awaitingFileLoaded = true
         expectFlacForCurrent = expectFlac
@@ -161,7 +167,7 @@ internal class MpvAudioPlayer : AudioPlayer {
             audioCodec = "",
         )
         commandExecutor.execute {
-            if (released.get()) return@execute
+            if (released.get() || loadSeq.get() != myLoadSeq) return@execute
             if (!ensureStarted()) {
                 _state.value = AudioPlaybackState(
                     status = PlaybackStatus.Error,
@@ -191,15 +197,24 @@ internal class MpvAudioPlayer : AudioPlayer {
         djMode: Boolean,
     ) {
         if (released.get()) return
+        val myLoadSeq = loadSeq.incrementAndGet()
         val fadeSec = durationSec.coerceIn(0.5f, 12f)
+        // Immediately invalidate the outgoing mpv reader thread so it can no longer emit
+        // stale time-pos or eof-reached events into _state while fading out.
+        ipcSessionId.incrementAndGet()
         desiredPlaying = true
         awaitingFileLoaded = true
         expectFlacForCurrent = expectFlac
         flacVerified = !expectFlac
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Loading, positionSec = 0f)
+        _state.value = AudioPlaybackState(
+            status = PlaybackStatus.Loading,
+            positionSec = 0f,
+            durationSec = 0f,
+            audioCodec = "",
+        )
 
         commandExecutor.execute {
-            if (released.get()) return@execute
+            if (released.get() || loadSeq.get() != myLoadSeq) return@execute
             // Detach currently playing mpv instance for smooth overlapping fade-out
             val oldProc = process
             val oldWriter = writer
@@ -211,6 +226,7 @@ internal class MpvAudioPlayer : AudioPlayer {
                 channel = null
                 socketPath = null
                 readerThread = null
+                currentProcessSessionId = 0L
                 val startGain = if (muted) 0f else loudness.gainFor(volume)
                 spawnMpvFadeOut(oldProc, oldWriter, oldChannel, oldSocket, startGain, fadeSec, djMode)
             }
@@ -364,11 +380,12 @@ internal class MpvAudioPlayer : AudioPlayer {
 
     override fun stop() {
         if (released.get()) return
+        val myLoadSeq = loadSeq.incrementAndGet()
         desiredPlaying = false
-        awaitingFileLoaded = false
+        awaitingFileLoaded = true
         _state.value = AudioPlaybackState(status = PlaybackStatus.Idle)
         commandExecutor.execute {
-            if (released.get()) return@execute
+            if (released.get() || loadSeq.get() != myLoadSeq) return@execute
             if (writer != null) {
                 sendCommand("stop")
             }
@@ -479,10 +496,11 @@ internal class MpvAudioPlayer : AudioPlayer {
 
     private fun ensureStarted(): Boolean {
         val p = process
-        if (p != null && p.isAlive && writer != null) {
+        if (p != null && p.isAlive && writer != null && currentProcessSessionId == ipcSessionId.get()) {
             return true
         }
         destroyProcess()
+        mpvPaused = true
 
         val sock = Path.of(
             System.getProperty("java.io.tmpdir", "/tmp"),
@@ -558,13 +576,15 @@ internal class MpvAudioPlayer : AudioPlayer {
             return false
         }
 
+        val sessionId = ipcSessionId.incrementAndGet()
+        currentProcessSessionId = sessionId
         channel = sockChannel
         writer = BufferedWriter(OutputStreamWriter(Channels.newOutputStream(sockChannel), StandardCharsets.UTF_8))
 
         val reader = BufferedReader(InputStreamReader(Channels.newInputStream(sockChannel), StandardCharsets.UTF_8))
         readerThread = Thread({
-            readIpcLoop(reader)
-        }, "yawave-mpv-ipc").apply {
+            readIpcLoop(reader, sessionId)
+        }, "yawave-mpv-ipc-$sessionId").apply {
             isDaemon = true
             start()
         }
@@ -579,27 +599,34 @@ internal class MpvAudioPlayer : AudioPlayer {
         return true
     }
 
-    private fun readIpcLoop(reader: BufferedReader) {
+    private fun readIpcLoop(reader: BufferedReader, sessionId: Long) {
         try {
             while (!released.get()) {
                 val line = reader.readLine() ?: break
+                // Keep draining detached fade-out sockets until closed, without mutating player state.
+                if (sessionId != ipcSessionId.get()) continue
                 if (line.isBlank()) continue
                 val obj = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull() ?: continue
-                handleEvent(obj)
+                if (sessionId != ipcSessionId.get()) continue
+                handleEvent(obj, sessionId)
             }
         } catch (_: Exception) {
             // Socket closed on stop/release
         }
     }
 
-    private fun handleEvent(obj: JsonObject) {
+    private fun handleEvent(obj: JsonObject, sessionId: Long) {
+        if (sessionId != ipcSessionId.get()) return
         val event = obj["event"]?.jsonPrimitive?.content ?: return
         when (event) {
             "start-file" -> {
+                if (_state.value.status == PlaybackStatus.Idle) return
+                awaitingFileLoaded = true
                 _state.update { it.copy(status = PlaybackStatus.Loading, positionSec = 0f, error = null) }
             }
 
             "file-loaded" -> {
+                if (_state.value.status == PlaybackStatus.Idle) return
                 awaitingFileLoaded = false
                 if (!expectFlacForCurrent || flacVerified) {
                     val nextStatus = if (desiredPlaying && !mpvPaused) PlaybackStatus.Playing else if (desiredPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused
@@ -612,6 +639,7 @@ internal class MpvAudioPlayer : AudioPlayer {
                 val data = obj["data"]
                 when (name) {
                     "audio-codec-name" -> {
+                        if (_state.value.status == PlaybackStatus.Idle) return
                         val codec = data?.jsonPrimitive?.content?.trim().orEmpty()
                         if (codec.isEmpty() || codec == "null") return
                         if (expectFlacForCurrent && !flacVerified) {
@@ -627,7 +655,7 @@ internal class MpvAudioPlayer : AudioPlayer {
                                 }
                                 if (wantPlay) {
                                     commandExecutor.execute {
-                                        if (!released.get() && writer != null) {
+                                        if (!released.get() && writer != null && sessionId == ipcSessionId.get()) {
                                             sendCommand("set_property", "pause", false)
                                         }
                                     }
@@ -636,7 +664,7 @@ internal class MpvAudioPlayer : AudioPlayer {
                                 awaitingFileLoaded = false
                                 expectFlacForCurrent = false
                                 commandExecutor.execute {
-                                    if (!released.get() && writer != null) {
+                                    if (!released.get() && writer != null && sessionId == ipcSessionId.get()) {
                                         sendCommand("stop")
                                     }
                                 }
@@ -652,20 +680,23 @@ internal class MpvAudioPlayer : AudioPlayer {
                     }
 
                     "time-pos" -> {
-                        if (awaitingFileLoaded) return
+                        if (awaitingFileLoaded || _state.value.status == PlaybackStatus.Idle) return
                         if (System.currentTimeMillis() - lastSeekAtMs < 180L) return
                         val sec = data?.jsonPrimitive?.doubleOrNull?.toFloat() ?: return
                         if (sec >= 0f) {
                             _state.update { cur ->
-                                cur.copy(positionSec = sec)
+                                if (cur.status == PlaybackStatus.Idle) cur else cur.copy(positionSec = sec)
                             }
                         }
                     }
 
                     "duration" -> {
+                        if (_state.value.status == PlaybackStatus.Idle) return
                         val dur = data?.jsonPrimitive?.doubleOrNull?.toFloat() ?: return
                         if (dur > 0f) {
-                            _state.update { cur -> cur.copy(durationSec = dur) }
+                            _state.update { cur ->
+                                if (cur.status == PlaybackStatus.Idle) cur else cur.copy(durationSec = dur)
+                            }
                         }
                     }
 
@@ -684,13 +715,17 @@ internal class MpvAudioPlayer : AudioPlayer {
 
                     "eof-reached" -> {
                         val eof = data?.jsonPrimitive?.booleanOrNull ?: return
-                        if (awaitingFileLoaded) return
+                        if (awaitingFileLoaded || _state.value.status == PlaybackStatus.Idle) return
                         if (eof) {
                             _state.update { cur ->
-                                cur.copy(
-                                    status = PlaybackStatus.Ended,
-                                    positionSec = if (cur.durationSec > 0f) cur.durationSec else cur.positionSec,
-                                )
+                                if (cur.status == PlaybackStatus.Idle) {
+                                    cur
+                                } else {
+                                    cur.copy(
+                                        status = PlaybackStatus.Ended,
+                                        positionSec = if (cur.durationSec > 0f) cur.durationSec else cur.positionSec,
+                                    )
+                                }
                             }
                         } else {
                             _state.update { cur ->
@@ -706,6 +741,7 @@ internal class MpvAudioPlayer : AudioPlayer {
             }
 
             "end-file" -> {
+                if (_state.value.status == PlaybackStatus.Idle) return
                 val reason = obj["reason"]?.jsonPrimitive?.content ?: return
                 when (reason) {
                     "error" -> {
@@ -716,10 +752,14 @@ internal class MpvAudioPlayer : AudioPlayer {
                     "eof" -> {
                         if (!awaitingFileLoaded) {
                             _state.update { cur ->
-                                cur.copy(
-                                    status = PlaybackStatus.Ended,
-                                    positionSec = if (cur.durationSec > 0f) cur.durationSec else cur.positionSec,
-                                )
+                                if (cur.status == PlaybackStatus.Idle) {
+                                    cur
+                                } else {
+                                    cur.copy(
+                                        status = PlaybackStatus.Ended,
+                                        positionSec = if (cur.durationSec > 0f) cur.durationSec else cur.positionSec,
+                                    )
+                                }
                             }
                         }
                     }
@@ -752,6 +792,8 @@ internal class MpvAudioPlayer : AudioPlayer {
     }
 
     private fun destroyProcess() {
+        ipcSessionId.incrementAndGet()
+        currentProcessSessionId = 0L
         runCatching { writer?.close() }
         writer = null
         runCatching { channel?.close() }
