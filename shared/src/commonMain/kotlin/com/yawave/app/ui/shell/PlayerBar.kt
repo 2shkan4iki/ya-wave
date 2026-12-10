@@ -848,14 +848,23 @@ fun MiniPlayer(
             CoverImage(url = track?.cover, size = 40.dp, cornerRadius = 6.dp, requestPx = 100)
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track?.title ?: strings.myWave,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = typo.fontSizeLabelM,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = track?.title ?: strings.myWave,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = typo.fontSizeLabelM,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (track?.explicit == true) {
+                        ExplicitMark(tint = colors.controlsColorPrimaryTextEnabled)
+                    }
+                }
                 if (!track?.artists.isNullOrEmpty()) {
                     Text(
                         text = track.artists,
@@ -870,7 +879,7 @@ fun MiniPlayer(
                 YaIconButton(
                     icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
                     onClick = onToggleLike,
-                    tint = colors.controlsColorPrimaryTextEnabled,
+                    tint = if (isLiked) Color(0xFFFF3B30) else colors.controlsColorPrimaryTextEnabled,
                 )
             }
             val miniPlayInteraction = remember { MutableInteractionSource() }

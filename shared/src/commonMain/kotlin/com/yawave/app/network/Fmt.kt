@@ -44,6 +44,8 @@ object Fmt {
 
     fun tracksWord(n: Long): String = plural(n, "трек", "трека", "треков")
 
+    fun albumsWord(n: Long): String = plural(n, "альбом", "альбома", "альбомов")
+
     fun listenersWord(n: Long): String = "${plural(n, "слушатель", "слушателя", "слушателей")} в месяц"
 
     fun mmss(secs: Float): String {

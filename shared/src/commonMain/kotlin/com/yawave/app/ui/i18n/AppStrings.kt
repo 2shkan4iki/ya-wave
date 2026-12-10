@@ -119,6 +119,9 @@ interface AppStrings {
     val myWaveByAlbum: String
     val myWaveByPlaylist: String
     val myWaveByArtist: String
+    val myWaveByCollection: String
+    val familiarToYou: String
+    val filterAll: String
     val tuneWave: String
     val tuneWaveShort: String
     fun tuneWaveWithCount(count: Int): String

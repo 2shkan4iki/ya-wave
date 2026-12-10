@@ -31,6 +31,7 @@ private data class MobileTopBarRegistration(
     val order: Long,
     val title: String?,
     val transparentBackground: Boolean,
+    val lightIconsOnTransparent: Boolean,
     val searchConfig: MobileTopBarSearchConfig?,
     val waveContextPill: (@Composable () -> Unit)?,
     val contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)?,
@@ -57,6 +58,9 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
     val transparentBackground: Boolean
         get() = activeRegistration?.transparentBackground ?: false
 
+    val lightIconsOnTransparent: Boolean
+        get() = activeRegistration?.lightIconsOnTransparent ?: false
+
     val searchConfig: MobileTopBarSearchConfig?
         get() = activeRegistration?.searchConfig
 
@@ -82,6 +86,7 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
         route: AppRoute = currentRoute,
         title: String? = null,
         transparentBackground: Boolean = false,
+        lightIconsOnTransparent: Boolean = false,
         searchConfig: MobileTopBarSearchConfig? = null,
         waveContextPill: (@Composable () -> Unit)? = null,
         contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)? = null,
@@ -92,6 +97,7 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
             order = existingOrder,
             title = title,
             transparentBackground = transparentBackground,
+            lightIconsOnTransparent = lightIconsOnTransparent,
             searchConfig = searchConfig,
             waveContextPill = waveContextPill,
             contextMenu = contextMenu,
@@ -116,6 +122,7 @@ fun RegisterMobileTopBar(
     enabled: Boolean,
     title: String? = null,
     transparentBackground: Boolean = false,
+    lightIconsOnTransparent: Boolean = false,
     searchConfig: MobileTopBarSearchConfig? = null,
     waveContextPill: (@Composable () -> Unit)? = null,
     contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)? = null,
@@ -131,6 +138,7 @@ fun RegisterMobileTopBar(
                 route = boundRoute,
                 title = title,
                 transparentBackground = transparentBackground,
+                lightIconsOnTransparent = lightIconsOnTransparent,
                 searchConfig = searchConfig,
                 waveContextPill = waveContextPill,
                 contextMenu = contextMenu,
