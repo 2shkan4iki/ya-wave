@@ -1113,6 +1113,7 @@ class AppStore(
     }
 
     fun seekToPosition(sec: Float) {
+        if (!sec.isFinite()) return
         val p = _state.value.player
         val clamped = if (p.durationSec > 0f) sec.coerceIn(0f, p.durationSec) else sec.coerceAtLeast(0f)
         _state.update { it.copy(player = it.player.copy(positionSec = clamped)) }
@@ -1378,22 +1379,28 @@ class AppStore(
         }
         when (audio.status) {
             PlaybackStatus.Playing, PlaybackStatus.Paused -> {
+                val isAudioPlaying = audio.status == PlaybackStatus.Playing
                 val pending = pendingSeekSec
-                if (pending != null && audio.status == PlaybackStatus.Playing) {
+                if (pending != null && isAudioPlaying) {
                     pendingSeekSec = null
                     audioPlayer?.seekTo(pending)
-                    _state.update { it.copy(player = it.player.copy(positionSec = pending)) }
+                    _state.update { it.copy(player = it.player.copy(isPlaying = true, positionSec = pending)) }
                     return
                 }
-                if (audio.positionSec >= 0f) {
-                    _state.update { it.copy(player = it.player.copy(positionSec = audio.positionSec)) }
-                    if (audio.status == PlaybackStatus.Playing) {
-                        val now = currentEpochMillis()
-                        if (now - lastPeriodicPersistAtMs >= 10_000L) {
-                            lastPeriodicPersistAtMs = now
-                            lastPlayedAtMs = now
-                            persistSettingsDebounced()
-                        }
+                _state.update { cur ->
+                    val nextPos = if (audio.positionSec >= 0f) audio.positionSec else cur.player.positionSec
+                    if (cur.player.isPlaying == isAudioPlaying && cur.player.positionSec == nextPos) {
+                        cur
+                    } else {
+                        cur.copy(player = cur.player.copy(isPlaying = isAudioPlaying, positionSec = nextPos))
+                    }
+                }
+                if (audio.positionSec >= 0f && isAudioPlaying) {
+                    val now = currentEpochMillis()
+                    if (now - lastPeriodicPersistAtMs >= 10_000L) {
+                        lastPeriodicPersistAtMs = now
+                        lastPlayedAtMs = now
+                        persistSettingsDebounced()
                     }
                 }
             }

@@ -553,4 +553,33 @@ class PlayerControlsTest {
         store.release()
         api.close()
     }
+
+    @Test
+    fun externalAudioInterruptionPauseAndResumeSyncsStoreIsPlaying() = runTest {
+        val api = mockStreamApi()
+        val fake = FakeAudioPlayer()
+        val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
+
+        val t1 = sampleTrack("301")
+        store.playQueue(listOf(t1), 0, "Трек")
+        runCurrent()
+        waitForCondition { fake.loadedUrls.size == 1 }
+        runCurrent()
+        assertTrue(store.state.value.player.isPlaying)
+
+        // Simulate OS-initiated pause (e.g. iOS headphone disconnect or incoming call)
+        fake.pause()
+        runCurrent()
+        waitForCondition { !store.state.value.player.isPlaying }
+        assertFalse(store.state.value.player.isPlaying)
+
+        // Simulate OS-initiated resume after interruption ends with ShouldResume
+        fake.play()
+        runCurrent()
+        waitForCondition { store.state.value.player.isPlaying }
+        assertTrue(store.state.value.player.isPlaying)
+
+        store.release()
+        api.close()
+    }
 }

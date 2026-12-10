@@ -1,6 +1,9 @@
+@file:OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+
 package com.yawave.app.auth
 
 import com.yawave.app.network.HttpClientFactory
+import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
@@ -31,6 +34,8 @@ import platform.Foundation.timeIntervalSince1970
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
 import platform.Security.SecItemDelete
+import platform.Security.SecItemUpdate
+import platform.Security.errSecDuplicateItem
 import platform.Security.errSecSuccess
 import platform.Security.kSecAttrAccessible
 import platform.Security.kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -47,7 +52,6 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 import kotlin.random.Random
 
-@OptIn(ExperimentalForeignApi::class)
 private class IosTokenStorage : TokenStorage {
     private val serviceName: String =
         NSBundle.mainBundle.bundleIdentifier?.takeIf { it.isNotBlank() } ?: "com.yawave.app"
@@ -137,16 +141,49 @@ private class IosTokenStorage : TokenStorage {
     }
 
     private fun writeKeychainString(account: String, value: String): Boolean {
-        val nsData = (value as NSString).dataUsingEncoding(NSUTF8StringEncoding) ?: return false
-        deleteKeychainItem(account)
-        val query = newBaseQuery(account) ?: return false
-        return try {
-            addRetainedObject(query, kSecValueData, nsData)
-            CFDictionaryAddValue(query, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
-            SecItemAdd(query, null) == errSecSuccess
+        val nsData = NSString.create(string = value).dataUsingEncoding(NSUTF8StringEncoding) ?: return false
+        val addQuery = newBaseQuery(account) ?: return false
+        val addStatus = try {
+            addRetainedObject(addQuery, kSecValueData, nsData)
+            CFDictionaryAddValue(addQuery, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+            SecItemAdd(addQuery, null)
         } finally {
-            CFRelease(query)
+            CFRelease(addQuery)
         }
+        if (addStatus == errSecSuccess) return true
+        if (addStatus == errSecDuplicateItem) {
+            val matchQuery = newBaseQuery(account) ?: return false
+            val updateAttrs = CFDictionaryCreateMutable(
+                allocator = kCFAllocatorDefault,
+                capacity = 0,
+                keyCallBacks = kCFTypeDictionaryKeyCallBacks.ptr,
+                valueCallBacks = kCFTypeDictionaryValueCallBacks.ptr,
+            )
+            if (updateAttrs != null) {
+                val updateStatus = try {
+                    addRetainedObject(updateAttrs, kSecValueData, nsData)
+                    CFDictionaryAddValue(updateAttrs, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+                    SecItemUpdate(matchQuery, updateAttrs)
+                } finally {
+                    CFRelease(updateAttrs)
+                    CFRelease(matchQuery)
+                }
+                if (updateStatus == errSecSuccess) return true
+            } else {
+                CFRelease(matchQuery)
+            }
+            // Fallback if existing item attributes prevent in-place update
+            deleteKeychainItem(account)
+            val retryQuery = newBaseQuery(account) ?: return false
+            return try {
+                addRetainedObject(retryQuery, kSecValueData, nsData)
+                CFDictionaryAddValue(retryQuery, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+                SecItemAdd(retryQuery, null) == errSecSuccess
+            } finally {
+                CFRelease(retryQuery)
+            }
+        }
+        return false
     }
 
     private fun deleteKeychainItem(account: String) {
@@ -170,7 +207,7 @@ actual fun openBrowserUrl(url: String): Boolean {
 
     val openAction = {
         UIApplication.sharedApplication.openURL(
-            url = nsUrl,
+            nsUrl,
             options = emptyMap<Any?, Any?>(),
             completionHandler = null,
         )

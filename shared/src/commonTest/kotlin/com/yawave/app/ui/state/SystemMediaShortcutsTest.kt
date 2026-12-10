@@ -220,6 +220,12 @@ class SystemMediaShortcutsTest {
         store.seekToPosition(999f)
         assertEquals(180f, store.state.value.player.positionSec)
 
+        // Non-finite positions (e.g. malformed OS media event) are ignored
+        store.seekToPosition(Float.NaN)
+        assertEquals(180f, store.state.value.player.positionSec)
+        store.seekToPosition(Float.POSITIVE_INFINITY)
+        assertEquals(180f, store.state.value.player.positionSec)
+
         scope.cancel()
         api.close()
     }

@@ -53,10 +53,11 @@ internal actual fun PlatformMediaControlsEffect(
             var lastPositionMs: Long = 0L
             var lastMark = TimeSource.Monotonic.markNow()
             var wasPlaying: Boolean = false
+            var forceSyncOnNextPosition: Boolean = false
         }
     }
 
-    // Detect in-app seeks (> 1.5s drift from extrapolated elapsed time) without rewriting nowPlayingInfo every 250ms
+    // Detect in-app seeks (> 1.5s drift from extrapolated elapsed time) or forced lock-screen seek syncs
     LaunchedEffect(metadata?.positionMs) {
         if (metadata != null && metadata.trackId == positionTracker.trackId && metadata.isPlaying == positionTracker.wasPlaying) {
             val elapsedSinceLastMs = if (positionTracker.wasPlaying) {
@@ -65,7 +66,8 @@ internal actual fun PlatformMediaControlsEffect(
                 0L
             }
             val expectedMs = positionTracker.lastPositionMs + elapsedSinceLastMs
-            if (abs(metadata.positionMs - expectedMs) > 1500L) {
+            if (positionTracker.forceSyncOnNextPosition || abs(metadata.positionMs - expectedMs) > 1500L) {
+                positionTracker.forceSyncOnNextPosition = false
                 positionTracker.lastPositionMs = metadata.positionMs
                 positionTracker.lastMark = TimeSource.Monotonic.markNow()
                 seekSyncEpoch++
@@ -110,11 +112,13 @@ internal actual fun PlatformMediaControlsEffect(
         val seekTarget = center.changePlaybackPositionCommand.addTargetWithHandler { event ->
             val posEvent = event as? MPChangePlaybackPositionCommandEvent
                 ?: return@addTargetWithHandler MPRemoteCommandHandlerStatusCommandFailed
-            val targetSec = posEvent.positionTime.coerceAtLeast(0.0).toFloat()
+            val rawPos = posEvent.positionTime
+            if (!rawPos.isFinite()) {
+                return@addTargetWithHandler MPRemoteCommandHandlerStatusCommandFailed
+            }
+            val targetSec = rawPos.coerceAtLeast(0.0).toFloat()
+            positionTracker.forceSyncOnNextPosition = true
             currentOnSeekToSec(targetSec)
-            positionTracker.lastPositionMs = (targetSec * 1000f).toLong()
-            positionTracker.lastMark = TimeSource.Monotonic.markNow()
-            seekSyncEpoch++
             MPRemoteCommandHandlerStatusSuccess
         }
 
@@ -172,12 +176,14 @@ internal actual fun PlatformMediaControlsEffect(
         val infoCenter = MPNowPlayingInfoCenter.defaultCenter()
         if (metadata == null) {
             positionTracker.trackId = null
+            positionTracker.forceSyncOnNextPosition = false
             infoCenter.nowPlayingInfo = null
         } else {
             positionTracker.trackId = metadata.trackId
             positionTracker.lastPositionMs = metadata.positionMs
             positionTracker.lastMark = TimeSource.Monotonic.markNow()
             positionTracker.wasPlaying = metadata.isPlaying
+            positionTracker.forceSyncOnNextPosition = false
 
             val info = mutableMapOf<Any?, Any?>(
                 MPMediaItemPropertyTitle to metadata.title,

@@ -186,8 +186,16 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun seekTo(positionSec: Float) {
+        if (!positionSec.isFinite()) return
         val clamped = positionSec.coerceAtLeast(0f)
-        _state.update { it.copy(positionSec = clamped) }
+        _state.update { cur ->
+            val nextStatus = if (cur.status == PlaybackStatus.Ended && (cur.durationSec <= 0f || clamped < cur.durationSec)) {
+                PlaybackStatus.Paused
+            } else {
+                cur.status
+            }
+            cur.copy(status = nextStatus, positionSec = clamped)
+        }
         player?.seekToTime(CMTimeMakeWithSeconds(clamped.toDouble(), 1000))
     }
 
@@ -252,7 +260,7 @@ internal class IosAudioPlayer : AudioPlayer {
             queue = NSOperationQueue.mainQueue,
         ) { notification ->
             val userInfo = notification?.userInfo ?: return@addObserverForName
-            val typeValue = (userInfo[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.unsignedLongValue
+            val typeValue = userInfo[AVAudioSessionInterruptionTypeKey].toULongOrNull()
                 ?: return@addObserverForName
             when (typeValue) {
                 AVAudioSessionInterruptionTypeBegan -> {
@@ -266,7 +274,7 @@ internal class IosAudioPlayer : AudioPlayer {
                     }
                 }
                 AVAudioSessionInterruptionTypeEnded -> {
-                    val optionsValue = (userInfo[AVAudioSessionInterruptionOptionKey] as? NSNumber)?.unsignedLongValue
+                    val optionsValue = userInfo[AVAudioSessionInterruptionOptionKey].toULongOrNull()
                         ?: 0uL
                     val shouldResume = (optionsValue and AVAudioSessionInterruptionOptionShouldResume) != 0uL
                     val resume = wasPlayingBeforeInterruption && shouldResume
@@ -284,7 +292,7 @@ internal class IosAudioPlayer : AudioPlayer {
             queue = NSOperationQueue.mainQueue,
         ) { notification ->
             val userInfo = notification?.userInfo ?: return@addObserverForName
-            val reason = (userInfo[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.unsignedLongValue
+            val reason = userInfo[AVAudioSessionRouteChangeReasonKey].toULongOrNull()
                 ?: return@addObserverForName
             if (reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) {
                 wasPlayingBeforeInterruption = false
@@ -364,5 +372,19 @@ internal class IosAudioPlayer : AudioPlayer {
         interruptionObserver = null
         routeChangeObserver?.let { center.removeObserver(it) }
         routeChangeObserver = null
+    }
+
+    /**
+     * Kotlin/Native bridges NSNumber values inside NSDictionary (e.g. notification.userInfo)
+     * to Kotlin Number types (Long/Int/etc.) rather than NSNumber, so handle both forms.
+     */
+    private fun Any?.toULongOrNull(): ULong? = when (this) {
+        is ULong -> this
+        is Long -> toULong()
+        is Int -> toULong()
+        is UInt -> toULong()
+        is Number -> toLong().toULong()
+        is NSNumber -> unsignedLongValue
+        else -> null
     }
 }
