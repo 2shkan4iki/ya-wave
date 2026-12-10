@@ -120,6 +120,85 @@ fun CollectionPage(
             return@LazyColumn
         }
 
+        // Mobile: vibrant "My Vibe by Collection" wave banner at top
+        if (narrow) {
+            item {
+                val waveBannerBrush = remember {
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFFD60A67),
+                            Color(0xFFFF1E7A),
+                            Color(0xFFB5005C),
+                            Color(0xFFE61982),
+                        ),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .height(78.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(waveBannerBrush)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable {
+                            store.playWave(
+                                seedOverride = listOf(com.yawave.app.network.model.WAVE),
+                                titleOverride = strings.navCollection,
+                                headerOverride = strings.myWaveByCollection,
+                            )
+                            store.navigate(AppRoute.Wave)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        Color(0xFFFF72B6).copy(alpha = 0.45f),
+                                        Color.Transparent,
+                                    ),
+                                ),
+                            ),
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = strings.myWaveByCollection,
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = typo.fontSizeLabelS,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            YaIcon(
+                                icon = YaIconId.PlaySmall,
+                                size = 16.dp,
+                                tint = Color.White,
+                            )
+                            Text(
+                                text = strings.navCollection,
+                                fontFamily = typo.headlineFontFamily,
+                                color = Color.White,
+                                fontSize = typo.fontSizeHeadlineXs,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Liked tracks section
         item {
             if (narrow) {
@@ -148,8 +227,8 @@ fun CollectionPage(
                     val mobilePreview = data.likesPreview.take(12)
                     MobileTrackColumnsGrid(
                         tracks = mobilePreview,
-                        rowsPerColumn = 4,
-                        maxColumns = 3,
+                        rowsPerColumn = 3,
+                        maxColumns = 4,
                     ) { idx, track ->
                         TrackRow(
                             track = track,
@@ -349,14 +428,14 @@ fun CollectionPage(
                             title = strings.myPlaylists,
                         )
                     },
-                    modifier = Modifier.padding(horizontal = 24.dp),
+                    modifier = Modifier.padding(horizontal = if (narrow) 16.dp else 24.dp),
                 )
                 if (data.playlistTabs.size > 1) {
                     PillTabs(
                         tabs = data.playlistTabs.map { it.first },
                         selectedIndex = selectedTab,
                         onSelect = store::selectCollectionPlaylistTab,
-                        modifier = Modifier.padding(horizontal = 24.dp),
+                        modifier = Modifier.padding(horizontal = if (narrow) 16.dp else 24.dp),
                     )
                 }
                 val shelfItems: List<Any> = listOf("NEW_PLAYLIST_TILE") + playlists
@@ -541,14 +620,14 @@ fun CollectionPage(
                                 title = strings.favoriteAlbums,
                             )
                         },
-                        modifier = Modifier.padding(horizontal = 24.dp),
+                        modifier = Modifier.padding(horizontal = if (narrow) 16.dp else 24.dp),
                     )
                     if (data.albumTabs.size > 1) {
                         PillTabs(
                             tabs = data.albumTabs.map { it.first },
                             selectedIndex = selectedTab,
                             onSelect = store::selectCollectionAlbumTab,
-                            modifier = Modifier.padding(horizontal = 24.dp),
+                            modifier = Modifier.padding(horizontal = if (narrow) 16.dp else 24.dp),
                         )
                     }
                     Shelf(
@@ -570,7 +649,7 @@ fun CollectionPage(
         // Podcasts, books, and dislikes links
         item {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = if (narrow) 16.dp else 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
