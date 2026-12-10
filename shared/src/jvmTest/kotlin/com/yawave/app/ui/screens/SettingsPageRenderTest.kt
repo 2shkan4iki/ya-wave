@@ -665,6 +665,100 @@ class SettingsPageRenderTest {
         api.close()
     }
 
+    @Test
+    fun mobileMyArtistsPageRendersTopFiveAndRemainingWithoutCrash() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+
+        val tops = (1..6).map { i ->
+            com.yawave.app.network.model.TopArtist(
+                artist = com.yawave.app.network.model.Artist(id = "top_$i", name = "Top Artist $i"),
+                seconds = i * 3600L,
+                position = i,
+                progress = when (i) {
+                    1 -> "same"
+                    2 -> "up"
+                    3 -> "down"
+                    else -> "new"
+                },
+            )
+        }
+        val liked = listOf(
+            com.yawave.app.network.model.Artist(id = "top_1", name = "Top Artist 1"),
+            com.yawave.app.network.model.Artist(id = "liked_1", name = "Liked Artist 1"),
+            com.yawave.app.network.model.Artist(id = "liked_2", name = "Liked Artist 2"),
+        )
+        val cases = listOf(
+            // Mobile with top 5 + remaining
+            Triple(
+                AppUiState(
+                    route = AppRoute.Artists,
+                    collection = com.yawave.app.ui.state.CollectionUiState(
+                        data = com.yawave.app.network.model.UserCollection(topArtists = tops),
+                    ),
+                    myArtists = com.yawave.app.ui.state.MyArtistsUiState(artists = liked),
+                ),
+                true,
+                390 to 844,
+            ),
+            // Mobile with top 5 loaded while liked artists are still loading
+            Triple(
+                AppUiState(
+                    route = AppRoute.Artists,
+                    collection = com.yawave.app.ui.state.CollectionUiState(
+                        data = com.yawave.app.network.model.UserCollection(topArtists = tops),
+                    ),
+                    myArtists = com.yawave.app.ui.state.MyArtistsUiState(loading = true),
+                ),
+                true,
+                390 to 844,
+            ),
+            // Mobile with empty topArtists and non-empty likedArtists
+            Triple(
+                AppUiState(
+                    route = AppRoute.Artists,
+                    myArtists = com.yawave.app.ui.state.MyArtistsUiState(artists = liked),
+                ),
+                true,
+                390 to 844,
+            ),
+            // Desktop layout preserved
+            Triple(
+                AppUiState(
+                    route = AppRoute.Artists,
+                    collection = com.yawave.app.ui.state.CollectionUiState(
+                        data = com.yawave.app.network.model.UserCollection(topArtists = tops),
+                    ),
+                    myArtists = com.yawave.app.ui.state.MyArtistsUiState(artists = liked),
+                ),
+                false,
+                1280 to 800,
+            ),
+        )
+        for ((uiState, narrow, dims) in cases) {
+            val scene = ImageComposeScene(
+                width = dims.first,
+                height = dims.second,
+                density = Density(1f),
+            ) {
+                CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                    YaWaveTheme(dark = true) {
+                        MyArtistsPage(state = uiState, store = store, narrow = narrow)
+                    }
+                }
+            }
+            try {
+                scene.render()
+            } finally {
+                scene.close()
+            }
+        }
+        scope.cancel()
+        api.close()
+    }
+
     private fun org.jetbrains.skia.Image.toBitmap(): org.jetbrains.skia.Bitmap {
         val bitmap = org.jetbrains.skia.Bitmap()
         bitmap.allocN32Pixels(width, height)

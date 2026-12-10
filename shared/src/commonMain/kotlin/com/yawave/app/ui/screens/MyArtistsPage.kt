@@ -218,20 +218,18 @@ fun MyArtistsPage(
                     }
 
                     if (split.remaining.isNotEmpty()) {
-                        if (split.topFive.isNotEmpty()) {
-                            item(key = "mobile_liked_header") {
-                                Text(
-                                    text = strings.youLiked,
-                                    fontFamily = typo.headlineFontFamily,
-                                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                                    fontSize = typo.fontSizeHeadlineS,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                )
-                                Spacer(Modifier.height(10.dp))
-                            }
+                        item(key = "mobile_liked_header") {
+                            Text(
+                                text = strings.youLiked,
+                                fontFamily = typo.headlineFontFamily,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = typo.fontSizeHeadlineS,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                            Spacer(Modifier.height(10.dp))
                         }
                         items(split.remaining, key = { "mobile_liked_${it.id}" }) { artist ->
                             Row(
@@ -266,6 +264,19 @@ fun MyArtistsPage(
                                     size = 18.dp,
                                     tint = colors.controlsColorPrimaryTextEnabled,
                                 )
+                            }
+                        }
+                    }
+
+                    if (page.loading && page.artists.isEmpty()) {
+                        item(key = "mobile_liked_loading") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
                             }
                         }
                     }

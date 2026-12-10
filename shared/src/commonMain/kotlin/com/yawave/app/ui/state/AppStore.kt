@@ -838,7 +838,12 @@ class AppStore(
             is AppRoute.CollectionSection -> loadCollectionSection(route.block, route.title)
             is AppRoute.ListPage -> loadListPage(route.target, route.title)
             is AppRoute.Artist -> loadArtist(route.id)
-            AppRoute.Artists -> loadMyArtists()
+            AppRoute.Artists -> {
+                if (_state.value.collection.data == null && !_state.value.collection.loading) {
+                    loadCollection()
+                }
+                loadMyArtists()
+            }
             AppRoute.Chart -> loadChart()
             AppRoute.History -> loadHistory()
             is AppRoute.Landing -> loadLanding(route.skeletonId)

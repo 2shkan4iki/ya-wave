@@ -419,17 +419,27 @@ fun WavePage(
                 val waveSwipeController = rememberTrackSwipeController()
                 var activeBurst by remember { mutableStateOf<MobileWaveApplyBurst?>(null) }
                 var nextBurstId by remember { mutableIntStateOf(0) }
+                var startedBurstId by remember { mutableIntStateOf(0) }
                 val burstAnim = remember { Animatable(0f) }
 
                 LaunchedEffect(activeBurst?.id) {
-                    if (activeBurst != null) {
+                    val burst = activeBurst
+                    if (burst != null) {
                         burstAnim.snapTo(0f)
+                        startedBurstId = burst.id
                         burstAnim.animateTo(
                             targetValue = 1f,
                             animationSpec = tween(durationMillis = 620, easing = LinearEasing),
                         )
-                        activeBurst = null
+                        if (activeBurst?.id == burst.id) {
+                            activeBurst = null
+                        }
                     }
+                }
+                val activeBurstProgress = if (activeBurst != null && startedBurstId == activeBurst?.id) {
+                    burstAnim.value
+                } else {
+                    0f
                 }
 
                 WaveBackgroundLayers(
@@ -462,7 +472,7 @@ fun WavePage(
                         val maxDy = maxOf(originY, size.height - originY)
                         val maxRadius = hypot(maxDx, maxDy) * 1.12f
                         val metrics = computeWaveApplyBurstMetrics(
-                            progress = burstAnim.value,
+                            progress = activeBurstProgress,
                             startRadiusPx = startRadiusPx,
                             maxRadiusPx = maxRadius,
                         )
@@ -713,7 +723,7 @@ fun WavePage(
                             items = wave.wheel,
                             selectedIndex = wave.selectedWheelIndex,
                             activeBurstIndex = activeBurst?.itemIndex,
-                            burstProgress = if (activeBurst != null) burstAnim.value else 0f,
+                            burstProgress = activeBurstProgress,
                             onSelect = { idx, item, originXFraction, originYInWheelPx ->
                                 val burstColor = item.color?.let { Color(it.r, it.g, it.b) }
                                     ?: colors.controlsColorPrimaryDefaultEnabled
@@ -2590,7 +2600,7 @@ private fun MobileHorizontalWaveArcWheel(
     LaunchedEffect(selectedIndex, items.size) {
         val n = items.size
         if (n > 0) {
-            val currentIdx = mobileWaveCyclicIndex(scrollAnim.value.roundToInt(), n)
+            val currentIdx = mobileWaveCyclicIndex(targetOffset.roundToInt(), n)
             if (currentIdx != selectedIndex) {
                 val dest = shortestWheelTarget(scrollAnim.value, selectedIndex, n)
                 targetOffset = dest

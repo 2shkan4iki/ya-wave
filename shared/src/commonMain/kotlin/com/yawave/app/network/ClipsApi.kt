@@ -96,10 +96,11 @@ class ClipsApi(
     private val urlCache = mutableMapOf<String, String?>()
 
     suspend fun resolveVideoUrl(api: YaMusicApi, track: Track): String? {
-        if (track.id in urlCache) return urlCache[track.id]
+        val cacheKey = track.id.substringBefore(':').ifBlank { track.id }
+        if (cacheKey in urlCache) return urlCache[cacheKey]
         val resolved = resolveUncached(api, track)
         if (urlCache.size >= 256) urlCache.clear()
-        urlCache[track.id] = resolved
+        urlCache[cacheKey] = resolved
         return resolved
     }
 

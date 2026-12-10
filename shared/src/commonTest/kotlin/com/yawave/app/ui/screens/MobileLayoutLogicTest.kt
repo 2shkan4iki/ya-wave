@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import com.yawave.app.ui.components.liquidGlassButtonIosFallback
 import com.yawave.app.ui.components.liquidGlassButtonTint
 import androidx.compose.ui.unit.dp
+import com.yawave.app.network.ClipsApi
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.LrclibApi
@@ -693,6 +694,39 @@ class MobileLayoutLogicTest {
         val emptyTopSplit = splitMobileMyArtists(topArtists = emptyList(), likedArtists = liked)
         assertTrue(emptyTopSplit.topFive.isEmpty())
         assertEquals(listOf("a2", "a6", "a8", "a9"), emptyTopSplit.remaining.map { it.id })
+    }
+
+    @Test
+    fun clipsApiRejectsMismatchedTrackIdAndNormalizesCacheKey() = runTest {
+        var tracksCalls = 0
+        val api = mockApi { path ->
+            if (path.contains("/tracks")) {
+                tracksCalls++
+                // First track has a wrong ID; second matches normalized "100"
+                """{"result":[
+                    {"id":"999","title":"Wrong","backgroundVideoUri":"https://cdn.example/wrong.mp4"},
+                    {"id":"100:555","title":"Right","backgroundVideoUri":"https://cdn.example/right.mp4"}
+                ]}"""
+            } else {
+                """{"result":[]}"""
+            }
+        }
+        val clipsApi = ClipsApi()
+        val resolved = clipsApi.resolveVideoUrl(api, Track(id = "100:777", title = "Right", artists = "A"))
+        assertEquals("https://cdn.example/right.mp4", resolved)
+        // Normalized cache key "100" should hit cache without another /tracks request
+        val cached = clipsApi.resolveVideoUrl(api, Track(id = "100", title = "Right", artists = "A"))
+        assertEquals("https://cdn.example/right.mp4", cached)
+        assertEquals(1, tracksCalls)
+
+        // When /tracks only returns a different track ID, resolveVideoUrl must return null
+        val mismatchApi = mockApi { _ ->
+            """{"result":[{"id":"999","title":"Wrong","backgroundVideoUri":"https://cdn.example/wrong.mp4"}]}"""
+        }
+        val mismatched = ClipsApi().resolveVideoUrl(mismatchApi, Track(id = "200", title = "Target", artists = "B"))
+        assertEquals(null, mismatched)
+        api.close()
+        mismatchApi.close()
     }
 
     private fun mockApi(responseForPath: (String) -> String): YaMusicApi {

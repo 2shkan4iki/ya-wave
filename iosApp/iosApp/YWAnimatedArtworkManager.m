@@ -433,8 +433,9 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
         }
 
         NSError *moveErr = nil;
+        NSString *uniqueTag = [NSUUID UUID].UUIDString;
         NSString *rawPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                             [NSString stringWithFormat:@"yw_anim_%@_raw.mp4", YWSanitizeFileComponent(cacheId)]];
+                             [NSString stringWithFormat:@"yw_anim_%@_raw_%@.mp4", YWSanitizeFileComponent(cacheId), uniqueTag]];
         NSURL *rawURL = [NSURL fileURLWithPath:rawPath];
         [fileMgr removeItemAtURL:rawURL error:nil];
         if (![fileMgr moveItemAtURL:location toURL:rawURL error:&moveErr]) {
@@ -447,8 +448,31 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
             return;
         }
 
-        YWExportTo3x4MP4(rawURL, localURL, ^(NSURL * _Nullable exportedURL) {
-            completion(exportedURL);
+        NSString *tmpExportPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                                   [NSString stringWithFormat:@"yw_anim_%@_tmp_%@.mp4", YWSanitizeFileComponent(cacheId), uniqueTag]];
+        NSURL *tmpExportURL = [NSURL fileURLWithPath:tmpExportPath];
+        YWExportTo3x4MP4(rawURL, tmpExportURL, ^(NSURL * _Nullable exportedURL) {
+            NSFileManager *mgr = [NSFileManager defaultManager];
+            if (!exportedURL || !YWVerifyVideoMP4Playable(exportedURL)) {
+                if (exportedURL) {
+                    [mgr removeItemAtURL:exportedURL error:nil];
+                }
+                completion(nil);
+                return;
+            }
+            [mgr removeItemAtURL:localURL error:nil];
+            NSError *replaceErr = nil;
+            if ([mgr moveItemAtURL:exportedURL toURL:localURL error:&replaceErr]) {
+                completion(localURL);
+            } else {
+                [mgr removeItemAtURL:exportedURL error:nil];
+                NSDictionary *raceAttrs = [mgr attributesOfItemAtPath:localPath error:nil];
+                if (raceAttrs && [raceAttrs fileSize] > 0 && YWVerifyVideoMP4Playable(localURL)) {
+                    completion(localURL);
+                } else {
+                    completion(nil);
+                }
+            }
         });
     }];
     [task resume];
@@ -601,7 +625,10 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
             UIImage *raw = capturedStaticImage;
             if (strongSelf) {
                 [strongSelf.lock lock];
-                BOOL stillActive = isTrackStillActiveLocked(strongSelf);
+                BOOL stillActive = isTrackStillActiveLocked(strongSelf) &&
+                    (!isStaticEntry ||
+                     strongSelf.activeArtworkFingerprint == 0 ||
+                     strongSelf.activeArtworkFingerprint == capturedArtHash);
                 if (stillActive && strongSelf.activeStaticImage) {
                     raw = strongSelf.activeStaticImage;
                 }
@@ -611,6 +638,13 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
                     completion(nil);
                     return;
                 }
+            }
+            if (isStaticEntry && capturedArtHash != 0 && YWImageFingerprint(raw) != capturedArtHash) {
+                if (strongSelf) {
+                    [strongSelf requestRefreshOnMainThread];
+                }
+                completion(nil);
+                return;
             }
             completion(YWCropImageTo3x4(raw));
         };
@@ -654,14 +688,32 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
                     }
                     if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
                         if (YWVerifyStaticMP4MatchesImage(localURL, cropped)) {
+                            if (strongSelf) {
+                                [strongSelf.lock lock];
+                                BOOL stillMatchesCached = isTrackStillActiveLocked(strongSelf) &&
+                                    [strongSelf.activeVideoURL isEqualToString:@"static://"] &&
+                                    (strongSelf.activeArtworkFingerprint == 0 || strongSelf.activeArtworkFingerprint == capturedArtHash);
+                                [strongSelf.lock unlock];
+                                if (!stillMatchesCached) {
+                                    [strongSelf requestRefreshOnMainThread];
+                                    completion(nil);
+                                    return;
+                                }
+                            }
                             completion(localURL);
                             return;
                         }
                         [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
                     }
-                    YWBuildStatic3x4MP4(cropped, localURL, ^(NSURL * _Nullable builtURL) {
-                        if (builtURL && !YWVerifyStaticMP4MatchesImage(builtURL, cropped)) {
-                            [[NSFileManager defaultManager] removeItemAtURL:builtURL error:nil];
+                    NSString *tmpPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                                         [NSString stringWithFormat:@"yw_anim_%@_tmp_%@.mp4", YWSanitizeFileComponent(cacheId), [NSUUID UUID].UUIDString]];
+                    NSURL *tmpURL = [NSURL fileURLWithPath:tmpPath];
+                    YWBuildStatic3x4MP4(cropped, tmpURL, ^(NSURL * _Nullable builtURL) {
+                        NSFileManager *mgr = [NSFileManager defaultManager];
+                        if (!builtURL || !YWVerifyStaticMP4MatchesImage(builtURL, cropped)) {
+                            if (builtURL) {
+                                [mgr removeItemAtURL:builtURL error:nil];
+                            }
                             completion(nil);
                             return;
                         }
@@ -672,12 +724,24 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
                                 (strongSelf.activeArtworkFingerprint == 0 || strongSelf.activeArtworkFingerprint == capturedArtHash);
                             [strongSelf.lock unlock];
                             if (!stillMatchesAfterBuild) {
+                                [mgr removeItemAtURL:builtURL error:nil];
                                 [strongSelf requestRefreshOnMainThread];
                                 completion(nil);
                                 return;
                             }
                         }
-                        completion(builtURL);
+                        [mgr removeItemAtURL:localURL error:nil];
+                        NSError *moveErr = nil;
+                        if ([mgr moveItemAtURL:builtURL toURL:localURL error:&moveErr]) {
+                            completion(localURL);
+                        } else {
+                            [mgr removeItemAtURL:builtURL error:nil];
+                            if ([mgr fileExistsAtPath:path] && YWVerifyStaticMP4MatchesImage(localURL, cropped)) {
+                                completion(localURL);
+                            } else {
+                                completion(nil);
+                            }
+                        }
                     });
                 });
                 return;
