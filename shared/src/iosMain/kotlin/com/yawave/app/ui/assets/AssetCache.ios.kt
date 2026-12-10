@@ -149,7 +149,12 @@ private class HighQualitySkiaDecoder(
     private val options: Options,
 ) : Decoder {
     override suspend fun decode(): DecodeResult {
-        val bytes = source.source().use { it.readByteArray() }
+        val buffered = source.source()
+        val bytes = try {
+            buffered.readByteArray()
+        } finally {
+            buffered.close()
+        }
         val skiaImage = SkiaImage.makeFromEncoded(bytes)
         val bitmap: Bitmap
         val isSampled: Boolean

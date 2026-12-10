@@ -188,7 +188,7 @@ class SpriteSheet(private val src: String) {
 
         val currentColor = vars["currentColor"] ?: "#ffffff"
         body = body.replace("currentColor", currentColor)
-        for ([k, v] in vars) {
+        for ((k, v) in vars) {
             if (k.startsWith("--")) {
                 body = body.replace("var($k)", v)
                 // Also handle var(--name, fallback) with balanced parentheses
@@ -301,7 +301,7 @@ class AssetStore(
                 "YSText-Bold.woff" to FontWeight.Bold,
             )
 
-            val bodyVariants = bodySpecs.mapNotNull { [fileName, weight] ->
+            val bodyVariants = bodySpecs.mapNotNull { (fileName, weight) ->
                 val sfnt = loadFontSfnt(fileName) ?: return@mapNotNull null
                 FontVariantBytes(
                     id = fileName.substringBeforeLast('.'),

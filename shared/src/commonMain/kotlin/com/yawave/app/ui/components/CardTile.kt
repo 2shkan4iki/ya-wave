@@ -887,7 +887,7 @@ fun YaTextField(
                         1.dp.toPx() to 0.30f,
                     )
 
-                    for ([spread, baseAlpha] in layers) {
+                    for ((spread, baseAlpha) in layers) {
                         val r = radius + spread
                         drawRoundRect(
                             brush = glowBrush,
