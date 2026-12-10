@@ -92,6 +92,7 @@ class AppStore(
     private val settingsStorage: AppSettingsStorage? = null,
     private val ynisonFetcher: (suspend () -> YnisonPlaying?)? = null,
     private val urlOpener: (String) -> Boolean = ::openBrowserUrl,
+    internal val onReloadApp: () -> Unit = {},
 ) {
     private val router = AppRouter(AppRoute.Wave)
 
@@ -800,6 +801,8 @@ class AppStore(
     fun setAutostart(enabled: Boolean) = settingsController.setAutostart(enabled)
     fun clearCache() = settingsController.clearCache()
     fun setLang(lang: String) = settingsController.setLang(lang)
+    fun requestLangChange(targetLang: String) = settingsController.requestLangChange(targetLang)
+    fun confirmLangChange(targetLang: String) = settingsController.confirmLangChange(targetLang)
     fun setLogVolume(enabled: Boolean) = settingsController.setLogVolume(enabled)
     fun setEqEnabled(enabled: Boolean) = settingsController.setEqEnabled(enabled)
     fun selectEqPreset(presetIndex: Int) = settingsController.selectEqPreset(presetIndex)

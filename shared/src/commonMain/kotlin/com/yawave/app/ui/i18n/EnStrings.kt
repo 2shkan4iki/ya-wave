@@ -20,6 +20,7 @@ object EnStrings : AppStrings {
     override val back: String = "Back"
     override val close: String = "Close"
     override val cancel: String = "Cancel"
+    override val confirm: String = "Confirm"
     override val apply: String = "Apply"
     override val save: String = "Save"
     override val create: String = "Create"
@@ -141,6 +142,9 @@ object EnStrings : AppStrings {
     override val language: String = "Language"
     override val languageRussian: String = "Русский"
     override val languageEnglish: String = "English"
+    override val languageChangeTitle: String = "Change language"
+    override fun languageChangeMessage(languageName: String): String =
+        "Switch interface language to $languageName? The app will reload to apply the changes."
     override val settings: String = "Settings"
     override val hotkeys: String = "Keyboard shortcuts"
     override val listeningHistory: String = "Listening history"

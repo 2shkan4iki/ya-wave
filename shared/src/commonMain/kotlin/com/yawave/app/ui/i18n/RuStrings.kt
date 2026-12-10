@@ -20,6 +20,7 @@ object RuStrings : AppStrings {
     override val back: String = "Назад"
     override val close: String = "Закрыть"
     override val cancel: String = "Отмена"
+    override val confirm: String = "Подтвердить"
     override val apply: String = "Применить"
     override val save: String = "Сохранить"
     override val create: String = "Создать"
@@ -141,6 +142,9 @@ object RuStrings : AppStrings {
     override val language: String = "Язык"
     override val languageRussian: String = "Русский"
     override val languageEnglish: String = "English"
+    override val languageChangeTitle: String = "Смена языка"
+    override fun languageChangeMessage(languageName: String): String =
+        "Переключить язык интерфейса на «$languageName»? Приложение перезагрузится, чтобы применить изменения."
     override val settings: String = "Настройки"
     override val hotkeys: String = "Горячие клавиши"
     override val listeningHistory: String = "История прослушиваний"

@@ -2,6 +2,7 @@ package com.yawave.app.ui.components
 
 import androidx.compose.foundation.background
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.i18n.localizeWaveText
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -1439,7 +1440,7 @@ fun WaveTuneDropdown(
                         val groupHasSelected = group.options.any { !it.any && it.seed in selectedSettings }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = group.name,
+                                text = localizeWaveText(group.name, strings.langCode),
                                 color = Color.White.copy(alpha = 0.55f),
                                 fontSize = typo.fontSizeLabelS,
                                 fontWeight = FontWeight.Normal,
@@ -1497,7 +1498,7 @@ fun WaveTuneDropdown(
                                                 }
 
                                                 Text(
-                                                    text = opt.name,
+                                                    text = localizeWaveText(opt.name, strings.langCode),
                                                     color = if (active) Color.Black else Color.White.copy(alpha = 0.90f),
                                                     fontSize = typo.fontSizeLabelM,
                                                     fontWeight = FontWeight.Medium,

@@ -222,6 +222,33 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
+    fun requestLangChange(targetLang: String) {
+        val normalized = targetLang.trim().ifEmpty { "ru" }
+        if (store._state.value.lang.equals(normalized, ignoreCase = true)) return
+        openModal(ActiveModal.ConfirmLanguageChange(normalized))
+    }
+
+    fun confirmLangChange(targetLang: String) {
+        val normalized = targetLang.trim().ifEmpty { "ru" }
+        store.api.setLang(normalized)
+        store._state.update {
+            it.copy(
+                lang = normalized,
+                activeModal = null,
+                capturingHotkey = null,
+                landings = emptyMap(),
+                search = SearchUiState(),
+                artistPage = ArtistPageUiState(),
+                myArtists = MyArtistsUiState(),
+                history = HistoryUiState(),
+                chart = ChartUiState(),
+                wave = WaveUiState(),
+            )
+        }
+        store.persistSettingsNow()
+        store.onReloadApp()
+    }
+
     fun setLogVolume(enabled: Boolean) {
         store._state.update { it.copy(logVolume = enabled) }
         store.audioPlayer?.setLoudness(if (enabled) AudioLoudness.Decibels else AudioLoudness.Square)

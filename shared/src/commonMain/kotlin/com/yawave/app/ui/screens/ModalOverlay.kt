@@ -2,6 +2,7 @@ package com.yawave.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.i18n.localizeWaveText
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -314,7 +315,7 @@ fun ModalOverlay(
                         } else {
                             state.wave.settingGroups.forEach { group ->
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(group.name, color = colors.controlsColorPrimaryTextEnabled, fontSize = typo.fontSizeLabelS, fontWeight = FontWeight.SemiBold)
+                                    Text(localizeWaveText(group.name, strings.langCode), color = colors.controlsColorPrimaryTextEnabled, fontSize = typo.fontSizeLabelS, fontWeight = FontWeight.SemiBold)
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -333,7 +334,7 @@ fun ModalOverlay(
                                                     .padding(horizontal = 14.dp, vertical = 8.dp),
                                             ) {
                                                 Text(
-                                                    text = opt.name,
+                                                    text = localizeWaveText(opt.name, strings.langCode),
                                                     color = if (active) colors.controlsColorPrimaryOnDefaultEnabled else colors.controlsColorPrimaryTextEnabledVariant,
                                                     fontSize = typo.fontSizeLabelS,
                                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
@@ -618,6 +619,51 @@ fun ModalOverlay(
                             YaPillButton(
                                 text = strings.delete,
                                 onClick = { store.deleteUserPlaylist(modal.playlist.uid, modal.playlist.kind) },
+                            )
+                        }
+                    }
+                }
+                is ActiveModal.ConfirmLanguageChange -> {
+                    val targetLangLabel = if (modal.targetLang.equals("en", ignoreCase = true)) {
+                        strings.languageEnglish
+                    } else {
+                        strings.languageRussian
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = strings.languageChangeTitle,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = typo.fontSizeHeadlineXs,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            YaIconButton(icon = YaIconId.CloseSmall, onClick = store::closeModal)
+                        }
+
+                        Text(
+                            text = strings.languageChangeMessage(targetLangLabel),
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = typo.fontSizeLabelM,
+                            lineHeight = typo.fontLineHeightLabelM,
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                        ) {
+                            YaPillButton(
+                                text = strings.cancel,
+                                primary = false,
+                                onClick = store::closeModal,
+                            )
+                            YaPillButton(
+                                text = strings.confirm,
+                                primary = true,
+                                onClick = { store.confirmLangChange(modal.targetLang) },
                             )
                         }
                     }

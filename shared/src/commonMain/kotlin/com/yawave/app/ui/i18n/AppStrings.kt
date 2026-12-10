@@ -26,6 +26,7 @@ interface AppStrings {
     val back: String
     val close: String
     val cancel: String
+    val confirm: String
     val apply: String
     val save: String
     val create: String
@@ -148,6 +149,8 @@ interface AppStrings {
     val language: String
     val languageRussian: String
     val languageEnglish: String
+    val languageChangeTitle: String
+    fun languageChangeMessage(languageName: String): String
     val settings: String
     val hotkeys: String
     val listeningHistory: String
@@ -301,5 +304,79 @@ interface AppStrings {
 
 fun stringsForLang(lang: String): AppStrings =
     if (lang.equals("en", ignoreCase = true)) EnStrings else RuStrings
+
+private val WaveRuToEnMap: Map<String, String> = mapOf(
+    "моя волна" to "My Vibe",
+    "моя волна на двоих" to "My Vibe for Two",
+    "моя волна по треку" to "My Vibe by track",
+    "моя волна по альбому" to "My Vibe by album",
+    "моя волна по плейлисту" to "My Vibe by playlist",
+    "моя волна по исполнителю" to "My Vibe by artist",
+    "под занятие" to "Activity",
+    "занятие" to "Activity",
+    "под настроение" to "Mood",
+    "настроение" to "Mood",
+    "характер" to "Character",
+    "по характеру" to "By character",
+    "по настроению" to "By mood",
+    "по занятию" to "By activity",
+    "по жанру" to "By genre",
+    "по эпохе" to "By era",
+    "по языку" to "By language",
+    "по треку" to "By track",
+    "по альбому" to "By album",
+    "по плейлисту" to "By playlist",
+    "по исполнителю" to "By artist",
+    "язык" to "Language",
+    "жанр" to "Genre",
+    "эпоха" to "Era",
+    "любое" to "Any",
+    "любой" to "Any",
+    "по умолчанию" to "Default",
+    "любимое" to "Favorites",
+    "незнакомое" to "Discover",
+    "популярное" to "Popular",
+    "новое" to "New",
+    "новинки" to "New releases",
+    "бодрое" to "Energetic",
+    "весёлое" to "Happy",
+    "веселое" to "Happy",
+    "спокойное" to "Calm",
+    "грустное" to "Sad",
+    "романтичное" to "Romantic",
+    "меланхоличное" to "Melancholic",
+    "мрачное" to "Dark",
+    "эпичное" to "Epic",
+    "работаю" to "Working",
+    "тренируюсь" to "Workout",
+    "в дороге" to "Commuting",
+    "отдыхаю" to "Relaxing",
+    "засыпаю" to "Sleep",
+    "просыпаюсь" to "Wake up",
+    "вечеринка" to "Party",
+    "бег" to "Running",
+    "фокус" to "Focus",
+    "учёба" to "Studying",
+    "учеба" to "Studying",
+    "за рулём" to "Driving",
+    "за рулем" to "Driving",
+    "готовлю" to "Cooking",
+    "гуляю" to "Walking",
+    "танцую" to "Dancing",
+    "русский" to "Russian",
+    "иностранный" to "Foreign",
+    "без слов" to "Instrumental",
+    "инструментальная" to "Instrumental",
+)
+
+fun localizeWaveText(text: String, lang: String): String {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return text
+    if (!lang.equals("en", ignoreCase = true)) {
+        if (trimmed.equals("My Vibe", ignoreCase = true)) return RuStrings.myWave
+        return text
+    }
+    return WaveRuToEnMap[trimmed.lowercase()] ?: text
+}
 
 val LocalStrings = staticCompositionLocalOf<AppStrings> { RuStrings }

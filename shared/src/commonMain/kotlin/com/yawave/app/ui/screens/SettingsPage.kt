@@ -188,7 +188,7 @@ fun SettingsPage(
                 title = strings.settingsInterfaceLanguage,
                 options = listOf("Русский", "English"),
                 selectedIndex = if (state.lang == "en") 1 else 0,
-                onSelect = { idx -> store.setLang(if (idx == 1) "en" else "ru") },
+                onSelect = { idx -> store.requestLangChange(if (idx == 1) "en" else "ru") },
             )
 
             SettingItemRow(

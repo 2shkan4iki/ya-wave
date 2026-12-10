@@ -2,6 +2,7 @@ package com.yawave.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.i18n.localizeWaveText
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -228,13 +229,14 @@ fun WavePage(
     val selected = wave.selectedItem
     val currentTrack = state.player.currentTrack
     val isPlayingWave = state.player.isPlaying && currentTrack != null
-    val sourceLabel = state.player.sourceTitle.ifEmpty {
-        selected?.name?.ifEmpty { strings.myWave } ?: strings.myWave
-    }
+    val selectedName = selected?.name?.takeIf { it.isNotEmpty() }?.let { localizeWaveText(it, strings.langCode) }
+    val sourceLabel = state.player.sourceTitle.takeIf { it.isNotEmpty() }?.let { localizeWaveText(it, strings.langCode) }
+        ?: selectedName
+        ?: strings.myWave
     val stageTitle = if (isPlayingWave && currentTrack.artists.isNotBlank()) {
         currentTrack.artists
     } else {
-        selected?.name?.ifEmpty { strings.myWave } ?: strings.myWave
+        selectedName ?: strings.myWave
     }
     var tuneOpen by remember { mutableStateOf(false) }
     var volumeOpen by remember { mutableStateOf(false) }
@@ -256,9 +258,9 @@ fun WavePage(
     val activeStation = wave.activeStation
     val canPinWave = activeStation.isNotBlank() && activeStation != com.yawave.app.network.model.WAVE
     val isWavePinned = canPinWave && state.pins.any { it.target == "station:$activeStation" }
-    val topHeaderLabel = remember(state.player.sourceHeader, state.player.sourceTitle, sourceLabel) {
-        val h = state.player.sourceHeader
-        val t = state.player.sourceTitle
+    val topHeaderLabel = remember(state.player.sourceHeader, state.player.sourceTitle, sourceLabel, strings.langCode) {
+        val h = localizeWaveText(state.player.sourceHeader, strings.langCode)
+        val t = localizeWaveText(state.player.sourceTitle, strings.langCode)
         when {
             h.isNotBlank() && t.isNotBlank() && h != t -> "$h «$t»"
             t.isNotBlank() -> t
@@ -1145,9 +1147,10 @@ private fun WaveArcWheel(
                         modifier = Modifier.weight(1f).padding(end = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        val wheelStrings = LocalStrings.current
                         if (item.description.isNotEmpty()) {
                             Text(
-                                text = item.description,
+                                text = localizeWaveText(item.description, wheelStrings.langCode),
                                 color = Color.White.copy(alpha = 0.50f),
                                 fontSize = typo.fontSizeLabelM,
                                 lineHeight = 18.sp,
@@ -1157,7 +1160,7 @@ private fun WaveArcWheel(
                             )
                         }
                         Text(
-                            text = item.name,
+                            text = localizeWaveText(item.name, wheelStrings.langCode),
                             color = if (hovered || isSelected) Color.White else Color.White.copy(alpha = 0.92f),
                             fontSize = typo.fontSizeLabelL,
                             lineHeight = 20.sp,
@@ -1939,9 +1942,10 @@ private fun WheelCard(
                 Modifier
             },
         )
+        val wheelCardStrings = LocalStrings.current
         Spacer(Modifier.height(6.dp))
         Text(
-            text = item.name,
+            text = localizeWaveText(item.name, wheelCardStrings.langCode),
             color = if (selected) Color.White else Color.White.copy(alpha = 0.7f),
             fontSize = typo.fontSizeLabelS,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,

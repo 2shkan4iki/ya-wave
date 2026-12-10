@@ -19,8 +19,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
@@ -136,13 +139,17 @@ fun App() {
             }
 
             is AuthUiState.Authenticated -> {
-                val appStore = remember(state.accountStatus.account?.uid) {
+                var reloadNonce by remember { mutableIntStateOf(0) }
+
+                key(state.accountStatus.account?.uid, reloadNonce) {
+                val appStore = remember(state.accountStatus.account?.uid, reloadNonce) {
                     AppStore(
                         api = api,
                         scope = scope,
                         initialAccount = state.accountStatus,
                         audioPlayer = audioPlayer,
                         settingsStorage = settingsStorage,
+                        onReloadApp = { reloadNonce++ },
                     )
                 }
                 DisposableEffect(appStore) {
@@ -223,6 +230,7 @@ fun App() {
                             ModalOverlay(modal = modal, state = uiState, store = appStore, onLogout = logout)
                         },
                     )
+                }
                 }
                 }
             }
