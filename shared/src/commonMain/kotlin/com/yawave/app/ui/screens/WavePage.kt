@@ -116,10 +116,13 @@ import coil3.compose.AsyncImage
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.RgbColor as ApiRgbColor
+import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.WheelItem
 import com.yawave.app.ui.assets.YaIconId
 import androidx.compose.foundation.Image
 import com.yawave.app.network.ClipsApi
+import com.yawave.app.ui.components.ArtistClickAction
+import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
@@ -127,6 +130,8 @@ import com.yawave.app.ui.components.nextHoverState
 import com.yawave.app.ui.components.rememberAuraClock
 import com.yawave.app.ui.components.rememberBeatLevel
 import com.yawave.app.ui.components.resolveCoverUrl
+import com.yawave.app.ui.components.resolveTrackArtistClick
+import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.wave.rememberWaveClipFrame
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
@@ -412,6 +417,16 @@ internal fun computeWaveDesktopLayout(maxHeight: Dp, canPinWave: Boolean): WaveD
     )
 }
 
+internal fun resolveWaveStageArtistClick(
+    isPlayingWave: Boolean,
+    currentTrack: Track?,
+): ArtistClickAction =
+    if (isPlayingWave && currentTrack != null && currentTrack.artists.isNotBlank()) {
+        resolveTrackArtistClick(currentTrack)
+    } else {
+        ArtistClickAction.None
+    }
+
 @Composable
 fun WavePage(
     state: AppUiState,
@@ -435,6 +450,10 @@ fun WavePage(
     } else {
         selectedName ?: strings.myWave
     }
+    val stageArtistAction = remember(isPlayingWave, currentTrack?.id, currentTrack?.artistList) {
+        resolveWaveStageArtistClick(isPlayingWave = isPlayingWave, currentTrack = currentTrack)
+    }
+    var stageArtistPickerOpen by remember(currentTrack?.id, isPlayingWave) { mutableStateOf(false) }
     var tuneOpen by remember { mutableStateOf(false) }
     var volumeOpen by remember { mutableStateOf(false) }
     var volumeIconHovered by remember { mutableStateOf(false) }
@@ -665,15 +684,52 @@ fun WavePage(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        FitWaveTitle(
-                            text = stageTitle,
-                            maxLines = 2,
-                            compact = stageMetrics.compactTitle,
-                            color = stagePalette.titleColor,
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .graphicsLayer { translationX = waveSwipeController.offsetX.value * 0.5f },
-                        )
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FitWaveTitle(
+                                text = stageTitle,
+                                maxLines = 2,
+                                compact = stageMetrics.compactTitle,
+                                color = stagePalette.titleColor,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (stageArtistAction != ArtistClickAction.None) {
+                                            Modifier
+                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                ) {
+                                                    when (stageArtistAction) {
+                                                        is ArtistClickAction.OpenDirect ->
+                                                            store.navigate(AppRoute.Artist(stageArtistAction.artistId))
+                                                        is ArtistClickAction.ShowPicker ->
+                                                            stageArtistPickerOpen = true
+                                                        ArtistClickAction.None -> Unit
+                                                    }
+                                                }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                            )
+                            if (stageArtistAction is ArtistClickAction.ShowPicker) {
+                                ArtistPickerMenu(
+                                    artists = stageArtistAction.artists,
+                                    expanded = stageArtistPickerOpen,
+                                    onDismiss = { stageArtistPickerOpen = false },
+                                    onSelectArtist = { artistId ->
+                                        store.navigate(AppRoute.Artist(artistId))
+                                    },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(stageMetrics.titleToPlayGap))
                         if (!isPlayingWave) {
                             val mobilePlayInteraction = remember { MutableInteractionSource() }
@@ -999,6 +1055,13 @@ fun WavePage(
                         .height(layout.titleAreaH),
                     contentAlignment = Alignment.Center,
                 ) {
+                    val titleInteraction = remember { MutableInteractionSource() }
+                    val titleHovered by titleInteraction.collectIsHoveredAsState()
+                    val desktopTitleColor = if (stageArtistAction != ArtistClickAction.None && titleHovered) {
+                        stagePalette.titleColor.copy(alpha = 0.80f)
+                    } else {
+                        stagePalette.titleColor
+                    }
                     AnimatedContent(
                         targetState = stageTitle,
                         transitionSpec = {
@@ -1011,8 +1074,41 @@ fun WavePage(
                             text = titleText,
                             maxLines = 2,
                             compact = layout.titleAreaH < 64.dp,
-                            color = stagePalette.titleColor,
-                            modifier = Modifier.fillMaxWidth(),
+                            color = desktopTitleColor,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (stageArtistAction != ArtistClickAction.None) {
+                                        Modifier
+                                            .hoverable(titleInteraction)
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .clickable(
+                                                interactionSource = titleInteraction,
+                                                indication = null,
+                                            ) {
+                                                when (stageArtistAction) {
+                                                    is ArtistClickAction.OpenDirect ->
+                                                        store.navigate(AppRoute.Artist(stageArtistAction.artistId))
+                                                    is ArtistClickAction.ShowPicker ->
+                                                        stageArtistPickerOpen = true
+                                                    ArtistClickAction.None -> Unit
+                                                }
+                                            }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        )
+                    }
+                    if (stageArtistAction is ArtistClickAction.ShowPicker) {
+                        ArtistPickerMenu(
+                            artists = stageArtistAction.artists,
+                            expanded = stageArtistPickerOpen,
+                            onDismiss = { stageArtistPickerOpen = false },
+                            onSelectArtist = { artistId ->
+                                store.navigate(AppRoute.Artist(artistId))
+                            },
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         )
                     }
                 }
