@@ -374,6 +374,7 @@ data class LandingTab(
     val subtitle: String = "",
     val covers: List<String> = emptyList(),
     val blocks: List<BlockDef> = emptyList(),
+    val id: String = "",
 )
 
 data class Skeleton(

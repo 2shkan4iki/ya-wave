@@ -672,6 +672,14 @@ class AppStore(
             }
             return
         }
+        if (t.startsWith("clip:")) {
+            val id = t.removePrefix("clip:").trim()
+            if (id.isNotEmpty()) {
+                val opened = runCatching { urlOpener("https://music.yandex.ru/video?ids=$id") }.getOrDefault(false)
+                showToast(if (opened) strings.openedInBrowser else strings.openPageFailed)
+            }
+            return
+        }
         if (t.startsWith("track:")) {
             val id = t.removePrefix("track:").substringBefore(':')
             if (id.isNotEmpty()) {
@@ -2074,6 +2082,7 @@ class AppStore(
     internal fun loadMyArtists() = pagesController.loadMyArtists()
     fun loadLanding(skeletonId: String) = pagesController.loadLanding(skeletonId)
     fun selectLandingTab(skeletonId: String, tabIndex: Int) = pagesController.selectLandingTab(skeletonId, tabIndex)
+    fun openNonMusicPodcasts() = pagesController.openNonMusicPodcasts()
     internal fun loadCollectionSection(block: String, title: String) = pagesController.loadCollectionSection(block, title)
     internal fun loadChart() = pagesController.loadChart()
     internal fun loadHistory() = pagesController.loadHistory()

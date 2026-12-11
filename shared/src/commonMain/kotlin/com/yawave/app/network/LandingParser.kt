@@ -70,6 +70,7 @@ object LandingParser {
                         subtitle = extra?.let { strOf(it, "subtitle") } ?: "",
                         covers = extra?.asObj()?.get("covers").asArr().orEmpty().mapNotNull { it.asStr() },
                         blocks = defs(t.asObj()?.get("blocks")),
+                        id = id,
                     ),
                 )
             }

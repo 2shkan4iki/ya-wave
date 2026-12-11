@@ -3,6 +3,7 @@ package com.yawave.app.ui.state
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.likedClips
 import com.yawave.app.network.model.Banner
 import com.yawave.app.network.model.BlockDef
 import com.yawave.app.network.model.LBlock
@@ -448,5 +449,123 @@ class AppStoreAndLandingTest {
         assertFalse(api2.allowExplicit)
         assertTrue(api2.lessAi)
         api2.close()
+    }
+
+    @Test
+    fun openNonMusicPodcastsSelectsPodcastTabAsyncAndWhenAlreadyLoaded() = runTest {
+        val api = mockApi { path ->
+            if (path.contains("/landing/skeleton/non_music")) {
+                """
+                {
+                  "result": {
+                    "title": "Подкасты и книги",
+                    "blocks": [
+                      {
+                        "type": "TABS",
+                        "data": {
+                          "selectedTabIndex": 0,
+                          "tabs": [
+                            {"id": "books", "title": "Книги", "blocks": []},
+                            {"id": "podcasts", "title": "Подкасты", "blocks": []}
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            } else {
+                """{"result":{}}"""
+            }
+        }
+        val store = AppStore(api = api, scope = backgroundScope)
+
+        store.openNonMusicPodcasts()
+        store.state.first { it.landings["non_music"]?.loading == false }
+
+        assertEquals(AppRoute.NonMusic, store.state.value.route)
+        assertEquals(1, store.state.value.landings["non_music"]?.selectedTab)
+
+        // Switching manually to Books, then calling openNonMusicPodcasts when already loaded
+        store.selectLandingTab("non_music", 0)
+        assertEquals(0, store.state.value.landings["non_music"]?.selectedTab)
+
+        store.openNonMusicPodcasts()
+        assertEquals(1, store.state.value.landings["non_music"]?.selectedTab)
+        api.close()
+    }
+
+    @Test
+    fun likedClipsParsesDirectAndHandles404Gracefully() = runTest {
+        val engine = MockEngine.create {
+            addHandler { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.contains("/users/404user/likes/clips") -> respond(
+                        content = """{"error":{"name":"not-found","message":"Not Found"}}""",
+                        status = HttpStatusCode.NotFound,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.contains("/users/123/likes/clips") -> respond(
+                        content = """
+                        {
+                          "clips": [
+                            {
+                              "clipId": "101",
+                              "title": "Clip One",
+                              "thumbnail": "avatars.yandex.net/c1/%%",
+                              "duration": 185,
+                              "artists": [{"name": "Artist A"}]
+                            },
+                            {
+                              "id": "102"
+                            }
+                          ],
+                          "pager": {"total": 2}
+                        }
+                        """.trimIndent(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.contains("/clips") -> respond(
+                        content = """
+                        {
+                          "result": [
+                            {
+                              "clipId": "102",
+                              "title": "Clip Two",
+                              "thumbnail": "avatars.yandex.net/c2/%%",
+                              "artists": [{"name": "Artist B"}]
+                            }
+                          ]
+                        }
+                        """.trimIndent(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    else -> respond(
+                        content = """{"result":{}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine))
+
+        val emptyOn404 = api.likedClips("404user").getOrThrow()
+        assertTrue(emptyOn404.isEmpty())
+
+        val clips = api.likedClips("123").getOrThrow()
+        assertEquals(2, clips.size)
+        assertEquals("Clip One", clips[0].title)
+        assertEquals("Artist A", clips[0].subtitle)
+        assertEquals("03:05", clips[0].year)
+        assertEquals("clip:101", clips[0].target)
+        assertEquals("Clip Two", clips[1].title)
+        assertEquals("Artist B", clips[1].subtitle)
+        assertEquals("clip:102", clips[1].target)
+
+        api.close()
     }
 }

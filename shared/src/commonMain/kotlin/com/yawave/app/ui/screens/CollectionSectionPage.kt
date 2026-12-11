@@ -45,7 +45,7 @@ fun CollectionSectionPage(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val section = state.collectionSection
-    val isPlaylistsSection = !section.block.startsWith("albums")
+    val isPlaylistsSection = section.block.startsWith("playlists")
     val selectedTab = if (section.tabs.isNotEmpty()) {
         section.selectedTab.coerceIn(0, section.tabs.lastIndex)
     } else {

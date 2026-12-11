@@ -15,38 +15,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.yawave.app.network.ApiTarget
-import com.yawave.app.network.model.Card
-import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
-import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LikesCover
-import com.yawave.app.ui.components.LocalTrackMenuCallbacks
-import com.yawave.app.ui.components.TrackDropdownMenu
+import com.yawave.app.ui.components.MobileTrackColumnsGrid
+import com.yawave.app.ui.components.TrackRow
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
@@ -58,12 +45,10 @@ import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.theme.YaWaveTheme
 
-private val MobileActiveTrackDotColor = Color(0xFFFFDB4D)
-
 /**
- * Mobile Collection content ported from `new-mobile-layout`:
- * 1. "Мне нравится >" (84dp heart cover + count) + 3 preview liked tracks
- * 2. "Любимые исполнители >" (140dp circular artist cards with rank & minutes)
+ * Mobile Collection content:
+ * 1. "Мне нравится >" (84dp heart cover + count) + 3x4 horizontal track grid (up to 12 tracks)
+ * 2. "Любимые исполнители >" (Shelf with circular avatars, rank badge, and listen time)
  * 3. "Ещё у вас в Коллекции" (6 tiles in 2 columns: Плейлисты, Альбомы, Клипы, Книги, Подкасты, Детям)
  * 4. "Ваши дизлайки >"
  *
@@ -117,7 +102,7 @@ fun MobileCollectionContent(
         return
     }
 
-    val likesPreview = data?.likesPreview.orEmpty().take(3)
+    val likesPreview = data?.likesPreview.orEmpty().take(12)
     val likesCoverUrl = state.resolvedLikesCover ?: data?.likesCover?.takeIf { it.isNotBlank() }
 
     LazyColumn(
@@ -174,61 +159,48 @@ fun MobileCollectionContent(
             }
         }
 
-        // 3 recent liked tracks right below "Мне нравится"
+        // Liked tracks grid (3 rows x 4 columns, up to 12 tracks)
         if (likesPreview.isNotEmpty()) {
-            items(likesPreview.size, key = { "lp_${likesPreview[it].id}_$it" }) { idx ->
-                val track = likesPreview[idx]
-                MobileCollectionTrackLine(
-                    track = track,
-                    isCurrent = state.player.currentTrack?.id == track.id,
-                    onClick = {
-                        store.playOrToggleQueueTrack(
-                            tracks = likesPreview,
-                            startIndex = idx,
-                            sourceTitle = strings.likesTitle,
-                            sourceTarget = "likes",
-                        )
-                    },
-                    onOpenTrackMenu = { store.openModal(ActiveModal.TrackMenu(track)) },
-                )
+            item(key = "likes_grid") {
+                Spacer(Modifier.height(4.dp))
+                MobileTrackColumnsGrid(
+                    tracks = likesPreview,
+                    rowsPerColumn = 3,
+                    maxColumns = 4,
+                ) { idx, track ->
+                    TrackRow(
+                        track = track,
+                        isCurrent = state.player.currentTrack?.id == track.id,
+                        isPlaying = state.player.isPlaying,
+                        isLiked = track.id in state.likedTrackIds,
+                        compact = true,
+                        onPlay = {
+                            store.playOrToggleQueueTrack(
+                                tracks = likesPreview,
+                                startIndex = idx,
+                                sourceTitle = strings.likesTitle,
+                                sourceTarget = "likes",
+                            )
+                        },
+                        onLike = { store.toggleLike(track) },
+                        onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                        onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
             }
         }
 
         // 2. "Любимые исполнители >"
-        val minUnit = if (strings.langCode.equals("en", ignoreCase = true)) "min" else "мин"
-        val artistCards = data?.topArtists.orEmpty().map { top ->
-            val ar = top.artist
-            val minutes = (top.seconds / 60L).coerceAtLeast(1L)
-            val rankSub = if (top.position > 0 && top.seconds > 0L) {
-                "${top.position} · $minutes $minUnit"
-            } else {
-                ""
-            }
-            Card(
-                title = ar.name,
-                subtitle = rankSub,
-                covers = listOfNotNull(ar.cover),
-                round = true,
-                target = ApiTarget.artist(ar.id),
-                kind = "artist",
-            )
-        }
-        if (artistCards.isNotEmpty()) {
+        val topArtists = data?.topArtists.orEmpty()
+        if (topArtists.isNotEmpty()) {
             item(key = "artists_row") {
-                Spacer(Modifier.height(6.dp))
-                MobileCollectionSectionHeading(
-                    title = strings.favoriteArtists,
-                    hasMore = true,
-                    onMoreClick = { store.navigate(AppRoute.Artists) },
+                Spacer(Modifier.height(14.dp))
+                FavoriteArtistsShelf(
+                    topArtists = topArtists,
+                    store = store,
                 )
-                MobileCollectionCardsRow(
-                    cards = artistCards,
-                    cardSize = 140.dp,
-                    forceRound = true,
-                    centerText = true,
-                    onCardClick = { store.openTarget(it.target, it.title) },
-                )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(14.dp))
             }
         }
 
@@ -286,7 +258,7 @@ fun MobileCollectionContent(
                         subtitle = "",
                         icon = YaIconId.Trailer,
                         coverUrl = null,
-                        onClick = { store.navigate(AppRoute.Landing("clips", strings.clipsTitle)) },
+                        onClick = { store.openTarget("liked-clips", strings.clipsTitle) },
                         modifier = Modifier.weight(1f),
                     )
                     CollectionTileItem(
@@ -307,7 +279,7 @@ fun MobileCollectionContent(
                         subtitle = "",
                         icon = YaIconId.Vibe,
                         coverUrl = null,
-                        onClick = { store.navigate(AppRoute.NonMusic) },
+                        onClick = { store.openNonMusicPodcasts() },
                         modifier = Modifier.weight(1f),
                     )
                     CollectionTileItem(
@@ -376,180 +348,6 @@ private fun MobileCollectionSectionHeading(
                 size = 20.dp,
                 tint = colors.controlsColorPrimaryTextEnabledVariant,
             )
-        }
-    }
-}
-
-@Composable
-private fun MobileCollectionCardsRow(
-    cards: List<Card>,
-    cardSize: Dp = 140.dp,
-    forceRound: Boolean = false,
-    centerText: Boolean = false,
-    onCardClick: (Card) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = YaWaveTheme.colors
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        itemsIndexed(cards, key = { idx, c -> "${c.target}_$idx" }) { _, card ->
-            val isRound = forceRound || card.round
-            val alignCenter = centerText || isRound
-            Column(
-                modifier = Modifier
-                    .width(cardSize)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { onCardClick(card) },
-                horizontalAlignment = if (alignCenter) Alignment.CenterHorizontally else Alignment.Start,
-            ) {
-                CoverImage(
-                    url = card.covers.firstOrNull(),
-                    size = cardSize,
-                    round = isRound,
-                    cornerRadius = 8.dp,
-                    requestPx = 300,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = card.title,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = if (alignCenter) TextAlign.Center else TextAlign.Start,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (card.subtitle.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = card.subtitle,
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = if (alignCenter) TextAlign.Center else TextAlign.Start,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MobileCollectionTrackLine(
-    track: Track,
-    isCurrent: Boolean,
-    onClick: () -> Unit,
-    onOpenTrackMenu: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = YaWaveTheme.colors
-    val strings = LocalStrings.current
-    val menuCallbacks = LocalTrackMenuCallbacks.current
-    var menuExpanded by remember { mutableStateOf(false) }
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(72.dp)
-            .background(if (isCurrent) colors.controlsColorSecondaryDefaultHovered else Color.Transparent)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(onClick = onClick)
-            .padding(start = 16.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(modifier = Modifier.size(52.dp)) {
-            CoverImage(
-                url = track.cover,
-                size = 52.dp,
-                cornerRadius = 6.dp,
-                requestPx = 200,
-            )
-            if (isCurrent) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.35f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(MobileActiveTrackDotColor),
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Text(
-                    text = track.title,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (track.explicit) {
-                    ExplicitMark(tint = colors.controlsColorPrimaryTextEnabled)
-                }
-            }
-            val subtitle = track.artists
-            if (subtitle.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable {
-                    if (menuCallbacks != null) {
-                        menuExpanded = true
-                    } else {
-                        onOpenTrackMenu()
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            YaIcon(
-                icon = YaIconId.More,
-                size = 22.dp,
-                tint = colors.controlsColorPrimaryTextEnabled,
-                contentDescription = strings.more,
-            )
-            if (menuCallbacks != null) {
-                TrackDropdownMenu(
-                    track = track,
-                    expanded = menuExpanded,
-                    onDismiss = { menuExpanded = false },
-                    callbacks = menuCallbacks,
-                )
-            }
         }
     }
 }

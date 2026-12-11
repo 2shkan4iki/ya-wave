@@ -41,6 +41,7 @@ import com.yawave.app.network.addToPlaylist
 import com.yawave.app.network.createVibeRoom
 import com.yawave.app.network.exitVibeRoom
 import com.yawave.app.network.likedArtists
+import com.yawave.app.network.likedClips
 import com.yawave.app.network.likedIds
 import com.yawave.app.network.likedTracks
 import com.yawave.app.network.likesCover
@@ -48,6 +49,7 @@ import com.yawave.app.network.lyricsFor
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Card
+import com.yawave.app.network.model.LandingTab
 import com.yawave.app.network.model.Pin
 import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.Track
@@ -107,6 +109,7 @@ internal class PagesController(
     private var listJob: Job? = null
     private var artistJob: Job? = null
     private var artistFamiliarJob: Job? = null
+    private var pendingNonMusicTabQuery: String? = null
 
     fun loadSearchLanding() {
         store._state.update { it.copy(search = it.search.copy(loading = true, error = null)) }
@@ -701,6 +704,16 @@ internal class PagesController(
             }
             skeletonResult.onSuccess { skeleton ->
                 val initialBlocks = skeleton.inline
+                val pendingQuery = if (skeletonId == "non_music") {
+                    pendingNonMusicTabQuery?.also { pendingNonMusicTabQuery = null }
+                } else {
+                    null
+                }
+                val initialSelectedTab = if (pendingQuery != null && skeleton.tabs.isNotEmpty()) {
+                    findLandingTabIndex(skeleton.tabs, pendingQuery)
+                } else {
+                    skeleton.selected.coerceAtLeast(0)
+                }
                 store._state.update {
                     it.copy(
                         landings = it.landings + (
@@ -708,7 +721,7 @@ internal class PagesController(
                                 skeletonId = skeletonId,
                                 skeleton = skeleton,
                                 blocks = initialBlocks,
-                                selectedTab = skeleton.selected.coerceAtLeast(0),
+                                selectedTab = initialSelectedTab,
                                 loading = false,
                             )
                             ),
@@ -731,6 +744,9 @@ internal class PagesController(
                     }
                 }
             }.onFailure { err ->
+                if (skeletonId == "non_music") {
+                    pendingNonMusicTabQuery = null
+                }
                 store._state.update {
                     it.copy(
                         landings = it.landings + (
@@ -747,44 +763,79 @@ internal class PagesController(
     }
 
     fun selectLandingTab(skeletonId: String, tabIndex: Int) {
+        if (skeletonId == "non_music") {
+            pendingNonMusicTabQuery = null
+        }
         store._state.update { st ->
             val cur = st.landings[skeletonId] ?: return@update st
             st.copy(landings = st.landings + (skeletonId to cur.copy(selectedTab = tabIndex)))
         }
     }
 
+    fun openNonMusicPodcasts() {
+        val tabs = store._state.value.landings["non_music"]?.skeleton?.tabs.orEmpty()
+        if (tabs.isNotEmpty()) {
+            pendingNonMusicTabQuery = null
+            selectLandingTab("non_music", findLandingTabIndex(tabs, "подкаст"))
+        } else {
+            pendingNonMusicTabQuery = "подкаст"
+        }
+        store.navigate(AppRoute.NonMusic)
+    }
+
+    private fun findLandingTabIndex(tabs: List<LandingTab>, query: String): Int {
+        if (tabs.isEmpty()) return 0
+        val idx = tabs.indexOfFirst { tab ->
+            tab.title.contains(query, ignoreCase = true) ||
+                tab.title.contains("podcast", ignoreCase = true) ||
+                tab.id.contains(query, ignoreCase = true) ||
+                tab.id.contains("podcast", ignoreCase = true)
+        }
+        return when {
+            idx >= 0 -> idx
+            tabs.size > 1 -> 1
+            else -> 0
+        }
+    }
+
     fun loadCollectionSection(block: String, title: String) {
         val existing = store._state.value.collectionSection
         if (existing.block == block && existing.loading) return
-        val cached = store._state.value.cachedCollectionSections[block]?.takeIf { it.tabs.isNotEmpty() }
-        val fallbackTabs: List<Pair<String, List<Card>>> = store._state.value.collection.data?.let { col ->
-            if (block.startsWith("albums")) {
-                col.albumTabs.map { (tabTitle, albums) ->
-                    tabTitle to albums.map { alb ->
-                        Card(
-                            title = alb.title,
-                            subtitle = alb.artists,
-                            year = alb.year?.toString().orEmpty(),
-                            covers = listOfNotNull(alb.cover),
-                            target = ApiTarget.album(alb.id),
-                            kind = alb.kind,
-                        )
+        val cached = store._state.value.cachedCollectionSections[block]?.takeIf {
+            it.tabs.isNotEmpty() || block == "liked-clips"
+        }
+        val fallbackTabs: List<Pair<String, List<Card>>> = if (block == "liked-clips") {
+            emptyList()
+        } else {
+            store._state.value.collection.data?.let { col ->
+                if (block.startsWith("albums")) {
+                    col.albumTabs.map { (tabTitle, albums) ->
+                        tabTitle to albums.map { alb ->
+                            Card(
+                                title = alb.title,
+                                subtitle = alb.artists,
+                                year = alb.year?.toString().orEmpty(),
+                                covers = listOfNotNull(alb.cover),
+                                target = ApiTarget.album(alb.id),
+                                kind = alb.kind,
+                            )
+                        }
+                    }
+                } else {
+                    col.playlistTabs.map { (tabTitle, playlists) ->
+                        tabTitle to playlists.map { pl ->
+                            Card(
+                                title = pl.title,
+                                subtitle = if (pl.trackCount > 0) com.yawave.app.network.Fmt.tracksWord(pl.trackCount) else pl.owner,
+                                covers = pl.covers,
+                                target = ApiTarget.playlist(pl.uid, pl.kind),
+                                kind = "playlist",
+                            )
+                        }
                     }
                 }
-            } else {
-                col.playlistTabs.map { (tabTitle, playlists) ->
-                    tabTitle to playlists.map { pl ->
-                        Card(
-                            title = pl.title,
-                            subtitle = if (pl.trackCount > 0) com.yawave.app.network.Fmt.tracksWord(pl.trackCount) else pl.owner,
-                            covers = pl.covers,
-                            target = ApiTarget.playlist(pl.uid, pl.kind),
-                            kind = "playlist",
-                        )
-                    }
-                }
-            }
-        }.orEmpty()
+            }.orEmpty()
+        }
         store._state.update {
             if (cached != null) {
                 val hydrated = cached.copy(
@@ -810,7 +861,19 @@ internal class PagesController(
             }
         }
         store.scope.launch {
-            store.api.collectionTabs(block).onSuccess { loadedTabs ->
+            val result = if (block == "liked-clips") {
+                val uid = store._state.value.uid
+                if (uid.isEmpty()) {
+                    Result.success(emptyList())
+                } else {
+                    store.api.likedClips(uid).map { clips ->
+                        if (clips.isEmpty()) emptyList() else listOf(title.ifBlank { store.strings.clipsTitle } to clips)
+                    }
+                }
+            } else {
+                store.api.collectionTabs(block)
+            }
+            result.onSuccess { loadedTabs ->
                 store._state.update { st ->
                     val currentOrCached = if (st.collectionSection.block == block) {
                         st.collectionSection
@@ -818,7 +881,7 @@ internal class PagesController(
                         st.cachedCollectionSections[block] ?: CollectionSectionUiState(block = block, title = title)
                     }
                     val updated = currentOrCached.copy(
-                        tabs = if (loadedTabs.isNotEmpty()) loadedTabs else currentOrCached.tabs,
+                        tabs = if (loadedTabs.isNotEmpty() || block == "liked-clips") loadedTabs else currentOrCached.tabs,
                         loading = false,
                         error = null,
                     )

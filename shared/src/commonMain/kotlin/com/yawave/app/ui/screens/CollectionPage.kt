@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
+import com.yawave.app.network.model.TopArtist
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.ArtistAvatarHoverOverlay
 import com.yawave.app.ui.components.BlockHeader
@@ -332,91 +333,10 @@ fun CollectionPage(
         // Favorite artists section
         if (data.topArtists.isNotEmpty()) {
             item {
-                Shelf(
-                    title = strings.favoriteArtists,
-                    items = data.topArtists,
-                    onMoreClick = { store.navigate(AppRoute.Artists) },
-                ) { idx, top ->
-                    val rank = if (top.position > 0) top.position else idx + 1
-                    val isTopOne = idx == 0 || rank == 1
-
-                    val badgeIcon = when {
-                        isTopOne -> YaIconId.Crown
-                        top.progress == "up" -> YaIconId.ChartUp
-                        top.progress == "down" -> YaIconId.ChartDown
-                        top.progress == "new" -> YaIconId.ChartNew
-                        else -> YaIconId.ChartSame
-                    }
-                    val badgeTint = if (isTopOne) {
-                        colors.controlsColorPrimaryDefaultEnabled
-                    } else {
-                        colors.controlsColorPrimaryTextEnabled
-                    }
-                    val artistInteraction = remember { MutableInteractionSource() }
-                    val artistHovered by artistInteraction.collectIsHoveredAsState()
-                    Column(
-                        modifier = Modifier
-                            .width(191.dp)
-                            .hoverable(artistInteraction)
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(interactionSource = artistInteraction, indication = null) {
-                                store.navigate(AppRoute.Artist(top.artist.id))
-                            },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(modifier = Modifier.size(191.dp), contentAlignment = Alignment.Center) {
-                            CoverImage(
-                                url = top.artist.cover,
-                                size = 191.dp,
-                                round = true,
-                                requestPx = 300,
-                            )
-                            if (artistHovered) {
-                                ArtistAvatarHoverOverlay(
-                                    size = 191.dp,
-                                    onPlay = { store.playArtist(top.artist.id, top.artist.name) },
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = rank.toString(),
-                                color = colors.controlsColorPrimaryTextEnabledVariant,
-                                fontSize = typo.fontSizeLabelM,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            YaIcon(
-                                icon = badgeIcon,
-                                size = 20.dp,
-                                tint = badgeTint,
-                            )
-                        }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = top.artist.name,
-                            color = colors.controlsColorPrimaryTextEnabledVariant,
-                            fontSize = typo.fontSizeLabelS,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
-                        if (top.seconds > 0) {
-                            Text(
-                                text = Fmt.listenTime(top.seconds),
-                                color = colors.controlsColorPrimaryTextEnabled,
-                                fontSize = typo.fontSizeLabelS,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                }
+                FavoriteArtistsShelf(
+                    topArtists = data.topArtists,
+                    store = store,
+                )
             }
         }
 
@@ -697,6 +617,105 @@ fun CollectionPage(
                     Spacer(Modifier.width(6.dp))
                     YaIcon(icon = YaIconId.ArrowRightSmall, size = 18.dp, tint = colors.controlsColorPrimaryTextEnabled)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FavoriteArtistsShelf(
+    topArtists: List<TopArtist>,
+    store: AppStore,
+    modifier: Modifier = Modifier,
+) {
+    if (topArtists.isEmpty()) return
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+
+    Shelf(
+        title = strings.favoriteArtists,
+        items = topArtists,
+        onMoreClick = { store.navigate(AppRoute.Artists) },
+        modifier = modifier,
+    ) { idx, top ->
+        val rank = if (top.position > 0) top.position else idx + 1
+        val isTopOne = idx == 0 || rank == 1
+
+        val badgeIcon = when {
+            isTopOne -> YaIconId.Crown
+            top.progress == "up" -> YaIconId.ChartUp
+            top.progress == "down" -> YaIconId.ChartDown
+            top.progress == "new" -> YaIconId.ChartNew
+            else -> YaIconId.ChartSame
+        }
+        val badgeTint = if (isTopOne) {
+            colors.controlsColorPrimaryDefaultEnabled
+        } else {
+            colors.controlsColorPrimaryTextEnabled
+        }
+        val artistInteraction = remember { MutableInteractionSource() }
+        val artistHovered by artistInteraction.collectIsHoveredAsState()
+        Column(
+            modifier = Modifier
+                .width(191.dp)
+                .hoverable(artistInteraction)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(interactionSource = artistInteraction, indication = null) {
+                    store.navigate(AppRoute.Artist(top.artist.id))
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(modifier = Modifier.size(191.dp), contentAlignment = Alignment.Center) {
+                CoverImage(
+                    url = top.artist.cover,
+                    size = 191.dp,
+                    round = true,
+                    requestPx = 300,
+                )
+                if (artistHovered) {
+                    ArtistAvatarHoverOverlay(
+                        size = 191.dp,
+                        onPlay = { store.playArtist(top.artist.id, top.artist.name) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = rank.toString(),
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = typo.fontSizeLabelM,
+                    fontWeight = FontWeight.Bold,
+                )
+                YaIcon(
+                    icon = badgeIcon,
+                    size = 20.dp,
+                    tint = badgeTint,
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = top.artist.name,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = typo.fontSizeLabelS,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+            if (top.seconds > 0) {
+                Text(
+                    text = Fmt.listenTime(top.seconds),
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = typo.fontSizeLabelS,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }
