@@ -139,7 +139,7 @@ class AppStore(
             playerBeatPulse = initialSettings.playerBeatPulse,
             playerCoverShake = initialSettings.playerCoverShake,
             playerPulseSharpness = initialSettings.playerPulseSharpness,
-            waveLiveAura = initialSettings.waveLiveAura,
+            waveLiveAura = false,
             waveAuraPulse = initialSettings.waveAuraPulse,
             waveVideoClips = initialSettings.waveVideoClips,
             waveTrackCover = initialSettings.waveTrackCover,

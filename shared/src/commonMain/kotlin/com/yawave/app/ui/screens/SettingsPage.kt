@@ -355,20 +355,11 @@ private fun AppearanceSettingsContent(
     val waveMediaActive = state.waveVideoClips || state.waveTrackCover
     SettingSectionGroup(title = strings.settingsMyWaveScreenGroup) {
         SettingItemRow(
-            title = strings.settingsWaveLiveAura,
-            description = strings.settingsWaveLiveAuraDesc,
-            toggle = true,
-            checked = state.waveLiveAura,
-            enabled = !waveMediaActive,
-            onClick = { store.setWaveLiveAura(!state.waveLiveAura) },
-        )
-
-        SettingItemRow(
             title = strings.settingsWaveAuraPulse,
             description = strings.settingsWaveAuraPulseDesc,
             toggle = true,
             checked = state.waveAuraPulse,
-            enabled = !waveMediaActive && state.waveLiveAura,
+            enabled = !waveMediaActive,
             onClick = { store.setWaveAuraPulse(!state.waveAuraPulse) },
         )
 

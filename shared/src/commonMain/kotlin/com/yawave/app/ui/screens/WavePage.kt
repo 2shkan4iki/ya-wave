@@ -123,11 +123,9 @@ import androidx.compose.foundation.Image
 import com.yawave.app.network.ClipsApi
 import com.yawave.app.ui.components.ArtistClickAction
 import com.yawave.app.ui.components.ArtistPickerMenu
-import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.nextHoverState
-import com.yawave.app.ui.components.rememberAuraClock
 import com.yawave.app.ui.components.rememberBeatLevel
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
@@ -149,7 +147,6 @@ import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
-import com.yawave.app.ui.state.WaveAnimationStyle
 import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.ui.wave.OriginalVibeRenderer
 import com.yawave.app.ui.wave.VibePalette
@@ -516,7 +513,6 @@ fun WavePage(
         isPlaying = state.player.isPlaying,
         sharpnessPercent = state.playerPulseSharpness,
     )
-    val waveAuraTime = rememberAuraClock(active = state.waveLiveAura || state.waveAnimationStyle == WaveAnimationStyle.Aura)
     val isDark = YaWaveTheme.isDark
     val resolvedCoverUrl = resolveCoverUrl(currentTrack?.cover, 800)
     val hasMediaBackdrop = (state.waveVideoClips && clipFrame != null) ||
@@ -599,7 +595,6 @@ fun WavePage(
                     clipFrame = clipFrame,
                     coverUrl = resolvedCoverUrl,
                     beatLevel = waveBeatLevel,
-                    auraTime = waveAuraTime,
                     stageStartFraction = 0f,
                     centerXFraction = 0.5f,
                     centerYFraction = 0.36f,
@@ -957,7 +952,6 @@ fun WavePage(
                 clipFrame = clipFrame,
                 coverUrl = resolvedCoverUrl,
                 beatLevel = waveBeatLevel,
-                auraTime = waveAuraTime,
                 stageStartFraction = wheelWeight,
                 centerXFraction = wheelWeight + stageWeight / 2f,
                 centerYFraction = layout.auraCenterY,
@@ -1884,7 +1878,6 @@ private fun WaveBackgroundLayers(
     clipFrame: ImageBitmap?,
     coverUrl: String?,
     beatLevel: Float,
-    auraTime: Float,
     stageStartFraction: Float,
     centerXFraction: Float,
     centerYFraction: Float,
@@ -2057,17 +2050,6 @@ private fun WaveBackgroundLayers(
                 }
             }
 
-            state.waveLiveAura || state.waveAnimationStyle == WaveAnimationStyle.Aura -> {
-                BeatAuraCanvas(
-                    baseColor = accentRgb,
-                    bassLevel = if (state.waveAuraPulse) beatLevel else 0f,
-                    timeSec = auraTime,
-                    centerXFraction = centerXFraction,
-                    centerYFraction = centerYFraction,
-                    modifier = Modifier.fillMaxSize().alpha(auraAlpha),
-                )
-            }
-
             else -> {
                 OriginalWaveVibeCanvas(
                     accentRgb = accentRgb,
@@ -2079,35 +2061,6 @@ private fun WaveBackgroundLayers(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun WaveBackgroundAnimation(
-    style: WaveAnimationStyle,
-    accentRgb: ApiRgbColor?,
-    isPlaying: Boolean,
-    likePulseCount: Int,
-    centerXFraction: Float,
-    centerYFraction: Float,
-    modifier: Modifier = Modifier,
-) {
-    when (style) {
-        WaveAnimationStyle.Original -> OriginalWaveVibeCanvas(
-            accentRgb = accentRgb,
-            isPlaying = isPlaying,
-            likePulseCount = likePulseCount,
-            centerXFraction = centerXFraction,
-            centerYFraction = centerYFraction,
-            modifier = modifier,
-        )
-        WaveAnimationStyle.Aura -> WaveAuraCanvas(
-            accentRgb = accentRgb,
-            isPlaying = isPlaying,
-            centerXFraction = centerXFraction,
-            centerYFraction = centerYFraction,
-            modifier = modifier,
-        )
     }
 }
 
@@ -2165,126 +2118,6 @@ private fun OriginalWaveVibeCanvas(
             dstOffset = IntOffset(dstLeft, dstTop),
             dstSize = IntSize(side, side),
             filterQuality = FilterQuality.Medium,
-        )
-    }
-}
-
-/**
- * Multi-layered My Vibe aura animation.
- */
-@Composable
-private fun WaveAuraCanvas(
-    accentRgb: ApiRgbColor?,
-    isPlaying: Boolean,
-    centerXFraction: Float,
-    centerYFraction: Float,
-    modifier: Modifier = Modifier,
-) {
-    val transition = rememberInfiniteTransition(label = "waveAura")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isPlaying) 14000 else 22000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "waveAuraPhase",
-    )
-
-    val c1 = if (accentRgb != null) {
-        Color(accentRgb.r, accentRgb.g, accentRgb.b)
-    } else {
-        Color(0xFFFF6E00) // Warm official Yandex Wave orange
-    }
-    val c2 = if (accentRgb != null) {
-        Color(
-            red = (accentRgb.r * 0.85f + 255f * 0.15f).toInt().coerceIn(0, 255),
-            green = (accentRgb.g * 0.7f + 210f * 0.3f).toInt().coerceIn(0, 255),
-            blue = (accentRgb.b * 0.5f + 40f * 0.5f).toInt().coerceIn(0, 255),
-        )
-    } else {
-        Color(0xFFFFD600) // Golden yellow core
-    }
-    val c3 = if (accentRgb != null) {
-        Color(
-            red = (accentRgb.r * 0.6f + 220f * 0.4f).toInt().coerceIn(0, 255),
-            green = (accentRgb.g * 0.3f + 30f * 0.7f).toInt().coerceIn(0, 255),
-            blue = (accentRgb.b * 0.7f + 160f * 0.3f).toInt().coerceIn(0, 255),
-        )
-    } else {
-        Color(0xFFD9167F) // Magenta / purple halo
-    }
-
-    Canvas(modifier = modifier) {
-        val cx = size.width * centerXFraction
-        val cy = size.height * centerYFraction
-        val base = minOf(size.width * 0.62f, size.height * 0.92f).coerceAtLeast(300f)
-
-        // Outer magenta/purple halo
-        val ox1 = cx + base * 0.08f * cos(phase)
-        val oy1 = cy + base * 0.06f * sin(phase * 1.2f)
-        val r1 = base * (0.78f + 0.04f * sin(phase))
-        withTransform({
-            scale(
-                scaleX = 1.12f + 0.08f * sin(phase),
-                scaleY = 0.94f - 0.06f * sin(phase),
-                pivot = Offset(ox1, oy1),
-            )
-            rotate(degrees = phase * 18f, pivot = Offset(ox1, oy1))
-        }) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.0f to c3.copy(alpha = 0.72f),
-                        0.45f to c3.copy(alpha = 0.34f),
-                        0.72f to c1.copy(alpha = 0.12f),
-                        1.0f to Color.Transparent,
-                    ),
-                    center = Offset(ox1, oy1),
-                    radius = r1,
-                ),
-                radius = r1,
-                center = Offset(ox1, oy1),
-            )
-        }
-
-        // Mid warm orange/amber cloud
-        val ox2 = cx - base * 0.06f * sin(phase * 1.3f)
-        val oy2 = cy - base * 0.05f * cos(phase * 0.9f)
-        val r2 = base * (0.60f + 0.05f * cos(phase * 1.5f))
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0.0f to c1.copy(alpha = 0.88f),
-                    0.50f to c1.copy(alpha = 0.48f),
-                    0.78f to c3.copy(alpha = 0.14f),
-                    1.0f to Color.Transparent,
-                ),
-                center = Offset(ox2, oy2),
-                radius = r2,
-            ),
-            radius = r2,
-            center = Offset(ox2, oy2),
-        )
-
-        // Bright golden-yellow core
-        val ox3 = cx + base * 0.05f * sin(phase * 1.7f + 1.4f)
-        val oy3 = cy + base * 0.06f * cos(phase * 1.1f + 0.8f)
-        val r3 = base * (0.44f + 0.04f * sin(phase * 2f))
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0.0f to c2.copy(alpha = 0.85f),
-                    0.55f to c2.copy(alpha = 0.38f),
-                    1.0f to Color.Transparent,
-                ),
-                center = Offset(ox3, oy3),
-                radius = r3,
-            ),
-            radius = r3,
-            center = Offset(ox3, oy3),
         )
     }
 }

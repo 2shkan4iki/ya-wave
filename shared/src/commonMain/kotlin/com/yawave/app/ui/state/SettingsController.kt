@@ -280,22 +280,14 @@ internal class SettingsController(
     }
 
     fun setWaveLiveAura(enabled: Boolean) {
-        store._state.update {
-            if ((it.waveVideoClips || it.waveTrackCover) && enabled) {
-                it
-            } else {
-                it.copy(
-                    waveLiveAura = enabled,
-                    waveAuraPulse = if (!enabled) false else it.waveAuraPulse,
-                )
-            }
-        }
+        // Wave aura was removed from the Wave screen; always keep disabled.
+        store._state.update { it.copy(waveLiveAura = false) }
         store.persistSettingsNow()
     }
 
     fun setWaveAuraPulse(enabled: Boolean) {
         store._state.update {
-            if ((!it.waveLiveAura || it.waveVideoClips || it.waveTrackCover) && enabled) {
+            if ((it.waveVideoClips || it.waveTrackCover) && enabled) {
                 it
             } else {
                 it.copy(waveAuraPulse = enabled)
