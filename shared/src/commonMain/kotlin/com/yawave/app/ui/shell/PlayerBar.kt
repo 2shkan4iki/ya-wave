@@ -837,7 +837,7 @@ internal fun miniPlayerTintColor(
     fallback: Color,
     isDark: Boolean,
 ): Color {
-    val alpha = if (isDark) 0.78f else 0.84f
+    val alpha = 0.96f
     if (rgb == null) return fallback.copy(alpha = alpha)
     val (h, s, _) = WavePalette.rgbToHsl(rgb)
     val clampedS = if (s < 8f) {
@@ -950,7 +950,7 @@ fun MiniPlayer(
                 .height(60.dp)
                 .onSizeChanged { miniWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .clip(shape)
-                .background(bgColor.copy(alpha = 0.88f), shape)
+                .background(bgColor, shape)
                 .border(1.dp, borderColor, shape)
                 .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
                 .pointerInput(track?.id, distThresholdPx, velThresholdPx, maxVisualPx) {
