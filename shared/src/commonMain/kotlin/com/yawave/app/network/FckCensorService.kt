@@ -14,6 +14,7 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -100,24 +101,32 @@ object FckCensorService {
         if (lastLoadedAtMs > 0L && now - lastLoadedAtMs < REFRESH_INTERVAL_MS) return
         if (lastErrorAtMs > 0L && now - lastErrorAtMs < ERROR_COOLDOWN_MS) return
 
-        mutex.withLock {
-            val now2 = currentEpochMillis()
-            if (lastLoadedAtMs > 0L && now2 - lastLoadedAtMs < REFRESH_INTERVAL_MS) return
-            if (lastErrorAtMs > 0L && now2 - lastErrorAtMs < ERROR_COOLDOWN_MS) return
+        runBackground {
+            mutex.withLock {
+                val now2 = currentEpochMillis()
+                if (lastLoadedAtMs > 0L && now2 - lastLoadedAtMs < REFRESH_INTERVAL_MS) return@withLock
+                if (lastErrorAtMs > 0L && now2 - lastErrorAtMs < ERROR_COOLDOWN_MS) return@withLock
 
-            val fetched = fetchFirstAvailable(client, listOf(KAJITSY_URL, GITHUB_URL, JSDELIVR_URL))
-            if (fetched != null) {
-                val (loadedUrl, body) = fetched
-                val parsed = runCatching { parseListV2(body) }.getOrNull()
-                if (parsed != null) {
-                    catalog = parsed
-                    mirrorAvailable = loadedUrl == KAJITSY_URL
-                    lastLoadedAtMs = currentEpochMillis()
-                    lastErrorAtMs = 0L
-                    return
+                val fetched = fetchFirstAvailable(client, listOf(KAJITSY_URL, GITHUB_URL, JSDELIVR_URL))
+                if (fetched != null) {
+                    val (loadedUrl, body) = fetched
+                    val parsed = try {
+                        parseListV2(body)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (parsed != null) {
+                        catalog = parsed
+                        mirrorAvailable = loadedUrl == KAJITSY_URL
+                        lastLoadedAtMs = currentEpochMillis()
+                        lastErrorAtMs = 0L
+                        return@withLock
+                    }
                 }
+                lastErrorAtMs = currentEpochMillis()
             }
-            lastErrorAtMs = currentEpochMillis()
         }
     }
 
@@ -177,15 +186,22 @@ object FckCensorService {
         lastErrorAtMs = 0L
     }
 
-    private suspend fun fetchFirstAvailable(client: HttpClient, urls: List<String>): Pair<String, String>? {
+    private suspend fun fetchFirstAvailable(
+        client: HttpClient,
+        urls: List<String>,
+    ): Pair<String, String>? = runBackground {
         for (url in urls) {
-            val text = runCatching {
+            val text = try {
                 val resp = client.get(url)
                 if (resp.status.isSuccess()) resp.bodyAsText() else null
-            }.getOrNull()
-            if (!text.isNullOrBlank()) return url to text
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+            if (!text.isNullOrBlank()) return@runBackground url to text
         }
-        return null
+        null
     }
 
     fun parseListV2(rawJson: String): Catalog {

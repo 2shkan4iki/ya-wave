@@ -77,6 +77,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -578,19 +580,44 @@ internal class PagesController(
                             ),
                     )
                 }
-                val allDefs = skeleton.head + skeleton.tabs.flatMap { tab -> tab.blocks }
-                for (def in allDefs) {
-                    if (def.id in initialBlocks) continue
-                    launch {
-                        val loaded = when {
-                            !def.uri.isNullOrBlank() -> store.api.landingBlock(def.kind, def.uri).getOrNull()
-                            else -> store.api.landingBlockEntities(def.kind, def.id).getOrNull()
+                val selectedIdx = skeleton.selected.coerceAtLeast(0)
+                val activeTabBlocks = skeleton.tabs.getOrNull(selectedIdx)?.blocks.orEmpty()
+                val priorityDefs = (skeleton.head + activeTabBlocks)
+                    .filter { it.id !in initialBlocks }
+                    .distinctBy { it.id }
+                val priorityIds = priorityDefs.mapTo(HashSet()) { it.id }
+                val remainingDefs = skeleton.tabs
+                    .flatMap { it.blocks }
+                    .filter { it.id !in initialBlocks && it.id !in priorityIds }
+                    .distinctBy { it.id }
+
+                suspend fun fetchBlock(
+                    def: com.yawave.app.network.model.BlockDef,
+                ): Pair<String, com.yawave.app.network.model.LBlock>? {
+                    val loaded = when {
+                        !def.uri.isNullOrBlank() -> store.api.landingBlock(def.kind, def.uri).getOrNull()
+                        else -> store.api.landingBlockEntities(def.kind, def.id).getOrNull()
+                    }
+                    return loaded?.let { def.id to it }
+                }
+
+                coroutineScope {
+                    val priorityDeferred = priorityDefs.map { def -> async { fetchBlock(def) } }
+                    val remainingDeferred = remainingDefs.map { def -> async { fetchBlock(def) } }
+
+                    val priorityLoaded = priorityDeferred.awaitAll().filterNotNull().toMap()
+                    if (priorityLoaded.isNotEmpty()) {
+                        store._state.update { st ->
+                            val cur = st.landings[skeletonId] ?: return@update st
+                            st.copy(landings = st.landings + (skeletonId to cur.copy(blocks = cur.blocks + priorityLoaded)))
                         }
-                        if (loaded != null) {
-                            store._state.update { st ->
-                                val cur = st.landings[skeletonId] ?: return@update st
-                                st.copy(landings = st.landings + (skeletonId to cur.copy(blocks = cur.blocks + (def.id to loaded))))
-                            }
+                    }
+
+                    val remainingLoaded = remainingDeferred.awaitAll().filterNotNull().toMap()
+                    if (remainingLoaded.isNotEmpty()) {
+                        store._state.update { st ->
+                            val cur = st.landings[skeletonId] ?: return@update st
+                            st.copy(landings = st.landings + (skeletonId to cur.copy(blocks = cur.blocks + remainingLoaded)))
                         }
                     }
                 }

@@ -11,9 +11,11 @@ import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
+import kotlin.concurrent.Volatile
 
 /**
  * AI-generated music detection client backed by `https://slopless.art/api`.
@@ -42,8 +44,11 @@ object SloplessService {
         val expiresAtMs: Long,
     )
 
-    private val artistCache = HashMap<String, ArtistVerdict>()
-    private val trackCache = HashMap<String, TrackVerdict>()
+    @Volatile
+    private var artistCache: Map<String, ArtistVerdict> = emptyMap()
+
+    @Volatile
+    private var trackCache: Map<String, TrackVerdict> = emptyMap()
     private val plainClient by lazy { HttpClient() }
 
     private fun evaluate(
@@ -72,9 +77,9 @@ object SloplessService {
         mode: SloplessMode,
         thresholdPercent: Int,
         client: HttpClient = plainClient,
-    ): Boolean {
+    ): Boolean = runBackground {
         val cleanTrackId = trackId.trim()
-        if (cleanTrackId.isEmpty()) return false
+        if (cleanTrackId.isEmpty()) return@runBackground false
         val cleanArtistIds = artistIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
         val artistVerdicts = if (mode == SloplessMode.TrackOnly) {
@@ -85,15 +90,15 @@ object SloplessService {
 
         if (mode != SloplessMode.TrackOnly && artistVerdicts.isNotEmpty()) {
             if (evaluate(mode, thresholdPercent, artistVerdicts, null)) {
-                return true
+                return@runBackground true
             }
             if (artistVerdicts.all { it.definitivelyClean }) {
-                return false
+                return@runBackground false
             }
         }
 
         val trackVerdict = fetchTrack(cleanTrackId, client)
-        return evaluate(mode, thresholdPercent, artistVerdicts, trackVerdict)
+        evaluate(mode, thresholdPercent, artistVerdicts, trackVerdict)
     }
 
     /**
@@ -123,13 +128,16 @@ object SloplessService {
         return null
     }
 
-    private suspend fun fetchArtist(artistId: String, client: HttpClient): ArtistVerdict {
+    private suspend fun fetchArtist(
+        artistId: String,
+        client: HttpClient,
+    ): ArtistVerdict = runBackground {
         val now = currentEpochMillis()
         mutex.withLock {
-            artistCache[artistId]?.takeIf { it.expiresAtMs > now }?.let { return it }
+            artistCache[artistId]?.takeIf { it.expiresAtMs > now }?.let { return@runBackground it }
         }
 
-        val verdict = runCatching {
+        val verdict = try {
             val resp = client.get("$BASE_URL/artist/$artistId")
             when {
                 resp.status == HttpStatusCode.NotFound -> ArtistVerdict(
@@ -156,24 +164,31 @@ object SloplessService {
                 }
                 else -> ArtistVerdict(0f, false, ok = false, expiresAtMs = currentEpochMillis() + ERROR_TTL_MS)
             }
-        }.getOrElse {
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
             ArtistVerdict(0f, false, ok = false, expiresAtMs = currentEpochMillis() + ERROR_TTL_MS)
         }
 
         mutex.withLock {
-            pruneIfNeeded(artistCache)
-            artistCache[artistId] = verdict
+            val updated = HashMap(artistCache)
+            pruneIfNeeded(updated)
+            updated[artistId] = verdict
+            artistCache = updated
         }
-        return verdict
+        verdict
     }
 
-    private suspend fun fetchTrack(trackId: String, client: HttpClient): TrackVerdict {
+    private suspend fun fetchTrack(
+        trackId: String,
+        client: HttpClient,
+    ): TrackVerdict = runBackground {
         val now = currentEpochMillis()
         mutex.withLock {
-            trackCache[trackId]?.takeIf { it.expiresAtMs > now }?.let { return it }
+            trackCache[trackId]?.takeIf { it.expiresAtMs > now }?.let { return@runBackground it }
         }
 
-        val verdict = runCatching {
+        val verdict = try {
             val resp = client.get("$BASE_URL/track/$trackId")
             when {
                 resp.status == HttpStatusCode.NotFound -> TrackVerdict(
@@ -194,15 +209,19 @@ object SloplessService {
                 }
                 else -> TrackVerdict(0f, ok = false, expiresAtMs = currentEpochMillis() + ERROR_TTL_MS)
             }
-        }.getOrElse {
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
             TrackVerdict(0f, ok = false, expiresAtMs = currentEpochMillis() + ERROR_TTL_MS)
         }
 
         mutex.withLock {
-            pruneIfNeeded(trackCache)
-            trackCache[trackId] = verdict
+            val updated = HashMap(trackCache)
+            pruneIfNeeded(updated)
+            updated[trackId] = verdict
+            trackCache = updated
         }
-        return verdict
+        verdict
     }
 
     private fun <V> pruneIfNeeded(map: MutableMap<String, V>) {

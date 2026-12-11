@@ -42,7 +42,11 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.http.parameters
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlin.concurrent.Volatile
@@ -284,7 +288,7 @@ class YaMusicApi(
         androidRaw: Boolean = false,
         tokenOverride: String? = null,
         configure: HttpRequestBuilder.() -> Unit = {},
-    ): Pair<HttpStatusCode, String> {
+    ): Pair<HttpStatusCode, String> = runBackground {
         suspend fun sendOnce(url: String): Pair<HttpStatusCode, String> {
             val resp = client.request(url) {
                 method = httpMethod
@@ -318,10 +322,10 @@ class YaMusicApi(
                 else -> null
             }
             if (rest != null) {
-                return sendOnce("$BYPASS_451_PROXY_URL$rest")
+                return@runBackground sendOnce("$BYPASS_451_PROXY_URL$rest")
             }
         }
-        return status to text
+        status to text
     }
 
     /** Execute an API request and return the `result` JSON field. */
@@ -332,7 +336,7 @@ class YaMusicApi(
         form: List<Pair<String, String>>? = null,
         jsonBody: JsonElement? = null,
         extraHeaders: List<Pair<String, String>> = emptyList(),
-    ): JsonElement {
+    ): JsonElement = runBackground {
         val (status, text) = executeText(method, pathOrUrl) {
             for ((k, v) in query) parameter(k, v)
             for ((k, v) in extraHeaders) header(k, v)
@@ -355,7 +359,7 @@ class YaMusicApi(
             error("HTTP ${status.value}: $msg")
         }
         val transformed = PlusUnlocker.transformResponse(pathOrUrl, parsed)
-        return transformed.asObj()?.get("result") ?: JsonNull
+        transformed.asObj()?.get("result") ?: JsonNull
     }
 
     internal suspend fun get(path: String, query: List<Pair<String, String>> = emptyList()): JsonElement =
@@ -376,7 +380,7 @@ class YaMusicApi(
         query: List<Pair<String, String>> = emptyList(),
         jsonBody: JsonElement? = null,
         extraHeaders: List<Pair<String, String>> = emptyList(),
-    ): JsonElement {
+    ): JsonElement = runBackground {
         val (status, text) = executeText(method, pathOrUrl, desktop = desktop, androidRaw = androidRaw) {
             for ((k, v) in query) parameter(k, v)
             for ((k, v) in extraHeaders) header(k, v)
@@ -390,12 +394,12 @@ class YaMusicApi(
         }
         val parsed = HttpClientFactory.json.parseToJsonElement(text)
         val transformed = PlusUnlocker.transformResponse(pathOrUrl, parsed)
-        return transformed.asObj()?.get("result") ?: transformed
+        transformed.asObj()?.get("result") ?: transformed
     }
 
     // ---------- Account & OAuth ----------
 
-    suspend fun getAccountStatus(token: String): Result<AccountStatusResult> = runCatching {
+    suspend fun getAccountStatus(token: String): Result<AccountStatusResult> = runSuspendCatching {
         val cleanToken = token.trim().removePrefix("OAuth ").trim()
         require(cleanToken.isNotEmpty()) { "Токен не может быть пустым" }
 
@@ -425,7 +429,7 @@ class YaMusicApi(
         result
     }
 
-    suspend fun account(): Result<Account> = runCatching {
+    suspend fun account(): Result<Account> = runSuspendCatching {
         val v = get("/account/status")
         val acc = v.asObj()?.get("account") ?: error("в ответе нет account")
         val uid = s(acc.asObj()?.get("uid")) ?: error("Яндекс не узнал токен — нужно войти заново")
@@ -439,7 +443,7 @@ class YaMusicApi(
     }
 
     /** Display name and avatar URL from `/account/about`. */
-    suspend fun about(): Result<Pair<String, String?>> = runCatching {
+    suspend fun about(): Result<Pair<String, String?>> = runSuspendCatching {
         val v = get("/account/about")
         if (v.asObj()?.get("hasPlus").asBool() == true) {
             setHasPlus(true)
@@ -452,16 +456,16 @@ class YaMusicApi(
     }
 
     /** Account settings including `aiContentReductionEnabled`. */
-    suspend fun accountSettings(): Result<JsonElement> = runCatching {
+    suspend fun accountSettings(): Result<JsonElement> = runSuspendCatching {
         get("/account/settings")
     }
 
-    suspend fun setAccountSetting(key: String, value: String): Result<Unit> = runCatching {
+    suspend fun setAccountSetting(key: String, value: String): Result<Unit> = runSuspendCatching {
         send(HttpMethod.Post, "/account/settings", form = listOf(key to value)).let {}
     }
 
     /** Enabled server-side feature flags. */
-    suspend fun experimentsOn(): Result<Set<String>> = runCatching {
+    suspend fun experimentsOn(): Result<Set<String>> = runSuspendCatching {
         val v = getRaw("/account/experiments/details")
         JsonParsers.experimentsOn(v)
     }
@@ -472,7 +476,7 @@ class YaMusicApi(
     suspend fun requestDeviceCode(
         deviceId: String,
         deviceName: String = "YaWave",
-    ): Result<DeviceCodeResponse> = runCatching {
+    ): Result<DeviceCodeResponse> = runSuspendCatching {
         val response = client.submitForm(
             url = "$OAUTH_BASE/device/code",
             formParameters = parameters {
@@ -488,8 +492,8 @@ class YaMusicApi(
         response.body<DeviceCodeResponse>()
     }
 
-    suspend fun pollDeviceToken(deviceCode: String): DevicePollResult {
-        return try {
+    suspend fun pollDeviceToken(deviceCode: String): DevicePollResult = runBackground {
+        try {
             val response = client.submitForm(
                 url = "$OAUTH_BASE/token",
                 formParameters = parameters {
@@ -514,12 +518,14 @@ class YaMusicApi(
                     body.errorDescription ?: body.error ?: "Неизвестная ошибка OAuth",
                 )
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             DevicePollResult.Failed(e.message ?: "Сетевая ошибка при проверке авторизации")
         }
     }
 
-    suspend fun refreshToken(refreshToken: String): Result<TokenPair> = runCatching {
+    suspend fun refreshToken(refreshToken: String): Result<TokenPair> = runSuspendCatching {
         val response = client.submitForm(
             url = "$OAUTH_BASE/token",
             formParameters = parameters {
@@ -539,7 +545,7 @@ class YaMusicApi(
         )
     }
 
-    suspend fun revokeToken(accessToken: String): Result<Unit> = runCatching {
+    suspend fun revokeToken(accessToken: String): Result<Unit> = runSuspendCatching {
         client.submitForm(
             url = "$OAUTH_BASE/revoke_token",
             formParameters = parameters {
@@ -553,11 +559,11 @@ class YaMusicApi(
     // ---------- Audio Streams ----------
 
     /** Resolve stream URL and format label. Uses lossless when `quality == 0` and Plus is active. */
-    suspend fun streamUrl(trackId: String, quality: Int = this.quality): Result<StreamUrl> = runCatching {
+    suspend fun streamUrl(trackId: String, quality: Int = this.quality): Result<StreamUrl> = runSuspendCatching {
         if (quality == 0 && !hasPlusKnownFalse) {
-            val flac = runCatching { fileInfo(trackId, "lossless", "flac-mp4,flac") }.getOrNull()
+            val flac = runSuspendCatching { fileInfo(trackId, "lossless", "flac-mp4,flac") }.getOrNull()
             if (flac != null && flac.first.startsWith("flac")) {
-                return@runCatching StreamUrl(
+                return@runSuspendCatching StreamUrl(
                     url = flac.second,
                     format = "FLAC",
                     again = StreamAgain.File(quality = "lossless", codec = flac.first),
@@ -568,8 +574,8 @@ class YaMusicApi(
     }
 
     /** Resolve direct MP3/AAC URL and format label via download-info and get-file-info. */
-    suspend fun mp3Url(trackId: String, quality: Int = this.quality): Result<StreamUrl> = runCatching {
-        val legacy = runCatching { streamUrlLegacy(trackId, quality) }
+    suspend fun mp3Url(trackId: String, quality: Int = this.quality): Result<StreamUrl> = runSuspendCatching {
+        val legacy = runSuspendCatching { streamUrlLegacy(trackId, quality) }
         legacy.getOrElse { e1 ->
 
             val preferredQuality = when (quality) {
@@ -578,9 +584,9 @@ class YaMusicApi(
                 else -> "lq"
             }
             val preferredCodecs = if (quality == 2) "mp3,aac,he-aac" else "mp3,aac-mp4,aac"
-            val primary = runCatching { fileInfo(trackId, preferredQuality, preferredCodecs) }
+            val primary = runSuspendCatching { fileInfo(trackId, preferredQuality, preferredCodecs) }
             val (usedQuality, pair) = primary.map { preferredQuality to it }.getOrElse {
-                val fallback = runCatching { fileInfo(trackId, "nq", "mp3,aac-mp4,aac,he-aac") }
+                val fallback = runSuspendCatching { fileInfo(trackId, "nq", "mp3,aac-mp4,aac,he-aac") }
                 "nq" to fallback.getOrElse { e2 ->
                     error("download-info: ${e1.message}; get-file-info: ${e2.message}")
                 }
@@ -600,7 +606,7 @@ class YaMusicApi(
     }
 
     /** Refresh signature for an existing stream link. */
-    suspend fun streamAgain(trackId: String, link: StreamUrl): Result<String> = runCatching {
+    suspend fun streamAgain(trackId: String, link: StreamUrl): Result<String> = runSuspendCatching {
         when (val again = link.again) {
             is StreamAgain.Variant -> {
                 val v = get("/tracks/$trackId/download-info")
@@ -623,8 +629,8 @@ class YaMusicApi(
     }
 
     /** Resolve unencrypted FLAC-in-MP4 stream URL, or null if unavailable. */
-    suspend fun flacUrl(trackId: String): Result<String?> = runCatching {
-        if (hasPlusKnownFalse) return@runCatching null
+    suspend fun flacUrl(trackId: String): Result<String?> = runSuspendCatching {
+        if (hasPlusKnownFalse) return@runSuspendCatching null
         val (codec, url) = fileInfo(trackId, "lossless", "flac-mp4,flac")
         if (codec.startsWith("flac")) url else null
     }
@@ -712,7 +718,7 @@ class YaMusicApi(
     }
 
     /** Open an audio stream starting at byte offset `from`. */
-    suspend fun openFrom(url: String, from: Long = 0L): Result<HttpResponse> = runCatching {
+    suspend fun openFrom(url: String, from: Long = 0L): Result<HttpResponse> = runSuspendCatching {
         val resp = client.get(url) {
             header(HttpHeaders.UserAgent, userAgent())
             header(HttpHeaders.AcceptEncoding, "identity")
@@ -733,7 +739,7 @@ class YaMusicApi(
         resp
     }
 
-    suspend fun fetchBytes(url: String): Result<ByteArray> = runCatching {
+    suspend fun fetchBytes(url: String): Result<ByteArray> = runSuspendCatching {
         val resp = client.get(url) {
             header(HttpHeaders.UserAgent, userAgent())
         }
@@ -748,8 +754,19 @@ class YaMusicApi(
     }
 }
 
-internal inline fun <R> runSuspendCatching(block: () -> R): Result<R> = try {
-    Result.success(block())
+internal suspend inline fun <R> runBackground(crossinline block: suspend () -> R): R {
+    val interceptor = coroutineContext[ContinuationInterceptor]
+    return if (interceptor === Dispatchers.Default ||
+        interceptor?.toString()?.contains("TestDispatcher") == true
+    ) {
+        block()
+    } else {
+        withContext(Dispatchers.Default) { block() }
+    }
+}
+
+internal suspend inline fun <R> runSuspendCatching(crossinline block: suspend () -> R): Result<R> = try {
+    Result.success(runBackground { block() })
 } catch (e: CancellationException) {
     throw e
 } catch (e: Throwable) {
