@@ -54,6 +54,7 @@ data class PlayerUiState(
     val sourceHeader: String = "",
     val sourceTarget: String = "",
     val isWaveQueue: Boolean = false,
+    val trailerMode: Boolean = false,
     val sleepTimerEndOfTrack: Boolean = false,
     val sleepTimerRemainingSec: Int? = null,
 ) {
@@ -165,6 +166,19 @@ data class HistoryUiState(
 data class ChartUiState(
     val tracks: List<ChartTrack> = emptyList(),
     val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class TrailerSheetUiState(
+    val open: Boolean = false,
+    val loading: Boolean = false,
+    val headerTitle: String = "",
+    val entityTitle: String = "",
+    val coverUrl: String? = null,
+    val tracks: List<Track> = emptyList(),
+    val fullTracks: List<Track> = emptyList(),
+    val fullSourceTitle: String = "",
+    val fullSourceHeader: String = "",
     val error: String? = null,
 )
 
@@ -283,6 +297,7 @@ data class AppUiState(
     val history: HistoryUiState = HistoryUiState(),
     val chart: ChartUiState = ChartUiState(),
     val activeModal: ActiveModal? = null,
+    val trailerSheet: TrailerSheetUiState = TrailerSheetUiState(),
     val trackInfoPanel: TrackInfoPanelUiState? = null,
     val hotkeys: Map<HotkeyAction, List<String?>> = defaultHotkeyBindings(),
     val capturingHotkey: Pair<HotkeyAction, Int>? = null,

@@ -76,6 +76,10 @@ interface AppStrings {
     val download: String
     val downloadUnavailable: String
     val trailer: String
+    val trailerAlbum: String
+    val trailerArtist: String
+    val trailerPlaylist: String
+    val listenFull: String
     val trailerUnavailable: String
     val track: String
     val album: String

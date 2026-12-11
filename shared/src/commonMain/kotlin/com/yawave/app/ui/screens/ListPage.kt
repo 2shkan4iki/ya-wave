@@ -221,7 +221,24 @@ fun ListPage(
             else -> null
         }
         if (path != null) {
-            store.playTrailer(path, page.title.ifBlank { strings.trailer })
+            if (narrow) {
+                val trailerHeader = when {
+                    path.startsWith("albums/") -> strings.trailerAlbum
+                    path.startsWith("artists/") -> strings.trailerArtist
+                    else -> strings.trailerPlaylist
+                }
+                store.openMobileTrailer(
+                    path = path,
+                    headerTitle = trailerHeader,
+                    entityTitle = page.title,
+                    coverUrl = page.covers.firstOrNull { it.isNotBlank() },
+                    fullTracks = page.tracks,
+                    fullSourceTitle = page.title,
+                    fullSourceHeader = page.subtitle,
+                )
+            } else {
+                store.playTrailer(path, page.title.ifBlank { strings.trailer })
+            }
         } else {
             store.showToast(strings.trailerUnavailable)
         }

@@ -340,7 +340,17 @@ fun ArtistPage(
                                 MobileHeroAction(
                                     icon = YaIconId.Trailer,
                                     label = strings.trailer,
-                                    onClick = { store.playTrailer("artists/${artist.id}", artist.name) },
+                                    onClick = {
+                                        store.openMobileTrailer(
+                                            path = "artists/${artist.id}",
+                                            headerTitle = strings.trailerArtist,
+                                            entityTitle = artist.name,
+                                            coverUrl = artist.cover,
+                                            fullTracks = artist.popular,
+                                            fullSourceTitle = artist.name,
+                                            fullSourceHeader = strings.artist,
+                                        )
+                                    },
                                 ),
                                 MobileHeroAction(
                                     icon = YaIconId.Play,

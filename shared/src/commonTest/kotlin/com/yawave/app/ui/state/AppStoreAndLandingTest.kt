@@ -568,4 +568,125 @@ class AppStoreAndLandingTest {
 
         api.close()
     }
+
+    @Test
+    fun mobileTrailerOpensPlays30sPreviewsAutoAdvancesAndListensFull() = runTest {
+        val api = mockApi(dispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)) { path ->
+            when {
+                path.endsWith("/albums/99/trailer") -> """
+                    {
+                      "trailer": {
+                        "title": "Трейлер альбома",
+                        "tracks": [
+                          {"id": "tr1", "title": "Preview 1", "durationMs": 180000},
+                          {"id": "tr2", "title": "Preview 2", "durationMs": 180000}
+                        ]
+                      }
+                    }
+                """.trimIndent()
+                path.endsWith("/albums/404/trailer") -> """{"trailer": {"tracks": []}}"""
+                else -> """{"result":{}}"""
+            }
+        }
+        val store = AppStore(api = api, scope = backgroundScope)
+        val fullAlbumTracks = listOf(
+            sampleTrack("full1", durationMs = 200_000L),
+            sampleTrack("full2", durationMs = 220_000L),
+        )
+
+        // Desktop playTrailer keeps trailerSheet closed and trailerMode false
+        store.playTrailer("albums/99", "Album 99")
+        runCurrent()
+        assertFalse(store.state.value.trailerSheet.open)
+        assertFalse(store.state.value.player.trailerMode)
+        assertEquals(listOf("tr1", "tr2"), store.state.value.player.queue.map { it.id })
+
+        // Mobile trailer opens sheet and starts 30s preview mode at index 0
+        store.openMobileTrailer(
+            path = "albums/99",
+            headerTitle = "Трейлер альбома",
+            entityTitle = "HYPERPOP ATTACK",
+            coverUrl = "cover.jpg",
+            fullTracks = fullAlbumTracks,
+            fullSourceTitle = "HYPERPOP ATTACK",
+            fullSourceHeader = "Artist",
+        )
+        runCurrent()
+        val opened = store.state.value
+        assertTrue(opened.trailerSheet.open)
+        assertFalse(opened.trailerSheet.loading)
+        assertEquals("Трейлер альбома", opened.trailerSheet.headerTitle)
+        assertEquals("HYPERPOP ATTACK", opened.trailerSheet.entityTitle)
+        assertEquals(listOf("tr1", "tr2"), opened.trailerSheet.tracks.map { it.id })
+        assertTrue(opened.player.trailerMode)
+        assertTrue(opened.player.isPlaying)
+        assertEquals(0, opened.player.index)
+
+        // Advance 30s -> auto-advances to track 1 keeping trailerMode = true
+        advanceTimeBy(TRAILER_PREVIEW_LIMIT_MS)
+        runCurrent()
+        assertEquals(1, store.state.value.player.index)
+        assertTrue(store.state.value.player.trailerMode)
+        assertTrue(store.state.value.player.isPlaying)
+
+        // Advance another 30s -> pauses at end of last trailer track
+        advanceTimeBy(TRAILER_PREVIEW_LIMIT_MS)
+        runCurrent()
+        assertEquals(1, store.state.value.player.index)
+        assertFalse(store.state.value.player.isPlaying)
+        assertEquals(30f, store.state.value.player.positionSec)
+
+        // toggleTrailerPlayPause when paused at end of last track restarts from index 0
+        store.toggleTrailerPlayPause()
+        runCurrent()
+        assertEquals(0, store.state.value.player.index)
+        assertTrue(store.state.value.player.isPlaying)
+        assertTrue(store.state.value.player.trailerMode)
+
+        // Clicking row 1 starts track 1 from 0s in trailerMode
+        store.playTrailerTrack(1)
+        runCurrent()
+        assertEquals(1, store.state.value.player.index)
+        assertEquals(0f, store.state.value.player.positionSec)
+        assertTrue(store.state.value.player.isPlaying)
+        assertTrue(store.state.value.player.trailerMode)
+
+        // Listen in full closes sheet, disables trailerMode, and plays fullTracks
+        store.listenFullFromTrailer()
+        runCurrent()
+        val fullState = store.state.value
+        assertFalse(fullState.trailerSheet.open)
+        assertFalse(fullState.player.trailerMode)
+        assertTrue(fullState.player.isPlaying)
+        assertEquals(listOf("full1", "full2"), fullState.player.queue.map { it.id })
+
+        // Close sheet stops trailerMode playback
+        store.openMobileTrailer(
+            path = "albums/99",
+            headerTitle = "Трейлер альбома",
+            entityTitle = "HYPERPOP ATTACK",
+            coverUrl = null,
+        )
+        runCurrent()
+        assertTrue(store.state.value.trailerSheet.open)
+        assertTrue(store.state.value.player.trailerMode)
+        store.closeTrailerSheet()
+        runCurrent()
+        assertFalse(store.state.value.trailerSheet.open)
+        assertFalse(store.state.value.player.trailerMode)
+        assertFalse(store.state.value.player.isPlaying)
+
+        // Unavailable trailer closes sheet and shows toast
+        store.openMobileTrailer(
+            path = "albums/404",
+            headerTitle = "Трейлер альбома",
+            entityTitle = "Missing",
+            coverUrl = null,
+        )
+        runCurrent()
+        assertFalse(store.state.value.trailerSheet.open)
+        assertEquals("Трейлер недоступен", store.state.value.toast)
+
+        api.close()
+    }
 }

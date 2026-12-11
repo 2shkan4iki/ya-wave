@@ -73,6 +73,7 @@ import com.yawave.app.ui.components.LocalTextInputFocusTracker
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TextInputFocusTracker
 import com.yawave.app.ui.components.TrackMenuCallbacks
+import com.yawave.app.ui.screens.MobileTrailerSheet
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.HotkeyAction
 import com.yawave.app.ui.state.HotkeyKeyCatalog
@@ -130,13 +131,14 @@ fun AppShell(
                 MouseNavDirection.Back -> {
                     when {
                         cur.activeModal != null -> store.closeModal()
+                        cur.trailerSheet.open -> store.closeTrailerSheet()
                         cur.player.fullscreenOpen -> store.setFullscreen(false)
                         cur.trackInfoPanel != null -> store.closeTrackInfoPanel()
                         cur.canBack -> store.back()
                     }
                 }
                 MouseNavDirection.Forward -> {
-                    if (cur.activeModal == null && !cur.player.fullscreenOpen && cur.canForward) {
+                    if (cur.activeModal == null && !cur.trailerSheet.open && !cur.player.fullscreenOpen && cur.canForward) {
                         store.forward()
                     }
                 }
@@ -295,6 +297,10 @@ fun AppShell(
                                 store.closeModal()
                                 true
                             }
+                            state.trailerSheet.open -> {
+                                store.closeTrailerSheet()
+                                true
+                            }
                             state.player.fullscreenOpen -> {
                                 store.setFullscreen(false)
                                 true
@@ -381,6 +387,7 @@ fun AppShell(
             val topOverlayPadding = MOBILE_TOP_BAR_HEIGHT + safePadding.calculateTopPadding()
             val bottomOverlayPadding = 60.dp + (if (showMiniPlayer) 68.dp else 0.dp) + safePadding.calculateBottomPadding()
             val canHandleMobileBack = state.activeModal != null ||
+                state.trailerSheet.open ||
                 state.player.fullscreenOpen ||
                 state.trackInfoPanel != null ||
                 state.canBack ||
@@ -389,6 +396,7 @@ fun AppShell(
                 val cur = store.state.value
                 when {
                     cur.activeModal != null -> store.closeModal()
+                    cur.trailerSheet.open -> store.closeTrailerSheet()
                     cur.player.fullscreenOpen -> store.setFullscreen(false)
                     cur.trackInfoPanel != null -> store.closeTrackInfoPanel()
                     cur.canBack -> store.back()
@@ -398,7 +406,7 @@ fun AppShell(
 
             val handleSwipeBack: () -> Unit = {
                 val cur = store.state.value
-                if (cur.canBack && cur.activeModal == null && !cur.player.fullscreenOpen && cur.trackInfoPanel == null) {
+                if (cur.canBack && cur.activeModal == null && !cur.trailerSheet.open && !cur.player.fullscreenOpen && cur.trackInfoPanel == null) {
                     store.backInstant()
                 } else {
                     handleMobileBack()
@@ -417,6 +425,7 @@ fun AppShell(
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     val noOverlayOpen = state.activeModal == null &&
+                        !state.trailerSheet.open &&
                         !state.player.fullscreenOpen &&
                         state.trackInfoPanel == null
                     MobileSwipeBackContainer(
@@ -787,6 +796,33 @@ fun AppShell(
                     )
                 }
             }
+        }
+
+        var lastTrailerSheet by remember { mutableStateOf(state.trailerSheet) }
+        if (state.trailerSheet.open) {
+            lastTrailerSheet = state.trailerSheet
+        }
+        AnimatedVisibility(
+            visible = narrow && state.trailerSheet.open,
+            enter = fadeIn(tween(200, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            MobileTrailerSheet(
+                trailerSheet = if (state.trailerSheet.open) state.trailerSheet else lastTrailerSheet,
+                player = state.player,
+                likedTrackIds = state.likedTrackIds,
+                onClose = store::closeTrailerSheet,
+                onTogglePlayPause = store::toggleTrailerPlayPause,
+                onTrackClick = store::playTrailerTrack,
+                onToggleLike = store::toggleLike,
+                onMore = { track -> store.openModal(ActiveModal.TrackMenu(track)) },
+                onListenFull = store::listenFullFromTrailer,
+                sheetModifier = Modifier.animateEnterExit(
+                    enter = slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it },
+                    exit = slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it },
+                ),
+            )
         }
 
         var lastModal by remember { mutableStateOf(state.activeModal) }
