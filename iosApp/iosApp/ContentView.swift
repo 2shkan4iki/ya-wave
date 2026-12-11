@@ -116,7 +116,6 @@ private struct MainTabShellView: View {
     @ObservedObject var shell: AppShellObserver
 
     @State private var selectedTab: AppTab = .wave
-    @State private var navPaths: [AppTab: NavigationPath] = [:]
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -182,8 +181,13 @@ private struct MainTabShellView: View {
                 tabNavigationStack(for: .collection)
             }
 
-            Tab(strings.navSearch, systemImage: AppTab.search.systemImage, value: AppTab.search, role: .search) {
-                tabNavigationStack(for: .search)
+            Tab(value: AppTab.search, role: .search) {
+                SearchTabNavigationHost(
+                    pathController: shell.pathController(for: .search),
+                    session: session,
+                    hasTrack: shell.hasCurrentTrack,
+                    prompt: strings.searchPlaceholder
+                )
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
@@ -232,11 +236,16 @@ private struct MainTabShellView: View {
                 }
                 .tag(AppTab.collection)
 
-            tabNavigationStack(for: .search)
-                .tabItem {
-                    Label(strings.navSearch, systemImage: AppTab.search.systemImage)
-                }
-                .tag(AppTab.search)
+            SearchTabNavigationHost(
+                pathController: shell.pathController(for: .search),
+                session: session,
+                hasTrack: shell.hasCurrentTrack,
+                prompt: strings.searchPlaceholder
+            )
+            .tabItem {
+                Label(strings.navSearch, systemImage: AppTab.search.systemImage)
+            }
+            .tag(AppTab.search)
         }
         .overlay(alignment: .bottom) {
             FloatingMiniPlayerHost(session: session)
@@ -244,28 +253,12 @@ private struct MainTabShellView: View {
     }
 
     private func tabNavigationStack(for tab: AppTab) -> some View {
-        let pathBinding = Binding<NavigationPath>(
-            get: { navPaths[tab] ?? NavigationPath() },
-            set: { newPath in
-                let oldCount = navPaths[tab]?.count ?? 0
-                navPaths[tab] = newPath
-                if newPath.count < oldCount {
-                    let popCount = oldCount - newPath.count
-                    for _ in 0..<popCount {
-                        session.appStore?.back()
-                    }
-                }
-            }
+        TabNavigationHost(
+            tab: tab,
+            pathController: shell.pathController(for: tab),
+            session: session,
+            hasTrack: shell.hasCurrentTrack
         )
-
-        return NavigationStack(path: pathBinding) {
-            TabRootHostView(tab: tab, session: session)
-                .miniPlayerSafeAreaPadding(isVisible: shell.hasCurrentTrack)
-                .navigationDestination(for: AppDestination.self) { destination in
-                    DestinationHostView(destination: destination, session: session)
-                        .miniPlayerSafeAreaPadding(isVisible: shell.hasCurrentTrack)
-                }
-        }
     }
 
     private func syncFromKotlinRoute(_ route: AppRoute, direction: NavDirection) {
@@ -316,15 +309,93 @@ private struct MainTabShellView: View {
         if selectedTab != tab {
             selectedTab = tab
         }
-        if popToRoot, let path = navPaths[tab], !path.isEmpty {
-            navPaths[tab] = NavigationPath()
+        if popToRoot {
+            shell.pathController(for: tab).popToRoot()
         }
     }
 
     private func pushDestination(_ destination: AppDestination) {
-        var path = navPaths[selectedTab] ?? NavigationPath()
-        path.append(destination)
-        navPaths[selectedTab] = path
+        shell.pathController(for: selectedTab).push(destination)
+    }
+}
+
+// MARK: - Per-Tab Isolated NavigationStacks
+
+private struct TabNavigationHost: View {
+    let tab: AppTab
+    @ObservedObject var pathController: TabPathController
+    let session: AppSessionViewModel
+    let hasTrack: Bool
+
+    @State private var lastPathCount: Int = 0
+
+    var body: some View {
+        NavigationStack(path: $pathController.path) {
+            TabRootHostView(tab: tab, session: session)
+                .miniPlayerSafeAreaPadding(isVisible: hasTrack)
+                .navigationDestination(for: AppDestination.self) { destination in
+                    DestinationHostView(destination: destination, session: session)
+                        .miniPlayerSafeAreaPadding(isVisible: hasTrack)
+                }
+        }
+        .onChange(of: pathController.path.count) { newCount in
+            if newCount < lastPathCount {
+                let popCount = lastPathCount - newCount
+                for _ in 0..<popCount {
+                    session.appStore?.back()
+                }
+            }
+            lastPathCount = newCount
+        }
+    }
+}
+
+/// Dedicated Search tab NavigationStack with `.searchable` unconditionally attached
+/// directly to `NavigationStack` as required by iOS 26 `Tab(..., role: .search)`.
+private struct SearchTabNavigationHost: View {
+    @ObservedObject var pathController: TabPathController
+    let session: AppSessionViewModel
+    let hasTrack: Bool
+    let prompt: String
+
+    @State private var searchText: String = ""
+    @State private var lastPathCount: Int = 0
+
+    var body: some View {
+        NavigationStack(path: $pathController.path) {
+            SearchTabRootHostView(session: session, searchText: $searchText)
+                .miniPlayerSafeAreaPadding(isVisible: hasTrack)
+                .navigationDestination(for: AppDestination.self) { destination in
+                    DestinationHostView(destination: destination, session: session)
+                        .miniPlayerSafeAreaPadding(isVisible: hasTrack)
+                }
+        }
+        .searchable(text: $searchText, prompt: prompt)
+        .onChange(of: pathController.path.count) { newCount in
+            if newCount < lastPathCount {
+                let popCount = lastPathCount - newCount
+                for _ in 0..<popCount {
+                    session.appStore?.back()
+                }
+            }
+            lastPathCount = newCount
+        }
+    }
+}
+
+private struct SearchTabRootHostView: View {
+    @ObservedObject var session: AppSessionViewModel
+    @Binding var searchText: String
+
+    var body: some View {
+        if let uiState = session.uiState, let store = session.appStore {
+            SearchView(
+                uiState: uiState,
+                store: store,
+                strings: session.strings,
+                searchText: $searchText
+            )
+        }
     }
 }
 
@@ -443,7 +514,7 @@ private struct TabRootHostView: View {
             case .collection:
                 CollectionView(uiState: uiState, store: store, strings: strings)
             case .search:
-                SearchView(uiState: uiState, store: store, strings: strings)
+                EmptyView()
             }
         }
     }
@@ -508,19 +579,30 @@ private struct RoutePlaceholderView: View {
 }
 
 #if DEBUG
+private struct ContentPreviewHost: View {
+    @StateObject private var session: AppSessionViewModel
+
+    init(loggedOut: Bool) {
+        _session = StateObject(
+            wrappedValue: loggedOut
+                ? AppSessionViewModel.previewLoggedOut()
+                : AppSessionViewModel.preview()
+        )
+    }
+
+    var body: some View {
+        ContentView(session: session, auth: session.auth)
+            .environmentObject(session)
+            .tint(session.accentColor)
+            .preferredColorScheme(session.preferredColorScheme)
+    }
+}
+
 #Preview("Main Shell (Authenticated)") {
-    let session = AppSessionViewModel.preview()
-    return ContentView(session: session, auth: session.auth)
-        .environmentObject(session)
-        .tint(session.accentColor)
-        .preferredColorScheme(session.preferredColorScheme)
+    ContentPreviewHost(loggedOut: false)
 }
 
 #Preview("Auth Flow (Logged Out)") {
-    let session = AppSessionViewModel.previewLoggedOut()
-    return ContentView(session: session, auth: session.auth)
-        .environmentObject(session)
-        .tint(session.accentColor)
-        .preferredColorScheme(session.preferredColorScheme)
+    ContentPreviewHost(loggedOut: true)
 }
 #endif

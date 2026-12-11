@@ -662,20 +662,27 @@ private struct LandingBlockSectionView: View {
 }
 
 #if DEBUG
-#Preview("Landing — Trends") {
-    let session = AppSessionViewModel.preview()
-    return NavigationStack {
-        if let uiState = session.uiState, let store = session.appStore {
-            LandingView(
-                title: session.strings.navTrends,
-                skeletonId: "main",
-                uiState: uiState,
-                store: store,
-                strings: session.strings
-            )
+private struct LandingPreviewHost: View {
+    @StateObject private var session = AppSessionViewModel.preview()
+
+    var body: some View {
+        NavigationStack {
+            if let uiState = session.uiState, let store = session.appStore {
+                LandingView(
+                    title: session.strings.navTrends,
+                    skeletonId: "main",
+                    uiState: uiState,
+                    store: store,
+                    strings: session.strings
+                )
+            }
         }
+        .tint(session.accentColor)
+        .preferredColorScheme(.dark)
     }
-    .tint(session.accentColor)
-    .preferredColorScheme(.dark)
+}
+
+#Preview("Landing — Trends") {
+    LandingPreviewHost()
 }
 #endif

@@ -493,18 +493,25 @@ struct CollectionView: View {
 }
 
 #if DEBUG
-#Preview("Collection Screen") {
-    let session = AppSessionViewModel.preview()
-    return NavigationStack {
-        if let uiState = session.uiState, let store = session.appStore {
-            CollectionView(
-                uiState: uiState,
-                store: store,
-                strings: session.strings
-            )
+private struct CollectionPreviewHost: View {
+    @StateObject private var session = AppSessionViewModel.preview()
+
+    var body: some View {
+        NavigationStack {
+            if let uiState = session.uiState, let store = session.appStore {
+                CollectionView(
+                    uiState: uiState,
+                    store: store,
+                    strings: session.strings
+                )
+            }
         }
+        .tint(session.accentColor)
+        .preferredColorScheme(.dark)
     }
-    .tint(session.accentColor)
-    .preferredColorScheme(.dark)
+}
+
+#Preview("Collection Screen") {
+    CollectionPreviewHost()
 }
 #endif

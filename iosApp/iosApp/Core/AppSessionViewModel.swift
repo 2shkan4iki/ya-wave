@@ -147,6 +147,23 @@ struct ExternalRouteEvent: Equatable {
     }
 }
 
+/// Per-tab navigation path controller so popping or pushing inside one tab
+/// never invalidates `MainTabShellView` or rebuilds `TabView`.
+@MainActor
+final class TabPathController: ObservableObject {
+    @Published var path = NavigationPath()
+
+    func push(_ destination: AppDestination) {
+        path.append(destination)
+    }
+
+    func popToRoot() {
+        if !path.isEmpty {
+            path = NavigationPath()
+        }
+    }
+}
+
 /// Isolated TabView shell observer so `TabView` never re-renders on tab switches, loading states,
 /// track changes, likes, or search typing.
 @MainActor
@@ -156,8 +173,19 @@ final class AppShellObserver: ObservableObject {
     @Published private(set) var lang: String = "ru"
     @Published private(set) var externalRouteEvent: ExternalRouteEvent? = nil
 
+    private var pathControllers: [AppTab: TabPathController] = [:]
+
     var strings: AppStrings {
         AppStringsKt.stringsForLang(lang: lang)
+    }
+
+    func pathController(for tab: AppTab) -> TabPathController {
+        if let existing = pathControllers[tab] {
+            return existing
+        }
+        let controller = TabPathController()
+        pathControllers[tab] = controller
+        return controller
     }
 
     func update(visiblePrimaryTabs: [AppTab], hasCurrentTrack: Bool, lang: String) {
@@ -179,6 +207,9 @@ final class AppShellObserver: ObservableObject {
     func reset() {
         hasCurrentTrack = false
         externalRouteEvent = nil
+        for controller in pathControllers.values {
+            controller.popToRoot()
+        }
     }
 }
 

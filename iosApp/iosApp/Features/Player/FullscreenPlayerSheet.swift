@@ -862,27 +862,34 @@ private struct SyncedLyricsPanel: View {
 }
 
 #if DEBUG
+private struct FullscreenPlayerPreviewHost: View {
+    @StateObject private var session: AppSessionViewModel
+    let initialPanel: PlayerPanelTab
+
+    init(positionSec: Float, initialPanel: PlayerPanelTab) {
+        _session = StateObject(
+            wrappedValue: AppSessionViewModel.preview(
+                isPlaying: true,
+                withTrack: true,
+                withLyrics: true,
+                positionSec: positionSec
+            )
+        )
+        self.initialPanel = initialPanel
+    }
+
+    var body: some View {
+        FullscreenPlayerSheet(initialPanel: initialPanel)
+            .environmentObject(session)
+            .tint(session.accentColor)
+    }
+}
+
 #Preview("Fullscreen Player — Artwork") {
-    let session = AppSessionViewModel.preview(
-        isPlaying: true,
-        withTrack: true,
-        withLyrics: true,
-        positionSec: 68
-    )
-    return FullscreenPlayerSheet()
-        .environmentObject(session)
-        .tint(session.accentColor)
+    FullscreenPlayerPreviewHost(positionSec: 68, initialPanel: .artwork)
 }
 
 #Preview("Fullscreen Player — Synced Lyrics") {
-    let session = AppSessionViewModel.preview(
-        isPlaying: true,
-        withTrack: true,
-        withLyrics: true,
-        positionSec: 72
-    )
-    return FullscreenPlayerSheet(initialPanel: .lyrics)
-        .environmentObject(session)
-        .tint(session.accentColor)
+    FullscreenPlayerPreviewHost(positionSec: 72, initialPanel: .lyrics)
 }
 #endif

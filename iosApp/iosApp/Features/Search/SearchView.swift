@@ -5,8 +5,8 @@ struct SearchView: View {
     let uiState: AppUiState
     let store: AppStore
     let strings: AppStrings
+    @Binding var searchText: String
 
-    @State private var searchText: String = ""
     @State private var landingMode: Int = 0 // 0 = Popular, 1 = History
 
     private var trimmedQuery: String {
@@ -28,7 +28,6 @@ struct SearchView: View {
             }
             .padding(.vertical, 12)
         }
-        .searchable(text: $searchText, prompt: strings.searchPlaceholder)
         .navigationTitle(strings.navSearch)
         .onAppear {
             if searchText != uiState.search.query {
@@ -631,18 +630,28 @@ struct SearchView: View {
 }
 
 #if DEBUG
-#Preview("Search — Landing") {
-    let session = AppSessionViewModel.preview()
-    return NavigationStack {
-        if let uiState = session.uiState, let store = session.appStore {
-            SearchView(
-                uiState: uiState,
-                store: store,
-                strings: session.strings
-            )
+private struct SearchPreviewHost: View {
+    @StateObject private var session = AppSessionViewModel.preview()
+    @State private var searchText: String = ""
+
+    var body: some View {
+        NavigationStack {
+            if let uiState = session.uiState, let store = session.appStore {
+                SearchView(
+                    uiState: uiState,
+                    store: store,
+                    strings: session.strings,
+                    searchText: $searchText
+                )
+            }
         }
+        .searchable(text: $searchText, prompt: session.strings.searchPlaceholder)
+        .tint(session.accentColor)
+        .preferredColorScheme(.dark)
     }
-    .tint(session.accentColor)
-    .preferredColorScheme(.dark)
+}
+
+#Preview("Search — Landing") {
+    SearchPreviewHost()
 }
 #endif

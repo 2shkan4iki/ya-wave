@@ -547,34 +547,37 @@ struct WaveTuneSheetView: View {
 }
 
 #if DEBUG
-#Preview("Wave Screen") {
-    let session = AppSessionViewModel.preview(isPlaying: true, withTrack: true)
-    return NavigationStack {
-        if let uiState = session.uiState, let store = session.appStore {
-            WaveView(
-                uiState: uiState,
-                store: store,
-                strings: session.strings,
-                onOpenPlayer: {}
-            )
+private struct WavePreviewHost: View {
+    @StateObject private var session = AppSessionViewModel.preview(isPlaying: true, withTrack: true)
+    let showTuneSheet: Bool
+
+    var body: some View {
+        Group {
+            if let uiState = session.uiState, let store = session.appStore {
+                if showTuneSheet {
+                    WaveTuneSheetView(uiState: uiState, store: store, strings: session.strings)
+                } else {
+                    NavigationStack {
+                        WaveView(
+                            uiState: uiState,
+                            store: store,
+                            strings: session.strings,
+                            onOpenPlayer: {}
+                        )
+                    }
+                }
+            }
         }
+        .tint(session.accentColor)
+        .preferredColorScheme(.dark)
     }
-    .tint(session.accentColor)
-    .preferredColorScheme(.dark)
+}
+
+#Preview("Wave Screen") {
+    WavePreviewHost(showTuneSheet: false)
 }
 
 #Preview("Wave Tune Sheet") {
-    let session = AppSessionViewModel.preview(isPlaying: true, withTrack: true)
-    return Group {
-        if let uiState = session.uiState, let store = session.appStore {
-            WaveTuneSheetView(
-                uiState: uiState,
-                store: store,
-                strings: session.strings
-            )
-        }
-    }
-    .tint(session.accentColor)
-    .preferredColorScheme(.dark)
+    WavePreviewHost(showTuneSheet: true)
 }
 #endif
