@@ -1,6 +1,7 @@
 package com.yawave.app.ui.wave
 
 import androidx.compose.ui.graphics.ImageBitmap
+import com.yawave.app.audio.easeBeat
 import com.yawave.app.network.model.RgbColor
 import kotlin.math.PI
 import kotlin.math.abs
@@ -168,7 +169,12 @@ class VibeWorkerState(initialTime: Double = 123.0) {
         bottom.forEach { it.update(palette.bottom) }
     }
 
-    fun step(dtMs: Double, out: VibeUniforms) {
+    fun step(
+        dtMs: Double,
+        out: VibeUniforms,
+        beatLevel: Float = 0f,
+        beatReactive: Boolean = false,
+    ) {
         clockMs += dtMs
         if (reactTimers.isNotEmpty()) {
             val iter = reactTimers.iterator()
@@ -185,7 +191,9 @@ class VibeWorkerState(initialTime: Double = 123.0) {
         middle.forEach { it.next(dtMs) }
         bottom.forEach { it.next(dtMs) }
         react.forEach { it.next(dtMs) }
-        time = (time + energy.cur * dtMs / 1000.0) % 86400.0
+        val easedBeat = if (playing && beatReactive) easeBeat(beatLevel) else 0f
+        val speedBoost = if (playing && beatReactive) 1.0 + easedBeat * 0.65 else 1.0
+        time = (time + energy.cur * speedBoost * dtMs / 1000.0) % 86400.0
 
         out.time = time.toFloat()
         bottom[0].fill(out.colors, 0)
@@ -195,11 +203,10 @@ class VibeWorkerState(initialTime: Double = 123.0) {
         middle[1].fill(out.colors, 12)
         top[1].fill(out.colors, 15)
         for (i in 0..2) {
-            // Gentle synthetic pulse during playback when no audio tap is available
-            out.audio[i] = if (playing) {
-                (0.18f + 0.14f * sin((time * (1.7 + i * 0.55) + i * 1.3)).toFloat()).coerceIn(0f, 1f)
-            } else {
-                0f
+            out.audio[i] = when {
+                !playing -> 0f
+                beatReactive -> (0.06f + easedBeat * (0.94f - i * 0.14f)).coerceIn(0f, 1f)
+                else -> (0.18f + 0.14f * sin((time * (1.7 + i * 0.55) + i * 1.3)).toFloat()).coerceIn(0f, 1f)
             }
             out.react[i] = react[i].cur.toFloat()
         }

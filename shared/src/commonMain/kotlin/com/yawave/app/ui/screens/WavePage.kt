@@ -113,6 +113,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.yawave.app.audio.easeBeat
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.RgbColor as ApiRgbColor
@@ -2055,6 +2056,8 @@ private fun WaveBackgroundLayers(
                     accentRgb = accentRgb,
                     isPlaying = isPlaying,
                     likePulseCount = likePulseCount,
+                    beatLevel = beatLevel,
+                    beatReactive = state.waveAuraPulse,
                     centerXFraction = centerXFraction,
                     centerYFraction = centerYFraction,
                     modifier = Modifier.fillMaxSize().alpha(auraAlpha),
@@ -2072,6 +2075,8 @@ private fun OriginalWaveVibeCanvas(
     accentRgb: ApiRgbColor?,
     isPlaying: Boolean,
     likePulseCount: Int,
+    beatLevel: Float,
+    beatReactive: Boolean,
     centerXFraction: Float,
     centerYFraction: Float,
     modifier: Modifier = Modifier,
@@ -2082,6 +2087,8 @@ private fun OriginalWaveVibeCanvas(
     val currentPalette by rememberUpdatedState(palette)
     val currentPlaying by rememberUpdatedState(isPlaying)
     val currentLikePulse by rememberUpdatedState(likePulseCount)
+    val currentBeatLevel by rememberUpdatedState(beatLevel)
+    val currentBeatReactive by rememberUpdatedState(beatReactive)
     var frameBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
     LaunchedEffect(Unit) {
@@ -2096,8 +2103,10 @@ private fun OriginalWaveVibeCanvas(
                 handledLikePulse = currentLikePulse
                 workerState.triggerLike()
             }
+            val beatNow = currentBeatLevel
+            val beatActive = currentBeatReactive
             val bmp = withContext(Dispatchers.Default) {
-                workerState.step(40.0, uniforms)
+                workerState.step(40.0, uniforms, beatLevel = beatNow, beatReactive = beatActive)
                 renderer.renderFrame(uniforms)
                 createPremulRgbaBitmap(renderer.res, renderer.res, renderer.rgbaBuffer)
             }
@@ -2110,7 +2119,8 @@ private fun OriginalWaveVibeCanvas(
         val bmp = frameBitmap ?: return@Canvas
         val cx = size.width * centerXFraction
         val cy = size.height * centerYFraction
-        val side = maxOf(size.width * 0.6f * 2.35f, size.height * 1.45f).roundToInt().coerceAtLeast(1)
+        val beatScale = if (beatReactive && isPlaying) 1f + easeBeat(beatLevel) * 0.14f else 1f
+        val side = (maxOf(size.width * 0.6f * 2.35f, size.height * 1.45f) * beatScale).roundToInt().coerceAtLeast(1)
         val dstLeft = (cx - side / 2f).roundToInt()
         val dstTop = (cy - side / 2f).roundToInt()
         drawImage(

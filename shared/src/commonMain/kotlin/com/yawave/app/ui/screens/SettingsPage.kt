@@ -363,6 +363,18 @@ private fun AppearanceSettingsContent(
             onClick = { store.setWaveAuraPulse(!state.waveAuraPulse) },
         )
 
+        AnimatedVisibility(
+            visible = state.waveAuraPulse && !waveMediaActive,
+            enter = expandVertically(tween(220)) + fadeIn(tween(220)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
+        ) {
+            PulseSharpnessSlider(
+                label = strings.settingsPlayerPulseSharpness,
+                value = state.playerPulseSharpness,
+                onValueChange = store::setPlayerPulseSharpness,
+            )
+        }
+
         SettingItemRow(
             title = strings.settingsWaveVideoClips,
             description = strings.settingsWaveVideoClipsDesc,

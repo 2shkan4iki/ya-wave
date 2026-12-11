@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import com.yawave.app.audio.BassMeterBus
+import com.yawave.app.audio.BeatEnvelopeSmoother
+import com.yawave.app.audio.easeBeat
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.ColorExtractor.toComposeColor
@@ -36,28 +38,37 @@ fun rememberBeatLevel(
     sharpnessPercent: Int,
 ): Float {
     var level by remember { mutableFloatStateOf(0f) }
+    val smoother = remember { BeatEnvelopeSmoother() }
 
     LaunchedEffect(active, isPlaying, sharpnessPercent) {
         BassMeterBus.setSharpnessPercent(sharpnessPercent)
         if (!active || !isPlaying) {
+            smoother.reset()
             level = 0f
             return@LaunchedEffect
         }
         var startNanos = 0L
+        var lastNanos = 0L
         while (true) {
             withFrameNanos { frameNanos ->
                 if (startNanos == 0L) startNanos = frameNanos
-                if (BassMeterBus.hasLivePcmTap) {
-                    level = BassMeterBus.bassLevel
+                val dtSec = if (lastNanos == 0L) {
+                    1.0 / 60.0
+                } else {
+                    (frameNanos - lastNanos) / 1_000_000_000.0
+                }
+                lastNanos = frameNanos
+                val rawTarget = if (BassMeterBus.hasLivePcmTap) {
+                    BassMeterBus.currentTargetEnergy()
                 } else {
                     val t = (frameNanos - startNanos) / 1_000_000_000.0
-                    val s = (0.15 + 0.85 * (sharpnessPercent.coerceIn(0, 100) / 100.0))
-                    // ~120 BPM primary pulse + subtle harmonic variation
+                    val s = BassMeterBus.sharpness.toDouble()
                     val phase = (t * 2.0) % 1.0
                     val kick = (1.0 - phase).coerceIn(0.0, 1.0).pow(1.6 + 2.2 * s)
                     val sway = 0.22 + 0.14 * sin(t * 1.35)
-                    level = (kick * 0.78 + sway * 0.35).toFloat().coerceIn(0f, 1f)
+                    (kick * 0.78 + sway * 0.35).toFloat().coerceIn(0f, 1f)
                 }
+                level = smoother.step(rawTarget, dtSec, BassMeterBus.sharpness)
             }
         }
     }
@@ -126,8 +137,7 @@ fun BeatAuraCanvas(
         if (w <= 1f || h <= 1f) return@Canvas
 
         val t = timeSec
-        val b = bassLevel.coerceIn(0f, 1f)
-        val e = 1f - (1f - b) * (1f - b)
+        val e = easeBeat(bassLevel)
 
         val f1 = lerp(c1, c2, 0.5f + 0.5f * sin(0.65f * t))
         val f2 = lerp(c2, c3, 0.5f + 0.5f * sin(0.52f * t + 2.094f))

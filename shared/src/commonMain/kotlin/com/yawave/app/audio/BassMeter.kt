@@ -6,14 +6,23 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.pow
-import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * Shared real-time bass/beat level bus fed by audio decoding and polled by UI animations.
- * Ported from FckYMusic `yamusic-rs/crates/core/src/audio/meter.rs`.
+ * Exact 1:1 port of FckYMusic `ios-tweak/src/Customization/YMCustomizationHooks.xm`
+ * (`YMProcessAudioPCMBufferForBeat` + `YMPlayerBeatPulseDriver.tick:`).
  */
 object BassMeterBus {
+    private val STALE_AUDIO_TIMEOUT = 350.milliseconds
+
+    @Volatile
+    var targetEnergy: Float = 0f
+        private set
+
     @Volatile
     var bassLevel: Float = 0f
         private set
@@ -26,9 +35,22 @@ object BassMeterBus {
     var hasLivePcmTap: Boolean = false
         private set
 
+    @Volatile
+    private var lastAudioMark: TimeMark? = null
+
     fun setSharpnessPercent(percent: Int) {
         val norm = percent.coerceIn(0, 100) / 100f
         sharpness = (0.15f + 0.85f * norm).coerceIn(0.15f, 1.0f)
+    }
+
+    fun setSharpnessRaw(value: Float) {
+        sharpness = value.coerceIn(0.15f, 1.0f)
+    }
+
+    fun publishTargetEnergy(target: Float, mark: TimeMark = TimeSource.Monotonic.markNow()) {
+        hasLivePcmTap = true
+        targetEnergy = target.coerceIn(0f, 1f)
+        lastAudioMark = mark
     }
 
     fun publishPcmLevel(level: Float) {
@@ -36,59 +58,151 @@ object BassMeterBus {
         bassLevel = level.coerceIn(0f, 1f)
     }
 
+    fun isAudioFresh(): Boolean {
+        val mark = lastAudioMark ?: return false
+        return mark.elapsedNow() < STALE_AUDIO_TIMEOUT
+    }
+
+    fun currentTargetEnergy(): Float =
+        if (isAudioFresh()) targetEnergy else 0f
+
     fun clearPcmTap() {
         hasLivePcmTap = false
+        targetEnergy = 0f
         bassLevel = 0f
+        lastAudioMark = null
     }
 
     fun reset() {
+        targetEnergy = 0f
         bassLevel = 0f
+        lastAudioMark = null
     }
 }
 
 /**
- * Adaptive 2-band beat/bass envelope detector (160 Hz low + 1800 Hz mid, 12 ms hop,
- * 1.8 s rolling EMA z-score + onset flux, C1 two-stage asymmetric smoothing).
+ * Exact quadratic ease-out from `YMPlayerBeatPulseDriver.tick:` (`1 - (1 - v)^2`).
+ */
+fun easeBeat(visualBeat: Float): Float {
+    val v = visualBeat.coerceIn(0f, 1f)
+    return 1.0f - (1.0f - v) * (1.0f - v)
+}
+
+/**
+ * Display-rate two-stage frame-rate-independent envelope smoother, ported verbatim from
+ * `YMPlayerBeatPulseDriver.tick:` in `FckYMusic/ios-tweak/src/Customization/YMCustomizationHooks.xm`.
+ */
+class BeatEnvelopeSmoother {
+    var targetBeat: Float = 0f
+        private set
+
+    var visualBeat: Float = 0f
+        private set
+
+    fun reset() {
+        targetBeat = 0f
+        visualBeat = 0f
+    }
+
+    fun step(rawTarget: Float, dtSec: Double, sharpness: Float = BassMeterBus.sharpness): Float {
+        val dt = dtSec.coerceIn(0.004, 0.05)
+        val s = sharpness.coerceIn(0.15f, 1.0f)
+        val target = rawTarget.coerceIn(0f, 1f)
+
+        val tauAttack = 0.016f + (1.0f - s) * 0.036f
+        val tauRelease = 0.105f + (1.0f - s) * 0.220f
+        val tau = if (target > targetBeat) tauAttack else tauRelease
+        val k1 = 1.0f - exp(-dt / tau.toDouble()).toFloat()
+        targetBeat += (target - targetBeat) * k1
+
+        val tauSmooth = 0.022f + (1.0f - s) * 0.042f
+        val k2 = 1.0f - exp(-dt / tauSmooth.toDouble()).toFloat()
+        visualBeat += (targetBeat - visualBeat) * k2
+        if (visualBeat < 0.003f) {
+            visualBeat = 0.0f
+        }
+        return visualBeat.coerceIn(0f, 1f)
+    }
+}
+
+/**
+ * Adaptive 2-band beat/bass detector ported verbatim from `YMProcessAudioPCMBufferForBeat` in
+ * `FckYMusic/ios-tweak/src/Customization/YMCustomizationHooks.xm`:
+ * - Dual-band 1-pole filters (~160 Hz low + 160-1800 Hz mid/body)
+ * - 1024-frame analysis block (`dt` clamped to `[0.004, 0.08]`)
+ * - 0.72 * rmsLow + 0.28 * rmsMid energy with silence reset (> 0.40s)
+ * - 1.8 s rolling EMA z-score + positive onset flux (`varLog` initialized to `0.09f`, `sigma >= 0.055f`)
+ * - Sharpness-weighted power curve `pow(raw, 0.85 + 0.95 * s)`
  */
 class BassMeter(
     sampleRate: Float = 48_000f,
     private val channels: Int = 2,
+    private val blockSize: Int = DEFAULT_BLOCK_SIZE,
 ) {
-    private val sr = sampleRate.coerceAtLeast(8_000f)
-    private val alphaLow = 1f - exp((-2.0 * PI * 160.0 / sr).toDouble()).toFloat()
-    private val alphaMid = 1f - exp((-2.0 * PI * 1800.0 / sr).toDouble()).toFloat()
-    private val hopFrames = max(64, (sr * 0.012f).roundToInt())
-    private val dt = hopFrames / sr
-    private val alphaStats = 1f - exp((-dt / 1.8f).toDouble()).toFloat()
+    private val sr: Double = if (sampleRate < 8_000f) 44_100.0 else sampleRate.toDouble()
+    private val alphaLow: Float = (1.0 - exp(-2.0 * PI * 160.0 / sr)).toFloat()
+    private val alphaMid: Float = (1.0 - exp(-2.0 * PI * 1800.0 / sr)).toFloat()
 
     private var lpLow = 0f
     private var lpMid = 0f
-    private var sumLowSq = 0f
-    private var sumMidSq = 0f
+    private var sumSqLow = 0.0
+    private var sumSqMid = 0.0
     private var frameCount = 0
 
     private var primed = false
-    private var silenceSec = 0f
-    private var mean = 0f
-    private var variance = 0.04f
+    private var silentSec = 0f
+    private var meanLog = 0f
+    private var varLog = 0.09f
     private var prevLog = 0f
-    private var env = 0f
-    private var visual = 0f
+
+    private val internalSmoother = BeatEnvelopeSmoother()
+
+    var lastTargetEnergy: Float = 0f
+        private set
 
     fun reset() {
         lpLow = 0f
         lpMid = 0f
-        sumLowSq = 0f
-        sumMidSq = 0f
+        sumSqLow = 0.0
+        sumSqMid = 0.0
         frameCount = 0
         primed = false
-        silenceSec = 0f
-        mean = 0f
-        variance = 0.04f
+        silentSec = 0f
+        meanLog = 0f
+        varLog = 0.09f
         prevLog = 0f
-        env = 0f
-        visual = 0f
+        lastTargetEnergy = 0f
+        internalSmoother.reset()
+        BassMeterBus.publishTargetEnergy(0f)
         BassMeterBus.publishPcmLevel(0f)
+    }
+
+    /**
+     * Processes a full float PCM buffer directly in one analysis block, mirroring
+     * `YMProcessAudioPCMBufferForBeat(AVAudioPCMBuffer *buffer)`.
+     */
+    fun processFloatBuffer(
+        ch0: FloatArray,
+        ch1: FloatArray? = null,
+        frames: Int = ch0.size,
+        sharpness: Float = BassMeterBus.sharpness,
+    ): Float {
+        if (frames <= 0) return lastTargetEnergy
+        var localLpLow = lpLow
+        var localLpMid = lpMid
+        var localSumSqLow = 0.0
+        var localSumSqMid = 0.0
+        for (i in 0 until frames) {
+            val x = if (ch1 != null) 0.5f * (ch0[i] + ch1[i]) else ch0[i]
+            localLpLow += alphaLow * (x - localLpLow)
+            localLpMid += alphaMid * (x - localLpMid)
+            val mid = localLpMid - localLpLow
+            localSumSqLow += (localLpLow * localLpLow).toDouble()
+            localSumSqMid += (mid * mid).toDouble()
+        }
+        lpLow = localLpLow
+        lpMid = localLpMid
+        return finishBlock(localSumSqLow, localSumSqMid, frames, sharpness)
     }
 
     fun processPcm16Le(buf: ByteArray, length: Int) {
@@ -113,68 +227,76 @@ class BassMeter(
         lpLow += alphaLow * (mono - lpLow)
         lpMid += alphaMid * (mono - lpMid)
         val mid = lpMid - lpLow
-        sumLowSq += lpLow * lpLow
-        sumMidSq += mid * mid
+        sumSqLow += (lpLow * lpLow).toDouble()
+        sumSqMid += (mid * mid).toDouble()
         frameCount++
 
-        if (frameCount >= hopFrames) {
-            val inv = 1f / frameCount.toFloat()
-            val rmsLow = sqrt(sumLowSq * inv)
-            val rmsMid = sqrt(sumMidSq * inv)
-            sumLowSq = 0f
-            sumMidSq = 0f
+        if (frameCount >= blockSize) {
+            val sLow = sumSqLow
+            val sMid = sumSqMid
+            val count = frameCount
+            sumSqLow = 0.0
+            sumSqMid = 0.0
             frameCount = 0
-            stepHop(rmsLow, rmsMid)
+            finishBlock(sLow, sMid, count, BassMeterBus.sharpness)
         }
     }
 
-    private fun stepHop(rmsLow: Float, rmsMid: Float) {
+    private fun finishBlock(
+        blockSumSqLow: Double,
+        blockSumSqMid: Double,
+        frames: Int,
+        sharpness: Float,
+    ): Float {
+        val rmsLow = sqrt((blockSumSqLow / frames.toDouble()).toFloat())
+        val rmsMid = sqrt((blockSumSqMid / frames.toDouble()).toFloat())
         val energy = 0.72f * rmsLow + 0.28f * rmsMid
-        val s = BassMeterBus.sharpness.coerceIn(0.15f, 1.0f)
+        val dt = (frames.toDouble() / sr).toFloat().coerceIn(0.004f, 0.08f)
 
-        val target = if (energy < 1.5e-4f) {
-            silenceSec += dt
-            if (silenceSec >= 0.40f) {
+        var target = 0f
+        if (energy < 1.5e-4f) {
+            silentSec += dt
+            if (silentSec > 0.40f) {
                 primed = false
             }
-            0f
         } else {
-            silenceSec = 0f
-            val x = ln(energy * 64f + 1f)
+            silentSec = 0f
+            val x = ln(energy * 64.0f + 1.0f)
             if (!primed) {
                 primed = true
-                mean = x
-                variance = 0.04f
+                meanLog = x
+                varLog = 0.09f
                 prevLog = x
-                0f
             } else {
-                val delta = x - mean
-                mean += alphaStats * delta
-                variance += alphaStats * (delta * delta - variance)
-                val sigma = max(sqrt(variance.coerceAtLeast(0f)), 0.055f)
-                val z = (x - mean) / sigma
-                val flux = max(x - prevLog, 0f) / sigma
+                val alphaStats = (1.0 - exp((-dt / 1.8f).toDouble())).toFloat()
+                val delta = x - meanLog
+                meanLog += alphaStats * delta
+                varLog += alphaStats * (delta * delta - varLog)
+                val sigma = sqrt(max(0f, varLog)).coerceAtLeast(0.055f)
+
+                val z = (x - meanLog) / sigma
+                val flux = max(0f, x - prevLog) / sigma
                 prevLog = x
 
                 val normZ = ((z + 0.40f) / 1.95f).coerceIn(0f, 1f)
                 val normFlux = (flux / 1.35f).coerceIn(0f, 1f)
+
+                val s = sharpness.coerceIn(0.15f, 1.0f)
                 val wZ = 0.92f - 0.32f * s
                 val wFlux = 0.25f + 0.45f * s
                 val raw = (normZ * wZ + normFlux * wFlux).coerceIn(0f, 1f)
-                raw.toDouble().pow((0.85f + 0.95f * s).toDouble()).toFloat()
+                target = raw.toDouble().pow((0.85f + 0.95f * s).toDouble()).toFloat()
             }
         }
 
-        val tauEnv = if (target > env) {
-            0.016f + (1f - s) * 0.036f
-        } else {
-            0.105f + (1f - s) * 0.220f
-        }
-        env += (target - env) * (1f - exp((-dt / tauEnv).toDouble()).toFloat())
+        lastTargetEnergy = target
+        BassMeterBus.publishTargetEnergy(target)
+        val smoothed = internalSmoother.step(target, dt.toDouble(), sharpness)
+        BassMeterBus.publishPcmLevel(smoothed)
+        return target
+    }
 
-        val tauSmooth = 0.022f + (1f - s) * 0.042f
-        visual += (env - visual) * (1f - exp((-dt / tauSmooth).toDouble()).toFloat())
-        val out = if (visual < 0.003f) 0f else visual.coerceIn(0f, 1f)
-        BassMeterBus.publishPcmLevel(out)
+    companion object {
+        const val DEFAULT_BLOCK_SIZE: Int = 1024
     }
 }
