@@ -165,24 +165,19 @@ struct FullscreenPlayerSheet: View {
             }
             .frame(maxWidth: .infinity)
 
-            Menu {
-                ForEach([5, 15, 30, 45, 60], id: \.self) { minutes in
-                    Button("\(minutes) min") {
-                        store.startSleepTimer(minutes: Int32(minutes), endOfTrack: false)
-                    }
-                }
-                Button(strings.sleepTimerEndOfTrack) {
+            SleepTimerMenuButton(
+                progress: session.playbackProgress,
+                strings: strings,
+                onStartMinutes: { minutes in
+                    store.startSleepTimer(minutes: Int32(minutes), endOfTrack: false)
+                },
+                onStartEndOfTrack: {
                     store.startSleepTimer(minutes: 0, endOfTrack: true)
+                },
+                onCancel: {
+                    store.cancelSleepTimer()
                 }
-                if player.sleepTimerEndOfTrack || session.playbackProgress.sleepTimerRemainingSec != nil {
-                    Divider()
-                    Button(strings.sleepTimerStop, role: .destructive) {
-                        store.cancelSleepTimer()
-                    }
-                }
-            } label: {
-                SleepTimerBadgeView(progress: session.playbackProgress)
-            }
+            )
         }
         .padding(.horizontal, 20)
     }
@@ -354,7 +349,7 @@ struct FullscreenPlayerSheet: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 10) {
-                        ForEach(Array(similar.enumerated()), id: \.element.id) { idx, track in
+                        ForEach(Array(similar.enumerated()), id: \.offset) { idx, track in
                             TrackRowView(
                                 track: track,
                                 isCurrent: uiState.player.currentTrack?.id == track.id,
@@ -611,15 +606,14 @@ private struct PlayerScrubberView: View {
     @ObservedObject var progress: PlaybackProgressObserver
     let onSeek: (Float) -> Void
 
-    @State private var isDragging: Bool = false
-    @State private var dragSec: Float = 0
+    @State private var dragSec: Float? = nil
 
     private var duration: Float {
         max(progress.durationSec, 1)
     }
 
     private var displayPosition: Float {
-        isDragging ? dragSec : progress.positionSec
+        dragSec ?? progress.positionSec
     }
 
     var body: some View {
@@ -633,11 +627,11 @@ private struct PlayerScrubberView: View {
                 ),
                 in: 0...Double(duration),
                 onEditingChanged: { editing in
-                    isDragging = editing
                     if !editing {
-                        onSeek(dragSec)
-                    } else {
-                        dragSec = progress.positionSec
+                        if let target = dragSec {
+                            onSeek(target)
+                        }
+                        dragSec = nil
                     }
                 }
             )
@@ -650,6 +644,39 @@ private struct PlayerScrubberView: View {
             }
             .font(.caption.monospacedDigit())
             .foregroundStyle(.white.opacity(0.72))
+        }
+    }
+}
+
+private struct SleepTimerMenuButton: View {
+    @ObservedObject var progress: PlaybackProgressObserver
+    let strings: AppStrings
+    let onStartMinutes: (Int) -> Void
+    let onStartEndOfTrack: () -> Void
+    let onCancel: () -> Void
+
+    private var minuteUnit: String {
+        strings.langCode.lowercased() == "en" ? "min" : "мин"
+    }
+
+    var body: some View {
+        Menu {
+            ForEach([5, 15, 30, 45, 60], id: \.self) { minutes in
+                Button("\(minutes) \(minuteUnit)") {
+                    onStartMinutes(minutes)
+                }
+            }
+            Button(strings.sleepTimerEndOfTrack) {
+                onStartEndOfTrack()
+            }
+            if progress.sleepTimerEndOfTrack || progress.sleepTimerRemainingSec != nil {
+                Divider()
+                Button(strings.sleepTimerStop, role: .destructive) {
+                    onCancel()
+                }
+            }
+        } label: {
+            SleepTimerBadgeView(progress: progress)
         }
     }
 }

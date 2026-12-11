@@ -165,8 +165,9 @@ final class AppSessionViewModel: ObservableObject {
         lastStructuralState = nextStructural
         uiState = nextStructural
 
-        if nextStructural.player.fullscreenOpen != isPlayerPresented {
-            isPlayerPresented = nextStructural.player.fullscreenOpen && nextStructural.player.currentTrack != nil
+        let shouldPresent = nextStructural.player.fullscreenOpen && nextStructural.player.currentTrack != nil
+        if shouldPresent != isPlayerPresented {
+            isPlayerPresented = shouldPresent
         }
     }
 }

@@ -104,6 +104,7 @@ private struct MainTabShellView: View {
 
     @State private var selectedTab: AppTab = .wave
     @State private var navPaths: [AppTab: NavigationPath] = [:]
+    @State private var isSyncingFromKotlin: Bool = false
 
     private var primaryTabs: [AppTab] {
         AppTab.visiblePrimaryTabs(for: uiState)
@@ -150,10 +151,16 @@ private struct MainTabShellView: View {
                 .environmentObject(session)
         }
         .onChange(of: selectedTab) { newTab in
+            guard !isSyncingFromKotlin else { return }
             store.navigate(route: newTab.appRoute)
         }
+        .onChange(of: primaryTabs) { tabs in
+            if selectedTab != .search && !tabs.contains(selectedTab) {
+                selectedTab = .wave
+            }
+        }
         .onChange(of: routeChangeToken) { _ in
-            syncFromKotlinRoute(uiState.route)
+            syncFromKotlinRoute(uiState.route, direction: uiState.navDirection)
         }
     }
 
@@ -232,7 +239,16 @@ private struct MainTabShellView: View {
     private func tabNavigationStack(for tab: AppTab) -> some View {
         let pathBinding = Binding<NavigationPath>(
             get: { navPaths[tab] ?? NavigationPath() },
-            set: { navPaths[tab] = $0 }
+            set: { newPath in
+                let oldCount = navPaths[tab]?.count ?? 0
+                navPaths[tab] = newPath
+                if !isSyncingFromKotlin && newPath.count < oldCount {
+                    let popCount = oldCount - newPath.count
+                    for _ in 0..<popCount {
+                        store.back()
+                    }
+                }
+            }
         )
 
         return NavigationStack(path: pathBinding) {
@@ -308,40 +324,53 @@ private struct MainTabShellView: View {
         }
     }
 
-    private func syncFromKotlinRoute(_ route: AppRoute) {
+    private func syncFromKotlinRoute(_ route: AppRoute, direction: NavDirection) {
+        isSyncingFromKotlin = true
+        defer { isSyncingFromKotlin = false }
+
+        let isBack = direction == .back
         switch onEnum(of: route) {
         case .wave:
-            if selectedTab != .wave { selectedTab = .wave }
+            selectRootTab(.wave, popToRoot: !isBack)
         case .trends:
-            if primaryTabs.contains(.trends) && selectedTab != .trends { selectedTab = .trends }
+            if primaryTabs.contains(.trends) { selectRootTab(.trends, popToRoot: !isBack) }
         case .concerts:
-            if primaryTabs.contains(.concerts) && selectedTab != .concerts { selectedTab = .concerts }
+            if primaryTabs.contains(.concerts) { selectRootTab(.concerts, popToRoot: !isBack) }
         case .nonMusic:
-            if primaryTabs.contains(.nonMusic) && selectedTab != .nonMusic { selectedTab = .nonMusic }
+            if primaryTabs.contains(.nonMusic) { selectRootTab(.nonMusic, popToRoot: !isBack) }
         case .collection:
-            if selectedTab != .collection { selectedTab = .collection }
+            selectRootTab(.collection, popToRoot: !isBack)
         case .search:
-            if selectedTab != .search { selectedTab = .search }
+            selectRootTab(.search, popToRoot: !isBack)
         case .listPage(let r):
-            pushDestination(.listPage(target: r.target, title: r.title))
+            if !isBack { pushDestination(.listPage(target: r.target, title: r.title)) }
         case .artist(let r):
-            pushDestination(.artist(id: r.id))
+            if !isBack { pushDestination(.artist(id: r.id)) }
         case .artists:
-            pushDestination(.artists)
+            if !isBack { pushDestination(.artists) }
         case .collectionSection(let r):
-            pushDestination(.collectionSection(block: r.block, title: r.title))
+            if !isBack { pushDestination(.collectionSection(block: r.block, title: r.title)) }
         case .grid(let r):
-            pushDestination(.grid(title: r.title, target: r.target))
+            if !isBack { pushDestination(.grid(title: r.title, target: r.target)) }
         case .chart:
-            pushDestination(.chart)
+            if !isBack { pushDestination(.chart) }
         case .history:
-            pushDestination(.history)
+            if !isBack { pushDestination(.history) }
         case .settings:
-            pushDestination(.settings)
+            if !isBack { pushDestination(.settings) }
         case .settingsDetail(let r):
-            pushDestination(.settingsDetail(section: r.section))
+            if !isBack { pushDestination(.settingsDetail(section: r.section)) }
         case .landing(let r):
-            pushDestination(.landing(skeletonId: r.skeletonId, title: r.title))
+            if !isBack { pushDestination(.landing(skeletonId: r.skeletonId, title: r.title)) }
+        }
+    }
+
+    private func selectRootTab(_ tab: AppTab, popToRoot: Bool) {
+        if selectedTab != tab {
+            selectedTab = tab
+        }
+        if popToRoot, let path = navPaths[tab], !path.isEmpty {
+            navPaths[tab] = NavigationPath()
         }
     }
 
@@ -555,7 +584,7 @@ private struct SearchTabStarterView: View {
                     .frame(maxWidth: .infinity)
             } else if !tracks.isEmpty {
                 Section(strings.tracks) {
-                    ForEach(Array(tracks.enumerated()), id: \.element.id) { idx, track in
+                    ForEach(Array(tracks.enumerated()), id: \.offset) { idx, track in
                         TrackRowView(
                             track: track,
                             isCurrent: uiState.player.currentTrack?.id == track.id,

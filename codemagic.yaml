@@ -46,7 +46,8 @@ workflows:
 
           xcodebuild -resolvePackageDependencies \
             -project iosApp/iosApp.xcodeproj \
-            -scheme iosApp
+            -scheme iosApp \
+            -derivedDataPath "$CM_BUILD_DIR/build/DerivedData"
 
           xcodebuild build \
             -project iosApp/iosApp.xcodeproj \
