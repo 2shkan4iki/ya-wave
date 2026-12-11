@@ -3,6 +3,8 @@ package com.yawave.app.audio
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -34,6 +36,40 @@ class MpvAudioPlayerRuntimeTest {
         System.arraycopy(header, 0, wav, 0, 44)
         val path = Files.createTempFile("yawave-test-", ".wav")
         Files.write(path, wav)
+        return path
+    }
+
+    private fun createKickWavFile(durationSeconds: Double = 2.4): java.nio.file.Path {
+        val sampleRate = 48_000
+        val channels = 2
+        val bitsPerSample = 16
+        val numSamples = (sampleRate * durationSeconds).toInt()
+        val dataSize = numSamples * channels * (bitsPerSample / 8)
+        val buf = ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put("RIFF".toByteArray())
+        buf.putInt(36 + dataSize)
+        buf.put("WAVE".toByteArray())
+        buf.put("fmt ".toByteArray())
+        buf.putInt(16)
+        buf.putShort(1)
+        buf.putShort(channels.toShort())
+        buf.putInt(sampleRate)
+        buf.putInt(sampleRate * channels * (bitsPerSample / 8))
+        buf.putShort((channels * (bitsPerSample / 8)).toShort())
+        buf.putShort(bitsPerSample.toShort())
+        buf.put("data".toByteArray())
+        buf.putInt(dataSize)
+        for (i in 0 until numSamples) {
+            val t = i.toDouble() / sampleRate.toDouble()
+            val phase = t % 0.5
+            // Quiet bed with sharp 80 Hz kick bursts every 0.5s
+            val amp = if (phase in 0.15..0.28) 0.85 else 0.03
+            val s = (amp * sin(2.0 * PI * 80.0 * t) * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
+            buf.putShort(s)
+            buf.putShort(s)
+        }
+        val path = Files.createTempFile("yawave-kick-", ".wav")
+        Files.write(path, buf.array())
         return path
     }
 
@@ -173,6 +209,74 @@ class MpvAudioPlayerRuntimeTest {
             player.release()
             Files.deleteIfExists(outgoingWav)
             Files.deleteIfExists(incomingWav)
+        }
+    }
+
+    @Test
+    fun mpvPlayerPublishesRealBeatEnergyForKickWavAndZeroForSilence() {
+        val player = createAudioPlayer()
+        if (player !is MpvAudioPlayer) {
+            player.release()
+            return
+        }
+        val kickWav = createKickWavFile(durationSeconds = 2.4)
+        val silentWav = createSilentWavFile(durationSeconds = 1.5)
+        try {
+            BassMeterBus.clearPcmTap()
+            BassMeterBus.setSharpnessRaw(0.35f)
+            player.setMuted(true)
+            player.setVolume(0.5f)
+            player.load(kickWav.toAbsolutePath().toString(), autoPlay = true)
+
+            assertTrue(
+                waitUntil(6_000L) { player.state.value.status == PlaybackStatus.Playing },
+                "Expected kick track to reach Playing, got ${player.state.value}",
+            )
+
+            var maxKickEnergy = 0f
+            val kickDeadline = System.currentTimeMillis() + 2_000L
+            while (System.currentTimeMillis() < kickDeadline) {
+                val e = BassMeterBus.currentTargetEnergy()
+                if (e > maxKickEnergy) maxKickEnergy = e
+                if (maxKickEnergy > 0.45f) break
+                Thread.sleep(20L)
+            }
+            assertTrue(BassMeterBus.hasLivePcmTap, "Expected live audio tap from mpv lavfi filter")
+            assertTrue(
+                maxKickEnergy > 0.35f,
+                "Expected real kick WAV to drive strong beat energy through mpv tap (got $maxKickEnergy)",
+            )
+
+            // Pause must immediately reset beat energy
+            player.pause()
+            assertEquals(0f, BassMeterBus.currentTargetEnergy())
+
+            // Silent WAV must stay at 0 (no synthetic timer fallback)
+            player.load(silentWav.toAbsolutePath().toString(), autoPlay = true)
+            assertTrue(
+                waitUntil(6_000L) { player.state.value.status == PlaybackStatus.Playing },
+                "Expected silent track to reach Playing, got ${player.state.value}",
+            )
+            var maxSilentEnergy = 0f
+            val silentDeadline = System.currentTimeMillis() + 900L
+            while (System.currentTimeMillis() < silentDeadline) {
+                val e = BassMeterBus.currentTargetEnergy()
+                if (e > maxSilentEnergy) maxSilentEnergy = e
+                Thread.sleep(25L)
+            }
+            assertEquals(
+                0f,
+                maxSilentEnergy,
+                "Silent WAV must produce 0 beat energy (got $maxSilentEnergy)",
+            )
+
+            player.stop()
+            assertEquals(PlaybackStatus.Idle, player.state.value.status)
+        } finally {
+            player.release()
+            BassMeterBus.reset()
+            Files.deleteIfExists(kickWav)
+            Files.deleteIfExists(silentWav)
         }
     }
 }

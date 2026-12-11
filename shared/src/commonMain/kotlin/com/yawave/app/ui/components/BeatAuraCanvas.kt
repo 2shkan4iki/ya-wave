@@ -20,16 +20,14 @@ import com.yawave.app.audio.easeBeat
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.ColorExtractor.toComposeColor
-import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * Polls [BassMeterBus.bassLevel] at display refresh rate while [active] is true.
- * When the active audio backend doesn't provide a raw PCM tap (e.g. external mpv),
- * produces a smooth sharpness-responsive organic pulse while [isPlaying] is true.
+ * Polls [BassMeterBus.currentTargetEnergy] at display refresh rate while [active] and [isPlaying]
+ * are true, smoothing it through [BeatEnvelopeSmoother] (1:1 port of `YMPlayerBeatPulseDriver.tick:`).
+ * Never uses a synthetic fixed-period timer; decays cleanly to 0 when no fresh audio tap is active.
  */
 @Composable
 fun rememberBeatLevel(
@@ -50,27 +48,16 @@ fun rememberBeatLevel(
             level = 0f
             return@LaunchedEffect
         }
-        var startNanos = 0L
         var lastNanos = 0L
         while (true) {
             withFrameNanos { frameNanos ->
-                if (startNanos == 0L) startNanos = frameNanos
                 val dtSec = if (lastNanos == 0L) {
                     1.0 / 60.0
                 } else {
                     (frameNanos - lastNanos) / 1_000_000_000.0
                 }
                 lastNanos = frameNanos
-                val rawTarget = if (BassMeterBus.hasLivePcmTap) {
-                    BassMeterBus.currentTargetEnergy()
-                } else {
-                    val t = (frameNanos - startNanos) / 1_000_000_000.0
-                    val s = BassMeterBus.sharpness.toDouble()
-                    val phase = (t * 2.0) % 1.0
-                    val kick = (1.0 - phase).coerceIn(0.0, 1.0).pow(1.6 + 2.2 * s)
-                    val sway = 0.22 + 0.14 * sin(t * 1.35)
-                    (kick * 0.78 + sway * 0.35).toFloat().coerceIn(0f, 1f)
-                }
+                val rawTarget = BassMeterBus.currentTargetEnergy()
                 level = smoother.step(rawTarget, dtSec, BassMeterBus.sharpness)
             }
         }

@@ -2,6 +2,7 @@ package com.yawave.app.audio
 
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.audiofx.Visualizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,6 +25,10 @@ internal class AndroidAudioPlayer : AudioPlayer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var positionJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
+    private var visualizer: Visualizer? = null
+    private var bassMeter: BassMeter? = null
+    private var bassMeterSampleRate: Float = 0f
+    private var waveformScratch: FloatArray = FloatArray(1024)
     private var prepared = false
     private var desiredPlaying = false
     private var volume = 0.8f
@@ -53,6 +58,7 @@ internal class AndroidAudioPlayer : AudioPlayer {
                 val dur = (player.duration.coerceAtLeast(0)) / 1000f
                 if (desiredPlaying) {
                     player.start()
+                    attachVisualizer(player, enabled = true)
                     _state.value = AudioPlaybackState(
                         status = PlaybackStatus.Playing,
                         positionSec = 0f,
@@ -60,6 +66,7 @@ internal class AndroidAudioPlayer : AudioPlayer {
                     )
                     startPositionPolling()
                 } else {
+                    attachVisualizer(player, enabled = false)
                     _state.value = AudioPlaybackState(
                         status = PlaybackStatus.Paused,
                         positionSec = 0f,
@@ -70,6 +77,8 @@ internal class AndroidAudioPlayer : AudioPlayer {
             mp.setOnCompletionListener { player ->
                 if (mediaPlayer !== player) return@setOnCompletionListener
                 positionJob?.cancel()
+                setVisualizerEnabled(false)
+                BassMeterBus.reset()
                 val dur = (player.duration.coerceAtLeast(0)) / 1000f
                 _state.update {
                     it.copy(
@@ -82,6 +91,8 @@ internal class AndroidAudioPlayer : AudioPlayer {
             mp.setOnErrorListener { player, what, extra ->
                 if (mediaPlayer !== player) return@setOnErrorListener true
                 positionJob?.cancel()
+                releaseVisualizer()
+                BassMeterBus.reset()
                 _state.value = AudioPlaybackState(
                     status = PlaybackStatus.Error,
                     error = "Ошибка MediaPlayer: $what/$extra",
@@ -106,6 +117,7 @@ internal class AndroidAudioPlayer : AudioPlayer {
                 mp.seekTo(0)
             }
             mp.start()
+            setVisualizerEnabled(true)
             _state.update { it.copy(status = PlaybackStatus.Playing) }
             startPositionPolling()
         }
@@ -120,6 +132,8 @@ internal class AndroidAudioPlayer : AudioPlayer {
                 mp.pause()
             }
             positionJob?.cancel()
+            setVisualizerEnabled(false)
+            BassMeterBus.reset()
             _state.update { it.copy(status = PlaybackStatus.Paused) }
         }
     }
@@ -186,10 +200,82 @@ internal class AndroidAudioPlayer : AudioPlayer {
         }
     }
 
+    private fun attachVisualizer(mp: MediaPlayer, enabled: Boolean) {
+        releaseVisualizer()
+        runCatching {
+            val sessionId = mp.audioSessionId
+            if (sessionId == 0) return
+            val vis = Visualizer(sessionId)
+            val range = Visualizer.getCaptureSizeRange()
+            val maxSize = range.getOrElse(1) { 1024 }
+            val minSize = range.getOrElse(0) { 128 }
+            val captureSize = 1024.coerceIn(minSize, maxSize)
+            vis.captureSize = captureSize
+            runCatching { vis.scalingMode = Visualizer.SCALING_MODE_AS_PLAYED }
+            val captureRate = (Visualizer.getMaxCaptureRate() / 2).coerceAtLeast(1000)
+            vis.setDataCaptureListener(
+                object : Visualizer.OnDataCaptureListener {
+                    override fun onWaveFormDataCapture(
+                        visualizer: Visualizer?,
+                        waveform: ByteArray?,
+                        samplingRate: Int,
+                    ) {
+                        if (waveform == null || waveform.isEmpty() || !desiredPlaying) return
+                        val sr = (samplingRate / 1000f).let { if (it < 8_000f) 44_100f else it }
+                        var meter = bassMeter
+                        if (meter == null || kotlin.math.abs(bassMeterSampleRate - sr) > 1f) {
+                            meter = BassMeter(sampleRate = sr, channels = 1, blockSize = waveform.size)
+                            bassMeter = meter
+                            bassMeterSampleRate = sr
+                        }
+                        if (waveformScratch.size < waveform.size) {
+                            waveformScratch = FloatArray(waveform.size)
+                        }
+                        val dst = waveformScratch
+                        for (i in waveform.indices) {
+                            dst[i] = ((waveform[i].toInt() and 0xFF) - 128) / 128f
+                        }
+                        meter.processFloatBuffer(dst, frames = waveform.size)
+                    }
+
+                    override fun onFftDataCapture(
+                        visualizer: Visualizer?,
+                        fft: ByteArray?,
+                        samplingRate: Int,
+                    ) = Unit
+                },
+                captureRate,
+                true,
+                false,
+            )
+            vis.enabled = enabled
+            visualizer = vis
+        }
+    }
+
+    private fun setVisualizerEnabled(enabled: Boolean) {
+        visualizer?.let { vis ->
+            runCatching { vis.enabled = enabled }
+        }
+    }
+
+    private fun releaseVisualizer() {
+        visualizer?.let { vis ->
+            runCatching { vis.enabled = false }
+            runCatching { vis.setDataCaptureListener(null, 0, false, false) }
+            runCatching { vis.release() }
+        }
+        visualizer = null
+        bassMeter = null
+        bassMeterSampleRate = 0f
+    }
+
     private fun releasePlayerOnly() {
         positionJob?.cancel()
         positionJob = null
         prepared = false
+        releaseVisualizer()
+        BassMeterBus.reset()
         mediaPlayer?.let { mp ->
             runCatching { mp.reset() }
             runCatching { mp.release() }

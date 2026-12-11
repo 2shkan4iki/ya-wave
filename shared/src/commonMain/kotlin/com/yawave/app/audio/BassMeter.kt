@@ -206,6 +206,42 @@ class BassMeter(
         return finishBlock(localSumSqLow, localSumSqMid, safeFrames, sharpness)
     }
 
+    /**
+     * Processes an interleaved float PCM buffer in one analysis block.
+     */
+    fun processInterleavedFloat(
+        samples: FloatArray,
+        frames: Int,
+        channelCount: Int = channels,
+        sharpness: Float = BassMeterBus.sharpness,
+    ): Float {
+        val safeChannels = channelCount.coerceAtLeast(1)
+        val maxFrames = samples.size / safeChannels
+        val safeFrames = minOf(frames, maxFrames)
+        if (safeFrames <= 0) return lastTargetEnergy
+        var localLpLow = lpLow
+        var localLpMid = lpMid
+        var localSumSqLow = 0.0
+        var localSumSqMid = 0.0
+        var idx = 0
+        for (f in 0 until safeFrames) {
+            val x = if (safeChannels >= 2) {
+                0.5f * (samples[idx] + samples[idx + 1])
+            } else {
+                samples[idx]
+            }
+            idx += safeChannels
+            localLpLow += alphaLow * (x - localLpLow)
+            localLpMid += alphaMid * (x - localLpMid)
+            val mid = localLpMid - localLpLow
+            localSumSqLow += (localLpLow * localLpLow).toDouble()
+            localSumSqMid += (mid * mid).toDouble()
+        }
+        lpLow = localLpLow
+        lpMid = localLpMid
+        return finishBlock(localSumSqLow, localSumSqMid, safeFrames, sharpness)
+    }
+
     fun processPcm16Le(buf: ByteArray, length: Int) {
         val safeChannels = channels.coerceAtLeast(1)
         val safeLength = length.coerceIn(0, buf.size)
@@ -245,16 +281,20 @@ class BassMeter(
         }
     }
 
-    private fun finishBlock(
-        blockSumSqLow: Double,
-        blockSumSqMid: Double,
-        frames: Int,
-        sharpness: Float,
+    /**
+     * Feeds pre-filtered dual-band RMS values (~160 Hz low and 160-1800 Hz mid) into the
+     * exact ios-tweak adaptive beat energy detector.
+     */
+    fun processBandRms(
+        rmsLow: Float,
+        rmsMid: Float,
+        dtSec: Float = (blockSize.toDouble() / sr).toFloat(),
+        sharpness: Float = BassMeterBus.sharpness,
     ): Float {
-        val rmsLow = sqrt((blockSumSqLow / frames.toDouble()).toFloat())
-        val rmsMid = sqrt((blockSumSqMid / frames.toDouble()).toFloat())
-        val energy = 0.72f * rmsLow + 0.28f * rmsMid
-        val dt = (frames.toDouble() / sr).toFloat().coerceIn(0.004f, 0.08f)
+        val safeLow = if (rmsLow.isFinite() && rmsLow > 0f) rmsLow else 0f
+        val safeMid = if (rmsMid.isFinite() && rmsMid > 0f) rmsMid else 0f
+        val energy = 0.72f * safeLow + 0.28f * safeMid
+        val dt = (if (dtSec.isFinite()) dtSec else 0.023f).coerceIn(0.004f, 0.08f)
 
         var target = 0f
         if (energy < 1.5e-4f) {
@@ -297,6 +337,18 @@ class BassMeter(
         val smoothed = internalSmoother.step(target, dt.toDouble(), sharpness)
         BassMeterBus.publishPcmLevel(smoothed)
         return target
+    }
+
+    private fun finishBlock(
+        blockSumSqLow: Double,
+        blockSumSqMid: Double,
+        frames: Int,
+        sharpness: Float,
+    ): Float {
+        val rmsLow = sqrt((blockSumSqLow / frames.toDouble()).toFloat())
+        val rmsMid = sqrt((blockSumSqMid / frames.toDouble()).toFloat())
+        val dt = (frames.toDouble() / sr).toFloat()
+        return processBandRms(rmsLow = rmsLow, rmsMid = rmsMid, dtSec = dt, sharpness = sharpness)
     }
 
     companion object {

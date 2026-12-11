@@ -84,6 +84,7 @@ internal class MpvAudioPlayer : AudioPlayer {
         Thread(r, "yawave-mpv-cmd").apply { isDaemon = true }
     }
     private val released = AtomicBoolean(false)
+    private val beatResetPending = AtomicBoolean(false)
     private val requestId = AtomicInteger(1)
     private val ipcSessionId = AtomicLong(0L)
     private val loadSeq = AtomicLong(0L)
@@ -160,6 +161,8 @@ internal class MpvAudioPlayer : AudioPlayer {
         awaitingFileLoaded = true
         expectFlacForCurrent = expectFlac
         flacVerified = !expectFlac
+        beatResetPending.set(true)
+        BassMeterBus.reset()
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
             positionSec = 0f,
@@ -206,6 +209,8 @@ internal class MpvAudioPlayer : AudioPlayer {
         awaitingFileLoaded = true
         expectFlacForCurrent = expectFlac
         flacVerified = !expectFlac
+        beatResetPending.set(true)
+        BassMeterBus.reset()
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
             positionSec = 0f,
@@ -364,6 +369,7 @@ internal class MpvAudioPlayer : AudioPlayer {
     override fun pause() {
         if (released.get()) return
         desiredPlaying = false
+        BassMeterBus.reset()
         commandExecutor.execute {
             if (released.get()) return@execute
             if (writer == null) return@execute
@@ -383,6 +389,8 @@ internal class MpvAudioPlayer : AudioPlayer {
         val myLoadSeq = loadSeq.incrementAndGet()
         desiredPlaying = false
         awaitingFileLoaded = true
+        beatResetPending.set(true)
+        BassMeterBus.reset()
         _state.value = AudioPlaybackState(status = PlaybackStatus.Idle)
         commandExecutor.execute {
             if (released.get() || loadSeq.get() != myLoadSeq) return@execute
@@ -462,10 +470,6 @@ internal class MpvAudioPlayer : AudioPlayer {
 
     private fun applyEqLocked(extraFilter: String? = null) {
         val eq = eqSettings
-        if (!eq.enabled && extraFilter == null) {
-            sendCommand("af", "clr", "")
-            return
-        }
         val parts = buildList {
             if (extraFilter != null) {
                 add(extraFilter)
@@ -481,11 +485,14 @@ internal class MpvAudioPlayer : AudioPlayer {
                 add("asoftclip=type=tanh:threshold=0.9:output=1")
             }
         }
-        sendCommand("af", "set", "lavfi=[${parts.joinToString(",")}]")
+        val prefix = parts.joinToString(",")
+        val graph = if (prefix.isEmpty()) MPV_BEAT_TAP_FILTER else "$prefix,$MPV_BEAT_TAP_FILTER"
+        sendCommand("af", "set", "lavfi=[$graph]")
     }
 
     override fun release() {
         if (!released.compareAndSet(false, true)) return
+        BassMeterBus.reset()
         runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
         commandExecutor.execute {
             runCatching { sendCommand("quit") }
@@ -540,12 +547,49 @@ internal class MpvAudioPlayer : AudioPlayer {
         val started = runCatching { pb.start() }.getOrNull() ?: return false
         process = started
 
-        // Drain stdout/stderr so process buffer never blocks
+        // Parse real-time dual-band RMS frames from mpv's lavfi beat tap and drain stdout/stderr
         Thread({
+            val meter = BassMeter(sampleRate = 48_000f, channels = 1)
+            var pendingLow: Float? = null
+            var lastPtsTime: Double? = null
+            var currentPtsTime: Double? = null
             runCatching {
                 started.inputStream.bufferedReader().use { r ->
-                    while (r.readLine() != null) {
-                        // discard mpv terminal output
+                    while (true) {
+                        val line = r.readLine() ?: break
+                        if (released.get() || process !== started) continue
+                        if (beatResetPending.compareAndSet(true, false)) {
+                            meter.reset()
+                            pendingLow = null
+                            lastPtsTime = null
+                            currentPtsTime = null
+                        }
+                        when {
+                            line.startsWith("frame:") -> {
+                                val ptsIdx = line.indexOf("pts_time:")
+                                if (ptsIdx >= 0) {
+                                    currentPtsTime = line.substring(ptsIdx + 9).trim().toDoubleOrNull()
+                                }
+                            }
+                            line.startsWith(ASTATS_LOW_PREFIX) -> {
+                                pendingLow = parseAstatsRmsDbToLinear(line.substring(ASTATS_LOW_PREFIX.length))
+                            }
+                            line.startsWith(ASTATS_MID_PREFIX) -> {
+                                val low = pendingLow ?: continue
+                                pendingLow = null
+                                if (mpvPaused || !desiredPlaying) continue
+                                val mid = parseAstatsRmsDbToLinear(line.substring(ASTATS_MID_PREFIX.length))
+                                val pts = currentPtsTime
+                                val dt = if (pts != null && lastPtsTime != null) {
+                                    val delta = pts - lastPtsTime!!
+                                    if (delta in 0.004..0.08) delta.toFloat() else DEFAULT_MPV_BLOCK_DT
+                                } else {
+                                    DEFAULT_MPV_BLOCK_DT
+                                }
+                                lastPtsTime = pts
+                                meter.processBandRms(rmsLow = low, rmsMid = mid, dtSec = dt)
+                            }
+                        }
                     }
                 }
             }
@@ -717,6 +761,7 @@ internal class MpvAudioPlayer : AudioPlayer {
                         val eof = data?.jsonPrimitive?.booleanOrNull ?: return
                         if (awaitingFileLoaded || _state.value.status == PlaybackStatus.Idle) return
                         if (eof) {
+                            BassMeterBus.reset()
                             _state.update { cur ->
                                 if (cur.status == PlaybackStatus.Idle) {
                                     cur
@@ -805,6 +850,29 @@ internal class MpvAudioPlayer : AudioPlayer {
         readerThread = null
         socketPath?.let { p -> runCatching { Files.deleteIfExists(p) } }
         socketPath = null
+    }
+
+    companion object {
+        private const val ASTATS_LOW_PREFIX = "lavfi.astats.1.RMS_level="
+        private const val ASTATS_MID_PREFIX = "lavfi.astats.2.RMS_level="
+        private const val DEFAULT_MPV_BLOCK_DT = 1024f / 48_000f
+        private const val MPV_BEAT_TAP_FILTER =
+            "asplit=3[out][l1][m1];" +
+            "[l1]aformat=channel_layouts=mono,lowpass=f=160:p=1[lo];" +
+            "[m1]aformat=channel_layouts=mono,lowpass=f=1800:p=1,highpass=f=160:p=1[mi];" +
+            "[lo][mi]amerge=inputs=2,asetnsamples=n=1024:p=0," +
+            "astats=metadata=1:reset=1:measure_perchannel=RMS_level:measure_overall=none," +
+            "ametadata=print:direct=1:file=-,anullsink"
+
+        internal fun parseAstatsRmsDbToLinear(raw: String): Float {
+            val trimmed = raw.trim()
+            if (trimmed.equals("-inf", ignoreCase = true) || trimmed.equals("nan", ignoreCase = true)) {
+                return 0f
+            }
+            val db = trimmed.toDoubleOrNull() ?: return 0f
+            if (!db.isFinite() || db <= -120.0) return 0f
+            return Math.pow(10.0, db / 20.0).toFloat().coerceIn(0f, 4f)
+        }
     }
 }
 
@@ -895,6 +963,7 @@ internal class FfmpegAudioPlayer : AudioPlayer {
             paused = true
             activeLine?.stop()
         }
+        BassMeterBus.reset()
         _state.update { if (it.status == PlaybackStatus.Playing) it.copy(status = PlaybackStatus.Paused) else it }
     }
 
@@ -1039,6 +1108,9 @@ internal class FfmpegAudioPlayer : AudioPlayer {
                 }
 
                 val aligned = read - (read % bytesPerFrame)
+                if (aligned > 0) {
+                    bassMeter.processPcm16Le(buffer, aligned)
+                }
                 val curEq = eqSettings
                 eqProcessor.update(curEq)
                 val gain = if (muted) 0f else loudness.gainFor(volume)
@@ -1056,7 +1128,6 @@ internal class FfmpegAudioPlayer : AudioPlayer {
                     )
                 }
                 if (aligned > 0) {
-                    bassMeter.processPcm16Le(buffer, aligned)
                     line.write(buffer, 0, aligned)
                     totalBytesWritten += aligned
                     totalFramesWritten += (aligned / bytesPerFrame)
@@ -1133,6 +1204,7 @@ internal class FfmpegAudioPlayer : AudioPlayer {
     }
 
     private fun teardownActive() {
+        BassMeterBus.reset()
         synchronized(pauseLock) {
             pauseLock.notifyAll()
         }

@@ -194,4 +194,47 @@ class BassMeterAndWaveBeatTest {
         BassMeterBus.setSharpnessPercent(200)
         assertEquals(1.0f, BassMeterBus.sharpness)
     }
+
+    @Test
+    fun bassMeterInterleavedFloatAndBandRmsMatchPlanarAndRejectBadInputs() {
+        BassMeterBus.clearPcmTap()
+        val sr = 48_000f
+        BassMeterBus.setSharpnessRaw(0.45f)
+        val meterPlanar = BassMeter(sampleRate = sr, channels = 2, blockSize = 1024)
+        val meterInterleaved = BassMeter(sampleRate = sr, channels = 2, blockSize = 1024)
+
+        val amplitudes = listOf(0.05f, 0.05f, 0.70f, 0.08f)
+        var sampleIdx = 0
+        for (amp in amplitudes) {
+            val ch0 = FloatArray(1024)
+            val ch1 = FloatArray(1024)
+            val interleaved = FloatArray(1024 * 2)
+            for (i in 0 until 1024) {
+                val t = (sampleIdx++).toDouble() / sr.toDouble()
+                val l = (amp * sin(2.0 * PI * 80.0 * t)).toFloat()
+                val r = (amp * sin(2.0 * PI * 80.0 * t + 0.1)).toFloat()
+                ch0[i] = l
+                ch1[i] = r
+                interleaved[i * 2] = l
+                interleaved[i * 2 + 1] = r
+            }
+            val expected = meterPlanar.processFloatBuffer(ch0, ch1, sharpness = 0.45f)
+            val actual = meterInterleaved.processInterleavedFloat(interleaved, frames = 1024, channelCount = 2, sharpness = 0.45f)
+            assertTrue(abs(expected - actual) < 1e-5f, "Interleaved float must match planar (expected=$expected, actual=$actual)")
+        }
+
+        // Band RMS path handles silence, kick transient, and non-finite inputs safely
+        val bandMeter = BassMeter(sampleRate = sr, channels = 1, blockSize = 1024)
+        bandMeter.processBandRms(0.01f, 0.01f, dtSec = 0.0213f, sharpness = 0.45f)
+        bandMeter.processBandRms(0.01f, 0.01f, dtSec = 0.0213f, sharpness = 0.45f)
+        val kickTarget = bandMeter.processBandRms(0.55f, 0.12f, dtSec = 0.0213f, sharpness = 0.45f)
+        assertTrue(kickTarget > 0.5f, "Kick band RMS should trigger high beat energy (got $kickTarget)")
+
+        val badTarget = bandMeter.processBandRms(Float.NaN, Float.NEGATIVE_INFINITY, dtSec = Float.NaN, sharpness = 0.45f)
+        assertEquals(0f, badTarget)
+
+        // Reset clears live target energy immediately (no synthetic fallback)
+        BassMeterBus.reset()
+        assertEquals(0f, BassMeterBus.currentTargetEnergy())
+    }
 }

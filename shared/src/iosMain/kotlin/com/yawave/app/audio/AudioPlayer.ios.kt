@@ -10,12 +10,22 @@ import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readAvailable
+import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.FloatVar
 import kotlinx.cinterop.ObjCObjectVar
+import kotlinx.cinterop.ShortVar
+import kotlinx.cinterop.StableRef
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.asStableRef
+import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.usePinned
+import kotlinx.cinterop.value
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,6 +54,10 @@ import platform.AVFAudio.AVAudioSessionRouteChangeReasonOldDeviceUnavailable
 import platform.AVFAudio.AVAudioSessionRouteSharingPolicyLongFormAudio
 import platform.AVFAudio.AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
 import platform.AVFAudio.setActive
+import platform.AVFoundation.AVAssetTrack
+import platform.AVFoundation.AVMediaTypeAudio
+import platform.AVFoundation.AVMutableAudioMix
+import platform.AVFoundation.AVMutableAudioMixInputParameters
 import platform.AVFoundation.AVPlayer
 import platform.AVFoundation.AVPlayerItem
 import platform.AVFoundation.AVPlayerItemDidPlayToEndTimeNotification
@@ -54,6 +68,7 @@ import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
 import platform.AVFoundation.AVPlayerStatusFailed
 import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.allowsExternalPlayback
+import platform.AVFoundation.audioMix
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.duration
@@ -62,9 +77,24 @@ import platform.AVFoundation.pause
 import platform.AVFoundation.play
 import platform.AVFoundation.replaceCurrentItemWithPlayerItem
 import platform.AVFoundation.seekToTime
+import platform.AVFoundation.tracksWithMediaType
 import platform.AVFoundation.volume
+import platform.CoreAudioTypes.AudioBufferList
+import platform.CoreAudioTypes.kAudioFormatFlagIsFloat
+import platform.CoreAudioTypes.kAudioFormatFlagIsNonInterleaved
+import platform.CoreAudioTypes.kAudioFormatFlagIsSignedInteger
+import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.kCFAllocatorDefault
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMakeWithSeconds
+import platform.MediaToolbox.MTAudioProcessingTapCallbacks
+import platform.MediaToolbox.MTAudioProcessingTapCreate
+import platform.MediaToolbox.MTAudioProcessingTapGetSourceAudio
+import platform.MediaToolbox.MTAudioProcessingTapGetStorage
+import platform.MediaToolbox.MTAudioProcessingTapRef
+import platform.MediaToolbox.MTAudioProcessingTapRefVar
+import platform.MediaToolbox.kMTAudioProcessingTapCallbacksVersion_0
+import platform.MediaToolbox.kMTAudioProcessingTapCreationFlag_PostEffects
 import platform.Foundation.NSCachesDirectory
 import platform.Foundation.NSData
 import platform.Foundation.NSError
@@ -95,6 +125,7 @@ internal class IosAudioPlayer : AudioPlayer {
     private var positionJob: Job? = null
     private var prepareJob: Job? = null
     private var loadGeneration: Long = 0L
+    private var audioTapAttachedGen: Long = -1L
     private var currentLoadUrl: String? = null
     private var currentUserAgent: String = ""
     private var currentExpectFlac: Boolean = false
@@ -133,6 +164,7 @@ internal class IosAudioPlayer : AudioPlayer {
         prepareJob?.cancel()
         prepareJob = null
         clearItemObservers()
+        BassMeterBus.reset()
         wasPlayingBeforeInterruption = false
         desiredPlaying = autoPlay
         currentLoadUrl = url
@@ -227,6 +259,7 @@ internal class IosAudioPlayer : AudioPlayer {
             if (gen != loadGeneration) return@addObserverForName
             desiredPlaying = false
             positionJob?.cancel()
+            BassMeterBus.reset()
             _state.update { cur ->
                 cur.copy(
                     status = PlaybackStatus.Ended,
@@ -301,6 +334,7 @@ internal class IosAudioPlayer : AudioPlayer {
 
         fallbackDownloadAttempted = true
         clearItemObservers()
+        BassMeterBus.reset()
         player?.pause()
         _state.update { it.copy(status = PlaybackStatus.Loading, error = null) }
 
@@ -405,6 +439,7 @@ internal class IosAudioPlayer : AudioPlayer {
         desiredPlaying = false
         player?.pause()
         positionJob?.cancel()
+        BassMeterBus.reset()
         if (_state.value.status != PlaybackStatus.Idle && _state.value.status != PlaybackStatus.Error) {
             _state.update { it.copy(status = PlaybackStatus.Paused) }
         }
@@ -417,6 +452,7 @@ internal class IosAudioPlayer : AudioPlayer {
         wasPlayingBeforeInterruption = false
         desiredPlaying = false
         clearItemObservers()
+        BassMeterBus.reset()
         player?.pause()
         player?.replaceCurrentItemWithPlayerItem(null)
         _state.value = AudioPlaybackState(status = PlaybackStatus.Idle)
@@ -457,6 +493,7 @@ internal class IosAudioPlayer : AudioPlayer {
         prepareJob = null
         clearItemObservers()
         clearSessionObservers()
+        BassMeterBus.reset()
         player?.pause()
         player?.replaceCurrentItemWithPlayerItem(null)
         player = null
@@ -516,6 +553,7 @@ internal class IosAudioPlayer : AudioPlayer {
                         desiredPlaying = false
                         player?.pause()
                         positionJob?.cancel()
+                        BassMeterBus.reset()
                         _state.update { it.copy(status = PlaybackStatus.Paused) }
                     }
                 }
@@ -586,6 +624,10 @@ internal class IosAudioPlayer : AudioPlayer {
                 val safeDur = if (dur.isFinite() && dur > 0.0) dur.toFloat() else _state.value.durationSec
 
                 if (item.status == AVPlayerItemStatusReadyToPlay) {
+                    if (audioTapAttachedGen != gen) {
+                        audioTapAttachedGen = gen
+                        attachBeatAudioTap(item)
+                    }
                     val nextStatus = if (desiredPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused
                     _state.update {
                         it.copy(
@@ -613,6 +655,83 @@ internal class IosAudioPlayer : AudioPlayer {
         endObserver = null
         failedObserver?.let { center.removeObserver(it) }
         failedObserver = null
+        audioTapAttachedGen = -1L
+    }
+
+    private fun attachBeatAudioTap(item: AVPlayerItem) {
+        val tracks = item.asset.tracksWithMediaType(AVMediaTypeAudio)
+        val audioTrack = tracks.firstOrNull() as? AVAssetTrack ?: return
+        val tapStateRef = StableRef.create(IosBeatTapState())
+        var tapRef: MTAudioProcessingTapRef? = null
+        val created = memScoped {
+            val callbacks = alloc<MTAudioProcessingTapCallbacks>().apply {
+                version = kMTAudioProcessingTapCallbacksVersion_0
+                clientInfo = tapStateRef.asCPointer()
+                init = staticCFunction { _, clientInfo, tapStorageOut ->
+                    if (tapStorageOut != null) {
+                        tapStorageOut.pointed.value = clientInfo
+                    }
+                }
+                finalize = staticCFunction { tap ->
+                    val storage = MTAudioProcessingTapGetStorage(tap)
+                    storage?.asStableRef<IosBeatTapState>()?.dispose()
+                }
+                prepare = staticCFunction { tap, _, processingFormat ->
+                    val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosBeatTapState>()?.get()
+                        ?: return@staticCFunction
+                    val desc = processingFormat?.pointed ?: return@staticCFunction
+                    state.onPrepare(
+                        sampleRate = desc.mSampleRate,
+                        channels = desc.mChannelsPerFrame.toInt(),
+                        formatFlags = desc.mFormatFlags,
+                        bitsPerChannel = desc.mBitsPerChannel.toInt(),
+                    )
+                }
+                unprepare = staticCFunction { tap ->
+                    val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosBeatTapState>()?.get()
+                    state?.onUnprepare()
+                }
+                process = staticCFunction { tap, numberFrames, _, bufferListInOut, numberFramesOut, flagsOut ->
+                    val status = MTAudioProcessingTapGetSourceAudio(
+                        tap,
+                        numberFrames,
+                        bufferListInOut,
+                        flagsOut,
+                        null,
+                        numberFramesOut,
+                    )
+                    if (status != 0) return@staticCFunction
+                    val frames = numberFramesOut?.pointed?.value?.toInt() ?: 0
+                    if (frames <= 0 || bufferListInOut == null) return@staticCFunction
+                    val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosBeatTapState>()?.get()
+                        ?: return@staticCFunction
+                    state.processAudioBuffers(bufferListInOut, frames)
+                }
+            }
+            val tapOut = alloc<MTAudioProcessingTapRefVar>()
+            val status = MTAudioProcessingTapCreate(
+                kCFAllocatorDefault,
+                callbacks.ptr,
+                kMTAudioProcessingTapCreationFlag_PostEffects,
+                tapOut.ptr,
+            )
+            if (status == 0 && tapOut.value != null) {
+                tapRef = tapOut.value
+                true
+            } else {
+                false
+            }
+        }
+        if (!created || tapRef == null) {
+            tapStateRef.dispose()
+            return
+        }
+        val params = AVMutableAudioMixInputParameters.audioMixInputParametersWithTrack(audioTrack)
+        params.audioTapProcessor = tapRef
+        CFRelease(tapRef)
+        val mix = AVMutableAudioMix.audioMix()
+        mix.inputParameters = listOf(params)
+        item.audioMix = mix
     }
 
     private fun clearSessionObservers() {
@@ -635,5 +754,92 @@ internal class IosAudioPlayer : AudioPlayer {
         is Number -> toLong().toULong()
         is NSNumber -> unsignedLongValue
         else -> null
+    }
+}
+
+private class IosBeatTapState {
+    private var sampleRate: Double = 44_100.0
+    private var channels: Int = 2
+    private var isFloat: Boolean = true
+    private var isNonInterleaved: Boolean = true
+    private var isSignedInt16: Boolean = false
+    private var bassMeter: BassMeter = BassMeter(sampleRate = 44_100f, channels = 2)
+    private var ch0Scratch: FloatArray = FloatArray(2048)
+    private var ch1Scratch: FloatArray = FloatArray(2048)
+    private var interleavedScratch: FloatArray = FloatArray(4096)
+
+    fun onPrepare(sampleRate: Double, channels: Int, formatFlags: UInt, bitsPerChannel: Int) {
+        val sr = if (sampleRate < 8_000.0) 44_100.0 else sampleRate
+        this.sampleRate = sr
+        this.channels = channels.coerceAtLeast(1)
+        this.isFloat = (formatFlags and kAudioFormatFlagIsFloat) != 0u
+        this.isNonInterleaved = (formatFlags and kAudioFormatFlagIsNonInterleaved) != 0u
+        this.isSignedInt16 = (formatFlags and kAudioFormatFlagIsSignedInteger) != 0u && bitsPerChannel == 16
+        this.bassMeter = BassMeter(sampleRate = sr.toFloat(), channels = this.channels)
+    }
+
+    fun onUnprepare() {
+        BassMeterBus.reset()
+    }
+
+    fun processAudioBuffers(bufferListPtr: CPointer<AudioBufferList>, frames: Int) {
+        val list = bufferListPtr.pointed
+        val numBuffers = list.mNumberBuffers.toInt()
+        if (numBuffers <= 0 || frames <= 0) return
+
+        if (isFloat) {
+            if (isNonInterleaved) {
+                val ptr0 = list.mBuffers[0].mData?.reinterpret<FloatVar>() ?: return
+                if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
+                for (i in 0 until frames) {
+                    ch0Scratch[i] = ptr0[i]
+                }
+                val ch1 = if (numBuffers >= 2) {
+                    val ptr1 = list.mBuffers[1].mData?.reinterpret<FloatVar>()
+                    if (ptr1 != null) {
+                        if (ch1Scratch.size < frames) ch1Scratch = FloatArray(frames)
+                        for (i in 0 until frames) {
+                            ch1Scratch[i] = ptr1[i]
+                        }
+                        ch1Scratch
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
+                bassMeter.processFloatBuffer(ch0Scratch, ch1, frames)
+            } else {
+                val chCount = list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels)
+                val totalSamples = frames * chCount
+                val ptr = list.mBuffers[0].mData?.reinterpret<FloatVar>() ?: return
+                if (interleavedScratch.size < totalSamples) {
+                    interleavedScratch = FloatArray(totalSamples)
+                }
+                for (i in 0 until totalSamples) {
+                    interleavedScratch[i] = ptr[i]
+                }
+                bassMeter.processInterleavedFloat(interleavedScratch, frames, chCount)
+            }
+        } else if (isSignedInt16) {
+            val chCount = if (isNonInterleaved) 1 else list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels)
+            val ptr0 = list.mBuffers[0].mData?.reinterpret<ShortVar>() ?: return
+            if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
+            if (isNonInterleaved) {
+                val ptr1 = if (numBuffers >= 2) list.mBuffers[1].mData?.reinterpret<ShortVar>() else null
+                for (i in 0 until frames) {
+                    val s0 = ptr0[i] / 32768f
+                    ch0Scratch[i] = if (ptr1 != null) 0.5f * (s0 + ptr1[i] / 32768f) else s0
+                }
+            } else {
+                var idx = 0
+                for (i in 0 until frames) {
+                    val s0 = ptr0[idx] / 32768f
+                    ch0Scratch[i] = if (chCount >= 2) 0.5f * (s0 + ptr0[idx + 1] / 32768f) else s0
+                    idx += chCount
+                }
+            }
+            bassMeter.processFloatBuffer(ch0Scratch, null, frames)
+        }
     }
 }
