@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -786,7 +787,7 @@ fun YaMobileBottomSheetOverlay(
     Popup(
         alignment = Alignment.BottomCenter,
         onDismissRequest = { currentOnDismiss() },
-        properties = PopupProperties(focusable = true),
+        properties = PopupProperties(focusable = true, clippingEnabled = false),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val sheetMaxHeight = (maxHeight * effectiveMaxHeightFraction).coerceAtLeast(240.dp)
@@ -871,12 +872,17 @@ fun YaMobileBottomSheetOverlay(
                         .padding(top = 10.dp, bottom = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
+                    val handleColor = if (backgroundColor.luminance() > 0.5f) {
+                        Color.Black.copy(alpha = 0.20f)
+                    } else {
+                        Color.White.copy(alpha = 0.28f)
+                    }
                     Box(
                         modifier = Modifier
                             .width(40.dp)
                             .height(4.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.28f)),
+                            .background(handleColor),
                     )
                 }
 

@@ -122,13 +122,31 @@ fun TrackDropdownMenu(
     val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
 
     if (isMobile) {
+        val isDark = YaWaveTheme.isDark
+        val primaryInk = colors.controlsColorPrimaryTextEnabledVariant
+        val secondaryInk = colors.controlsColorPrimaryTextEnabled
+        val bannerBgStops = if (isDark) {
+            listOf(
+                Color(0xFF232229),
+                colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.30f),
+                Color(0xFF282630),
+            )
+        } else {
+            listOf(
+                colors.controlsColorSecondaryDefaultEnabled,
+                colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f),
+                colors.controlsColorSecondaryDefaultEnabled,
+            )
+        }
+        val bannerBorder = if (isDark) Color.White.copy(alpha = 0.10f) else colors.outlineColorPrimaryDisabled
+
         YaMobileBottomSheetOverlay(
             expanded = expanded,
             onDismissRequest = {
                 openSubmenu = 0
                 onDismiss()
             },
-            backgroundColor = Color(0xFF141416),
+            backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
             maxHeightFraction = 0.90f,
         ) {
             Column(
@@ -161,7 +179,7 @@ fun TrackDropdownMenu(
                         Text(
                             text = track.title,
                             fontFamily = typo.headlineFontFamily,
-                            color = Color.White,
+                            color = primaryInk,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -171,7 +189,7 @@ fun TrackDropdownMenu(
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = Fmt.mmSs(track.durationMs),
-                                color = Color.White.copy(alpha = 0.55f),
+                                color = secondaryInk,
                                 fontSize = 13.sp,
                                 maxLines = 1,
                             )
@@ -182,7 +200,7 @@ fun TrackDropdownMenu(
                         YaIcon(
                             icon = YaIconId.ArrowRightSmall,
                             size = 18.dp,
-                            tint = Color.White.copy(alpha = 0.6f),
+                            tint = secondaryInk,
                         )
                     }
                 }
@@ -211,7 +229,7 @@ fun TrackDropdownMenu(
                         Spacer(Modifier.width(10.dp))
                         Text(
                             text = track.artists,
-                            color = Color.White.copy(alpha = 0.9f),
+                            color = primaryInk,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -228,16 +246,8 @@ fun TrackDropdownMenu(
                         .fillMaxWidth()
                         .height(64.dp)
                         .clip(bannerShape)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    Color(0xFF232229),
-                                    colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.30f),
-                                    Color(0xFF282630),
-                                ),
-                            ),
-                        )
-                        .border(1.dp, Color.White.copy(alpha = 0.10f), bannerShape)
+                        .background(Brush.horizontalGradient(bannerBgStops))
+                        .border(1.dp, bannerBorder, bannerShape)
                         .clickable {
                             callbacks.onStartTrackWave(track)
                             onDismiss()
@@ -248,7 +258,7 @@ fun TrackDropdownMenu(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = strings.myWaveByTrack,
-                            color = Color.White.copy(alpha = 0.80f),
+                            color = secondaryInk,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -259,11 +269,11 @@ fun TrackDropdownMenu(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            YaIcon(icon = YaIconId.PlaySmall, size = 13.dp, tint = Color.White)
+                            YaIcon(icon = YaIconId.PlaySmall, size = 13.dp, tint = primaryInk)
                             Text(
                                 text = track.title,
                                 fontFamily = typo.headlineFontFamily,
-                                color = Color.White,
+                                color = primaryInk,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -282,7 +292,7 @@ fun TrackDropdownMenu(
                 ) {
                     MobileTrackSheetQuickAction(
                         icon = if (liked) YaIconId.Liked else YaIconId.Like,
-                        iconTint = if (liked) Color(0xFFFF3B30) else Color.White,
+                        iconTint = if (liked) Color(0xFFFF3B30) else primaryInk,
                         label = if (liked) strings.unlike else strings.like,
                         onClick = {
                             callbacks.onToggleLike(track)
@@ -291,7 +301,7 @@ fun TrackDropdownMenu(
                     )
                     MobileTrackSheetQuickAction(
                         icon = YaIconId.DownloadSmall,
-                        iconTint = Color.White,
+                        iconTint = primaryInk,
                         label = strings.replaceTrackAudio,
                         onClick = {
                             onDismiss()
@@ -300,7 +310,7 @@ fun TrackDropdownMenu(
                     )
                     MobileTrackSheetQuickAction(
                         icon = YaIconId.Info,
-                        iconTint = Color.White,
+                        iconTint = primaryInk,
                         label = strings.aboutTrack,
                         onClick = {
                             onDismiss()
@@ -1219,7 +1229,7 @@ private fun MenuSubmenuItem(
             YaMobileBottomSheetOverlay(
                 expanded = expanded,
                 onDismissRequest = onToggle,
-                backgroundColor = Color(0xFF1A1A1E),
+                backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
                 maxHeightFraction = 0.78f,
             ) {
                 Column(
@@ -1239,7 +1249,7 @@ private fun MenuSubmenuItem(
                         Text(
                             text = text,
                             fontFamily = typo.headlineFontFamily,
-                            color = Color.White,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
                             fontSize = typo.fontSizeHeadlineXs,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -2133,10 +2143,13 @@ fun WaveTuneDropdown(
     val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
 
     if (isMobile) {
+        val sheetBg = colors.backgroundColorPrimaryEnabledPopover
+        val primaryInk = colors.controlsColorPrimaryTextEnabledVariant
+        val secondaryInk = colors.controlsColorPrimaryTextEnabled
         YaMobileBottomSheetOverlay(
             expanded = expanded,
             onDismissRequest = onDismiss,
-            backgroundColor = Color(0xFF0E0E11),
+            backgroundColor = sheetBg,
             maxHeightFraction = 0.90f,
         ) {
             Column(
@@ -2150,7 +2163,7 @@ fun WaveTuneDropdown(
                 Text(
                     text = strings.tuneWave,
                     fontFamily = typo.headlineFontFamily,
-                    color = Color.White,
+                    color = primaryInk,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
@@ -2200,7 +2213,7 @@ fun WaveTuneDropdown(
                             ) {
                                 Text(
                                     text = localizeWaveText(group.name, strings.langCode),
-                                    color = Color.White.copy(alpha = 0.55f),
+                                    color = secondaryInk,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium,
                                     textAlign = TextAlign.Center,
@@ -2224,7 +2237,7 @@ fun WaveTuneDropdown(
                                                         .height(44.dp)
                                                         .clip(RoundedCornerShape(22.dp))
                                                         .background(
-                                                            if (active) Color.White else Color.White.copy(alpha = 0.08f),
+                                                            if (active) primaryInk else colors.controlsColorSecondaryDefaultEnabled,
                                                         )
                                                         .clickable {
                                                             if (onSelectOption != null) {
@@ -2249,7 +2262,7 @@ fun WaveTuneDropdown(
                                                     }
                                                     Text(
                                                         text = localizeWaveText(opt.name, strings.langCode),
-                                                        color = if (active) Color.Black else Color.White.copy(alpha = 0.92f),
+                                                        color = if (active) sheetBg else primaryInk,
                                                         fontSize = 14.sp,
                                                         fontWeight = FontWeight.Medium,
                                                         maxLines = 1,
@@ -2287,7 +2300,7 @@ fun WaveTuneDropdown(
                         ) {
                             Text(
                                 text = strings.reset,
-                                color = if (hasSelection) Color.White else Color.White.copy(alpha = 0.35f),
+                                color = if (hasSelection) primaryInk else colors.controlsColorPrimaryTextDisabled,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Medium,
                             )
@@ -2457,6 +2470,7 @@ private fun MobileTrackSheetQuickAction(
     label: String,
     onClick: () -> Unit,
 ) {
+    val colors = YaWaveTheme.colors
     Column(
         modifier = Modifier
             .widthIn(min = 76.dp, max = 104.dp)
@@ -2469,7 +2483,7 @@ private fun MobileTrackSheetQuickAction(
             modifier = Modifier
                 .size(54.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.12f)),
+                .background(colors.controlsColorSecondaryDefaultEnabled),
             contentAlignment = Alignment.Center,
         ) {
             YaIcon(icon = icon, size = 24.dp, tint = iconTint)
@@ -2477,7 +2491,7 @@ private fun MobileTrackSheetQuickAction(
         Spacer(Modifier.height(6.dp))
         Text(
             text = label,
-            color = Color.White.copy(alpha = 0.85f),
+            color = colors.controlsColorPrimaryTextEnabledVariant,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,

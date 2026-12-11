@@ -1253,7 +1253,7 @@ internal fun MobileFullscreenPlayerView(
         YaMobileBottomSheetOverlay(
             expanded = sleepTimerSheetOpen,
             onDismissRequest = { sleepTimerSheetOpen = false },
-            backgroundColor = Color(0xFF0A0A0C),
+            backgroundColor = YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover,
         ) {
             SleepTimerBottomSheet(
                 endOfTrackActive = player.sleepTimerEndOfTrack,
@@ -1529,6 +1529,7 @@ private fun SleepTimerBottomSheet(
     var edited by remember { mutableStateOf(false) }
     val buttonAction = resolveSleepTimerButtonAction(isActive = isActive, edited = edited)
 
+    val primaryInk = colors.controlsColorPrimaryTextEnabledVariant
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1544,19 +1545,19 @@ private fun SleepTimerBottomSheet(
                     .align(Alignment.CenterEnd)
                     .size(32.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.12f), CircleShape)
+                    .background(colors.controlsColorSecondaryDefaultEnabled, CircleShape)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(onClick = onDismiss),
                 contentAlignment = Alignment.Center,
             ) {
-                YaIcon(icon = YaIconId.CloseSmall, size = 16.dp, tint = Color.White.copy(alpha = 0.85f))
+                YaIcon(icon = YaIconId.CloseSmall, size = 16.dp, tint = primaryInk)
             }
         }
 
             Text(
                 text = strings.sleepTimer,
                 fontFamily = typo.headlineFontFamily,
-                color = Color.White,
+                color = primaryInk,
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
             )
@@ -1579,7 +1580,7 @@ private fun SleepTimerBottomSheet(
             ) {
                 Text(
                     text = strings.sleepTimerEndOfTrack,
-                    color = Color.White,
+                    color = primaryInk,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                 )
@@ -1647,6 +1648,9 @@ private fun SleepTimerDial(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val colors = YaWaveTheme.colors
+    val dialInk = colors.controlsColorPrimaryTextEnabledVariant
+    val dialTickInk = colors.controlsColorPrimaryTextEnabled
     val enabled = !endOfTrack
     val currentMinutes by rememberUpdatedState(minutes)
     val currentOnMinutesChange by rememberUpdatedState(onMinutesChange)
@@ -1671,7 +1675,7 @@ private fun SleepTimerDial(
             val yOff = (sin(angleRad) * labelRadiusPx).roundToInt()
             Text(
                 text = if (labelMinutes == 0) "00" else labelMinutes.toString(),
-                color = Color.White.copy(alpha = 0.55f),
+                color = dialTickInk,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.offset { IntOffset(xOff, yOff) },
@@ -1747,7 +1751,7 @@ private fun SleepTimerDial(
             // Inner concentric rings for completed full hours (up to 2 inner rings for 3 total revolutions)
             if (geometry.completedInnerRings >= 2) {
                 drawCircle(
-                    color = Color.White.copy(alpha = 0.22f),
+                    color = dialInk.copy(alpha = 0.22f),
                     radius = (radius - ringGapPx * 2f).coerceAtLeast(12f),
                     center = center,
                     style = Stroke(width = 2.dp.toPx()),
@@ -1755,7 +1759,7 @@ private fun SleepTimerDial(
             }
             if (geometry.completedInnerRings >= 1) {
                 drawCircle(
-                    color = Color.White.copy(alpha = 0.40f),
+                    color = dialInk.copy(alpha = 0.40f),
                     radius = (radius - ringGapPx).coerceAtLeast(16f),
                     center = center,
                     style = Stroke(width = 2.5.dp.toPx()),
@@ -1764,15 +1768,15 @@ private fun SleepTimerDial(
 
             // Outer track ring
             drawCircle(
-                color = Color.White.copy(alpha = 0.16f),
+                color = dialInk.copy(alpha = 0.16f),
                 radius = radius,
                 center = center,
                 style = Stroke(width = strokePx),
             )
-            // Active white sweep arc
+            // Active sweep arc
             if (geometry.activeSweepDeg > 0f) {
                 drawArc(
-                    color = Color.White,
+                    color = dialInk,
                     startAngle = -90f,
                     sweepAngle = geometry.activeSweepDeg,
                     useCenter = false,
@@ -1787,7 +1791,7 @@ private fun SleepTimerDial(
                 y = center.y + (sin(thumbAngleRad) * radius).toFloat(),
             )
             drawCircle(
-                color = Color.White,
+                color = dialInk,
                 radius = 9.dp.toPx(),
                 center = thumbCenter,
             )
@@ -1803,7 +1807,7 @@ private fun SleepTimerDial(
         Text(
             text = centerText,
             fontFamily = YaWaveTheme.typography.headlineFontFamily,
-            color = Color.White,
+            color = dialInk,
             fontSize = 36.sp,
             fontWeight = FontWeight.Bold,
         )
