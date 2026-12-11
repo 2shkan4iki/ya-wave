@@ -73,7 +73,7 @@ object FckCensorService {
         val replaceArtistsInAlbumVolumes: Boolean = false,
     )
 
-    internal data class Catalog(
+    data class Catalog(
         val remoteAudio: Map<String, String> = emptyMap(),
         val tracks: Map<String, TrackOverride> = emptyMap(),
         val albums: Map<String, AlbumOverride> = emptyMap(),
@@ -188,7 +188,7 @@ object FckCensorService {
         return null
     }
 
-    internal fun parseListV2(rawJson: String): Catalog {
+    fun parseListV2(rawJson: String): Catalog {
         val root = json.parseToJsonElement(rawJson).asObj() ?: return Catalog()
         val remoteAudio = HashMap<String, String>()
         val tracks = HashMap<String, TrackOverride>()
@@ -338,7 +338,7 @@ object FckCensorService {
         )
     }
 
-    internal fun resolveAudioUrl(value: String, template: String?): String? {
+    fun resolveAudioUrl(value: String, template: String?): String? {
         val trimmed = value.trim()
         if (trimmed.isEmpty()) return null
         var url = if (!trimmed.contains("://") && !template.isNullOrBlank()) {

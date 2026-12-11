@@ -1,12 +1,10 @@
 package com.yawave.app.ui.i18n
 
-import androidx.compose.runtime.staticCompositionLocalOf
 import com.yawave.app.ui.state.HotkeyAction
 import com.yawave.app.ui.state.ThemeMode
 
 /**
  * Strongly-typed UI string table for YaWave.
- * Provided to the Compose tree via [LocalStrings] based on [com.yawave.app.ui.state.AppUiState.lang].
  */
 interface AppStrings {
     val langCode: String
@@ -469,5 +467,3 @@ fun localizeWaveText(text: String, lang: String): String {
     }
     return WaveRuToEnMap[trimmed.lowercase()] ?: text
 }
-
-val LocalStrings = staticCompositionLocalOf<AppStrings> { RuStrings }

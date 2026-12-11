@@ -76,7 +76,7 @@ sealed interface DevicePollResult {
  * Catalog, collection, wave, landing, and history methods are implemented as extensions on `YaMusicApi`.
  */
 class YaMusicApi(
-    internal val client: HttpClient = HttpClientFactory.create(),
+    val client: HttpClient = HttpClientFactory.create(),
     val oauthConfig: OAuthConfig = OAuthConfig(),
     apiProxyUrl: String? = null,
     initialToken: String = "",

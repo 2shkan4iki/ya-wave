@@ -43,7 +43,7 @@ class ClipsApi(
             return lower.contains(".mp4")
         }
 
-        internal fun extractMp4FromVh(v: JsonElement): String? {
+        fun extractMp4FromVh(v: JsonElement): String? {
             val streams = (v.pointer("/content/streams") ?: v.asObj()?.get("streams")).asArr() ?: return null
 
             fun score(s: JsonElement, idx: Int): Long {

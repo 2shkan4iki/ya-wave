@@ -18,7 +18,7 @@ actual object ErrorLogStorage {
         return Paths.get(configBase, "yawave", "errors.log")
     }
 
-    internal fun sanitize(text: String): String =
+    fun sanitize(text: String): String =
         TOKEN_REGEX.replace(text) { match -> "${match.groupValues[1]}<redacted>" }
 
     actual fun hasErrors(): Boolean {

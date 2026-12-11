@@ -4,7 +4,7 @@ import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
-import com.yawave.app.ui.theme.ColorExtractor
+import com.yawave.app.ui.theme.AccentColorMath
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -99,7 +99,7 @@ data class PersistedSettings(
     val disableAds: Boolean = false,
     val djMix: Boolean = false,
     val trackColorAccent: Boolean = false,
-    val accentColorHex: String = ColorExtractor.DEFAULT_ACCENT_HEX,
+    val accentColorHex: String = AccentColorMath.DEFAULT_ACCENT_HEX,
     val playerBlurredBg: Boolean = true,
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,
@@ -140,9 +140,9 @@ data class PersistedSettings(
         crossfadeSecs = crossfadeSecs.coerceIn(1, 10),
         accentColorHex = accentColorHex.trim().let { hex ->
             when {
-                hex.isEmpty() -> ColorExtractor.DEFAULT_ACCENT_HEX
-                !customAccent && !trackColorAccent && hex.equals(ColorExtractor.LEGACY_DEFAULT_ACCENT_HEX, ignoreCase = true) ->
-                    ColorExtractor.DEFAULT_ACCENT_HEX
+                hex.isEmpty() -> AccentColorMath.DEFAULT_ACCENT_HEX
+                !customAccent && !trackColorAccent && hex.equals(AccentColorMath.LEGACY_DEFAULT_ACCENT_HEX, ignoreCase = true) ->
+                    AccentColorMath.DEFAULT_ACCENT_HEX
                 else -> hex
             }
         },

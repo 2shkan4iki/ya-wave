@@ -1,6 +1,5 @@
 package com.yawave.app.ui.wave
 
-import androidx.compose.ui.graphics.ImageBitmap
 import com.yawave.app.audio.easeBeat
 import com.yawave.app.network.model.RgbColor
 import kotlin.math.PI
@@ -14,11 +13,6 @@ import kotlin.math.pow
 import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.sqrt
-
-/**
- * Create a platform [ImageBitmap] from a premultiplied RGBA buffer.
- */
-expect fun createPremulRgbaBitmap(width: Int, height: Int, rgbaPremulBytes: ByteArray): ImageBitmap
 
 /**
  * My Vibe animation engine implementing the procedural vibe shader.

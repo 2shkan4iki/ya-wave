@@ -20,8 +20,7 @@ import com.yawave.app.network.model.TrackInfo
 import com.yawave.app.network.model.UserCollection
 import com.yawave.app.network.model.WaveSettingGroup
 import com.yawave.app.network.model.WheelItem
-import com.yawave.app.ui.components.isLikesTarget
-import com.yawave.app.ui.theme.ColorExtractor
+import com.yawave.app.ui.theme.AccentColorMath
 
 enum class RepeatMode { Off, All, One }
 
@@ -216,7 +215,7 @@ data class AppUiState(
     val disableAds: Boolean = false,
     val djMix: Boolean = false,
     val trackColorAccent: Boolean = false,
-    val accentColorHex: String = ColorExtractor.DEFAULT_ACCENT_HEX,
+    val accentColorHex: String = AccentColorMath.DEFAULT_ACCENT_HEX,
     val playerBlurredBg: Boolean = true,
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,

@@ -73,7 +73,6 @@ import com.yawave.app.network.WaveHelpers
 import com.yawave.app.network.waveSession
 import com.yawave.app.network.waveSettingGroups
 import com.yawave.app.network.wheel
-import com.yawave.app.ui.components.isLikesTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async

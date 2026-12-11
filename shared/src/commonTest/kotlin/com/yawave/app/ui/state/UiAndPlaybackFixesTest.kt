@@ -11,7 +11,6 @@ import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.Pin
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
-import com.yawave.app.ui.components.isTargetPinned
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond

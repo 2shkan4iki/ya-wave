@@ -81,7 +81,7 @@ actual object LocalAudioReplacements {
 
     actual fun hasAnyLocalReplacements(): Boolean = hasAnyLocalReplacementsIn(baseDir())
 
-    internal fun hasAnyLocalReplacementsIn(base: Path): Boolean {
+    fun hasAnyLocalReplacementsIn(base: Path): Boolean {
         val dir = tracksDir(base)
         val hasTrack = Files.isDirectory(dir) && runCatching {
             Files.list(dir).use { stream ->
@@ -101,7 +101,7 @@ actual object LocalAudioReplacements {
     actual fun replaceTrackAudio(trackId: String, sourcePath: String): Result<String> =
         replaceTrackAudioIn(baseDir(), trackId, Paths.get(sourcePath))
 
-    internal fun replaceTrackAudioIn(base: Path, trackId: String, src: Path): Result<String> = runCatching {
+    fun replaceTrackAudioIn(base: Path, trackId: String, src: Path): Result<String> = runCatching {
         val cleanId = sanitizeTrackId(trackId)
         require(cleanId.isNotEmpty()) { "Некорректный ID трека" }
         require(Files.isRegularFile(src)) { "Файл не найден" }
@@ -125,7 +125,7 @@ actual object LocalAudioReplacements {
     actual fun removeLocalAudio(trackId: String): Result<Boolean> =
         removeLocalAudioIn(baseDir(), trackId)
 
-    internal fun removeLocalAudioIn(base: Path, trackId: String): Result<Boolean> = runCatching {
+    fun removeLocalAudioIn(base: Path, trackId: String): Result<Boolean> = runCatching {
         val cleanId = sanitizeTrackId(trackId)
         val removed = removeTrackFilesIn(tracksDir(base), cleanId)
         if (base == baseDir()) {
@@ -147,7 +147,7 @@ actual object LocalAudioReplacements {
     actual fun exportLocalZip(dstPath: String): Result<LocalZipStats> =
         exportLocalZipFrom(baseDir(), Paths.get(dstPath))
 
-    internal fun exportLocalZipFrom(base: Path, dst: Path): Result<LocalZipStats> = runCatching {
+    fun exportLocalZipFrom(base: Path, dst: Path): Result<LocalZipStats> = runCatching {
         val audioFiles = collectAudioFiles(base)
         val jsonPath = base.resolve(LOCAL_JSON)
         val hasJson = Files.isRegularFile(jsonPath) && Files.size(jsonPath) > 2L
@@ -182,7 +182,7 @@ actual object LocalAudioReplacements {
     actual fun importLocalZip(srcPath: String): Result<LocalZipStats> =
         importLocalZipInto(baseDir(), Paths.get(srcPath))
 
-    internal fun importLocalZipInto(base: Path, src: Path): Result<LocalZipStats> = runCatching {
+    fun importLocalZipInto(base: Path, src: Path): Result<LocalZipStats> = runCatching {
         require(Files.isRegularFile(src)) { "Архив не найден" }
 
         val dir = tracksDir(base)

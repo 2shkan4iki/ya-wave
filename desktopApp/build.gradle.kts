@@ -7,7 +7,7 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":shared"))
+    implementation(project(":shared-ui"))
 
     implementation(libs.compose.ui)
     implementation(libs.kotlinx.coroutinesSwing)

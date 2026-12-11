@@ -1,24 +1,20 @@
 package com.yawave.app.ui.shell
 
-import androidx.compose.runtime.Composable
-import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.pic
-import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
-import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlin.time.TimeSource
 
-internal enum class SystemMediaSource {
+enum class SystemMediaSource {
     ComposeKey,
     AwtKey,
     OsMediaSession,
 }
 
-internal class SystemMediaActionDeduplicator(
+class SystemMediaActionDeduplicator(
     private val minCrossSourceIntervalMs: Long = 120L,
     private val clockMs: () -> Long = defaultMonotonicClockMs(),
 ) {
@@ -69,7 +65,7 @@ internal class SystemMediaActionDeduplicator(
     }
 }
 
-internal data class PlatformMediaMetadata(
+data class PlatformMediaMetadata(
     val trackId: String,
     val title: String,
     val artists: List<String>,
@@ -83,7 +79,7 @@ internal data class PlatformMediaMetadata(
     val isLiked: Boolean = false,
 )
 
-internal fun buildPlatformMediaMetadata(
+fun buildPlatformMediaMetadata(
     player: PlayerUiState,
     isLiked: Boolean = false,
 ): PlatformMediaMetadata? {
@@ -130,11 +126,11 @@ internal fun buildPlatformMediaMetadata(
  * Tracks published Now Playing metadata and detects meaningful changes or seek drift
  * without spamming OS media center updates on regular playback position ticks.
  */
-internal class NowPlayingSyncTracker(
+class NowPlayingSyncTracker(
     private val driftThresholdMs: Long = 1500L,
     private val clockMs: () -> Long = defaultMonotonicClockMs(),
 ) {
-    internal data class PublishKey(
+    data class PublishKey(
         val trackId: String,
         val title: String,
         val artists: List<String>,
@@ -238,16 +234,3 @@ internal class NowPlayingSyncTracker(
         }
     }
 }
-
-/**
- * System media controls and OS global media key bindings.
- */
-@Composable
-internal expect fun PlatformMediaControlsEffect(
-    metadata: PlatformMediaMetadata?,
-    onAction: (SystemMediaAction, SystemMediaSource) -> Unit,
-    onSeekToSec: (Float) -> Unit = {},
-    onToggleLike: () -> Unit = {},
-    stateFlow: StateFlow<AppUiState>? = null,
-    api: YaMusicApi? = null,
-)
