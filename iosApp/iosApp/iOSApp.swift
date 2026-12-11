@@ -42,19 +42,42 @@ private final class AnimatedArtworkBridgeAdapter: NSObject, IosAnimatedArtworkHa
 
 @main
 struct iOSApp: App {
-    private let animatedArtworkAdapter = AnimatedArtworkBridgeAdapter()
-    @StateObject private var session = AppSessionViewModel()
+    private static var isRunningForPreviews: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+        #else
+        false
+        #endif
+    }
+
+    private let animatedArtworkAdapter: AnimatedArtworkBridgeAdapter?
+    @StateObject private var session: AppSessionViewModel
 
     init() {
-        IosAnimatedArtworkBridge.shared.register(handler: animatedArtworkAdapter)
+        #if DEBUG
+        if Self.isRunningForPreviews {
+            self.animatedArtworkAdapter = nil
+            _session = StateObject(wrappedValue: AppSessionViewModel.previewLoggedOut())
+            return
+        }
+        #endif
+
+        let adapter = AnimatedArtworkBridgeAdapter()
+        self.animatedArtworkAdapter = adapter
+        _session = StateObject(wrappedValue: AppSessionViewModel())
+        IosAnimatedArtworkBridge.shared.register(handler: adapter)
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environmentObject(session)
-                .tint(session.accentColor)
-                .preferredColorScheme(session.preferredColorScheme)
+            if Self.isRunningForPreviews {
+                EmptyView()
+            } else {
+                ContentView()
+                    .environmentObject(session)
+                    .tint(session.accentColor)
+                    .preferredColorScheme(session.preferredColorScheme)
+            }
         }
     }
 }

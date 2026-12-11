@@ -308,7 +308,7 @@ object IosPreviewFixtures {
     }
 
     fun createPreviewStore(initialState: AppUiState): AppStore {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val scope = CoroutineScope(SupervisorJob().apply { cancel() } + Dispatchers.Main.immediate)
         val store = AppStore(
             api = YaMusicApi(),
             scope = scope,
