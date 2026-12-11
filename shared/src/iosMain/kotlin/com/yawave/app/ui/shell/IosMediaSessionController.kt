@@ -46,8 +46,8 @@ class IosMediaSessionController(
 ) {
     private val syncTracker = NowPlayingSyncTracker()
     private val deduplicator = SystemMediaActionDeduplicator()
-    private val clipsApi = ClipsApi()
-    private val mediaScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val clipsApi = ClipsApi(store.api.client)
+    private val mediaScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var collectJob: Job? = null
     private var coverJob: Job? = null
@@ -89,30 +89,37 @@ class IosMediaSessionController(
         center.likeCommand.localizedShortTitle = "Like"
 
         playTarget = center.playCommand.addTargetWithHandler { _ ->
-            dispatchAction(SystemMediaAction.Play)
+            if (disposed) return@addTargetWithHandler MPRemoteCommandHandlerStatusCommandFailed
+            mediaScope.launch { dispatchAction(SystemMediaAction.Play) }
             MPRemoteCommandHandlerStatusSuccess
         }
         pauseTarget = center.pauseCommand.addTargetWithHandler { _ ->
-            dispatchAction(SystemMediaAction.Pause)
+            if (disposed) return@addTargetWithHandler MPRemoteCommandHandlerStatusCommandFailed
+            mediaScope.launch { dispatchAction(SystemMediaAction.Pause) }
             MPRemoteCommandHandlerStatusSuccess
         }
         toggleTarget = center.togglePlayPauseCommand.addTargetWithHandler { _ ->
-            dispatchAction(SystemMediaAction.PlayPause)
+            if (disposed) return@addTargetWithHandler MPRemoteCommandHandlerStatusCommandFailed
+            mediaScope.launch { dispatchAction(SystemMediaAction.PlayPause) }
             MPRemoteCommandHandlerStatusSuccess
         }
         stopTarget = center.stopCommand.addTargetWithHandler { _ ->
-            dispatchAction(SystemMediaAction.Stop)
+            if (disposed) return@addTargetWithHandler MPRemoteCommandHandlerStatusCommandFailed
+            mediaScope.launch { dispatchAction(SystemMediaAction.Stop) }
             MPRemoteCommandHandlerStatusSuccess
         }
         nextTarget = center.nextTrackCommand.addTargetWithHandler { _ ->
-            dispatchAction(SystemMediaAction.NextTrack)
+            if (disposed) return@addTargetWithHandler MPRemoteCommandHandlerStatusCommandFailed
+            mediaScope.launch { dispatchAction(SystemMediaAction.NextTrack) }
             MPRemoteCommandHandlerStatusSuccess
         }
         prevTarget = center.previousTrackCommand.addTargetWithHandler { _ ->
-            dispatchAction(SystemMediaAction.PrevTrack)
+            if (disposed) return@addTargetWithHandler MPRemoteCommandHandlerStatusCommandFailed
+            mediaScope.launch { dispatchAction(SystemMediaAction.PrevTrack) }
             MPRemoteCommandHandlerStatusSuccess
         }
         seekTarget = center.changePlaybackPositionCommand.addTargetWithHandler { event ->
+            if (disposed) return@addTargetWithHandler MPRemoteCommandHandlerStatusCommandFailed
             val posEvent = event as? MPChangePlaybackPositionCommandEvent
                 ?: return@addTargetWithHandler MPRemoteCommandHandlerStatusCommandFailed
             val rawPos = posEvent.positionTime
@@ -120,18 +127,27 @@ class IosMediaSessionController(
                 return@addTargetWithHandler MPRemoteCommandHandlerStatusCommandFailed
             }
             val targetSec = rawPos.coerceAtLeast(0.0).toFloat()
-            syncTracker.requestForceSync()
-            store.seekToPosition(targetSec)
+            mediaScope.launch {
+                if (disposed) return@launch
+                syncTracker.requestForceSync()
+                store.seekToPosition(targetSec)
+            }
             MPRemoteCommandHandlerStatusSuccess
         }
         likeTarget = center.likeCommand.addTargetWithHandler { _ ->
-            store.state.value.player.currentTrack?.let(store::toggleLike)
+            if (disposed) return@addTargetWithHandler MPRemoteCommandHandlerStatusCommandFailed
+            mediaScope.launch {
+                if (disposed) return@launch
+                store.state.value.player.currentTrack?.let(store::toggleLike)
+            }
             MPRemoteCommandHandlerStatusSuccess
         }
 
         IosAnimatedArtworkBridge.onRefreshRequested = {
-            mediaScope.launch {
-                publishNowPlaying(latestMetadata)
+            if (!disposed) {
+                mediaScope.launch {
+                    publishNowPlaying(latestMetadata)
+                }
             }
         }
 
@@ -153,14 +169,14 @@ class IosMediaSessionController(
 
         if (started) {
             val center = MPRemoteCommandCenter.sharedCommandCenter()
-            playTarget?.let(center.playCommand::removeTarget)
-            pauseTarget?.let(center.pauseCommand::removeTarget)
-            toggleTarget?.let(center.togglePlayPauseCommand::removeTarget)
-            stopTarget?.let(center.stopCommand::removeTarget)
-            nextTarget?.let(center.nextTrackCommand::removeTarget)
-            prevTarget?.let(center.previousTrackCommand::removeTarget)
-            seekTarget?.let(center.changePlaybackPositionCommand::removeTarget)
-            likeTarget?.let(center.likeCommand::removeTarget)
+            playTarget?.let { center.playCommand.removeTarget(it) }
+            pauseTarget?.let { center.pauseCommand.removeTarget(it) }
+            toggleTarget?.let { center.togglePlayPauseCommand.removeTarget(it) }
+            stopTarget?.let { center.stopCommand.removeTarget(it) }
+            nextTarget?.let { center.nextTrackCommand.removeTarget(it) }
+            prevTarget?.let { center.previousTrackCommand.removeTarget(it) }
+            seekTarget?.let { center.changePlaybackPositionCommand.removeTarget(it) }
+            likeTarget?.let { center.likeCommand.removeTarget(it) }
         }
         playTarget = null
         pauseTarget = null
@@ -190,6 +206,7 @@ class IosMediaSessionController(
     }
 
     private fun dispatchAction(action: SystemMediaAction) {
+        if (disposed) return
         if (!deduplicator.shouldHandle(action, SystemMediaSource.OsMediaSession)) return
         when (action) {
             SystemMediaAction.PlayPause -> store.togglePlayPause()
@@ -205,6 +222,7 @@ class IosMediaSessionController(
         track: Track?,
         api: YaMusicApi,
     ) {
+        if (disposed) return
         latestMetadata = meta
 
         val url = meta?.coverUrl?.takeIf { it.isNotBlank() }
@@ -265,6 +283,7 @@ class IosMediaSessionController(
     }
 
     private fun publishNowPlaying(metadata: PlatformMediaMetadata?) {
+        if (disposed) return
         val center = MPRemoteCommandCenter.sharedCommandCenter()
         center.nextTrackCommand.enabled = metadata?.canGoNext ?: false
         center.previousTrackCommand.enabled = metadata?.canGoPrevious ?: false

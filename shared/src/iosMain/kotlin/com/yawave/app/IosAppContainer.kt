@@ -52,6 +52,7 @@ class IosAppContainer {
 
     private var activeUid: Long? = null
     private var activeAccountStatus: AccountStatusResult? = null
+    private var storeScope: CoroutineScope? = null
     private var mediaSessionController: IosMediaSessionController? = null
     private var authObserveJob: Job? = null
     private var disposed = false
@@ -83,6 +84,11 @@ class IosAppContainer {
 
     fun strings(lang: String): AppStrings = stringsForLang(lang)
 
+    fun logout() {
+        if (disposed) return
+        authController.logout()
+    }
+
     fun reloadApp() {
         if (disposed) return
         val account = activeAccountStatus ?: return
@@ -101,10 +107,13 @@ class IosAppContainer {
     }
 
     private fun createAndStartStore(accountStatus: AccountStatusResult) {
+        if (disposed) return
         teardownStore()
+        val childScope = CoroutineScope(SupervisorJob(scope.coroutineContext[Job]) + Dispatchers.Main.immediate)
+        storeScope = childScope
         val store = AppStore(
             api = api,
-            scope = scope,
+            scope = childScope,
             initialAccount = accountStatus,
             audioPlayer = audioPlayer,
             settingsStorage = settingsStorage,
@@ -122,5 +131,7 @@ class IosAppContainer {
         mediaSessionController = null
         _appStore.value?.release()
         _appStore.value = null
+        storeScope?.cancel()
+        storeScope = null
     }
 }
