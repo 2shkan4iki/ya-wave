@@ -43,6 +43,7 @@ private final class AnimatedArtworkBridgeAdapter: NSObject, IosAnimatedArtworkHa
 @main
 struct iOSApp: App {
     private let animatedArtworkAdapter = AnimatedArtworkBridgeAdapter()
+    @StateObject private var session = AppSessionViewModel()
 
     init() {
         IosAnimatedArtworkBridge.shared.register(handler: animatedArtworkAdapter)
@@ -51,6 +52,9 @@ struct iOSApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .environmentObject(session)
+                .tint(session.accentColor)
+                .preferredColorScheme(session.preferredColorScheme)
         }
     }
 }
