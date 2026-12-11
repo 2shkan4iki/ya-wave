@@ -410,9 +410,14 @@ private struct TabRootHostView: View {
             let strings = session.strings
             switch tab {
             case .wave:
-                WaveTabStarterView(uiState: uiState, store: store, strings: strings)
+                WaveView(
+                    uiState: uiState,
+                    store: store,
+                    strings: strings,
+                    onOpenPlayer: { session.openFullscreenPlayer() }
+                )
             case .trends:
-                LandingTabStarterView(
+                LandingView(
                     title: strings.navTrends,
                     skeletonId: "main",
                     uiState: uiState,
@@ -420,7 +425,7 @@ private struct TabRootHostView: View {
                     strings: strings
                 )
             case .concerts:
-                LandingTabStarterView(
+                LandingView(
                     title: strings.navConcerts,
                     skeletonId: "concerts",
                     uiState: uiState,
@@ -428,7 +433,7 @@ private struct TabRootHostView: View {
                     strings: strings
                 )
             case .nonMusic:
-                LandingTabStarterView(
+                LandingView(
                     title: strings.navNonMusic,
                     skeletonId: "non_music",
                     uiState: uiState,
@@ -436,9 +441,9 @@ private struct TabRootHostView: View {
                     strings: strings
                 )
             case .collection:
-                CollectionTabStarterView(uiState: uiState, store: store, strings: strings)
+                CollectionView(uiState: uiState, store: store, strings: strings)
             case .search:
-                SearchTabStarterView(uiState: uiState, store: store, strings: strings)
+                SearchView(uiState: uiState, store: store, strings: strings)
             }
         }
     }
@@ -449,7 +454,7 @@ private struct DestinationHostView: View {
     @ObservedObject var session: AppSessionViewModel
 
     var body: some View {
-        if let uiState = session.uiState {
+        if let uiState = session.uiState, let store = session.appStore {
             let strings = session.strings
             switch destination {
             case .listPage(_, let title):
@@ -470,271 +475,14 @@ private struct DestinationHostView: View {
                 RoutePlaceholderView(title: strings.settings, subtitle: "")
             case .settingsDetail(let section):
                 RoutePlaceholderView(title: "\(section)", subtitle: strings.settings)
-            case .landing(_, let title):
-                RoutePlaceholderView(title: title.isEmpty ? strings.navSectionFallback : title, subtitle: "")
-            }
-        }
-    }
-}
-
-// MARK: - Stage 4 Starter Tab Views (to be expanded in Stages 5 & 6)
-
-private struct WaveTabStarterView: View {
-    let uiState: AppUiState
-    let store: AppStore
-    let strings: AppStrings
-
-    var body: some View {
-        let palette = YaWaveColors.auraPalette(for: uiState.activeWaveColor)
-        ScrollView {
-            VStack(spacing: 24) {
-                ZStack {
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    palette[0].opacity(0.65),
-                                    palette[min(1, palette.count - 1)].opacity(0.28),
-                                    .clear,
-                                ],
-                                center: .center,
-                                startRadius: 16,
-                                endRadius: 130
-                            )
-                        )
-                        .frame(width: 250, height: 250)
-
-                    Button {
-                        if uiState.player.isWaveQueue && uiState.player.currentTrack != nil {
-                            store.togglePlayPause()
-                        } else {
-                            store.playWave(seedOverride: nil, titleOverride: nil, headerOverride: nil)
-                        }
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: (uiState.player.isWaveQueue && uiState.player.isPlaying) ? "pause.fill" : "play.fill")
-                                .font(.title2.weight(.bold))
-                            Text(uiState.wave.selectedItem?.name.isEmpty == false ? uiState.wave.selectedItem!.name : strings.myWave)
-                                .font(.title3.weight(.bold))
-                        }
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 16)
-                        .adaptiveGlass(in: Capsule(), interactive: true, tint: palette[0])
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.top, 20)
-
-                if !uiState.wave.wheel.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(Array(uiState.wave.wheel.enumerated()), id: \.offset) { idx, item in
-                                let selected = Int(uiState.wave.selectedWheelIndex) == idx
-                                Button {
-                                    store.selectWheelItem(index: Int32(idx))
-                                } label: {
-                                    Text(item.name)
-                                        .font(.subheadline.weight(selected ? .semibold : .regular))
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 8)
-                                        .adaptiveGlass(
-                                            in: Capsule(),
-                                            interactive: true,
-                                            tint: selected ? Color.accentColor : nil
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                    }
-                }
-            }
-            .padding(.bottom, 24)
-        }
-        .navigationTitle(strings.navWave)
-    }
-}
-
-private struct LandingTabStarterView: View {
-    let title: String
-    let skeletonId: String
-    let uiState: AppUiState
-    let store: AppStore
-    let strings: AppStrings
-
-    var body: some View {
-        let landing = uiState.landings[skeletonId]
-        ScrollView {
-            VStack(spacing: 16) {
-                if landing?.loading == true {
-                    ProgressView()
-                        .padding(.top, 48)
-                } else if let error = landing?.error, !error.isEmpty {
-                    Text(error)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .padding()
-                } else {
-                    Text(landing?.skeleton?.title.isEmpty == false ? landing!.skeleton!.title : title)
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 48)
-                }
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .navigationTitle(title)
-        .onAppear {
-            if uiState.landings[skeletonId] == nil {
-                store.loadLanding(skeletonId: skeletonId)
-            }
-        }
-    }
-}
-
-private struct CollectionTabStarterView: View {
-    let uiState: AppUiState
-    let store: AppStore
-    let strings: AppStrings
-
-    var body: some View {
-        List {
-            Section {
-                Button {
-                    store.playTarget(target: "likes", title: strings.likesTitle)
-                } label: {
-                    HStack(spacing: 12) {
-                        CoverArtView(
-                            uri: uiState.resolvedLikesCover,
-                            size: 52,
-                            cornerRadius: 10,
-                            isLikes: true
-                        )
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(strings.likesTitle)
-                                .font(.headline)
-                            if let count = uiState.collection.data?.likesCount, count > 0 {
-                                Text(Fmt.shared.tracksWord(n: count))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-
-            if !uiState.userPlaylists.isEmpty {
-                Section(strings.myPlaylists) {
-                    ForEach(Array(uiState.userPlaylists.enumerated()), id: \.offset) { _, playlist in
-                        Button {
-                            store.openTarget(
-                                target: ApiTarget.shared.playlist(uid: playlist.uid, kind: playlist.kind),
-                                title: playlist.title
-                            )
-                        } label: {
-                            HStack(spacing: 12) {
-                                CollageCoverView(covers: playlist.covers, size: 46, cornerRadius: 8)
-                                Text(playlist.title)
-                                    .foregroundStyle(.primary)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .navigationTitle(strings.navCollection)
-        .onAppear {
-            if uiState.collection.data == nil && !uiState.collection.loading {
-                store.loadCollection()
-            }
-        }
-    }
-}
-
-private struct SearchTabStarterView: View {
-    let uiState: AppUiState
-    let store: AppStore
-    let strings: AppStrings
-
-    @State private var searchText: String = ""
-
-    var body: some View {
-        let tracks = uiState.search.result?.tracks ?? []
-
-        List {
-            if !tracks.isEmpty {
-                Section(strings.tracks) {
-                    ForEach(Array(tracks.enumerated()), id: \.offset) { idx, track in
-                        TrackRowView(
-                            track: track,
-                            isCurrent: uiState.player.currentTrack?.id == track.id,
-                            isPlaying: uiState.player.isPlaying,
-                            isLiked: uiState.likedTrackIds.contains(track.id),
-                            isDisliked: uiState.dislikedTrackIds.contains(track.id),
-                            isAiFlagged: uiState.sloplessAiTrackIds.contains(track.id),
-                            strings: strings,
-                            onTap: {
-                                store.playOrToggleQueueTrack(
-                                    tracks: tracks,
-                                    startIndex: Int32(idx),
-                                    sourceTitle: strings.searchTitle(query: uiState.search.query),
-                                    sourceHeader: strings.navSearch,
-                                    sourceTarget: "search"
-                                )
-                            },
-                            onToggleLike: { store.toggleLike(track: track) },
-                            onToggleDislike: { store.toggleDislike(track: track) },
-                            onPlayNext: { store.playNextInQueue(track: track) },
-                            onAddToQueue: { store.appendToQueue(track: track) },
-                            onStartTrackWave: { store.startTrackWave(track: track) },
-                            onOpenAlbum: track.albumId.map { albumId in
-                                { store.openTarget(target: ApiTarget.shared.album(id: albumId), title: track.albumTitle) }
-                            },
-                            onOpenArtist: { artist in
-                                store.openTarget(target: ApiTarget.shared.artist(id: artist.id), title: artist.name)
-                            },
-                            onTrackInfo: { store.openTrackInfoPanel(track: track) }
-                        )
-                    }
-                }
-            }
-        }
-        .overlay {
-            Group {
-                if uiState.search.loading {
-                    ProgressView()
-                } else if tracks.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 40, weight: .regular))
-                            .foregroundStyle(.tertiary)
-                        Text(strings.searchPlaceholder)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.horizontal, 32)
-                }
-            }
-            .allowsHitTesting(false)
-        }
-        .searchable(text: $searchText, prompt: strings.searchPlaceholder)
-        .navigationTitle(strings.navSearch)
-        .onAppear {
-            if searchText != uiState.search.query {
-                searchText = uiState.search.query
-            }
-        }
-        .onChange(of: searchText) { newQuery in
-            if newQuery != store.state.value.search.query {
-                store.updateSearchQuery(query: newQuery)
-            }
-        }
-        .onChange(of: uiState.search.query) { kotlinQuery in
-            if kotlinQuery == store.state.value.search.query && kotlinQuery != searchText {
-                searchText = kotlinQuery
+            case .landing(let skeletonId, let title):
+                LandingView(
+                    title: title.isEmpty ? strings.navSectionFallback : title,
+                    skeletonId: skeletonId,
+                    uiState: uiState,
+                    store: store,
+                    strings: strings
+                )
             }
         }
     }

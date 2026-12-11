@@ -5,19 +5,32 @@ import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.Album
+import com.yawave.app.network.model.Artist
+import com.yawave.app.network.model.Banner
+import com.yawave.app.network.model.BlockDef
 import com.yawave.app.network.model.Card
+import com.yawave.app.network.model.ChartTrack
 import com.yawave.app.network.model.DeviceCodeResponse
+import com.yawave.app.network.model.LBlock
+import com.yawave.app.network.model.LCard
+import com.yawave.app.network.model.LandingTab
 import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.Pin
 import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.PlusInfo
 import com.yawave.app.network.model.RgbColor
+import com.yawave.app.network.model.SearchLanding
+import com.yawave.app.network.model.SearchResult
 import com.yawave.app.network.model.Skeleton
 import com.yawave.app.network.model.SyncLine
+import com.yawave.app.network.model.TopArtist
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.UserCollection
 import com.yawave.app.network.model.WAVE
+import com.yawave.app.network.model.WaveSettingGroup
+import com.yawave.app.network.model.WaveSettingOption
 import com.yawave.app.network.model.WheelItem
 import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.i18n.stringsForLang
@@ -26,6 +39,7 @@ import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.CollectionUiState
 import com.yawave.app.ui.state.LandingPageUiState
 import com.yawave.app.ui.state.PlayerUiState
+import com.yawave.app.ui.state.SearchUiState
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.WaveUiState
 import kotlinx.coroutines.CoroutineScope
@@ -246,6 +260,113 @@ object IosPreviewFixtures {
                 owner = "YaWave Preview",
                 trackCount = 27L,
             ),
+            Playlist(
+                uid = "100500",
+                kind = "1003",
+                title = "Фокус и код",
+                owner = "YaWave Preview",
+                trackCount = 35L,
+            ),
+        )
+        val sampleAlbums = listOf(
+            Album(id = "album-101", title = "Неоновые огни", artists = "Сиреневый Эфир", year = 2025),
+            Album(id = "album-102", title = "Refraction", artists = "Kiro, Luna Wave", year = 2024),
+            Album(id = "album-103", title = "Зимний транзит", artists = "Северная Станция", year = 2023),
+        )
+        val sampleArtists = listOf(
+            Artist(id = "artist-1", name = "Сиреневый Эфир", color = RgbColor(138, 92, 246)),
+            Artist(id = "artist-2", name = "Kiro", color = RgbColor(56, 189, 248)),
+            Artist(id = "artist-4", name = "Северная Станция", color = RgbColor(244, 114, 182)),
+        )
+        val waveSettingGroups = listOf(
+            WaveSettingGroup(
+                name = "По занятию",
+                options = listOf(
+                    WaveSettingOption(name = "Любое", seed = "", any = true),
+                    WaveSettingOption(name = "Работаю", seed = "activity:work"),
+                    WaveSettingOption(name = "В дороге", seed = "activity:driving"),
+                    WaveSettingOption(name = "Тренируюсь", seed = "activity:workout"),
+                ),
+            ),
+            WaveSettingGroup(
+                name = "По настроению",
+                options = listOf(
+                    WaveSettingOption(name = "Любое", seed = "", any = true),
+                    WaveSettingOption(name = "Бодрое", seed = "mood:energetic"),
+                    WaveSettingOption(name = "Спокойное", seed = "mood:calm"),
+                    WaveSettingOption(name = "Грустное", seed = "mood:sad"),
+                ),
+            ),
+            WaveSettingGroup(
+                name = "По характеру",
+                options = listOf(
+                    WaveSettingOption(name = "Любимое", seed = "diversity:favorite"),
+                    WaveSettingOption(name = "Незнакомое", seed = "diversity:discover"),
+                    WaveSettingOption(name = "Популярное", seed = "diversity:popular"),
+                ),
+            ),
+        )
+        val trendsBlocks = mapOf(
+            "banner-1" to LBlock(
+                banner = Banner(
+                    title = "Новые релизы пятницы",
+                    subtitle = "Главные премьеры недели в одном плейлисте",
+                    button = s.listen,
+                    buttonBg = RgbColor(138, 92, 246),
+                    buttonFg = RgbColor(255, 255, 255),
+                ),
+                target = ApiTarget.playlist("100500", "1001"),
+            ),
+            "waves-1" to LBlock(
+                cards = listOf(
+                    LCard(title = "Ночной драйв", subtitle = "Энергичный поток", bg = RgbColor(99, 102, 241), target = "station:activity:driving"),
+                    LCard(title = "Глубокий фокус", subtitle = "Без слов", bg = RgbColor(16, 185, 129), target = "station:activity:work"),
+                    LCard(title = "Вечерний чилл", subtitle = "Спокойный ритм", bg = RgbColor(236, 72, 153), target = "station:mood:calm"),
+                ),
+            ),
+            "tracks-1" to LBlock(
+                tracks = tracks,
+                target = "chart",
+            ),
+            "releases-1" to LBlock(
+                cards = listOf(
+                    LCard(title = "Неоновые огни", subtitle = "Сиреневый Эфир", target = ApiTarget.album("album-101")),
+                    LCard(title = "Refraction", subtitle = "Kiro, Luna Wave", explicit = true, target = ApiTarget.album("album-102")),
+                    LCard(title = "Зимний транзит", subtitle = "Северная Станция", target = ApiTarget.album("album-103")),
+                ),
+            ),
+        )
+        val trendsSkeleton = Skeleton(
+            title = s.navTrends,
+            head = listOf(
+                BlockDef(id = "banner-1", kind = "SPECIAL_BANNER", title = "", desc = ""),
+            ),
+            tabs = listOf(
+                LandingTab(
+                    title = "Главное",
+                    blocks = listOf(
+                        BlockDef(id = "waves-1", kind = "WAVES", title = "Волны по настроению", desc = ""),
+                        BlockDef(id = "tracks-1", kind = "CHART", title = s.chart, desc = "Популярное сейчас", more = true, moreTarget = "chart"),
+                        BlockDef(id = "releases-1", kind = "NEW_RELEASES", title = "Новые релизы", desc = "", more = true),
+                    ),
+                ),
+                LandingTab(
+                    title = "Новинки",
+                    blocks = listOf(
+                        BlockDef(id = "releases-1", kind = "NEW_RELEASES", title = "Свежие альбомы", desc = ""),
+                    ),
+                ),
+            ),
+            inline = trendsBlocks,
+        )
+        val searchLanding = SearchLanding(
+            suggestions = listOf("Синтвейв", "Ночной проспект", "Kiro", "Инди-поп", "Лоуфай"),
+            mixes = sampleCards(),
+            newPlaylists = sampleCards().reversed(),
+            chart = tracks.mapIndexed { idx, track ->
+                ChartTrack(track = track, position = idx + 1, progress = if (idx == 0) "up" else "same")
+            },
+            history = sampleCards().take(2),
         )
         return AppUiState(
             darkTheme = true,
@@ -256,11 +377,9 @@ object IosPreviewFixtures {
             accountLogin = "yawave.preview",
             hasPlus = true,
             pins = listOf(
-                Pin(
-                    title = s.likesTitle,
-                    subtitle = "128",
-                    target = "likes",
-                ),
+                Pin(title = s.likesTitle, subtitle = "128", target = "likes"),
+                Pin(title = "Ночной синтвейв", subtitle = "42", target = ApiTarget.playlist("100500", "1001")),
+                Pin(title = "Сиреневый Эфир", subtitle = s.artist, round = true, target = ApiTarget.artist("artist-1")),
             ),
             likedTrackIds = setOf("preview-1", "preview-3"),
             sloplessAiTrackIds = setOf("preview-4"),
@@ -281,6 +400,8 @@ object IosPreviewFixtures {
             wave = WaveUiState(
                 wheel = wheelItems,
                 selectedWheelIndex = 0,
+                settingGroups = waveSettingGroups,
+                selectedSettings = setOf("mood:energetic"),
                 activeStation = WAVE,
                 tracks = tracks,
             ),
@@ -288,12 +409,35 @@ object IosPreviewFixtures {
                 data = UserCollection(
                     likesCount = 128L,
                     likesPreview = tracks,
+                    topArtists = sampleArtists.mapIndexed { idx, artist ->
+                        TopArtist(artist = artist, seconds = (3600L * (3 - idx)), position = idx + 1, progress = "up")
+                    },
+                    playlistTabs = listOf(
+                        s.myPlaylists to userPlaylists,
+                        s.youLiked to userPlaylists.reversed(),
+                    ),
+                    albumTabs = listOf(
+                        s.favoriteAlbums to sampleAlbums,
+                    ),
+                ),
+            ),
+            search = SearchUiState(
+                landing = searchLanding,
+                historyTracks = tracks.take(2),
+                historyCards = sampleCards().take(2),
+                suggestions = listOf("Ночной проспект", "Ночной драйв", "Сиреневый Эфир"),
+                result = SearchResult(
+                    tracks = tracks,
+                    artists = sampleArtists,
+                    albums = sampleAlbums,
+                    playlists = userPlaylists,
                 ),
             ),
             landings = mapOf(
                 "main" to LandingPageUiState(
                     skeletonId = "main",
-                    skeleton = Skeleton(title = s.navTrends),
+                    skeleton = trendsSkeleton,
+                    blocks = trendsBlocks,
                 ),
                 "concerts" to LandingPageUiState(
                     skeletonId = "concerts",
