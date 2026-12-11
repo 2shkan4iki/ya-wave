@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -129,6 +130,7 @@ import com.yawave.app.ui.components.ArtistClickAction
 import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.MobileWaveBlobImage
 import com.yawave.app.ui.components.nextHoverState
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
@@ -771,26 +773,39 @@ fun WavePage(
                             if (!isPlayingWave || shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover)) {
                                 Spacer(Modifier.height(stageMetrics.playToPillGap))
                             }
-                            Box(
-                                modifier = Modifier
-                                    .widthIn(max = 340.dp)
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .graphicsLayer { translationX = waveSwipeController.offsetX.value * 0.7f }
-                                    .clip(CircleShape)
-                                    .background(stagePalette.mobilePillBg, CircleShape)
-                                    .border(1.dp, stagePalette.mobilePillBorder, CircleShape)
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { store.setFullscreen(true) },
-                            ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                if (isPlayingWave) {
+                            val progress = state.player.progress.coerceIn(0f, 1f)
+                            val bubbleBg = if (stagePalette.useDarkContent) {
+                                stagePalette.mobilePillBg
+                            } else {
+                                Color.White.copy(alpha = 0.10f)
+                            }
+                            val bubbleBorder = stagePalette.mobilePillBorder
+                            val bubbleFill = if (stagePalette.useDarkContent) {
+                                stagePalette.pillFill
+                            } else {
+                                Color.White.copy(alpha = 0.10f)
+                            }
+                            val bubbleText = if (stagePalette.useDarkContent) {
+                                stagePalette.mobilePillText
+                            } else {
+                                Color.White.copy(alpha = if (isPlayingWave) 0.85f else 0.76f)
+                            }
+                            val bubbleIconTint = if (stagePalette.useDarkContent) {
+                                stagePalette.mobilePillText
+                            } else {
+                                Color.White.copy(alpha = 0.90f)
+                            }
+                            val likeTint = if (isLiked) Color(0xFFFF3B30) else bubbleIconTint
+
+                            if (isPlayingWave) {
+                                Row(
+                                    modifier = Modifier
+                                        .widthIn(max = 380.dp)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     val pillPlayInteraction = remember { MutableInteractionSource() }
                                     val pillPlayPressed by pillPlayInteraction.collectIsPressedAsState()
                                     val pillPlayScale by animateFloatAsState(
@@ -800,10 +815,11 @@ fun WavePage(
                                     )
                                     Box(
                                         modifier = Modifier
-                                            .size(38.dp)
+                                            .size(56.dp)
                                             .scale(pillPlayScale)
                                             .clip(CircleShape)
-                                            .background(stagePalette.mobilePillPlayBg, CircleShape)
+                                            .background(bubbleBg, CircleShape)
+                                            .border(1.dp, bubbleBorder, CircleShape)
                                             .pointerHoverIcon(PointerIcon.Hand)
                                             .clickable(
                                                 interactionSource = pillPlayInteraction,
@@ -812,54 +828,178 @@ fun WavePage(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         YaIcon(
-                                            icon = YaIconId.PauseSmall,
-                                            size = 18.dp,
-                                            tint = stagePalette.mobilePillText,
+                                            icon = YaIconId.Pause,
+                                            size = 24.dp,
+                                            tint = bubbleIconTint,
                                             contentDescription = strings.pause,
                                         )
                                     }
-                                } else {
-                                    Spacer(Modifier.size(38.dp))
-                                }
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                                ) {
-                                    key(currentTrack.id, currentTrack.title) {
-                                        Text(
-                                            text = currentTrack.title,
-                                            fontFamily = typo.headlineFontFamily,
-                                            color = stagePalette.mobilePillText,
-                                            fontSize = typo.fontSizeLabelL,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            softWrap = false,
+
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(56.dp)
+                                            .clip(RoundedCornerShape(28.dp))
+                                            .background(bubbleBg, RoundedCornerShape(28.dp))
+                                            .border(1.dp, bubbleBorder, RoundedCornerShape(28.dp))
+                                            .horizontalTrackSwipe(
+                                                enabled = true,
+                                                controller = waveSwipeController,
+                                                onPrev = store::prevTrack,
+                                                onNext = store::nextTrack,
+                                            )
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .clickable { store.setFullscreen(true) },
+                                    ) {
+                                        if (progress > 0f) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxHeight()
+                                                    .fillMaxWidth(progress)
+                                                    .background(bubbleFill),
+                                            )
+                                        }
+                                        Row(
                                             modifier = Modifier
-                                                .weight(1f, fill = false)
-                                                .basicMarquee(
-                                                    iterations = Int.MAX_VALUE,
-                                                    animationMode = MarqueeAnimationMode.Immediately,
-                                                    repeatDelayMillis = 1200,
-                                                    initialDelayMillis = 1200,
-                                                    spacing = MarqueeSpacing(40.dp),
-                                                    velocity = 36.dp,
-                                                ),
+                                                .fillMaxSize()
+                                                .padding(horizontal = 16.dp)
+                                                .graphicsLayer { translationX = waveSwipeController.offsetX.value },
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                        ) {
+                                            key(currentTrack.id, currentTrack.title) {
+                                                Text(
+                                                    text = currentTrack.title,
+                                                    fontFamily = typo.headlineFontFamily,
+                                                    color = bubbleText,
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier
+                                                        .weight(1f, fill = false)
+                                                        .basicMarquee(
+                                                            iterations = Int.MAX_VALUE,
+                                                            animationMode = MarqueeAnimationMode.Immediately,
+                                                            repeatDelayMillis = 1200,
+                                                            initialDelayMillis = 1200,
+                                                            spacing = MarqueeSpacing(40.dp),
+                                                            velocity = 36.dp,
+                                                        ),
+                                                )
+                                            }
+                                            if (currentTrack.explicit) {
+                                                ExplicitMark(tint = bubbleText.copy(alpha = 0.65f))
+                                            }
+                                        }
+                                    }
+
+                                    val likeInteraction = remember { MutableInteractionSource() }
+                                    val likePressed by likeInteraction.collectIsPressedAsState()
+                                    val likeScale by animateFloatAsState(
+                                        targetValue = if (likePressed) 0.90f else 1f,
+                                        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                                        label = "mobileWaveLikeScale",
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .scale(likeScale)
+                                            .clip(CircleShape)
+                                            .background(bubbleBg, CircleShape)
+                                            .border(1.dp, bubbleBorder, CircleShape)
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .clickable(
+                                                interactionSource = likeInteraction,
+                                                indication = null,
+                                            ) { store.toggleLike(currentTrack) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        YaIcon(
+                                            icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                                            size = 22.dp,
+                                            tint = likeTint,
+                                            contentDescription = if (isLiked) strings.unlike else strings.like,
                                         )
                                     }
-                                    if (currentTrack.explicit) {
-                                        ExplicitMark(tint = stagePalette.mobilePillText.copy(alpha = 0.65f))
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .widthIn(max = 360.dp)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp)
+                                        .height(56.dp)
+                                        .clip(RoundedCornerShape(28.dp))
+                                        .background(bubbleBg, RoundedCornerShape(28.dp))
+                                        .border(1.dp, bubbleBorder, RoundedCornerShape(28.dp))
+                                        .horizontalTrackSwipe(
+                                            enabled = true,
+                                            controller = waveSwipeController,
+                                            onPrev = store::prevTrack,
+                                            onNext = store::nextTrack,
+                                        )
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable { store.setFullscreen(true) },
+                                ) {
+                                    if (progress > 0f) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxHeight()
+                                                .fillMaxWidth(progress)
+                                                .background(bubbleFill),
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 56.dp)
+                                            .graphicsLayer { translationX = waveSwipeController.offsetX.value },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                    ) {
+                                        key(currentTrack.id, currentTrack.title) {
+                                            Text(
+                                                text = currentTrack.title,
+                                                fontFamily = typo.headlineFontFamily,
+                                                color = bubbleText,
+                                                fontSize = 17.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier
+                                                    .weight(1f, fill = false)
+                                                    .basicMarquee(
+                                                        iterations = Int.MAX_VALUE,
+                                                        animationMode = MarqueeAnimationMode.Immediately,
+                                                        repeatDelayMillis = 1200,
+                                                        initialDelayMillis = 1200,
+                                                        spacing = MarqueeSpacing(40.dp),
+                                                        velocity = 36.dp,
+                                                    ),
+                                            )
+                                        }
+                                        if (currentTrack.explicit) {
+                                            ExplicitMark(tint = bubbleText.copy(alpha = 0.65f))
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterEnd)
+                                            .size(56.dp)
+                                            .clip(CircleShape)
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .clickable { store.toggleLike(currentTrack) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        YaIcon(
+                                            icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                                            size = 22.dp,
+                                            tint = likeTint,
+                                            contentDescription = if (isLiked) strings.unlike else strings.like,
+                                        )
                                     }
                                 }
-                                YaIconButton(
-                                    icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
-                                    onClick = { store.toggleLike(currentTrack) },
-                                    size = 38.dp,
-                                    iconSize = 20.dp,
-                                    tint = if (isLiked) Color(0xFFFF3B30) else stagePalette.mobilePillText,
-                                    contentDescription = if (isLiked) strings.unlike else strings.like,
-                                )
-                            }
                             }
                         }
                         Spacer(Modifier.height(stageMetrics.pillToTuneGap))
@@ -2871,13 +3011,19 @@ private fun MobileHorizontalWaveArcWheel(
                 null
             }
             val orbScale = burstMetrics?.orbScale ?: 1f
-            val glowColor = item.color?.let { Color(it.r, it.g, it.b) } ?: Color.White
+            val itemScale = orbScale * (if (isSelected) 1.04f else 0.94f)
+            val blobAlpha = when {
+                isBursting -> 1f
+                isSelected -> 0.95f
+                else -> 0.65f
+            }
 
             key(ordinal) {
-                Column(
+                Box(
                     modifier = Modifier
                         .offset { IntOffset(slotX, slotY) }
                         .width(slotWidth)
+                        .scale(itemScale)
                         .alpha(itemAlpha)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable(
@@ -2896,74 +3042,59 @@ private fun MobileHorizontalWaveArcWheel(
                             val originXFraction = (xcPx / areaWPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                             onSelect(idx, item, originXFraction, orbCenterYInWheelPx)
                         },
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    contentAlignment = Alignment.TopCenter,
                 ) {
-                    Box(
+                    MobileWaveBlobImage(
+                        coverColor = item.color,
                         modifier = Modifier
-                            .size(92.dp)
-                            .scale(orbScale),
-                        contentAlignment = Alignment.Center,
+                            .padding(top = 28.dp)
+                            .requiredWidth(116.dp)
+                            .height(138.dp)
+                            .alpha(blobAlpha),
+                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
-                            modifier = Modifier
-                                .size(92.dp)
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            glowColor.copy(
-                                                alpha = when {
-                                                    isBursting -> 0.88f
-                                                    isSelected -> 0.62f
-                                                    else -> 0.38f
-                                                },
-                                            ),
-                                            glowColor.copy(
-                                                alpha = when {
-                                                    isBursting -> 0.45f
-                                                    isSelected -> 0.24f
-                                                    else -> 0.12f
-                                                },
-                                            ),
-                                            Color.Transparent,
-                                        ),
-                                    ),
-                                    shape = CircleShape,
-                                ),
-                        )
-                        val resolvedCover = resolveCoverUrl(item.cover, requestPx = 200)
-                        if (resolvedCover != null) {
-                            AsyncImage(
-                                model = resolvedCover,
-                                contentDescription = item.name,
-                                contentScale = if (item.round) ContentScale.Crop else ContentScale.Fit,
-                                filterQuality = FilterQuality.Medium,
-                                modifier = Modifier
-                                    .size(68.dp)
-                                    .then(if (item.round) Modifier.clip(CircleShape) else Modifier),
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(60.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.wheelFallbackBg),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                YaIcon(icon = YaIconId.NavWave, size = 26.dp, tint = palette.wheelFallbackIconTint)
+                            modifier = Modifier.size(84.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val resolvedCover = resolveCoverUrl(item.cover, requestPx = 200)
+                            if (resolvedCover != null) {
+                                AsyncImage(
+                                    model = resolvedCover,
+                                    contentDescription = item.name,
+                                    contentScale = if (item.round) ContentScale.Crop else ContentScale.Fit,
+                                    filterQuality = FilterQuality.Medium,
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .then(if (item.round) Modifier.clip(CircleShape) else Modifier),
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(60.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.wheelFallbackBg),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    YaIcon(icon = YaIconId.NavWave, size = 26.dp, tint = palette.wheelFallbackIconTint)
+                                }
                             }
                         }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = localizeWaveText(item.name, strings.langCode),
+                            color = if (isSelected) palette.mobileWheelLabelSelected else palette.mobileWheelLabelNormal,
+                            fontSize = typo.fontSizeLabelS,
+                            lineHeight = 15.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = localizeWaveText(item.name, strings.langCode),
-                        color = if (isSelected) palette.mobileWheelLabelSelected else palette.mobileWheelLabelNormal,
-                        fontSize = typo.fontSizeLabelS,
-                        lineHeight = 15.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
                 }
             }
         }

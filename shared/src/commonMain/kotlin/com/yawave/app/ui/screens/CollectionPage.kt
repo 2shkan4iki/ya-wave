@@ -69,6 +69,15 @@ fun CollectionPage(
     narrow: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    if (narrow) {
+        MobileCollectionContent(
+            state = state,
+            store = store,
+            modifier = modifier,
+        )
+        return
+    }
+
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography

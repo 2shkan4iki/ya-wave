@@ -47,10 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yawave.app.ui.assets.YaIconId
-import com.yawave.app.ui.components.AccountDropdownMenu
 import com.yawave.app.ui.components.CoverImage
-import com.yawave.app.ui.components.YaDropdownMenuItem
-import com.yawave.app.ui.components.YaDropdownPopover
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.i18n.AppStrings
@@ -112,6 +109,7 @@ fun MobileTopBar(
     onBack: () -> Unit,
     onGoHome: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenProfile: () -> Unit = {},
     onOpenHistory: () -> Unit,
     onToggleTheme: () -> Unit,
     onSetDarkTheme: (Boolean) -> Unit,
@@ -136,7 +134,6 @@ fun MobileTopBar(
         label = "mobileTopBarBgAlpha",
     )
 
-    var accountMenuOpen by remember { mutableStateOf(false) }
     var moreMenuOpen by remember(route) { mutableStateOf(false) }
 
     val baseBg = colors.backgroundColorPrimaryEnabledContent
@@ -187,60 +184,38 @@ fun MobileTopBar(
                         listOf(Color(0xFFFF5C4D), Color(0xFFEB469F), Color(0xFF8341EF), Color(0xFF3F68F9)),
                     )
                 }
-                Box {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onOpenProfile,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { accountMenuOpen = !accountMenuOpen },
+                            .then(
+                                if (state.hasPlus) {
+                                    Modifier.border(1.75.dp, plusBrush, CircleShape)
+                                } else {
+                                    Modifier.border(1.dp, colors.outlineColorPrimaryDisabled, CircleShape)
+                                },
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .then(
-                                    if (state.hasPlus) {
-                                        Modifier.border(1.75.dp, plusBrush, CircleShape)
-                                    } else {
-                                        Modifier.border(1.dp, colors.outlineColorPrimaryDisabled, CircleShape)
-                                    },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CoverImage(
-                                url = state.avatarUrl,
-                                size = 30.dp,
-                                round = true,
-                                requestPx = 100,
-                            )
-                        }
+                        CoverImage(
+                            url = state.avatarUrl,
+                            size = 30.dp,
+                            round = true,
+                            requestPx = 100,
+                        )
                     }
-                    AccountDropdownMenu(
-                        expanded = accountMenuOpen,
-                        onDismiss = { accountMenuOpen = false },
-                        accountName = state.accountName,
-                        accountLogin = state.accountLogin,
-                        avatarUrl = state.avatarUrl,
-                        darkTheme = state.darkTheme,
-                        themeMode = state.themeMode,
-                        hasPlus = state.hasPlus,
-                        lang = state.lang,
-                        onOpenHistory = onOpenHistory,
-                        onToggleTheme = onToggleTheme,
-                        onSetDarkTheme = onSetDarkTheme,
-                        onSetThemeMode = onSetThemeMode,
-                        onSelectLang = onSelectLang,
-                        onOpenSettings = onOpenSettings,
-                        onOpenShortcuts = onOpenShortcuts,
-                        onLogout = onLogout,
-                        preferAbove = false,
-                        horizontalAlignment = Alignment.Start,
-                    )
                 }
             } else {
                 Row(

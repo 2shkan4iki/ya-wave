@@ -501,11 +501,10 @@ fun ArtistPage(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(colors.controlsColorSecondaryDefaultEnabled.copy(alpha = 0.55f))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .clickable { store.openTarget(rel.target, rel.title) }
-                                        .padding(10.dp),
+                                        .padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     CoverImage(
@@ -536,9 +535,7 @@ fun ArtistPage(
                                                 ExplicitMark(tint = colors.controlsColorPrimaryTextEnabled)
                                             }
                                         }
-                                        val releaseMeta = listOf(rel.subtitle, rel.year)
-                                            .filter { it.isNotBlank() }
-                                            .joinToString(" · ")
+                                        val releaseMeta = rel.year.trim()
                                         if (releaseMeta.isNotBlank()) {
                                             Text(
                                                 text = releaseMeta,
@@ -591,8 +588,9 @@ fun ArtistPage(
                                 if (artist.familiarTracks > 0L) add(Fmt.tracksWord(artist.familiarTracks))
                                 if (artist.familiarAlbums > 0L) add(Fmt.albumsWord(artist.familiarAlbums))
                             }.joinToString(" · ")
-                            val familiarTarget = "artist-familiar:${artist.id}"
-                            val familiarTitle = "${artist.name} — ${strings.familiarToYou}"
+                            val openFamiliar: () -> Unit = {
+                                store.navigate(AppRoute.ArtistFamiliar(artist.id, artist.name))
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -600,7 +598,7 @@ fun ArtistPage(
                                     .padding(horizontal = 16.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { store.openTarget(familiarTarget, familiarTitle) }
+                                    .clickable(onClick = openFamiliar)
                                     .padding(vertical = 4.dp),
                             ) {
                                 Box(
@@ -624,7 +622,7 @@ fun ArtistPage(
                                 BlockHeader(
                                     title = strings.familiarToYou,
                                     subtitle = familiarSubtitle,
-                                    onMoreClick = { store.openTarget(familiarTarget, familiarTitle) },
+                                    onMoreClick = openFamiliar,
                                 )
                             }
                         }
