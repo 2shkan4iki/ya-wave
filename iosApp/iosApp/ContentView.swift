@@ -534,9 +534,19 @@ private struct DestinationHostView: View {
             case .history:
                 RoutePlaceholderView(title: strings.listeningHistory, subtitle: "")
             case .settings:
-                RoutePlaceholderView(title: strings.settings, subtitle: "")
+                SettingsView(
+                    uiState: uiState,
+                    store: store,
+                    strings: strings,
+                    onLogout: { session.logout() }
+                )
             case .settingsDetail(let section):
-                RoutePlaceholderView(title: "\(section)", subtitle: strings.settings)
+                SettingsDetailView(
+                    section: section,
+                    uiState: uiState,
+                    store: store,
+                    strings: strings
+                )
             case .landing(let skeletonId, let title):
                 LandingView(
                     title: title.isEmpty ? strings.navSectionFallback : title,

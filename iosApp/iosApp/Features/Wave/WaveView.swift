@@ -41,14 +41,8 @@ struct WaveView: View {
 
     var body: some View {
         ZStack {
-            WaveAuraBackgroundView(
-                palette: palette,
-                trackCoverUri: uiState.waveTrackCover ? uiState.player.currentTrack?.cover : nil,
-                isPlaying: uiState.player.isPlaying,
-                motionEnabled: uiState.waveMotion,
-                auraPulseEnabled: uiState.waveAuraPulse
-            )
-            .ignoresSafeArea()
+            waveBackdrop
+                .ignoresSafeArea()
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 26) {
@@ -81,6 +75,15 @@ struct WaveView: View {
         .navigationTitle(strings.navWave)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    store.navigate(route: AppRouteSettings.shared)
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .accessibilityLabel(strings.settings)
+            }
+
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     store.loadWaveSettings()
@@ -105,26 +108,74 @@ struct WaveView: View {
         }
     }
 
+    // MARK: - Wave Backdrop (Desktop Procedural Wave / Aura)
+
+    @ViewBuilder
+    private var waveBackdrop: some View {
+        ZStack {
+            Color(.systemBackground)
+
+            if uiState.waveTrackCover, let cover = uiState.player.currentTrack?.cover, !cover.isEmpty {
+                GeometryReader { geo in
+                    let side = max(geo.size.width, geo.size.height, 1)
+                    Color.clear
+                        .overlay {
+                            CoverArtView(uri: cover, size: side, cornerRadius: 0)
+                                .scaleEffect(1.25)
+                                .blur(radius: 56)
+                                .opacity(0.28)
+                        }
+                        .clipped()
+                }
+            }
+
+            if uiState.waveAnimationStyle == .original {
+                OriginalVibeView(
+                    activeColor: uiState.activeWaveColor,
+                    isPlaying: uiState.player.isPlaying,
+                    motionEnabled: uiState.waveMotion,
+                    beatReactive: uiState.waveAuraPulse,
+                    likeTriggerCount: uiState.likedTrackIds.count,
+                    centerYFraction: 0.34,
+                    opacity: 0.88
+                )
+            } else {
+                WaveAuraBackgroundView(
+                    palette: palette,
+                    trackCoverUri: nil,
+                    isPlaying: uiState.player.isPlaying,
+                    motionEnabled: uiState.waveMotion,
+                    auraPulseEnabled: uiState.waveAuraPulse
+                )
+            }
+        }
+    }
+
     // MARK: - Hero Stage
 
     private var waveHeroSection: some View {
         VStack(spacing: 18) {
             ZStack {
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                primaryWaveColor.opacity(0.55),
-                                palette[min(1, palette.count - 1)].opacity(0.22),
-                                .clear,
-                            ],
-                            center: .center,
-                            startRadius: 24,
-                            endRadius: 130
+                if uiState.waveAnimationStyle != .original {
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    primaryWaveColor.opacity(0.55),
+                                    (palette.count > 1 ? palette[1] : primaryWaveColor).opacity(0.22),
+                                    .clear,
+                                ],
+                                center: .center,
+                                startRadius: 24,
+                                endRadius: 130
+                            )
                         )
-                    )
-                    .frame(width: 240, height: 240)
-                    .blur(radius: 12)
+                        .frame(width: 240, height: 240)
+                        .blur(radius: 12)
+                } else {
+                    Color.clear
+                        .frame(width: 240, height: 240)
+                }
 
                 Button {
                     if uiState.player.isWaveQueue && uiState.player.currentTrack != nil {
