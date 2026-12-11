@@ -62,7 +62,7 @@ struct ArtistView: View {
             LazyVStack(alignment: .leading, spacing: 26) {
                 heroHeader(artist: artist, isLiked: isLiked, tint: tintColor)
 
-                if let release = artist.release {
+                if let release = artist.release_ {
                     newReleaseSection(release)
                 }
 

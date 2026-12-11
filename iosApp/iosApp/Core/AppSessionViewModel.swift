@@ -125,9 +125,10 @@ final class AppAuthObserver: ObservableObject {
     }
 
     func update(authState: AuthUiState) {
-        if !self.authState.isEqual(authState) {
-            self.authState = authState
+        if let lhs = self.authState as? NSObject, lhs.isEqual(authState) {
+            return
         }
+        self.authState = authState
     }
 
     func update(isStoreReady: Bool) {
