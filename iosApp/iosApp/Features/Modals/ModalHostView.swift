@@ -22,12 +22,21 @@ struct ModalHostView: View {
         return nil
     }
 
+    private var hasAnySheet: Bool {
+        activeSheetModal != nil || session.uiState?.trackInfoPanel != nil
+    }
+
     private var isSheetPresented: Binding<Bool> {
         Binding(
-            get: { activeSheetModal != nil },
+            get: { hasAnySheet },
             set: { presented in
-                if !presented, activeSheetModal != nil {
-                    session.appStore?.closeModal()
+                if !presented {
+                    if activeSheetModal != nil {
+                        session.appStore?.closeModal()
+                    }
+                    if session.uiState?.trackInfoPanel != nil {
+                        session.appStore?.closeTrackInfoPanel()
+                    }
                 }
             }
         )
@@ -44,24 +53,12 @@ struct ModalHostView: View {
         )
     }
 
-    private var isTrackInfoPresented: Binding<Bool> {
-        Binding(
-            get: { session.uiState?.trackInfoPanel != nil },
-            set: { presented in
-                if !presented, session.uiState?.trackInfoPanel != nil {
-                    session.appStore?.closeTrackInfoPanel()
-                }
-            }
-        )
-    }
-
     var body: some View {
-        ZStack {
-            Color.clear
-                .sheet(isPresented: isSheetPresented) {
-                    if let modal = activeSheetModal,
-                       let uiState = session.uiState,
-                       let store = session.appStore {
+        Color.clear
+            .sheet(isPresented: isSheetPresented) {
+                if let uiState = session.uiState,
+                   let store = session.appStore {
+                    if let modal = activeSheetModal {
                         ActiveModalSheetRouter(
                             modal: modal,
                             uiState: uiState,
@@ -70,31 +67,7 @@ struct ModalHostView: View {
                             onLogout: { session.logout() }
                         )
                         .tint(session.appearance.accentColor)
-                    }
-                }
-                .alert(
-                    session.strings.languageChangeTitle,
-                    isPresented: isLanguageAlertPresented
-                ) {
-                    Button(session.strings.cancel, role: .cancel) {
-                        session.appStore?.closeModal()
-                    }
-                    Button(session.strings.confirm) {
-                        if let target = confirmLanguageTarget {
-                            session.appStore?.confirmLangChange(targetLang: target)
-                        }
-                    }
-                } message: {
-                    let isEnglish = confirmLanguageTarget?.lowercased() == "en"
-                    let langName = isEnglish ? session.strings.languageEnglish : session.strings.languageRussian
-                    Text(session.strings.languageChangeMessage(languageName: langName))
-                }
-
-            Color.clear
-                .sheet(isPresented: isTrackInfoPresented) {
-                    if let panel = session.uiState?.trackInfoPanel,
-                       let uiState = session.uiState,
-                       let store = session.appStore {
+                    } else if let panel = uiState.trackInfoPanel {
                         TrackInfoPanelSheetView(
                             panel: panel,
                             uiState: uiState,
@@ -104,7 +77,24 @@ struct ModalHostView: View {
                         .tint(session.appearance.accentColor)
                     }
                 }
-        }
+            }
+            .alert(
+                session.strings.languageChangeTitle,
+                isPresented: isLanguageAlertPresented
+            ) {
+                Button(session.strings.cancel, role: .cancel) {
+                    session.appStore?.closeModal()
+                }
+                Button(session.strings.confirm) {
+                    if let target = confirmLanguageTarget {
+                        session.appStore?.confirmLangChange(targetLang: target)
+                    }
+                }
+            } message: {
+                let isEnglish = confirmLanguageTarget?.lowercased() == "en"
+                let langName = isEnglish ? session.strings.languageEnglish : session.strings.languageRussian
+                Text(session.strings.languageChangeMessage(languageName: langName))
+            }
     }
 }
 
@@ -373,9 +363,10 @@ private struct TrackMenuSheetView: View {
                     }
                 }
 
-                if !uiState.userPlaylists.isEmpty {
+                let targetPlaylists = uiState.userPlaylists.filter { $0.kind != "3" }
+                if !targetPlaylists.isEmpty {
                     Section(strings.addToPlaylist) {
-                        ForEach(uiState.userPlaylists, id: \.kind) { playlist in
+                        ForEach(Array(targetPlaylists.enumerated()), id: \.offset) { _, playlist in
                             Button {
                                 store.addTrackToPlaylist(track: track, playlist: playlist)
                                 store.closeModal()
@@ -859,13 +850,17 @@ private struct ShortcutsSheetView: View {
         NavigationStack {
             List {
                 ForEach(HotkeyAction.allCases, id: \.id) { action in
-                    let rawSlots = uiState.hotkeys[action] ?? action.defaultKeys
-                    let labels: [String] = rawSlots.compactMap { slot in
-                        if let name = slot as? String, !name.isEmpty {
-                            return HotkeyKeyCatalog.shared.labelForName(name: name)
+                    let labels: [String] = {
+                        if let slots = uiState.hotkeys[action] {
+                            return slots.compactMap { slot in
+                                guard let name = slot as? String, !name.isEmpty else { return nil }
+                                return HotkeyKeyCatalog.shared.labelForName(name: name)
+                            }
                         }
-                        return nil
-                    }
+                        return action.defaultKeys
+                            .filter { !$0.isEmpty }
+                            .map { HotkeyKeyCatalog.shared.labelForName(name: $0) }
+                    }()
                     HStack {
                         Text(strings.hotkeyLabel(action: action))
                             .font(.subheadline)
