@@ -27,7 +27,6 @@ sealed interface AppRoute {
     data class Grid(val title: String, val cards: List<Card> = emptyList(), val target: String = "") : AppRoute
     data object Chart : AppRoute
     data object History : AppRoute
-    data object Profile : AppRoute
     data class ArtistFamiliar(val artistId: String, val artistName: String) : AppRoute
     data class Landing(val skeletonId: String, val title: String = "") : AppRoute
 }

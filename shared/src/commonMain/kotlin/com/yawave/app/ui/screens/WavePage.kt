@@ -1,6 +1,8 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.localizeWaveText
 import androidx.compose.animation.animateColorAsState
@@ -10,16 +12,19 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -727,53 +732,84 @@ fun WavePage(
                             }
                         }
                         Spacer(Modifier.height(stageMetrics.titleToPlayGap))
-                        if (!isPlayingWave) {
-                            val mobilePlayInteraction = remember { MutableInteractionSource() }
-                            val mobilePlayPressed by mobilePlayInteraction.collectIsPressedAsState()
-                            val mobilePlayScale by animateFloatAsState(
-                                targetValue = if (mobilePlayPressed) 0.92f else 1f,
-                                animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-                                label = "mobileWavePlayScale",
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(stageMetrics.playButtonSize)
-                                    .scale(mobilePlayScale)
-                                    .clip(CircleShape)
-                                    .background(colors.controlsColorPrimaryDefaultEnabled, CircleShape)
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable(
-                                        interactionSource = mobilePlayInteraction,
-                                        indication = null,
-                                    ) {
-                                        if (currentTrack != null) store.togglePlayPause() else store.playWave()
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                YaIcon(
-                                    icon = YaIconId.PlayBig,
-                                    size = stageMetrics.playIconSize,
-                                    tint = colors.controlsColorPrimaryOnDefaultEnabled,
-                                    contentDescription = strings.play,
+                        AnimatedContent(
+                            targetState = isPlayingWave,
+                            transitionSpec = {
+                                (fadeIn(tween(240)) + scaleIn(
+                                    initialScale = 0.72f,
+                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                                )).togetherWith(
+                                    fadeOut(tween(180)) + scaleOut(
+                                        targetScale = 0.72f,
+                                        animationSpec = tween(200),
+                                    ),
+                                ).using(SizeTransform(clip = false))
+                            },
+                            contentAlignment = Alignment.Center,
+                            label = "mobileWaveHeroMorph",
+                        ) { playing ->
+                            if (!playing) {
+                                val mobilePlayInteraction = remember { MutableInteractionSource() }
+                                val mobilePlayPressed by mobilePlayInteraction.collectIsPressedAsState()
+                                val mobilePlayScale by animateFloatAsState(
+                                    targetValue = if (mobilePlayPressed) 0.92f else 1f,
+                                    animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                                    label = "mobileWavePlayScale",
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .size(stageMetrics.playButtonSize)
+                                        .scale(mobilePlayScale)
+                                        .clip(CircleShape)
+                                        .background(colors.controlsColorPrimaryDefaultEnabled, CircleShape)
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable(
+                                            interactionSource = mobilePlayInteraction,
+                                            indication = null,
+                                        ) {
+                                            if (currentTrack != null) store.togglePlayPause() else store.playWave()
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    YaIcon(
+                                        icon = YaIconId.PlayBig,
+                                        size = stageMetrics.playIconSize,
+                                        tint = colors.controlsColorPrimaryOnDefaultEnabled,
+                                        contentDescription = strings.play,
+                                    )
+                                }
+                            } else if (currentTrack != null && shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover)) {
+                                CoverImage(
+                                    url = currentTrack.cover,
+                                    size = stageMetrics.coverSize,
+                                    cornerRadius = 16.dp,
+                                    requestPx = 400,
+                                    modifier = Modifier
+                                        .graphicsLayer { translationX = waveSwipeController.offsetX.value }
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable { store.setFullscreen(true) },
+                                )
+                            } else {
+                                Spacer(Modifier.size(0.dp))
                             }
-                        } else if (shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover)) {
-                            CoverImage(
-                                url = currentTrack.cover,
-                                size = stageMetrics.coverSize,
-                                cornerRadius = 14.dp,
-                                requestPx = 400,
-                                modifier = Modifier
-                                    .graphicsLayer { translationX = waveSwipeController.offsetX.value }
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { store.setFullscreen(true) },
-                            )
                         }
                         if (currentTrack != null) {
-                            if (!isPlayingWave || shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover)) {
-                                Spacer(Modifier.height(stageMetrics.playToPillGap))
-                            }
+                            val playToPillGap by animateDpAsState(
+                                targetValue = if (!isPlayingWave || shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover)) {
+                                    stageMetrics.playToPillGap
+                                } else {
+                                    0.dp
+                                },
+                                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                                label = "mobileWavePlayToPillGap",
+                            )
+                            Spacer(Modifier.height(playToPillGap))
                             val progress = state.player.progress.coerceIn(0f, 1f)
+                            val animatedProgress by animateFloatAsState(
+                                targetValue = progress,
+                                animationSpec = tween(durationMillis = 220, easing = LinearEasing),
+                                label = "mobileWavePillProgress",
+                            )
                             val bubbleBg = if (stagePalette.useDarkContent) {
                                 stagePalette.mobilePillBg
                             } else {
@@ -796,139 +832,79 @@ fun WavePage(
                                 Color.White.copy(alpha = 0.90f)
                             }
                             val likeTint = if (isLiked) Color(0xFFFF3B30) else bubbleIconTint
+                            val likeInteraction = remember { MutableInteractionSource() }
+                            val likePressed by likeInteraction.collectIsPressedAsState()
+                            val likeScale by animateFloatAsState(
+                                targetValue = if (likePressed) 0.90f else 1f,
+                                animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                                label = "mobileWaveLikeScale",
+                            )
+                            val pillTextEndPadding by animateDpAsState(
+                                targetValue = if (isPlayingWave) 16.dp else 4.dp,
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                label = "mobileWavePillTextEndPadding",
+                            )
 
-                            if (isPlayingWave) {
-                                Row(
-                                    modifier = Modifier
-                                        .widthIn(max = 380.dp)
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                            Row(
+                                modifier = Modifier
+                                    .widthIn(max = 380.dp)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AnimatedVisibility(
+                                    visible = isPlayingWave,
+                                    enter = expandHorizontally(
+                                        expandFrom = Alignment.Start,
+                                        animationSpec = tween(280, easing = FastOutSlowInEasing),
+                                    ) + fadeIn(tween(220)) + scaleIn(
+                                        initialScale = 0.75f,
+                                        animationSpec = tween(260),
+                                    ),
+                                    exit = shrinkHorizontally(
+                                        shrinkTowards = Alignment.Start,
+                                        animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                    ) + fadeOut(tween(160)) + scaleOut(
+                                        targetScale = 0.75f,
+                                        animationSpec = tween(200),
+                                    ),
                                 ) {
-                                    val pillPlayInteraction = remember { MutableInteractionSource() }
-                                    val pillPlayPressed by pillPlayInteraction.collectIsPressedAsState()
-                                    val pillPlayScale by animateFloatAsState(
-                                        targetValue = if (pillPlayPressed) 0.90f else 1f,
-                                        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-                                        label = "mobileWavePillPlayScale",
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(56.dp)
-                                            .scale(pillPlayScale)
-                                            .clip(CircleShape)
-                                            .background(bubbleBg, CircleShape)
-                                            .border(1.dp, bubbleBorder, CircleShape)
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable(
-                                                interactionSource = pillPlayInteraction,
-                                                indication = null,
-                                            ) { store.togglePlayPause() },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        YaIcon(
-                                            icon = YaIconId.Pause,
-                                            size = 24.dp,
-                                            tint = bubbleIconTint,
-                                            contentDescription = strings.pause,
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        val pillPlayInteraction = remember { MutableInteractionSource() }
+                                        val pillPlayPressed by pillPlayInteraction.collectIsPressedAsState()
+                                        val pillPlayScale by animateFloatAsState(
+                                            targetValue = if (pillPlayPressed) 0.90f else 1f,
+                                            animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                                            label = "mobileWavePillPlayScale",
                                         )
-                                    }
-
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(56.dp)
-                                            .clip(RoundedCornerShape(28.dp))
-                                            .background(bubbleBg, RoundedCornerShape(28.dp))
-                                            .border(1.dp, bubbleBorder, RoundedCornerShape(28.dp))
-                                            .horizontalTrackSwipe(
-                                                enabled = true,
-                                                controller = waveSwipeController,
-                                                onPrev = store::prevTrack,
-                                                onNext = store::nextTrack,
-                                            )
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable { store.setFullscreen(true) },
-                                    ) {
-                                        if (progress > 0f) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxHeight()
-                                                    .fillMaxWidth(progress)
-                                                    .background(bubbleFill),
-                                            )
-                                        }
-                                        Row(
+                                        Box(
                                             modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(horizontal = 16.dp)
-                                                .graphicsLayer { translationX = waveSwipeController.offsetX.value },
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                                .size(56.dp)
+                                                .scale(pillPlayScale)
+                                                .clip(CircleShape)
+                                                .background(bubbleBg, CircleShape)
+                                                .border(1.dp, bubbleBorder, CircleShape)
+                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                .clickable(
+                                                    interactionSource = pillPlayInteraction,
+                                                    indication = null,
+                                                ) { store.togglePlayPause() },
+                                            contentAlignment = Alignment.Center,
                                         ) {
-                                            key(currentTrack.id, currentTrack.title) {
-                                                Text(
-                                                    text = currentTrack.title,
-                                                    fontFamily = typo.headlineFontFamily,
-                                                    color = bubbleText,
-                                                    fontSize = 16.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier
-                                                        .weight(1f, fill = false)
-                                                        .basicMarquee(
-                                                            iterations = Int.MAX_VALUE,
-                                                            animationMode = MarqueeAnimationMode.Immediately,
-                                                            repeatDelayMillis = 1200,
-                                                            initialDelayMillis = 1200,
-                                                            spacing = MarqueeSpacing(40.dp),
-                                                            velocity = 36.dp,
-                                                        ),
-                                                )
-                                            }
-                                            if (currentTrack.explicit) {
-                                                ExplicitMark(tint = bubbleText.copy(alpha = 0.65f))
-                                            }
+                                            YaIcon(
+                                                icon = YaIconId.Pause,
+                                                size = 24.dp,
+                                                tint = bubbleIconTint,
+                                                contentDescription = strings.pause,
+                                            )
                                         }
-                                    }
-
-                                    val likeInteraction = remember { MutableInteractionSource() }
-                                    val likePressed by likeInteraction.collectIsPressedAsState()
-                                    val likeScale by animateFloatAsState(
-                                        targetValue = if (likePressed) 0.90f else 1f,
-                                        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-                                        label = "mobileWaveLikeScale",
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(56.dp)
-                                            .scale(likeScale)
-                                            .clip(CircleShape)
-                                            .background(bubbleBg, CircleShape)
-                                            .border(1.dp, bubbleBorder, CircleShape)
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable(
-                                                interactionSource = likeInteraction,
-                                                indication = null,
-                                            ) { store.toggleLike(currentTrack) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        YaIcon(
-                                            icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
-                                            size = 22.dp,
-                                            tint = likeTint,
-                                            contentDescription = if (isLiked) strings.unlike else strings.like,
-                                        )
+                                        Spacer(Modifier.width(10.dp))
                                     }
                                 }
-                            } else {
+
                                 Box(
                                     modifier = Modifier
-                                        .widthIn(max = 360.dp)
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 8.dp)
+                                        .weight(1f)
                                         .height(56.dp)
                                         .clip(RoundedCornerShape(28.dp))
                                         .background(bubbleBg, RoundedCornerShape(28.dp))
@@ -942,62 +918,134 @@ fun WavePage(
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .clickable { store.setFullscreen(true) },
                                 ) {
-                                    if (progress > 0f) {
+                                    if (animatedProgress > 0f) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxHeight()
-                                                .fillMaxWidth(progress)
+                                                .fillMaxWidth(animatedProgress)
                                                 .background(bubbleFill),
                                         )
                                     }
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(horizontal = 56.dp)
-                                            .graphicsLayer { translationX = waveSwipeController.offsetX.value },
+                                        modifier = Modifier.fillMaxSize(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                                     ) {
-                                        key(currentTrack.id, currentTrack.title) {
-                                            Text(
-                                                text = currentTrack.title,
-                                                fontFamily = typo.headlineFontFamily,
-                                                color = bubbleText,
-                                                fontSize = 17.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier
-                                                    .weight(1f, fill = false)
-                                                    .basicMarquee(
-                                                        iterations = Int.MAX_VALUE,
-                                                        animationMode = MarqueeAnimationMode.Immediately,
-                                                        repeatDelayMillis = 1200,
-                                                        initialDelayMillis = 1200,
-                                                        spacing = MarqueeSpacing(40.dp),
-                                                        velocity = 36.dp,
-                                                    ),
-                                            )
+                                        AnimatedContent(
+                                            targetState = isPlayingWave,
+                                            transitionSpec = {
+                                                fadeIn(tween(200)) togetherWith fadeOut(tween(160))
+                                            },
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(start = 16.dp, end = pillTextEndPadding)
+                                                .graphicsLayer { translationX = waveSwipeController.offsetX.value },
+                                            label = "mobileWavePillTextMorph",
+                                        ) { playing ->
+                                            val pillDisplayTitle = if (!playing && currentTrack.artists.isNotBlank()) {
+                                                "${currentTrack.artists} — ${currentTrack.title}"
+                                            } else {
+                                                currentTrack.title
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                            ) {
+                                                key(currentTrack.id, pillDisplayTitle) {
+                                                    Text(
+                                                        text = pillDisplayTitle,
+                                                        fontFamily = typo.headlineFontFamily,
+                                                        color = bubbleText,
+                                                        fontSize = 16.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier
+                                                            .weight(1f, fill = false)
+                                                            .basicMarquee(
+                                                                iterations = Int.MAX_VALUE,
+                                                                animationMode = MarqueeAnimationMode.Immediately,
+                                                                repeatDelayMillis = 1200,
+                                                                initialDelayMillis = 1200,
+                                                                spacing = MarqueeSpacing(40.dp),
+                                                                velocity = 36.dp,
+                                                            ),
+                                                    )
+                                                }
+                                                if (playing && currentTrack.explicit) {
+                                                    ExplicitMark(tint = bubbleText.copy(alpha = 0.65f))
+                                                }
+                                            }
                                         }
-                                        if (currentTrack.explicit) {
-                                            ExplicitMark(tint = bubbleText.copy(alpha = 0.65f))
+                                        AnimatedVisibility(
+                                            visible = !isPlayingWave,
+                                            enter = fadeIn(tween(200)) + expandHorizontally(),
+                                            exit = fadeOut(tween(140)) + shrinkHorizontally(),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(56.dp)
+                                                    .scale(likeScale)
+                                                    .clip(CircleShape)
+                                                    .pointerHoverIcon(PointerIcon.Hand)
+                                                    .clickable(
+                                                        interactionSource = likeInteraction,
+                                                        indication = null,
+                                                    ) { store.toggleLike(currentTrack) },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                YaIcon(
+                                                    icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                                                    size = 22.dp,
+                                                    tint = likeTint,
+                                                    contentDescription = if (isLiked) strings.unlike else strings.like,
+                                                )
+                                            }
                                         }
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.CenterEnd)
-                                            .size(56.dp)
-                                            .clip(CircleShape)
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable { store.toggleLike(currentTrack) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        YaIcon(
-                                            icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
-                                            size = 22.dp,
-                                            tint = likeTint,
-                                            contentDescription = if (isLiked) strings.unlike else strings.like,
-                                        )
+                                }
+
+                                AnimatedVisibility(
+                                    visible = isPlayingWave,
+                                    enter = expandHorizontally(
+                                        expandFrom = Alignment.End,
+                                        animationSpec = tween(280, easing = FastOutSlowInEasing),
+                                    ) + fadeIn(tween(220)) + scaleIn(
+                                        initialScale = 0.75f,
+                                        animationSpec = tween(260),
+                                    ),
+                                    exit = shrinkHorizontally(
+                                        shrinkTowards = Alignment.End,
+                                        animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                    ) + fadeOut(tween(160)) + scaleOut(
+                                        targetScale = 0.75f,
+                                        animationSpec = tween(200),
+                                    ),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Spacer(Modifier.width(10.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .scale(likeScale)
+                                                .clip(CircleShape)
+                                                .background(bubbleBg, CircleShape)
+                                                .border(1.dp, bubbleBorder, CircleShape)
+                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                .clickable(
+                                                    interactionSource = likeInteraction,
+                                                    indication = null,
+                                                ) { store.toggleLike(currentTrack) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            YaIcon(
+                                                icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                                                size = 22.dp,
+                                                tint = likeTint,
+                                                contentDescription = if (isLiked) strings.unlike else strings.like,
+                                            )
+                                        }
                                     }
                                 }
                             }

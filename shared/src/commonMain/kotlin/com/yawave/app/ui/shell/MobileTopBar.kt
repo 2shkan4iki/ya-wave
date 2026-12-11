@@ -2,7 +2,6 @@ package com.yawave.app.ui.shell
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,16 +34,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
@@ -55,7 +49,6 @@ import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.SettingsSection
-import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.theme.YaWaveTheme
 
 internal val MOBILE_TOP_BAR_HEIGHT = 52.dp
@@ -97,7 +90,6 @@ private fun defaultMobileRouteTitle(
     is AppRoute.Grid -> route.title
     AppRoute.Chart -> strings.chart
     AppRoute.History -> strings.listeningHistory
-    AppRoute.Profile -> strings.navProfile
     is AppRoute.ArtistFamiliar -> route.artistName.ifBlank { strings.familiarToYou }
     is AppRoute.Landing -> route.title.ifBlank { strings.navSectionFallback }
 }
@@ -107,17 +99,8 @@ fun MobileTopBar(
     state: AppUiState,
     controller: MobileTopBarController,
     onBack: () -> Unit,
-    onGoHome: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenProfile: () -> Unit = {},
-    onOpenHistory: () -> Unit,
-    onToggleTheme: () -> Unit,
-    onSetDarkTheme: (Boolean) -> Unit,
-    onSetThemeMode: (ThemeMode) -> Unit,
-    onSelectLang: (String) -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenShortcuts: () -> Unit,
-    onLogout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -177,7 +160,7 @@ fun MobileTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            // Left controls: Account avatar on top-level tabs; Back + Home on nested routes
+            // Left controls: Account avatar on top-level tabs; Back on nested routes
             if (isTopLevel) {
                 val plusBrush = remember {
                     Brush.linearGradient(
@@ -218,30 +201,16 @@ fun MobileTopBar(
                     }
                 }
             } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                MobileTopBarIconButton(
+                    onClick = onBack,
+                    backgroundColor = buttonBg,
                 ) {
-                    MobileTopBarIconButton(
-                        onClick = onBack,
-                        backgroundColor = buttonBg,
-                    ) {
-                        YaIcon(
-                            icon = YaIconId.ArrowLeft,
-                            size = 20.dp,
-                            tint = iconTint,
-                            contentDescription = strings.back,
-                        )
-                    }
-                    MobileTopBarIconButton(
-                        onClick = onGoHome,
-                        backgroundColor = buttonBg,
-                    ) {
-                        MobileHomeIcon(
-                            tint = iconTint,
-                            size = 19.dp,
-                        )
-                    }
+                    YaIcon(
+                        icon = YaIconId.ArrowLeft,
+                        size = 20.dp,
+                        tint = iconTint,
+                        contentDescription = strings.back,
+                    )
                 }
             }
 
@@ -354,35 +323,5 @@ private fun MobileTopBarIconButton(
         contentAlignment = Alignment.Center,
     ) {
         content()
-    }
-}
-
-@Composable
-private fun MobileHomeIcon(
-    tint: Color,
-    size: Dp = 19.dp,
-) {
-    Canvas(modifier = Modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val strokeWidth = (w * 0.1f).coerceAtLeast(1.6f)
-        val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val roof = Path().apply {
-            moveTo(w * 0.14f, h * 0.48f)
-            lineTo(w * 0.50f, h * 0.16f)
-            lineTo(w * 0.86f, h * 0.48f)
-        }
-        drawPath(roof, color = tint, style = stroke)
-        val body = Path().apply {
-            moveTo(w * 0.24f, h * 0.44f)
-            lineTo(w * 0.24f, h * 0.84f)
-            lineTo(w * 0.42f, h * 0.84f)
-            lineTo(w * 0.42f, h * 0.62f)
-            lineTo(w * 0.58f, h * 0.62f)
-            lineTo(w * 0.58f, h * 0.84f)
-            lineTo(w * 0.76f, h * 0.84f)
-            lineTo(w * 0.76f, h * 0.44f)
-        }
-        drawPath(body, color = tint, style = stroke)
     }
 }

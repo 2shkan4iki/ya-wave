@@ -871,7 +871,7 @@ class AppStore(
             AppRoute.Chart -> loadChart()
             AppRoute.History -> loadHistory()
             is AppRoute.Landing -> loadLanding(route.skeletonId)
-            AppRoute.Profile, AppRoute.Settings, is AppRoute.SettingsDetail, is AppRoute.Grid -> Unit
+            AppRoute.Settings, is AppRoute.SettingsDetail, is AppRoute.Grid -> Unit
         }
     }
 

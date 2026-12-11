@@ -111,14 +111,66 @@ internal class LibraryController(
     fun toggleDislike(track: Track) {
         val uid = store._state.value.uid
         val currentlyDisliked = track.id in store._state.value.dislikedTrackIds
+        val wasOnDislikes = store._state.value.listPage.target == "dislikes"
+        val previousCachedDislikes = store._state.value.cachedListPages["dislikes"]
+        val previousListTracks = store._state.value.listPage.tracks
         store._state.update { st ->
             val next = st.dislikedTrackIds.toMutableSet()
             if (currentlyDisliked) next.remove(track.id) else next.add(track.id)
-            st.copy(dislikedTrackIds = next)
+            val nextListPage = if (currentlyDisliked && st.listPage.target == "dislikes") {
+                st.listPage.copy(
+                    tracks = st.listPage.tracks.filterNot { it.id == track.id },
+                )
+            } else {
+                st.listPage
+            }
+            val nextCachedListPages = if (currentlyDisliked) {
+                val cachedDislikes = st.cachedListPages["dislikes"]
+                if (cachedDislikes != null) {
+                    st.cachedListPages + (
+                        "dislikes" to cachedDislikes.copy(
+                            tracks = cachedDislikes.tracks.filterNot { it.id == track.id },
+                        )
+                    )
+                } else {
+                    st.cachedListPages
+                }
+            } else {
+                st.cachedListPages
+            }
+            st.copy(
+                dislikedTrackIds = next,
+                listPage = nextListPage,
+                cachedListPages = nextCachedListPages,
+            )
         }
         if (uid.isNotEmpty()) {
             store.scope.launch {
-                store.api.dislike(uid, track.fullId(), remove = currentlyDisliked)
+                store.api.dislike(uid, track.fullId(), remove = currentlyDisliked).onFailure { err ->
+                    store._state.update { st ->
+                        val revert = st.dislikedTrackIds.toMutableSet()
+                        if (currentlyDisliked) revert.add(track.id) else revert.remove(track.id)
+                        val revertedListPage = if (currentlyDisliked && wasOnDislikes && st.listPage.target == "dislikes") {
+                            st.listPage.copy(tracks = previousListTracks)
+                        } else {
+                            st.listPage
+                        }
+                        val revertedCached = if (currentlyDisliked && previousCachedDislikes != null) {
+                            st.cachedListPages + ("dislikes" to previousCachedDislikes)
+                        } else {
+                            st.cachedListPages
+                        }
+                        st.copy(
+                            dislikedTrackIds = revert,
+                            listPage = revertedListPage,
+                            cachedListPages = revertedCached,
+                        )
+                    }
+                    store.showToast(
+                        err.message?.takeIf { it.isNotBlank() }
+                            ?: if (currentlyDisliked) store.strings.removeFromDisliked else store.strings.dislike,
+                    )
+                }
             }
         }
     }

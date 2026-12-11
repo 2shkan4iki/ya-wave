@@ -416,10 +416,14 @@ fun AppShell(
                 LocalMobileTopBarController provides mobileTopBarController,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    val noOverlayOpen = state.activeModal == null &&
+                        !state.player.fullscreenOpen &&
+                        state.trackInfoPanel == null
                     MobileSwipeBackContainer(
-                        enabled = state.canBack || !isMobileTopLevelRoute(state.route),
+                        enabled = noOverlayOpen && (state.canBack || !isMobileTopLevelRoute(state.route)),
                         onBack = handleSwipeBack,
-                        previousContent = if (state.canBack && previousPageContent != null) {
+                        routeKey = state.route,
+                        previousContent = if (noOverlayOpen && state.canBack && previousPageContent != null) {
                             { previousPageContent() }
                         } else {
                             null
@@ -449,17 +453,8 @@ fun AppShell(
                                 state = state,
                                 controller = mobileTopBarController,
                                 onBack = handleMobileBack,
-                                onGoHome = { store.navigate(AppRoute.Wave) },
                                 onOpenSearch = { store.navigate(AppRoute.Search) },
-                                onOpenProfile = { store.navigate(AppRoute.Profile) },
-                                onOpenHistory = { store.navigate(AppRoute.History) },
-                                onToggleTheme = store::toggleTheme,
-                                onSetDarkTheme = store::setDarkTheme,
-                                onSetThemeMode = store::setThemeMode,
-                                onSelectLang = store::requestLangChange,
-                                onOpenSettings = { store.navigate(AppRoute.Settings) },
-                                onOpenShortcuts = { store.openModal(ActiveModal.Shortcuts) },
-                                onLogout = onLogout,
+                                onOpenProfile = { store.navigate(AppRoute.Settings) },
                             )
                         }
                     }

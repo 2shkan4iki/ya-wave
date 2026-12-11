@@ -2,6 +2,7 @@ package com.yawave.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.shell.LocalIsMobileLayout
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -689,7 +690,7 @@ fun <T> Shelf(
     val scope = rememberCoroutineScope()
     val canPrev by remember(listState) { derivedStateOf { listState.canScrollBackward } }
     val canNext by remember(listState) { derivedStateOf { listState.canScrollForward } }
-    val showArrows = canPrev || canNext
+    val showArrows = !LocalIsMobileLayout.current && (canPrev || canNext)
 
     Column(modifier = modifier.fillMaxWidth()) {
         BlockHeader(

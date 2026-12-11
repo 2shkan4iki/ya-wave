@@ -51,7 +51,6 @@ import com.yawave.app.ui.screens.HistoryPage
 import com.yawave.app.ui.screens.LandingPage
 import com.yawave.app.ui.screens.ListPage
 import com.yawave.app.ui.screens.MobileArtistFamiliarScreen
-import com.yawave.app.ui.screens.MobileProfileScreen
 import com.yawave.app.ui.screens.ModalOverlay
 import com.yawave.app.ui.screens.MyArtistsPage
 import com.yawave.app.ui.screens.SearchPage
@@ -308,7 +307,6 @@ private fun RenderRoute(
         is AppRoute.Grid -> GridPage(route.title, route.cards, uiState, appStore, narrow)
         AppRoute.Chart -> ChartPage(uiState, appStore, narrow)
         AppRoute.History -> HistoryPage(uiState, appStore, narrow)
-        AppRoute.Profile -> MobileProfileScreen(uiState, appStore, onLogout = authController::logout)
         is AppRoute.ArtistFamiliar -> MobileArtistFamiliarScreen(uiState, appStore)
         is AppRoute.Landing -> LandingPage(route.skeletonId, route.title.ifEmpty { strings.navSectionFallback }, uiState, appStore, narrow)
     }

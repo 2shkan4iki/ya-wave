@@ -38,7 +38,7 @@ class MobileAdaptationTest {
         assertEquals(AppRoute.Wave, router.current)
         assertNull(router.previousRoute)
 
-        router.navigate(AppRoute.Profile)
+        router.navigate(AppRoute.Settings)
         assertEquals(AppRoute.Wave, router.previousRoute)
         router.reset(AppRoute.Search)
         assertEquals(AppRoute.Search, router.current)

@@ -20,6 +20,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,7 +44,9 @@ import androidx.compose.ui.unit.dp
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -74,6 +77,7 @@ fun MobileSwipeBackContainer(
     enabled: Boolean,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    routeKey: Any = Unit,
     previousContent: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -86,11 +90,19 @@ fun MobileSwipeBackContainer(
     val offsetX = remember { Animatable(0f) }
     var containerWidthPx by remember { mutableFloatStateOf(0f) }
     var isAnimatingCompletion by remember { mutableStateOf(false) }
+    var completionToken by remember { mutableIntStateOf(0) }
     val edgeWidthPx = with(density) { MOBILE_SWIPE_BACK_EDGE_DP.dp.toPx() }
     val velocityThresholdPx = with(density) { MOBILE_SWIPE_BACK_VELOCITY_DP_PER_SEC.dp.toPx() }
 
     val colors = YaWaveTheme.colors
     val isDark = YaWaveTheme.isDark
+
+    LaunchedEffect(routeKey) {
+        if (isAnimatingCompletion) {
+            offsetX.snapTo(0f)
+            isAnimatingCompletion = false
+        }
+    }
 
     LaunchedEffect(enabled) {
         if (!enabled && !isAnimatingCompletion && offsetX.value != 0f) {
@@ -155,6 +167,7 @@ fun MobileSwipeBackContainer(
                         if (trigger) {
                             if (hasPreviousContent) {
                                 isAnimatingCompletion = true
+                                val token = ++completionToken
                                 scope.launch {
                                     try {
                                         offsetX.animateTo(
@@ -162,9 +175,16 @@ fun MobileSwipeBackContainer(
                                             animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                                         )
                                         currentOnBack()
-                                        offsetX.snapTo(0f)
-                                    } finally {
-                                        isAnimatingCompletion = false
+                                        delay(250)
+                                        if (isAnimatingCompletion && completionToken == token) {
+                                            offsetX.snapTo(0f)
+                                            isAnimatingCompletion = false
+                                        }
+                                    } catch (e: CancellationException) {
+                                        if (completionToken == token) {
+                                            isAnimatingCompletion = false
+                                        }
+                                        throw e
                                     }
                                 }
                             } else {
