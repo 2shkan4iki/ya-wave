@@ -37,12 +37,14 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.yawave.app.auth.openBrowserUrl
 import com.yawave.app.network.ApiLinks
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
@@ -51,6 +53,8 @@ import com.yawave.app.ui.components.BlockHeader
 import com.yawave.app.ui.components.CardTile
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.MobileArtistAboutSheetContent
+import com.yawave.app.ui.components.MobileArtistMenuSheetContent
 import com.yawave.app.ui.components.MobileHeroAction
 import com.yawave.app.ui.components.MobileHeroActionBar
 import com.yawave.app.ui.components.MobileTrackColumnsGrid
@@ -62,6 +66,7 @@ import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaDropdownMenuItem
 import com.yawave.app.ui.components.YaDropdownPopover
 import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.YaMobileBottomSheetOverlay
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.resolveCoverUrl
@@ -89,6 +94,8 @@ fun ArtistPage(
     val listState = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
     val platformShare = com.yawave.app.ui.shell.rememberPlatformShare()
+    val uriHandler = LocalUriHandler.current
+    var artistAboutOpen by remember(artist?.id) { mutableStateOf(false) }
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
     val density = LocalDensity.current
@@ -105,18 +112,17 @@ fun ArtistPage(
         contextMenu = if (artist != null) {
             val isArtistDisliked = artist.id in state.dislikedArtistIds
             { expanded, onDismiss ->
-                YaDropdownPopover(
+                YaMobileBottomSheetOverlay(
                     expanded = expanded,
                     onDismissRequest = onDismiss,
-                    preferAbove = false,
-                    horizontalAlignment = Alignment.End,
-                    minWidth = 240.dp,
+                    backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
+                    maxHeightFraction = 0.85f,
                 ) {
-                    YaDropdownMenuItem(
-                        text = strings.myWaveByArtist,
-                        icon = YaIconId.Vibe,
-                        onClick = {
-                            onDismiss()
+                    MobileArtistMenuSheetContent(
+                        artist = artist,
+                        isDisliked = isArtistDisliked,
+                        onDismiss = onDismiss,
+                        onStartWave = {
                             store.playWave(
                                 seedOverride = listOf("artist:${artist.id}"),
                                 titleOverride = artist.name,
@@ -124,20 +130,7 @@ fun ArtistPage(
                             )
                             store.navigate(AppRoute.Wave)
                         },
-                    )
-                    YaDropdownMenuItem(
-                        text = strings.dislike,
-                        icon = if (isArtistDisliked) YaIconId.Disliked else YaIconId.Dislike,
-                        onClick = {
-                            onDismiss()
-                            store.toggleDislikeArtist(artist.id, artist.name)
-                        },
-                    )
-                    YaDropdownMenuItem(
-                        text = strings.share,
-                        icon = YaIconId.Share,
-                        onClick = {
-                            onDismiss()
+                        onShare = {
                             com.yawave.app.ui.shell.shareOrCopyLink(
                                 url = ApiLinks.artistLink(artist.id),
                                 title = artist.name,
@@ -147,6 +140,8 @@ fun ArtistPage(
                                 showCopiedToast = { store.showToast(strings.linkCopied) },
                             )
                         },
+                        onOpenAbout = { artistAboutOpen = true },
+                        onToggleDislike = { store.toggleDislikeArtist(artist.id, artist.name) },
                     )
                 }
             }
@@ -154,6 +149,24 @@ fun ArtistPage(
             null
         },
     )
+
+    if (narrow && artist != null) {
+        YaMobileBottomSheetOverlay(
+            expanded = artistAboutOpen,
+            onDismissRequest = { artistAboutOpen = false },
+            backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
+            maxHeightFraction = 0.92f,
+        ) {
+            MobileArtistAboutSheetContent(
+                artist = artist,
+                onDismiss = { artistAboutOpen = false },
+                onOpenUrl = { url ->
+                    runCatching { uriHandler.openUri(url) }
+                        .onFailure { openBrowserUrl(url) }
+                },
+            )
+        }
+    }
 
     LazyColumn(
         state = listState,

@@ -1174,6 +1174,48 @@ class AppStore(
         showToast(strings.trackAddedToEnd)
     }
 
+    fun playNextInQueue(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        if (_state.value.player.queue.isEmpty()) {
+            playQueue(tracks, 0)
+            showToast(strings.tracksAddedNext)
+            return
+        }
+        _state.update { st ->
+            val p = st.player
+            val insertAt = (p.index + 1).coerceAtMost(p.queue.size)
+            val nextQueue = p.queue.toMutableList().apply { addAll(insertAt, tracks) }
+            if (p.shuffle && shuffleOrder.isNotEmpty()) {
+                val shifted = shuffleOrder.map { i -> if (i >= insertAt) i + tracks.size else i }.toMutableList()
+                val curPos = shifted.indexOf(p.index)
+                val insertShufflePos = if (curPos >= 0) curPos + 1 else shifted.size
+                shifted.addAll(insertShufflePos, (insertAt until insertAt + tracks.size).toList())
+                shuffleOrder = shifted
+            }
+            st.copy(player = p.copy(queue = nextQueue))
+        }
+        showToast(strings.tracksAddedNext)
+    }
+
+    fun appendToQueue(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        _state.update { st ->
+            val p = st.player
+            val startIdx = p.queue.size
+            val nextQueue = p.queue + tracks
+            val nextIdx = if (p.index < 0) 0 else p.index
+            if (p.shuffle) {
+                shuffleOrder = if (shuffleOrder.isEmpty()) {
+                    buildShuffleOrder(nextQueue.size, nextIdx)
+                } else {
+                    shuffleOrder + (startIdx until startIdx + tracks.size)
+                }
+            }
+            st.copy(player = p.copy(queue = nextQueue, index = nextIdx))
+        }
+        showToast(strings.tracksAddedToEnd)
+    }
+
     fun play() {
         val p = _state.value.player
         if (p.currentTrack == null || !p.isPlaying) {

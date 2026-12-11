@@ -375,6 +375,7 @@ object JsonParsers {
             ?: albumOv?.year
         val kind = s(obj["type"]) ?: s(obj["albumType"]) ?: albumOv?.kind ?: ""
         val cover = albumOv?.cover ?: obj["coverUri"].asStr() ?: obj.pointer("/cover/uri").asStr()
+        val explicit = obj["contentWarning"].asStr() == "explicit" || (obj["explicit"].asBool() ?: false)
         val typeStr = strOf(obj, "type")
         val about = if (typeStr == "podcast" || typeStr == "audiobook" || typeStr == "fairy-tale") {
             val labels = obj["labels"].asArr().orEmpty().mapNotNull { l ->
@@ -409,6 +410,7 @@ object JsonParsers {
             artistCover = obj.pointer("/artists/0/cover/uri").asStr(),
             artistList = artistList,
             about = about,
+            explicit = explicit,
         )
     }
 

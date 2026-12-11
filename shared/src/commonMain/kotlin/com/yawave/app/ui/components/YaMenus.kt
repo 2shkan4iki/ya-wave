@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import com.yawave.app.network.ApiLinks
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
+import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.WaveSettingGroup
@@ -672,10 +673,74 @@ fun ListEntityDropdownMenu(
     onDeletePlaylist: () -> Unit,
     preferAbove: Boolean = false,
     horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+    entityTitle: String = "",
+    entitySubtitle: String = "",
+    coverUrl: String? = null,
+    artists: List<Named> = emptyList(),
+    artistDisplayName: String = "",
+    artistCover: String? = null,
+    isExplicit: Boolean = false,
+    onOpenArtist: ((String) -> Unit)? = null,
+    onPlayNext: (() -> Unit)? = null,
+    onAppendToQueue: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     // 0 = none, 1 = add to playlist, 2 = share
     var openSubmenu by remember(expanded, kind) { mutableStateOf(0) }
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
+
+    if (isMobile && (kind == ListEntityKind.Album || kind == ListEntityKind.Playlist)) {
+        YaMobileBottomSheetOverlay(
+            expanded = expanded,
+            onDismissRequest = {
+                openSubmenu = 0
+                onDismiss()
+            },
+            backgroundColor = YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover,
+            maxHeightFraction = 0.90f,
+        ) {
+            MobileListEntityMenuSheetContent(
+                kind = kind,
+                expanded = expanded,
+                title = entityTitle,
+                subtitle = entitySubtitle,
+                coverUrl = coverUrl,
+                artists = artists,
+                artistDisplayName = artistDisplayName,
+                artistCover = artistCover,
+                isExplicit = isExplicit,
+                isPinned = isPinned,
+                isLiked = isLiked,
+                isOwnPlaylist = isOwnPlaylist,
+                hasDescription = hasDescription,
+                ownPlaylists = ownPlaylists,
+                shareLink = shareLink,
+                onDismiss = {
+                    openSubmenu = 0
+                    onDismiss()
+                },
+                onOpenArtist = onOpenArtist,
+                onStartWave = onStartWave,
+                onPlayNext = onPlayNext,
+                onAppendToQueue = onAppendToQueue,
+                onTogglePin = onTogglePin,
+                onToggleLike = onToggleLike,
+                onPlayTrailer = onPlayTrailer,
+                onAddToPlaylist = onAddToPlaylist,
+                onCreatePlaylist = onCreatePlaylist,
+                onShare = if (shareLink.isNotBlank()) {
+                    { onCopyLink(shareLink) }
+                } else {
+                    null
+                },
+                onEditTitle = onEditTitle,
+                onEditDescription = onEditDescription,
+                onEditCover = onEditCover,
+                onDeletePlaylist = onDeletePlaylist,
+            )
+        }
+        return
+    }
 
     YaDropdownPopover(
         expanded = expanded,
@@ -858,7 +923,7 @@ fun ListEntityDropdownMenu(
 }
 
 @Composable
-private fun MenuSubmenuItem(
+internal fun MenuSubmenuItem(
     text: String,
     icon: YaIconId,
     expanded: Boolean,

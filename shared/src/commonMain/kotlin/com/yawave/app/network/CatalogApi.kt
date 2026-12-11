@@ -26,8 +26,10 @@ import com.yawave.app.network.JsonParsers.s
 import com.yawave.app.network.JsonParsers.strOf
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Artist
+import com.yawave.app.network.model.ArtistDonation
 import com.yawave.app.network.model.ArtistFamiliarData
 import com.yawave.app.network.model.ArtistFull
+import com.yawave.app.network.model.ArtistLink
 import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.ChartTrack
 import com.yawave.app.network.model.Lyrics
@@ -215,6 +217,46 @@ suspend fun YaMusicApi.artistFull(id: String): Result<ArtistFull> = runCatching 
     fun byYear(list: List<Card>): List<Card> =
         list.sortedByDescending { c -> c.year.take(4).toIntOrNull() ?: 0 }
 
+    val description = listOfNotNull(
+        info.pointer("/artist/description/text").asStr(),
+        info.pointer("/description/text").asStr(),
+        info.pointer("/artist/description").asStr(),
+        info.asObj()?.get("description").asStr(),
+    ).firstOrNull { it.isNotEmpty() }?.let(::plainText).orEmpty()
+
+    val links = (info.pointer("/artist/links").asArr() ?: info.asObj()?.get("links").asArr())
+        .orEmpty()
+        .map {
+            ArtistLink(
+                title = strOf(it, "title"),
+                href = strOf(it, "href"),
+                type = strOf(it, "type"),
+                socialNetwork = strOf(it, "socialNetwork"),
+            )
+        }
+        .filter { it.href.isNotBlank() }
+
+    val rawDonations = (info.asObj()?.get("donations").asArr() ?: info.pointer("/artist/donations").asArr())
+        .orEmpty()
+        .ifEmpty {
+            val fallback = runCatching { getRaw("/artists/$id/blocks/donations") }.getOrNull()
+            (fallback?.asObj()?.get("donations").asArr() ?: fallback?.asObj()?.get("items").asArr()).orEmpty()
+        }
+    val donations = rawDonations.map { el ->
+        val d = el.asObj()?.get("data") ?: el
+        ArtistDonation(
+            goal = d.pointer("/goal/title").asStr() ?: strOf(d, "goal").ifEmpty { strOf(d, "title") },
+            tipUrl = strOf(d, "tipUrl").ifEmpty { strOf(d, "url").ifEmpty { strOf(d, "href") } },
+        )
+    }.filter { it.tipUrl.isNotBlank() }
+
+    val bannerCovers = buildList {
+        info.pointer("/artist/backgroundImageUrl").asStr()?.let(::add)
+        info.asObj()?.get("backgroundImageUrl").asStr()?.let(::add)
+        addAll(info.pointer("/artist/covers").asArr().orEmpty().mapNotNull { it.asObj()?.get("uri").asStr() ?: it.asStr() })
+        addAll(info.asObj()?.get("covers").asArr().orEmpty().mapNotNull { it.asObj()?.get("uri").asStr() ?: it.asStr() })
+    }.filter { it.isNotBlank() }.distinct()
+
     ArtistFull(
         id = a.id,
         name = a.name,
@@ -231,6 +273,10 @@ suspend fun YaMusicApi.artistFull(id: String): Result<ArtistFull> = runCatching 
         compilations = block("artist-compilations"),
         similar = block("similar-artists"),
         release = runCatching { getRaw("/artists/$id/blocks/artist-release") }.getOrNull()?.let(::releaseCard),
+        description = description,
+        links = links,
+        donations = donations,
+        bannerCovers = bannerCovers,
     )
 }
 

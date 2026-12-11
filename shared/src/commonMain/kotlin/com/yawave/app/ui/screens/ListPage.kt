@@ -307,6 +307,36 @@ fun ListPage(
             null
         },
         contextMenu = if (entityKind != null) {
+            val entitySubtitle = when (entityKind) {
+                ListEntityKind.Album -> {
+                    val albumKindWord = if (page.album?.kind.equals("single", ignoreCase = true)) {
+                        strings.singleWord
+                    } else {
+                        strings.albumWord
+                    }
+                    listOfNotNull(albumKindWord, page.album?.year?.toString()).joinToString(" · ")
+                }
+                ListEntityKind.Playlist -> {
+                    listOfNotNull(
+                        strings.playlistWord,
+                        page.playlist?.owner?.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                }
+                ListEntityKind.Likes -> ""
+            }
+            val isExplicit = entityKind == ListEntityKind.Album &&
+                (page.album?.explicit == true || page.album?.about?.explicit == true || page.tracks.any { it.explicit })
+            val albumArtists = if (entityKind == ListEntityKind.Album) page.album?.artistList.orEmpty() else emptyList()
+            val artistDisplayName = if (entityKind == ListEntityKind.Album) {
+                page.album?.artists.orEmpty().ifBlank { albumArtists.joinToString(", ") { it.name } }
+            } else {
+                ""
+            }
+            val artistCover = if (entityKind == ListEntityKind.Album) {
+                page.album?.artistCover ?: albumArtists.firstOrNull()?.cover
+            } else {
+                null
+            }
             { expanded, onDismiss ->
                 ListEntityDropdownMenu(
                     kind = entityKind,
@@ -368,6 +398,24 @@ fun ListPage(
                     },
                     preferAbove = false,
                     horizontalAlignment = Alignment.End,
+                    entityTitle = page.title,
+                    entitySubtitle = entitySubtitle,
+                    coverUrl = page.covers.firstOrNull { it.isNotBlank() } ?: page.album?.cover,
+                    artists = albumArtists,
+                    artistDisplayName = artistDisplayName,
+                    artistCover = artistCover,
+                    isExplicit = isExplicit,
+                    onOpenArtist = { id -> store.openTarget(ApiTarget.artist(id)) },
+                    onPlayNext = if (page.tracks.isNotEmpty()) {
+                        { store.playNextInQueue(page.tracks) }
+                    } else {
+                        null
+                    },
+                    onAppendToQueue = if (page.tracks.isNotEmpty()) {
+                        { store.appendToQueue(page.tracks) }
+                    } else {
+                        null
+                    },
                 )
             }
         } else {

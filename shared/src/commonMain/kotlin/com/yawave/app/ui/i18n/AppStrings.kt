@@ -83,11 +83,15 @@ interface AppStrings {
     val trailerUnavailable: String
     val track: String
     val album: String
+    val albumWord: String
+    val singleWord: String
     val artist: String
     val playlist: String
+    val playlistWord: String
     val likesTitle: String
     val dislikesTitle: String
     val explicitAgeRestriction: String
+    val ageRestriction18: String
 
     // Player & Fullscreen & TrackInfoPanel
     val nothingPlaying: String
@@ -108,6 +112,7 @@ interface AppStrings {
     val aboutTrack: String
     val soundSettings: String
     val playNext: String
+    val addToQueue: String
     val addToQueueEnd: String
     val addToPlaylist: String
     val goToAlbum: String
@@ -115,6 +120,8 @@ interface AppStrings {
     val goToArtists: String
     val trackAddedNext: String
     val trackAddedToEnd: String
+    val tracksAddedNext: String
+    val tracksAddedToEnd: String
     val audioLoadFailed: String
 
     // Sleep timer & mobile fullscreen player
@@ -126,6 +133,8 @@ interface AppStrings {
     fun sleepTimerSetMinutes(minutes: Int): String
     val sleepTimerCancelled: String
     fun monthlyListeners(count: String): String
+    val listenersPerMonthShort: String
+    val listenersPerMonthLabel: String
 
     // Wave
     val myWave: String
@@ -391,6 +400,10 @@ interface AppStrings {
     val recentlyPlayed: String
     val favoriteTracks: String
     val supportArtist: String
+    val aboutArtist: String
+    val supportWithDonation: String
+    val supportAction: String
+    val officialPages: String
     val historyEmpty: String
     val listeningSessionFallback: String
     val categoryFallback: String
