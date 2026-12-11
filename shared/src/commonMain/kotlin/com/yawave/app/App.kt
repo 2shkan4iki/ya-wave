@@ -1,16 +1,5 @@
 package com.yawave.app
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -57,12 +46,12 @@ import com.yawave.app.ui.screens.SearchPage
 import com.yawave.app.ui.screens.SettingsDetailPage
 import com.yawave.app.ui.screens.SettingsPage
 import com.yawave.app.ui.screens.WavePage
+import com.yawave.app.ui.shell.AppRouteTransition
 import com.yawave.app.ui.shell.AppShell
 import com.yawave.app.ui.shell.SplashScreenHost
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
-import com.yawave.app.ui.state.NavDirection
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.ui.theme.ColorExtractor
@@ -219,35 +208,10 @@ fun App() {
                             store = appStore,
                             onLogout = authController::logout,
                             pageContent = { narrow ->
-                                AnimatedContent(
-                                    targetState = uiState.route,
-                                    transitionSpec = {
-                                        if (uiState.skipNextRouteAnimation) {
-                                            EnterTransition.None togetherWith ExitTransition.None
-                                        } else {
-                                            when (uiState.navDirection) {
-                                                NavDirection.Back ->
-                                                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                                                        slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 })
-                                                        .togetherWith(
-                                                            fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                                                                slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { it / 14 },
-                                                        )
-                                                NavDirection.Forward ->
-                                                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                                                        slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 10 })
-                                                        .togetherWith(
-                                                            fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                                                                slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { -it / 14 },
-                                                        )
-                                                NavDirection.Tab ->
-                                                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                                                        slideInVertically(tween(220, easing = FastOutSlowInEasing)) { 12 })
-                                                        .togetherWith(fadeOut(tween(110, easing = FastOutSlowInEasing)))
-                                            }
-                                        }
-                                    },
-                                    label = "routeTransition",
+                                AppRouteTransition(
+                                    targetRoute = uiState.route,
+                                    direction = uiState.navDirection,
+                                    skipAnimation = uiState.skipNextRouteAnimation,
                                 ) { route ->
                                     RenderRoute(
                                         route = route,
