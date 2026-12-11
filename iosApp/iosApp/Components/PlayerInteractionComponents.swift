@@ -97,11 +97,13 @@ struct TrackSwipeDeck<Content: View>: View {
     let spacing: CGFloat
     let onPrevious: () -> Void
     let onNext: () -> Void
+    let onTap: (() -> Void)?
     @ViewBuilder let content: (_ relativeOffset: Int) -> Content
 
     @State private var dragX: CGFloat = 0
     @State private var isDraggingHorizontally: Bool = false
     @State private var isCommitting: Bool = false
+    @State private var suppressTapUntil: Date = .distantPast
 
     init(
         trackKey: String,
@@ -110,6 +112,7 @@ struct TrackSwipeDeck<Content: View>: View {
         spacing: CGFloat = 16,
         onPrevious: @escaping () -> Void,
         onNext: @escaping () -> Void,
+        onTap: (() -> Void)? = nil,
         @ViewBuilder content: @escaping (_ relativeOffset: Int) -> Content
     ) {
         self.trackKey = trackKey
@@ -118,6 +121,7 @@ struct TrackSwipeDeck<Content: View>: View {
         self.spacing = spacing
         self.onPrevious = onPrevious
         self.onNext = onNext
+        self.onTap = onTap
         self.content = content
     }
 
@@ -146,8 +150,8 @@ struct TrackSwipeDeck<Content: View>: View {
             .frame(width: width, height: geo.size.height)
             .clipped()
             .contentShape(Rectangle())
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 12, coordinateSpace: .local)
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 10, coordinateSpace: .local)
                     .onChanged { value in
                         guard !isCommitting else { return }
                         let dx = value.translation.width
@@ -158,6 +162,7 @@ struct TrackSwipeDeck<Content: View>: View {
                             }
                             isDraggingHorizontally = true
                         }
+                        suppressTapUntil = Date().addingTimeInterval(0.35)
                         if dx > 0 && !canSwipePrevious {
                             dragX = dx * 0.22
                         } else if dx < 0 && !canSwipeNext {
@@ -177,6 +182,7 @@ struct TrackSwipeDeck<Content: View>: View {
                             return
                         }
                         isDraggingHorizontally = false
+                        suppressTapUntil = Date().addingTimeInterval(0.35)
                         let predicted = value.predictedEndTranslation.width
                         let threshold = min(96, width * 0.26)
                         if (dragX < -threshold || predicted < -width * 0.45) && canSwipeNext {
@@ -214,6 +220,13 @@ struct TrackSwipeDeck<Content: View>: View {
                         }
                     }
             )
+            .optionalTapGesture(action: onTap.map { tapHandler in
+                {
+                    if !isDraggingHorizontally && !isCommitting && Date() >= suppressTapUntil {
+                        tapHandler()
+                    }
+                }
+            })
             .onChange(of: trackKey) { _ in
                 isCommitting = false
                 if dragX != 0 {
@@ -224,6 +237,17 @@ struct TrackSwipeDeck<Content: View>: View {
                     }
                 }
             }
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func optionalTapGesture(action: (() -> Void)?) -> some View {
+        if let action {
+            self.onTapGesture(perform: action)
+        } else {
+            self
         }
     }
 }

@@ -14,6 +14,10 @@ struct ListPageView: View {
         uiState.listPage
     }
 
+    private var accent: Color {
+        YaWaveColors.accentColor(for: uiState)
+    }
+
     private var effectiveTarget: String {
         page.target.isEmpty ? target : page.target
     }
@@ -250,8 +254,17 @@ struct ListPageView: View {
                     }
                 }
 
-                if !page.subtitle.isEmpty {
-                    Text(page.subtitle)
+                let heroDesc = (page.playlist?.description_.isEmpty == false ? page.playlist?.description_ : nil)
+                    ?? (page.album?.about?.description_.isEmpty == false ? page.album?.about?.description_ : nil)
+                let resolvedSubtitle: String? = {
+                    if let pl = page.playlist, !pl.description_.isEmpty, page.subtitle == pl.description_ {
+                        return pl.owner.isEmpty ? nil : pl.owner
+                    }
+                    return page.subtitle.isEmpty ? nil : page.subtitle
+                }()
+
+                if let subtitle = resolvedSubtitle {
+                    Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -262,9 +275,7 @@ struct ListPageView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                let heroDesc = (page.playlist?.description_.isEmpty == false ? page.playlist?.description_ : nil)
-                    ?? (page.album?.about?.description_.isEmpty == false ? page.album?.about?.description_ : nil)
-                if let desc = heroDesc {
+                if let desc = heroDesc, desc != resolvedSubtitle {
                     Text(desc)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -312,7 +323,8 @@ struct ListPageView: View {
                     Label(strings.play, systemImage: "play.fill")
                         .font(.subheadline.weight(.semibold))
                         .singleLineButtonLabel()
-                        .frame(maxWidth: .infinity)
+                        .foregroundStyle(YaWaveColors.contrastingForeground(for: accent))
+                        .frame(maxWidth: .infinity, minHeight: 22)
                         .padding(.vertical, 10)
                 }
                 .adaptiveGlassButtonStyle(prominent: true)
@@ -324,7 +336,7 @@ struct ListPageView: View {
                     Label(strings.shuffle, systemImage: "shuffle")
                         .font(.subheadline.weight(.semibold))
                         .singleLineButtonLabel()
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 22)
                         .padding(.vertical, 10)
                 }
                 .adaptiveGlassButtonStyle(prominent: false)
@@ -335,12 +347,12 @@ struct ListPageView: View {
                         toggleEntityLike()
                     } label: {
                         Image(systemName: isEntityLiked ? "heart.fill" : "heart")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(isEntityLiked ? Color.accentColor : Color.primary)
-                            .frame(width: 42, height: 42)
-                            .adaptiveGlass(in: Circle(), interactive: true)
+                            .frame(maxWidth: .infinity, minHeight: 22)
+                            .padding(.vertical, 10)
                     }
-                    .buttonStyle(.plain)
+                    .adaptiveGlassButtonStyle(prominent: false)
                     .accessibilityLabel(isEntityLiked ? strings.removeFromCollection : strings.like)
                 }
 
@@ -349,12 +361,12 @@ struct ListPageView: View {
                         store.openModal(modal: ActiveModalEditPlaylist(playlist: pl))
                     } label: {
                         Image(systemName: "pencil")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
-                            .frame(width: 42, height: 42)
-                            .adaptiveGlass(in: Circle(), interactive: true)
+                            .frame(maxWidth: .infinity, minHeight: 22)
+                            .padding(.vertical, 10)
                     }
-                    .buttonStyle(.plain)
+                    .adaptiveGlassButtonStyle(prominent: false)
                     .accessibilityLabel(strings.editPlaylist)
                 }
             }
@@ -513,6 +525,7 @@ struct ListPageView: View {
                 } label: {
                     Text(strings.retry)
                         .singleLineButtonLabel()
+                        .foregroundStyle(YaWaveColors.contrastingForeground(for: accent))
                 }
                 .adaptiveGlassButtonStyle(prominent: true)
             }

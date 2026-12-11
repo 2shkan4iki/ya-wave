@@ -65,23 +65,24 @@ struct MiniPlayerView: View {
                     onNext: {
                         nextSkipTrigger += 1
                         onNext()
-                    }
+                    },
+                    onTap: onTap
                 ) { relativeOffset in
                     switch relativeOffset {
                     case -1:
                         if let prevCandidate {
-                            miniTrackInfoRow(for: prevCandidate, isInteractive: false)
+                            miniTrackInfoRow(for: prevCandidate)
                         } else {
                             Color.clear
                         }
                     case 1:
                         if let nextCandidate {
-                            miniTrackInfoRow(for: nextCandidate, isInteractive: false)
+                            miniTrackInfoRow(for: nextCandidate)
                         } else {
                             miniNextPlaceholderRow()
                         }
                     default:
-                        miniTrackInfoRow(for: track, isInteractive: true)
+                        miniTrackInfoRow(for: track)
                     }
                 }
                 .frame(height: 46)
@@ -123,11 +124,11 @@ struct MiniPlayerView: View {
             in: RoundedRectangle(cornerRadius: 18, style: .continuous),
             interactive: true
         )
+        .playerZoomSource(id: "mini-player")
     }
 
-    @ViewBuilder
-    private func miniTrackInfoRow(for item: Track, isInteractive: Bool) -> some View {
-        let row = HStack(spacing: 11) {
+    private func miniTrackInfoRow(for item: Track) -> some View {
+        HStack(spacing: 11) {
             CoverArtView(uri: item.cover, size: 44, cornerRadius: 10)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -145,15 +146,6 @@ struct MiniPlayerView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-
-        if isInteractive {
-            Button(action: onTap) {
-                row
-            }
-            .buttonStyle(.plain)
-        } else {
-            row
-        }
     }
 
     private func miniNextPlaceholderRow() -> some View {
@@ -233,23 +225,24 @@ struct MiniPlayerAccessoryView: View {
                     onNext: {
                         nextSkipTrigger += 1
                         onNext()
-                    }
+                    },
+                    onTap: onTap
                 ) { relativeOffset in
                     switch relativeOffset {
                     case -1:
                         if let prevCandidate {
-                            accessoryTrackRow(for: prevCandidate, isInteractive: false)
+                            accessoryTrackRow(for: prevCandidate)
                         } else {
                             Color.clear
                         }
                     case 1:
                         if let nextCandidate {
-                            accessoryTrackRow(for: nextCandidate, isInteractive: false)
+                            accessoryTrackRow(for: nextCandidate)
                         } else {
                             accessoryNextPlaceholderRow()
                         }
                     default:
-                        accessoryTrackRow(for: track, isInteractive: true)
+                        accessoryTrackRow(for: track)
                     }
                 }
                 .frame(height: isInline ? 32 : 40)
@@ -289,11 +282,11 @@ struct MiniPlayerAccessoryView: View {
                     .padding(.bottom, 1)
             }
         }
+        .playerZoomSource(id: "mini-player")
     }
 
-    @ViewBuilder
-    private func accessoryTrackRow(for item: Track, isInteractive: Bool) -> some View {
-        let row = HStack(spacing: isInline ? 8 : 10) {
+    private func accessoryTrackRow(for item: Track) -> some View {
+        HStack(spacing: isInline ? 8 : 10) {
             CoverArtView(
                 uri: item.cover,
                 size: isInline ? 30 : 38,
@@ -318,15 +311,6 @@ struct MiniPlayerAccessoryView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-
-        if isInteractive {
-            Button(action: onTap) {
-                row
-            }
-            .buttonStyle(.plain)
-        } else {
-            row
-        }
     }
 
     private func accessoryNextPlaceholderRow() -> some View {

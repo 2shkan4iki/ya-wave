@@ -64,6 +64,7 @@ struct FullscreenPlayerSheet: View {
     private func playerContent(uiState: AppUiState, store: AppStore, track: Track) -> some View {
         let player = uiState.player
         let strings = session.strings
+        let accent = YaWaveColors.accentColor(for: uiState)
 
         ZStack {
             playerBackground(uiState: uiState, track: track)
@@ -113,9 +114,9 @@ struct FullscreenPlayerSheet: View {
                     )
                     .padding(.horizontal, 24)
 
-                    transportControls(player: player, store: store)
+                    transportControls(player: player, store: store, accent: accent)
 
-                    panelSwitcher(strings: strings)
+                    panelSwitcher(strings: strings, accent: accent)
                         .padding(.bottom, 8)
                 }
                 .padding(.top, 16)
@@ -465,34 +466,35 @@ struct FullscreenPlayerSheet: View {
                         Button {
                             store.playNextInQueue(track: item)
                         } label: {
-                            Label(session.strings.playNext, systemImage: "text.insert")
+                            Image(systemName: "text.insert")
                         }
                         .tint(.indigo)
+                        .accessibilityLabel(session.strings.playNext)
 
                         Button {
                             store.appendToQueue(track: item)
                         } label: {
-                            Label(session.strings.addToQueueEnd, systemImage: "text.append")
+                            Image(systemName: "text.append")
                         }
                         .tint(.blue)
+                        .accessibilityLabel(session.strings.addToQueueEnd)
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         Button {
                             store.toggleLike(track: item)
                         } label: {
-                            Label(
-                                isLiked ? session.strings.unlike : session.strings.like,
-                                systemImage: isLiked ? "heart.slash.fill" : "heart.fill"
-                            )
+                            Image(systemName: isLiked ? "heart.slash.fill" : "heart.fill")
                         }
                         .tint(.pink)
+                        .accessibilityLabel(isLiked ? session.strings.unlike : session.strings.like)
 
                         Button {
                             store.startTrackWave(track: item)
                         } label: {
-                            Label(session.strings.myWaveByTrack, systemImage: "waveform")
+                            Image(systemName: "waveform")
                         }
                         .tint(.orange)
+                        .accessibilityLabel(session.strings.myWaveByTrack)
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -682,7 +684,7 @@ struct FullscreenPlayerSheet: View {
 
     // MARK: - Transport Controls
 
-    private func transportControls(player: PlayerUiState, store: AppStore) -> some View {
+    private func transportControls(player: PlayerUiState, store: AppStore, accent: Color) -> some View {
         AdaptiveGlassContainer(spacing: 18) {
             HStack(spacing: 18) {
                 Button {
@@ -718,9 +720,9 @@ struct FullscreenPlayerSheet: View {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .symbolRenderingMode(.monochrome)
                         .font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(Color.white)
+                        .foregroundStyle(YaWaveColors.contrastingForeground(for: accent))
                         .frame(width: 68, height: 68)
-                        .adaptiveGlass(in: Circle(), interactive: true, tint: Color.accentColor.opacity(0.65))
+                        .adaptiveGlass(in: Circle(), interactive: true, tint: accent.opacity(0.65))
                 }
                 .buttonStyle(.plain)
 
@@ -755,7 +757,7 @@ struct FullscreenPlayerSheet: View {
 
     // MARK: - Panel Switcher
 
-    private func panelSwitcher(strings: AppStrings) -> some View {
+    private func panelSwitcher(strings: AppStrings, accent: Color) -> some View {
         AdaptiveGlassContainer(spacing: 10) {
             HStack(spacing: 10) {
                 ForEach(PlayerPanelTab.allCases) { tab in
@@ -768,12 +770,12 @@ struct FullscreenPlayerSheet: View {
                         Image(systemName: tab.icon)
                             .symbolRenderingMode(.monochrome)
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.78))
+                            .foregroundStyle(isSelected ? YaWaveColors.contrastingForeground(for: accent) : Color.white.opacity(0.78))
                             .frame(width: 46, height: 38)
                             .adaptiveGlass(
                                 in: Capsule(),
                                 interactive: true,
-                                tint: isSelected ? Color.accentColor.opacity(0.45) : nil
+                                tint: isSelected ? accent.opacity(0.45) : nil
                             )
                     }
                     .buttonStyle(.plain)

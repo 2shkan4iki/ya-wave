@@ -35,6 +35,23 @@ struct SettingsView: View {
             accountSection
 
             Section {
+                Button {
+                    store.openTarget(target: "history", title: strings.listeningHistory)
+                } label: {
+                    HStack {
+                        Label(strings.listeningHistory, systemImage: "clock.arrow.circlepath")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Section {
                 NavigationLink {
                     SettingsDetailView(
                         section: .generalPlayback,
@@ -405,7 +422,7 @@ struct SettingsDetailView: View {
                                         if selected {
                                             Image(systemName: "checkmark")
                                                 .font(.caption.weight(.bold))
-                                                .foregroundStyle(.white)
+                                                .foregroundStyle(YaWaveColors.contrastingForeground(for: preset.color))
                                         }
                                     }
                                     .overlay {

@@ -127,6 +127,10 @@ private struct PrepareZoomSourceEnvironmentKey: EnvironmentKey {
     static let defaultValue: ((String) -> Void)? = nil
 }
 
+private struct PlayerZoomNamespaceEnvironmentKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
 extension EnvironmentValues {
     var zoomNamespace: Namespace.ID? {
         get { self[ZoomNamespaceEnvironmentKey.self] }
@@ -136,6 +140,24 @@ extension EnvironmentValues {
     var prepareZoomSource: ((String) -> Void)? {
         get { self[PrepareZoomSourceEnvironmentKey.self] }
         set { self[PrepareZoomSourceEnvironmentKey.self] = newValue }
+    }
+
+    var playerZoomNamespace: Namespace.ID? {
+        get { self[PlayerZoomNamespaceEnvironmentKey.self] }
+        set { self[PlayerZoomNamespaceEnvironmentKey.self] = newValue }
+    }
+}
+
+private struct PlayerZoomSourceModifier: ViewModifier {
+    let id: String
+    @Environment(\.playerZoomNamespace) private var playerZoomNamespace
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *), let ns = playerZoomNamespace, !id.isEmpty {
+            content.matchedTransitionSource(id: id, in: ns)
+        } else {
+            content
+        }
     }
 }
 
@@ -216,6 +238,10 @@ extension View {
 
     func navigationZoomTransition(sourceID: String, in namespace: Namespace.ID) -> some View {
         modifier(NavigationZoomTransitionModifier(sourceID: sourceID, namespace: namespace))
+    }
+
+    func playerZoomSource(id: String) -> some View {
+        modifier(PlayerZoomSourceModifier(id: id))
     }
 
     func singleLineButtonLabel() -> some View {

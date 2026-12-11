@@ -23,28 +23,29 @@ struct TrackRowView: View {
         rowContentButton
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 Button(action: onPlayNext) {
-                    Label(strings.playNext, systemImage: "text.insert")
+                    Image(systemName: "text.insert")
                 }
                 .tint(.indigo)
+                .accessibilityLabel(strings.playNext)
 
                 Button(action: onAddToQueue) {
-                    Label(strings.addToQueueEnd, systemImage: "text.append")
+                    Image(systemName: "text.append")
                 }
                 .tint(.blue)
+                .accessibilityLabel(strings.addToQueueEnd)
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 Button(action: onToggleLike) {
-                    Label(
-                        isLiked ? strings.unlike : strings.like,
-                        systemImage: isLiked ? "heart.slash.fill" : "heart.fill"
-                    )
+                    Image(systemName: isLiked ? "heart.slash.fill" : "heart.fill")
                 }
                 .tint(.pink)
+                .accessibilityLabel(isLiked ? strings.unlike : strings.like)
 
                 Button(action: onStartTrackWave) {
-                    Label(strings.myWaveByTrack, systemImage: "waveform")
+                    Image(systemName: "waveform")
                 }
                 .tint(.orange)
+                .accessibilityLabel(strings.myWaveByTrack)
             }
     }
 

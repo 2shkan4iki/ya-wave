@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Shared
 
 extension Color {
@@ -53,5 +54,22 @@ enum YaWaveColors {
             ?? AccentColorMath.shared.parseHexRgb(hex: AccentColorMath.shared.DEFAULT_ACCENT_HEX)
             ?? RgbColor(r: 155, g: 107, b: 255)
         return AccentColorMath.shared.paletteFromColor(rgb: baseRgb).map(Color.init(rgb:))
+    }
+
+    static func contrastingForeground(for color: Color) -> Color {
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        guard UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a) else {
+            return .white
+        }
+        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return luminance > 0.55 ? .black : .white
+    }
+
+    static func contrastingForeground(for rgb: RgbColor?) -> Color {
+        guard let rgb else { return .white }
+        return contrastingForeground(for: Color(rgb: rgb))
     }
 }

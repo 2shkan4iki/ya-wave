@@ -13,6 +13,7 @@ struct WaveView: View {
     @State private var resolvedVideoClipURL: URL?
     @State private var wheelBurstTick: Int = 0
     @Namespace private var bubbleMorphNS
+    @EnvironmentObject private var session: AppSessionViewModel
     @Environment(\.colorScheme) private var colorScheme
 
     private var selectedItem: WheelItem? {
@@ -20,7 +21,7 @@ struct WaveView: View {
     }
 
     private var isWavePlaying: Bool {
-        uiState.player.isWaveQueue && uiState.player.isPlaying
+        uiState.player.isPlaying && uiState.player.currentTrack != nil
     }
 
     private var currentWaveTrack: Track? {
@@ -43,7 +44,42 @@ struct WaveView: View {
         return AppStringsKt.localizeWaveText(text: raw, lang: uiState.lang)
     }
 
+    private var stageTitle: String {
+        if isWavePlaying, let track = currentWaveTrack {
+            if !track.artists.isEmpty {
+                return track.artists
+            }
+            if !track.title.isEmpty {
+                return track.title
+            }
+        }
+        return activeTitle
+    }
+
+    private var topHeaderLabel: String {
+        let raw = uiState.player.sourceTitle
+        let localized = raw.isEmpty
+            ? ""
+            : AppStringsKt.localizeWaveText(text: raw, lang: uiState.lang)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        var stripped = localized
+        if stripped.hasPrefix("Моя волна по ") {
+            stripped = String(stripped.dropFirst("Моя волна по ".count))
+        } else if stripped.hasPrefix("My Vibe by ") {
+            stripped = String(stripped.dropFirst("My Vibe by ".count))
+        }
+        stripped = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+        if stripped.hasPrefix("«") && stripped.hasSuffix("»") && stripped.count >= 2 {
+            stripped = String(stripped.dropFirst().dropLast())
+        }
+        if !stripped.isEmpty {
+            return stripped
+        }
+        return activeTitle
+    }
+
     private var activeSubtitle: String {
+        guard !isWavePlaying else { return "" }
         let raw = selectedItem?.description_ ?? ""
         guard !raw.isEmpty else { return "" }
         return AppStringsKt.localizeWaveText(text: raw, lang: uiState.lang)
@@ -71,9 +107,11 @@ struct WaveView: View {
                     .ignoresSafeArea()
 
                 VStack(spacing: 12) {
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 8)
 
                     waveHeroSection(pillWidth: pillWidth)
+
+                    Spacer(minLength: 16)
 
                     if !uiState.wave.wheel.isEmpty {
                         MobileHorizontalWaveArcWheel(
@@ -102,9 +140,8 @@ struct WaveView: View {
                         errorBanner(error)
                             .padding(.horizontal, 20)
                     }
-
-                    Spacer(minLength: 8)
                 }
+                .padding(.bottom, 6)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -237,13 +274,13 @@ struct WaveView: View {
                             .font(.caption.weight(.bold))
                             .foregroundStyle(primaryWaveColor)
                     }
-                    Text(strings.myWave)
+                    Text(isWavePlaying ? topHeaderLabel : strings.myWave)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .singleLineButtonLabel()
                 }
 
-                Text(activeTitle)
+                Text(stageTitle)
                     .font(.system(size: 30, weight: .bold))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
@@ -269,7 +306,8 @@ struct WaveView: View {
                     canSwipeNext: canSwipeNext,
                     spacing: 24,
                     onPrevious: { store.skipToPrevTrack() },
-                    onNext: { store.nextTrack() }
+                    onNext: { store.nextTrack() },
+                    onTap: { session.openFullscreenPlayer(sourceID: "wave-track-bubble") }
                 ) { relativeOffset in
                     switch relativeOffset {
                     case -1:
@@ -301,6 +339,18 @@ struct WaveView: View {
     private func waveNextPlaceholderSlide(pillWidth: CGFloat) -> some View {
         VStack(spacing: 16) {
             ZStack {
+                if !uiState.waveTrackCover {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(Color.primary.opacity(0.10))
+                        .frame(width: 132, height: 132)
+                        .overlay {
+                            Image(systemName: "waveform")
+                                .font(.system(size: 34, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                }
+            }
+            .background {
                 if uiState.waveAnimationStyle != .original {
                     Circle()
                         .fill(
@@ -311,23 +361,13 @@ struct WaveView: View {
                                     .clear,
                                 ],
                                 center: .center,
-                                startRadius: 34,
-                                endRadius: 170
+                                startRadius: 85,
+                                endRadius: 425
                             )
                         )
-                        .frame(width: 320, height: 320)
-                        .blur(radius: 16)
-                }
-
-                if !uiState.waveTrackCover {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(Color.primary.opacity(0.10))
-                        .frame(width: 132, height: 132)
-                        .overlay {
-                            Image(systemName: "waveform")
-                                .font(.system(size: 34, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
+                        .frame(width: 800, height: 800)
+                        .blur(radius: 32)
+                        .allowsHitTesting(false)
                 }
             }
             .frame(height: 156)
@@ -356,6 +396,19 @@ struct WaveView: View {
 
         VStack(spacing: 16) {
             ZStack {
+                Color.clear.frame(width: 156, height: 156)
+
+                if showCoverStage {
+                    CoverArtView(uri: track.cover, size: 132, cornerRadius: 20)
+                        .shadow(color: .black.opacity(0.32), radius: 18, x: 0, y: 8)
+                        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .transition(.scale(scale: 0.80).combined(with: .opacity))
+                } else if showPlayButton {
+                    yellowWavePlayButton
+                        .transition(.scale(scale: 0.80).combined(with: .opacity))
+                }
+            }
+            .background {
                 if uiState.waveAnimationStyle != .original {
                     Circle()
                         .fill(
@@ -366,31 +419,13 @@ struct WaveView: View {
                                     .clear,
                                 ],
                                 center: .center,
-                                startRadius: 36,
-                                endRadius: 180
+                                startRadius: 90,
+                                endRadius: 450
                             )
                         )
-                        .frame(width: 340, height: 340)
-                        .blur(radius: 16)
-                } else {
-                    Color.clear.frame(width: 156, height: 156)
-                }
-
-                if showCoverStage {
-                    Button {
-                        if isActiveCard {
-                            onOpenPlayer()
-                        }
-                    } label: {
-                        CoverArtView(uri: track.cover, size: 132, cornerRadius: 20)
-                            .shadow(color: .black.opacity(0.32), radius: 18, x: 0, y: 8)
-                            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .transition(.scale(scale: 0.80).combined(with: .opacity))
-                } else if showPlayButton {
-                    yellowWavePlayButton
-                        .transition(.scale(scale: 0.80).combined(with: .opacity))
+                        .frame(width: 850, height: 850)
+                        .blur(radius: 32)
+                        .allowsHitTesting(false)
                 }
             }
             .frame(height: 156)
@@ -410,6 +445,9 @@ struct WaveView: View {
     private var waveIdleCenterStage: some View {
         VStack(spacing: 14) {
             ZStack {
+                yellowWavePlayButton
+            }
+            .background {
                 if uiState.waveAnimationStyle != .original {
                     Circle()
                         .fill(
@@ -420,22 +458,23 @@ struct WaveView: View {
                                     .clear,
                                 ],
                                 center: .center,
-                                startRadius: 32,
-                                endRadius: 175
+                                startRadius: 80,
+                                endRadius: 438
                             )
                         )
-                        .frame(width: 330, height: 330)
-                        .blur(radius: 16)
+                        .frame(width: 825, height: 825)
+                        .blur(radius: 32)
+                        .allowsHitTesting(false)
                 }
-
-                yellowWavePlayButton
             }
         }
     }
 
     private var yellowWavePlayButton: some View {
-        Button {
-            if uiState.player.isWaveQueue && uiState.player.currentTrack != nil {
+        let playFillColor = Color(red: 1.0, green: 0.84, blue: 0.08)
+        let playForeground = YaWaveColors.contrastingForeground(for: playFillColor)
+        return Button {
+            if uiState.player.currentTrack != nil {
                 store.togglePlayPause()
             } else {
                 store.playWave(seedOverride: nil, titleOverride: nil, headerOverride: nil)
@@ -443,18 +482,18 @@ struct WaveView: View {
         } label: {
             ZStack {
                 Circle()
-                    .fill(Color(red: 1.0, green: 0.84, blue: 0.08))
+                    .fill(playFillColor)
                     .frame(width: 84, height: 84)
-                    .shadow(color: Color(red: 1.0, green: 0.84, blue: 0.08).opacity(0.36), radius: 18, x: 0, y: 6)
+                    .shadow(color: playFillColor.opacity(0.36), radius: 18, x: 0, y: 6)
 
                 if uiState.wave.loading {
                     ProgressView()
-                        .tint(.black)
+                        .tint(playForeground)
                         .scaleEffect(1.15)
                 } else {
                     Image(systemName: isWavePlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 30, weight: .bold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(playForeground)
                         .offset(x: isWavePlaying ? 0 : 2)
                 }
             }
@@ -496,30 +535,26 @@ struct WaveView: View {
                     .transition(.scale(scale: 0.72).combined(with: .opacity))
                     .accessibilityLabel(strings.pause)
 
-                    Button {
-                        onOpenPlayer()
-                    } label: {
-                        ZStack {
-                            GeometryReader { geo in
-                                Capsule()
-                                    .fill(Color.primary.opacity(0.14))
-                                    .frame(width: max(0, geo.size.width * progress), height: geo.size.height)
-                            }
-
-                            Text(track.title)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .multilineTextAlignment(.center)
-                                .id("playing-\(track.id)")
-                                .transition(.opacity)
-                                .frame(maxWidth: .infinity, alignment: .center)
-                                .padding(.horizontal, 16)
+                    ZStack {
+                        GeometryReader { geo in
+                            Capsule()
+                                .fill(Color.primary.opacity(0.14))
+                                .frame(width: max(0, geo.size.width * progress), height: geo.size.height)
                         }
-                        .frame(height: 46)
-                        .clipShape(Capsule())
+
+                        Text(track.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .multilineTextAlignment(.center)
+                            .id("playing-\(track.id)")
+                            .transition(.opacity)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.horizontal, 16)
                     }
-                    .buttonStyle(.plain)
+                    .frame(height: 46)
+                    .clipShape(Capsule())
+                    .contentShape(Capsule())
                     .adaptiveGlass(in: Capsule(), interactive: true)
                     .adaptiveGlassID("wavePillMain-\(track.id)", in: bubbleMorphNS, isEnabled: isActiveCard)
 
@@ -547,24 +582,17 @@ struct WaveView: View {
                             .frame(width: max(0, geo.size.width * progress), height: geo.size.height)
                     }
 
-                    Button {
-                        if isActiveCard {
-                            onOpenPlayer()
-                        }
-                    } label: {
-                        Text(track.artists.isEmpty ? track.title : "\(track.artists) — \(track.title)")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .multilineTextAlignment(.center)
-                            .id("paused-\(track.id)")
-                            .transition(.opacity)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.horizontal, 44)
-                            .frame(height: 46)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                    Text(track.artists.isEmpty ? track.title : "\(track.artists) — \(track.title)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .multilineTextAlignment(.center)
+                        .id("paused-\(track.id)")
+                        .transition(.opacity)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.horizontal, 44)
+                        .frame(height: 46)
+                        .contentShape(Rectangle())
 
                     HStack {
                         Spacer()
@@ -590,6 +618,7 @@ struct WaveView: View {
                 .adaptiveGlassID("wavePillMain-\(track.id)", in: bubbleMorphNS, isEnabled: isActiveCard)
             }
         }
+        .playerZoomSource(id: isActiveCard ? "wave-track-bubble" : "")
     }
 
     // MARK: - Error Banner
@@ -617,7 +646,7 @@ struct WaveView: View {
     }
 }
 
-// MARK: - Mobile Horizontal Wave Arc Carousel (Item 15 & Item 24)
+// MARK: - Mobile Horizontal Wave Arc Carousel (Items 1, 4, 14)
 
 private struct MobileHorizontalWaveArcWheel: View {
     let items: [WheelItem]
@@ -628,191 +657,164 @@ private struct MobileHorizontalWaveArcWheel: View {
     let cutoutColor: Color
     let onSelect: (_ index: Int, _ shouldPlay: Bool) -> Void
 
-    @State private var scrollOffset: CGFloat = 0
-    @State private var dragStartOffset: CGFloat? = nil
+    @State private var scrolledIndex: Int?
     @State private var burstOrbIndex: Int? = nil
     @State private var burstOrbScale: CGFloat = 1.0
 
     private let orbSize: CGFloat = 68
     private let glowSize: CGFloat = 92
+    private let itemWidth: CGFloat = 92
 
-    private func cyclicIndex(_ ordinal: Int, _ count: Int) -> Int {
-        guard count > 0 else { return 0 }
-        return ((ordinal % count) + count) % count
-    }
-
-    private func shortestTargetOffset(from current: CGFloat, to targetIndex: Int, count: Int) -> CGFloat {
-        guard count > 0 else { return 0 }
-        let base = Int(current.rounded())
-        let currentIdx = cyclicIndex(base, count)
-        var delta = targetIndex - currentIdx
-        let half = count / 2
-        if delta > half { delta -= count }
-        if delta < -half { delta += count }
-        return CGFloat(base + delta)
+    private var clampedSelected: Int {
+        guard !items.isEmpty else { return 0 }
+        return max(0, min(selectedIndex, items.count - 1))
     }
 
     var body: some View {
-        let count = items.count
-        let clampedSelected = count > 0 ? cyclicIndex(selectedIndex, count) : 0
-
         GeometryReader { geo in
-            let areaW = max(geo.size.width, 1)
-            let perView = min(5, max(3, Int(areaW / 118.0)))
-            let slideW = areaW / CGFloat(perView)
-            let firstOrdinal = Int(floor(scrollOffset)) - (perView / 2) - 2
-            let slotCount = perView + 5
+            let sideMargin = max(16, (geo.size.width - itemWidth) / 2)
 
-            ZStack {
-                if count > 0 {
-                    ForEach(0..<slotCount, id: \.self) { k in
-                        let ordinal = firstOrdinal + k
-                        let idx = cyclicIndex(ordinal, count)
-                        let item = items[idx]
-                        let p = CGFloat(ordinal) - scrollOffset
-                        let absP = abs(p)
-                        let xc = areaW / 2.0 + p * slideW
-                        let edgeBand = areaW * 0.12
-                        let edgeAlpha: CGFloat = {
-                            if xc < edgeBand { return max(0, xc / max(edgeBand, 1)) }
-                            if xc > areaW - edgeBand { return max(0, (areaW - xc) / max(edgeBand, 1)) }
-                            return 1
-                        }()
-                        let t = min(absP / 2.2, 2.0)
-                        let arcAngle = t <= 1.0 ? .pi - t * (.pi / 2.0) : (.pi / 2.0) - (t - 1.0) * (.pi / 2.0)
-                        let arcY = 4.0 + 30.0 * (1.0 + cos(arcAngle))
-                        let scale = max(0.68, 1.0 - absP * 0.14)
-                        let distFade: CGFloat = 1.0 - min(absP / 2.8, 0.85)
-                        let rawAlpha: CGFloat = edgeAlpha * distFade
-                        let itemAlpha = Double(max(0.0, min(1.0, rawAlpha)))
-                        let isSelected = idx == clampedSelected
-                        let isBurstingOrb = burstOrbIndex == idx
-                        let localizedName = AppStringsKt.localizeWaveText(text: item.name, lang: lang)
-                        let accent = item.color.map(Color.init(rgb:)) ?? .accentColor
-
-                        if itemAlpha > 0.02 {
-                            Button {
-                                triggerBurst(for: idx)
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
-                                    scrollOffset = CGFloat(ordinal)
+            if #available(iOS 17.0, *) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 16) {
+                        ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
+                            wheelOrbButton(index: idx, item: item)
+                                .frame(width: itemWidth)
+                                .id(idx)
+                                .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                    content
+                                        .scaleEffect(phase.isIdentity ? 1.0 : 0.84)
+                                        .opacity(phase.isIdentity ? 1.0 : 0.72)
+                                        .offset(y: phase.isIdentity ? 0 : 10)
                                 }
-                                onSelect(idx, true)
-                            } label: {
-                                VStack(spacing: 4) {
-                                    ZStack {
-                                        Circle()
-                                            .fill(
-                                                RadialGradient(
-                                                    colors: [
-                                                        accent.opacity(isBurstingOrb ? 0.85 : (isSelected ? 0.58 : 0.34)),
-                                                        accent.opacity(isBurstingOrb ? 0.42 : (isSelected ? 0.22 : 0.10)),
-                                                        .clear,
-                                                    ],
-                                                    center: .center,
-                                                    startRadius: 8,
-                                                    endRadius: glowSize * 0.5
-                                                )
-                                            )
-                                            .frame(width: glowSize, height: glowSize)
-
-                                        if item.covers.count >= 2 || (item.round && item.seeds.contains { $0.contains("multivibe") }) {
-                                            DuoAvatarsView(
-                                                covers: item.covers,
-                                                size: orbSize,
-                                                cutoutColor: cutoutColor
-                                            )
-                                        } else if let cover = item.cover ?? item.covers.first, !cover.isEmpty {
-                                            CoverArtView(uri: cover, size: orbSize, isCircle: item.round)
-                                        } else {
-                                            ZStack {
-                                                Circle()
-                                                    .fill(
-                                                        LinearGradient(
-                                                            colors: [accent, accent.opacity(0.6)],
-                                                            startPoint: .topLeading,
-                                                            endPoint: .bottomTrailing
-                                                        )
-                                                    )
-                                                Image(systemName: isSelected && isPlaying ? "waveform" : "sparkles")
-                                                    .font(.system(size: 24, weight: .semibold))
-                                                    .foregroundStyle(.white)
-                                            }
-                                            .frame(width: orbSize, height: orbSize)
-                                        }
-                                    }
-                                    .scaleEffect(isBurstingOrb ? burstOrbScale : 1.0)
-                                    .overlay {
-                                        if isSelected {
-                                            Circle()
-                                                .strokeBorder(Color.white.opacity(0.85), lineWidth: 2)
-                                                .frame(width: orbSize + 4, height: orbSize + 4)
-                                        }
-                                    }
-
-                                    Text(localizedName.isEmpty ? "Волна" : localizedName)
-                                        .font(.caption.weight(isSelected ? .bold : .medium))
-                                        .foregroundStyle(isSelected ? .primary : .secondary)
-                                        .multilineTextAlignment(.center)
-                                        .lineLimit(2)
-                                        .frame(width: 96)
-                                }
-                                .contentShape(Rectangle())
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .contentMargins(.horizontal, sideMargin, for: .scrollContent)
+                .scrollTargetBehavior(.viewAligned)
+                .scrollPosition(id: $scrolledIndex)
+                .onAppear {
+                    if !items.isEmpty {
+                        scrolledIndex = clampedSelected
+                    }
+                }
+                .onChange(of: selectedIndex) { newIdx in
+                    guard !items.isEmpty else { return }
+                    let target = max(0, min(newIdx, items.count - 1))
+                    if scrolledIndex != target {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            scrolledIndex = target
+                        }
+                    }
+                }
+                .onChange(of: burstTick) { _ in
+                    if !items.isEmpty {
+                        triggerBurst(for: clampedSelected)
+                    }
+                }
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 16) {
+                            ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
+                                wheelOrbButton(index: idx, item: item)
+                                    .frame(width: itemWidth)
+                                    .id(idx)
                             }
-                            .buttonStyle(.plain)
-                            .scaleEffect(scale)
-                            .opacity(itemAlpha)
-                            .offset(x: p * slideW, y: arcY)
-                            .zIndex(isSelected ? 10 : Double(5.0 - absP))
+                        }
+                        .padding(.horizontal, sideMargin)
+                    }
+                    .onAppear {
+                        if !items.isEmpty {
+                            proxy.scrollTo(clampedSelected, anchor: .center)
                         }
                     }
-                }
-            }
-            .frame(width: areaW, height: 156)
-            .clipped()
-            .contentShape(Rectangle())
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 10)
-                    .onChanged { value in
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        if dragStartOffset == nil {
-                            guard abs(dx) > abs(dy) * 1.1 else { return }
-                            dragStartOffset = scrollOffset
-                        }
-                        if let start = dragStartOffset {
-                            scrollOffset = start - dx / max(slideW, 48)
+                    .onChange(of: selectedIndex) { newIdx in
+                        guard !items.isEmpty else { return }
+                        let target = max(0, min(newIdx, items.count - 1))
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            proxy.scrollTo(target, anchor: .center)
                         }
                     }
-                    .onEnded { value in
-                        guard let start = dragStartOffset else { return }
-                        dragStartOffset = nil
-                        let projected = start - value.predictedEndTranslation.width / max(slideW, 48)
-                        let snapped = projected.rounded()
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
-                            scrollOffset = snapped
+                    .onChange(of: burstTick) { _ in
+                        if !items.isEmpty {
+                            triggerBurst(for: clampedSelected)
                         }
                     }
-            )
-            .onAppear {
-                scrollOffset = CGFloat(clampedSelected)
-            }
-            .onChange(of: selectedIndex) { newIdx in
-                guard dragStartOffset == nil, count > 0 else { return }
-                let targetIdx = cyclicIndex(newIdx, count)
-                if cyclicIndex(Int(scrollOffset.rounded()), count) != targetIdx {
-                    let dest = shortestTargetOffset(from: scrollOffset, to: targetIdx, count: count)
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                        scrollOffset = dest
-                    }
-                }
-            }
-            .onChange(of: burstTick) { _ in
-                if count > 0 {
-                    triggerBurst(for: clampedSelected)
                 }
             }
         }
-        .frame(height: 156)
+        .frame(height: 132)
+    }
+
+    private func wheelOrbButton(index idx: Int, item: WheelItem) -> some View {
+        let isSelected = idx == clampedSelected
+        let isBurstingOrb = burstOrbIndex == idx
+        let localizedName = AppStringsKt.localizeWaveText(text: item.name, lang: lang)
+        let accent = item.color.map(Color.init(rgb:)) ?? .accentColor
+
+        return Button {
+            triggerBurst(for: idx)
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                scrolledIndex = idx
+            }
+            onSelect(idx, true)
+        } label: {
+            VStack(spacing: 4) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    accent.opacity(isBurstingOrb ? 0.85 : (isSelected ? 0.58 : 0.34)),
+                                    accent.opacity(isBurstingOrb ? 0.42 : (isSelected ? 0.22 : 0.10)),
+                                    .clear,
+                                ],
+                                center: .center,
+                                startRadius: 8,
+                                endRadius: glowSize * 0.5
+                            )
+                        )
+                        .frame(width: glowSize, height: glowSize)
+
+                    if item.covers.count >= 2 || (item.round && item.seeds.contains { $0.contains("multivibe") }) {
+                        DuoAvatarsView(
+                            covers: item.covers,
+                            size: orbSize,
+                            cutoutColor: cutoutColor
+                        )
+                    } else if let cover = item.cover ?? item.covers.first, !cover.isEmpty {
+                        CoverArtView(uri: cover, size: orbSize, isCircle: item.round)
+                    } else {
+                        ZStack {
+                            Circle()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [accent, accent.opacity(0.6)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                            Image(systemName: isSelected && isPlaying ? "waveform" : "sparkles")
+                                .font(.system(size: 24, weight: .semibold))
+                                .foregroundStyle(YaWaveColors.contrastingForeground(for: accent))
+                        }
+                        .frame(width: orbSize, height: orbSize)
+                    }
+                }
+                .scaleEffect(isBurstingOrb ? burstOrbScale : 1.0)
+
+                Text(localizedName.isEmpty ? "Волна" : localizedName)
+                    .font(.caption.weight(isSelected ? .bold : .medium))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .frame(width: itemWidth)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func triggerBurst(for index: Int) {
@@ -960,8 +962,8 @@ private struct WaveAuraBackgroundView: View {
 
                     Circle()
                         .fill(primary.opacity(min(0.88, (isPlaying ? 0.56 : 0.40) + beatOpacityBoost)))
-                        .frame(width: w * 1.32, height: w * 1.32)
-                        .blur(radius: 72)
+                        .frame(width: w * 1.32 * 2.5, height: w * 1.32 * 2.5)
+                        .blur(radius: 110)
                         .scaleEffect(beatScale)
                         .offset(
                             x: w * (-0.03 + 0.13 * phase1),
@@ -970,8 +972,8 @@ private struct WaveAuraBackgroundView: View {
 
                     Circle()
                         .fill(secondary.opacity(min(0.76, (isPlaying ? 0.44 : 0.30) + beatOpacityBoost * 0.7)))
-                        .frame(width: w * 1.15, height: w * 1.15)
-                        .blur(radius: 84)
+                        .frame(width: w * 1.15 * 2.5, height: w * 1.15 * 2.5)
+                        .blur(radius: 120)
                         .scaleEffect(1.0 + (beatScale - 1.0) * 0.65)
                         .offset(
                             x: w * (0.06 + 0.18 * phase2),
@@ -980,8 +982,8 @@ private struct WaveAuraBackgroundView: View {
 
                     Circle()
                         .fill(tertiary.opacity(min(0.55, 0.28 + beatOpacityBoost * 0.45)))
-                        .frame(width: w * 0.95, height: w * 0.95)
-                        .blur(radius: 76)
+                        .frame(width: w * 0.95 * 2.5, height: w * 0.95 * 2.5)
+                        .blur(radius: 110)
                         .offset(
                             x: w * (-0.05 + 0.13 * phase3),
                             y: h * (0.20 + 0.07 * phase1)
@@ -996,6 +998,8 @@ private struct WaveAuraBackgroundView: View {
                         endPoint: .bottom
                     )
                 }
+                .frame(width: w, height: h)
+                .clipped()
             }
         }
     }
@@ -1065,7 +1069,7 @@ struct WaveTuneSheetView: View {
                                                             .font(.subheadline.weight(isSelected ? .semibold : .regular))
                                                             .singleLineButtonLabel()
                                                     }
-                                                    .foregroundStyle(isSelected ? .white : .primary)
+                                                    .foregroundStyle(isSelected ? YaWaveColors.contrastingForeground(for: Color.accentColor) : .primary)
                                                     .padding(.horizontal, 14)
                                                     .padding(.vertical, 9)
                                                     .adaptiveGlass(

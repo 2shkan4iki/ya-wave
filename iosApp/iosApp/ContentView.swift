@@ -170,6 +170,7 @@ private struct MainTabShellView: View {
     @State private var selectedTab: AppTab = .wave
     @State private var destinationTracker = TabDestinationTracker()
     @Namespace private var zoomNamespace
+    @Namespace private var playerZoomNS
 
     init(session: AppSessionViewModel, shell: AppShellObserver) {
         self.session = session
@@ -189,11 +190,12 @@ private struct MainTabShellView: View {
                 .zIndex(10)
         }
         .environment(\.zoomNamespace, zoomNamespace)
+        .environment(\.playerZoomNamespace, playerZoomNS)
         .environment(\.prepareZoomSource) { sourceID in
             shell.setPendingZoomSource(sourceID)
         }
         .background {
-            PlayerSheetHost(session: session)
+            PlayerSheetHost(session: session, playerZoomNS: playerZoomNS)
             ModalHostView(session: session)
         }
         .onChange(of: selectedTab) { newTab in
@@ -331,7 +333,8 @@ private struct MainTabShellView: View {
             pathController: shell.pathController(for: tab),
             destinationTracker: destinationTracker,
             session: session,
-            hasTrack: shell.hasCurrentTrack
+            hasTrack: shell.hasCurrentTrack,
+            isWaveScreenActive: tab == .wave ? (selectedTab == .wave && wavePathController.path.isEmpty) : false
         )
     }
 
@@ -417,11 +420,12 @@ private struct TabNavigationHost: View {
     let destinationTracker: TabDestinationTracker
     let session: AppSessionViewModel
     let hasTrack: Bool
+    let isWaveScreenActive: Bool
     @Environment(\.zoomNamespace) private var zoomNamespace
 
     var body: some View {
         NavigationStack(path: $pathController.path) {
-            TabRootHostView(tab: tab, session: session)
+            TabRootHostView(tab: tab, session: session, isWaveScreenActive: isWaveScreenActive)
                 .miniPlayerSafeAreaPadding(isVisible: tab == .wave ? false : hasTrack)
                 .navigationDestination(for: AppDestination.self) { destination in
                     let baseView = DestinationHostView(destination: destination, session: session)
@@ -516,12 +520,19 @@ private struct SearchTabRootHostView: View {
 
 private struct PlayerSheetHost: View {
     @ObservedObject var session: AppSessionViewModel
+    let playerZoomNS: Namespace.ID
 
     var body: some View {
         Color.clear
             .sheet(isPresented: $session.isPlayerPresented) {
-                FullscreenPlayerSheet()
-                    .environmentObject(session)
+                if #available(iOS 18.0, *) {
+                    FullscreenPlayerSheet()
+                        .environmentObject(session)
+                        .navigationTransition(.zoom(sourceID: session.playerZoomSourceID, in: playerZoomNS))
+                } else {
+                    FullscreenPlayerSheet()
+                        .environmentObject(session)
+                }
             }
     }
 }
@@ -555,7 +566,7 @@ private struct MiniPlayerAccessoryHost: View {
                 track: track,
                 isPlaying: uiState.player.isPlaying,
                 progress: session.playbackProgress,
-                onTap: { session.openFullscreenPlayer() },
+                onTap: { session.openFullscreenPlayer(sourceID: "mini-player") },
                 onTogglePlayPause: { store.togglePlayPause() },
                 onNext: { store.nextTrack() }
             )
@@ -574,7 +585,7 @@ private struct FloatingMiniPlayerHost: View {
                 track: track,
                 isPlaying: uiState.player.isPlaying,
                 progress: session.playbackProgress,
-                onTap: { session.openFullscreenPlayer() },
+                onTap: { session.openFullscreenPlayer(sourceID: "mini-player") },
                 onTogglePlayPause: { store.togglePlayPause() },
                 onNext: { store.nextTrack() }
             )
@@ -588,6 +599,7 @@ private struct FloatingMiniPlayerHost: View {
 private struct TabRootHostView: View {
     let tab: AppTab
     @ObservedObject var session: AppSessionViewModel
+    let isWaveScreenActive: Bool
 
     var body: some View {
         if let uiState = session.uiState, let store = session.appStore {
@@ -598,7 +610,7 @@ private struct TabRootHostView: View {
                     uiState: uiState,
                     store: store,
                     strings: strings,
-                    isPlayerPresented: session.isPlayerPresented,
+                    isPlayerPresented: session.isPlayerPresented || !isWaveScreenActive,
                     onOpenPlayer: { session.openFullscreenPlayer() }
                 )
             case .trends:

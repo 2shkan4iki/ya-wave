@@ -7,21 +7,20 @@ struct CollectionView: View {
     let store: AppStore
     let strings: AppStrings
 
-    @State private var isCreatePlaylistPresented: Bool = false
-    @State private var newPlaylistTitle: String = ""
     @Environment(\.prepareZoomSource) private var prepareZoomSource
 
     private var data: UserCollection? {
         uiState.collection.data
     }
 
+    private var accent: Color {
+        YaWaveColors.accentColor(for: uiState)
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
                 likesSection
-
-                quickLinksGrid
-                    .padding(.horizontal, 16)
 
                 if !uiState.pins.isEmpty {
                     pinsSection
@@ -61,16 +60,6 @@ struct CollectionView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(strings.settings)
-            }
-        }
-        .alert(strings.createPlaylist, isPresented: $isCreatePlaylistPresented) {
-            TextField(strings.playlistTitlePlaceholder, text: $newPlaylistTitle)
-            Button(strings.cancel, role: .cancel) {}
-            Button(strings.create) {
-                let trimmed = newPlaylistTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    store.createNewPlaylist(title: trimmed)
-                }
             }
         }
         .refreshable {
@@ -176,7 +165,7 @@ struct CollectionView: View {
                 } label: {
                     Image(systemName: "play.fill")
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(YaWaveColors.contrastingForeground(for: accent))
                         .frame(width: 40, height: 40)
                         .adaptiveGlass(in: Circle(), interactive: true, tint: Color.accentColor)
                         .contentShape(Circle())
@@ -375,62 +364,6 @@ struct CollectionView: View {
         }
     }
 
-    // MARK: - Quick Links (History & Chart)
-
-    private var quickLinksGrid: some View {
-        let columns = [
-            GridItem(.flexible(), spacing: 10),
-            GridItem(.flexible(), spacing: 10),
-        ]
-
-        return LazyVGrid(columns: columns, spacing: 10) {
-            quickLinkTile(
-                title: strings.historyShort,
-                icon: "clock.arrow.circlepath",
-                tint: .blue
-            ) {
-                store.navigate(route: AppRouteHistory.shared)
-            }
-
-            quickLinkTile(
-                title: strings.chart,
-                icon: "chart.bar.fill",
-                tint: .pink
-            ) {
-                store.navigate(route: AppRouteChart.shared)
-            }
-        }
-    }
-
-    private func quickLinkTile(
-        title: String,
-        icon: String,
-        tint: Color,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 32, height: 32)
-                    .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .adaptiveGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-
     // MARK: - Pinned Items
 
     private var pinsSection: some View {
@@ -586,7 +519,7 @@ struct CollectionView: View {
                                         )
                                         Text("#\(item.position)")
                                             .font(.caption2.weight(.bold).monospacedDigit())
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(YaWaveColors.contrastingForeground(for: accent))
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
                                             .background(Color.accentColor, in: Capsule())
@@ -649,42 +582,25 @@ struct CollectionView: View {
         return Group {
             if !playlists.isEmpty || !tabs.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        Button {
-                            store.openCollectionSection(
-                                block: "playlists-liked-and-playlists-created",
-                                title: strings.myPlaylists
-                            )
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(strings.myPlaylists)
-                                    .font(.title3.weight(.bold))
-                                    .foregroundStyle(.primary)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .contentShape(Rectangle())
+                    Button {
+                        store.openCollectionSection(
+                            block: "playlists-liked-and-playlists-created",
+                            title: strings.myPlaylists
+                        )
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(strings.myPlaylists)
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
-
-                        Spacer()
-
-                        Button {
-                            newPlaylistTitle = ""
-                            isCreatePlaylistPresented = true
-                        } label: {
-                            Label(strings.newPlaylist, systemImage: "plus")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(Color.accentColor)
-                                .singleLineButtonLabel()
-                                .padding(.vertical, 6)
-                                .padding(.leading, 8)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 16)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 16)
+                    .buttonStyle(.plain)
 
                     if tabs.count > 1 {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -699,7 +615,7 @@ struct CollectionView: View {
                                     } label: {
                                         Text(tabTitle)
                                             .font(.caption.weight(isSelected ? .semibold : .medium))
-                                            .foregroundStyle(isSelected ? .white : .primary)
+                                            .foregroundStyle(isSelected ? YaWaveColors.contrastingForeground(for: accent) : .primary)
                                             .singleLineButtonLabel()
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 7)
@@ -784,7 +700,7 @@ struct CollectionView: View {
                                     } label: {
                                         Text(tabTitle)
                                             .font(.caption.weight(isSelected ? .semibold : .medium))
-                                            .foregroundStyle(isSelected ? .white : .primary)
+                                            .foregroundStyle(isSelected ? YaWaveColors.contrastingForeground(for: accent) : .primary)
                                             .singleLineButtonLabel()
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 7)

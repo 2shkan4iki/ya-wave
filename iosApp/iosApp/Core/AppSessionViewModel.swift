@@ -273,6 +273,7 @@ final class AppSessionViewModel: ObservableObject {
     @Published private(set) var appStore: AppStore?
     @Published private(set) var uiState: AppUiState?
     @Published var isPlayerPresented: Bool = false
+    @Published var playerZoomSourceID: String = "mini-player"
 
     private let initialSettings: PersistedSettings?
     private var lastStructuralState: AppUiState?
@@ -415,8 +416,9 @@ final class AppSessionViewModel: ObservableObject {
         }
     }
 
-    func openFullscreenPlayer() {
+    func openFullscreenPlayer(sourceID: String = "mini-player") {
         guard hasCurrentTrack else { return }
+        playerZoomSourceID = sourceID
         isPlayerPresented = true
         appStore?.setFullscreen(open: true)
     }

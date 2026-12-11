@@ -13,6 +13,10 @@ struct CollectionSectionView: View {
         uiState.collectionSection
     }
 
+    private var accent: Color {
+        YaWaveColors.accentColor(for: uiState)
+    }
+
     private var isPlaylistsSection: Bool {
         !section.block.hasPrefix("albums")
     }
@@ -73,6 +77,20 @@ struct CollectionSectionView: View {
         }
         .navigationTitle(resolvedTitle)
         .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            if isPlaylistsSection {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        store.openModal(modal: ActiveModalCreatePlaylist.shared)
+                    } label: {
+                        Image(systemName: "plus")
+                            .frame(width: 32, height: 32)
+                            .contentShape(Circle())
+                    }
+                    .accessibilityLabel(strings.newPlaylist)
+                }
+            }
+        }
     }
 
     private var tabsBar: some View {
@@ -88,7 +106,7 @@ struct CollectionSectionView: View {
                     } label: {
                         Text(tabTitle)
                             .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? .white : .primary)
+                            .foregroundStyle(isSelected ? YaWaveColors.contrastingForeground(for: accent) : .primary)
                             .singleLineButtonLabel()
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)

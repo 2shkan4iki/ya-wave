@@ -17,6 +17,10 @@ struct ArtistView: View {
         page.data
     }
 
+    private var accent: Color {
+        YaWaveColors.accentColor(for: uiState)
+    }
+
     var body: some View {
         Group {
             if page.loading && artist == nil {
@@ -39,6 +43,7 @@ struct ArtistView: View {
                     } label: {
                         Text(strings.retry)
                             .singleLineButtonLabel()
+                            .foregroundStyle(YaWaveColors.contrastingForeground(for: accent))
                     }
                     .adaptiveGlassButtonStyle(prominent: true)
                 }
@@ -165,7 +170,8 @@ struct ArtistView: View {
                         Label(strings.listen, systemImage: "play.fill")
                             .font(.subheadline.weight(.semibold))
                             .singleLineButtonLabel()
-                            .frame(maxWidth: .infinity)
+                            .foregroundStyle(YaWaveColors.contrastingForeground(for: accent))
+                            .frame(maxWidth: .infinity, minHeight: 22)
                             .padding(.vertical, 10)
                     }
                     .adaptiveGlassButtonStyle(prominent: true)
@@ -182,7 +188,7 @@ struct ArtistView: View {
                         Label(strings.navWaveShort, systemImage: "waveform")
                             .font(.subheadline.weight(.semibold))
                             .singleLineButtonLabel()
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, minHeight: 22)
                             .padding(.vertical, 10)
                     }
                     .adaptiveGlassButtonStyle(prominent: false)
@@ -191,12 +197,12 @@ struct ArtistView: View {
                         store.toggleLikeArtist(artistId: artist.id, artistName: artist.name)
                     } label: {
                         Image(systemName: isLiked ? "heart.fill" : "heart")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(isLiked ? Color.accentColor : Color.primary)
-                            .frame(width: 42, height: 42)
-                            .adaptiveGlass(in: Circle(), interactive: true)
+                            .frame(maxWidth: .infinity, minHeight: 22)
+                            .padding(.vertical, 10)
                     }
-                    .buttonStyle(.plain)
+                    .adaptiveGlassButtonStyle(prominent: false)
                     .accessibilityLabel(isLiked ? strings.removeFromCollection : strings.like)
                 }
                 .padding(.horizontal, 16)
