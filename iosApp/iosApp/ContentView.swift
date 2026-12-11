@@ -116,7 +116,6 @@ private struct MainTabShellView: View {
 
     @State private var selectedTab: AppTab = .wave
     @State private var navPaths: [AppTab: NavigationPath] = [:]
-    @State private var isSyncingFromKotlin: Bool = false
 
     private var primaryTabs: [AppTab] {
         AppTab.visiblePrimaryTabs(for: uiState)
@@ -193,11 +192,32 @@ private struct MainTabShellView: View {
     @available(iOS 26.1, *)
     private var liquidGlassTabView: some View {
         let strings = session.strings
+        let visiblePrimary = primaryTabs
         return TabView(selection: $selectedTab) {
-            ForEach(primaryTabs, id: \.self) { tab in
-                Tab(tab.title(strings: strings), systemImage: tab.systemImage, value: tab) {
-                    tabNavigationStack(for: tab)
+            Tab(AppTab.wave.title(strings: strings), systemImage: AppTab.wave.systemImage, value: AppTab.wave) {
+                tabNavigationStack(for: .wave)
+            }
+
+            if visiblePrimary.contains(.trends) {
+                Tab(AppTab.trends.title(strings: strings), systemImage: AppTab.trends.systemImage, value: AppTab.trends) {
+                    tabNavigationStack(for: .trends)
                 }
+            }
+
+            if visiblePrimary.contains(.concerts) {
+                Tab(AppTab.concerts.title(strings: strings), systemImage: AppTab.concerts.systemImage, value: AppTab.concerts) {
+                    tabNavigationStack(for: .concerts)
+                }
+            }
+
+            if visiblePrimary.contains(.nonMusic) {
+                Tab(AppTab.nonMusic.title(strings: strings), systemImage: AppTab.nonMusic.systemImage, value: AppTab.nonMusic) {
+                    tabNavigationStack(for: .nonMusic)
+                }
+            }
+
+            Tab(AppTab.collection.title(strings: strings), systemImage: AppTab.collection.systemImage, value: AppTab.collection) {
+                tabNavigationStack(for: .collection)
             }
 
             Tab(strings.navSearch, systemImage: AppTab.search.systemImage, value: AppTab.search, role: .search) {
@@ -221,14 +241,43 @@ private struct MainTabShellView: View {
 
     private var legacyTabView: some View {
         let strings = session.strings
+        let visiblePrimary = primaryTabs
         return TabView(selection: $selectedTab) {
-            ForEach(primaryTabs, id: \.self) { tab in
-                tabNavigationStack(for: tab)
+            tabNavigationStack(for: .wave)
+                .tabItem {
+                    Label(AppTab.wave.title(strings: strings), systemImage: AppTab.wave.systemImage)
+                }
+                .tag(AppTab.wave)
+
+            if visiblePrimary.contains(.trends) {
+                tabNavigationStack(for: .trends)
                     .tabItem {
-                        Label(tab.title(strings: strings), systemImage: tab.systemImage)
+                        Label(AppTab.trends.title(strings: strings), systemImage: AppTab.trends.systemImage)
                     }
-                    .tag(tab)
+                    .tag(AppTab.trends)
             }
+
+            if visiblePrimary.contains(.concerts) {
+                tabNavigationStack(for: .concerts)
+                    .tabItem {
+                        Label(AppTab.concerts.title(strings: strings), systemImage: AppTab.concerts.systemImage)
+                    }
+                    .tag(AppTab.concerts)
+            }
+
+            if visiblePrimary.contains(.nonMusic) {
+                tabNavigationStack(for: .nonMusic)
+                    .tabItem {
+                        Label(AppTab.nonMusic.title(strings: strings), systemImage: AppTab.nonMusic.systemImage)
+                    }
+                    .tag(AppTab.nonMusic)
+            }
+
+            tabNavigationStack(for: .collection)
+                .tabItem {
+                    Label(AppTab.collection.title(strings: strings), systemImage: AppTab.collection.systemImage)
+                }
+                .tag(AppTab.collection)
 
             tabNavigationStack(for: .search)
                 .tabItem {
@@ -259,7 +308,7 @@ private struct MainTabShellView: View {
             set: { newPath in
                 let oldCount = navPaths[tab]?.count ?? 0
                 navPaths[tab] = newPath
-                if !isSyncingFromKotlin && newPath.count < oldCount {
+                if newPath.count < oldCount {
                     let popCount = oldCount - newPath.count
                     for _ in 0..<popCount {
                         store.back()
@@ -347,9 +396,6 @@ private struct MainTabShellView: View {
         guard Self.routeToken(for: route) == Self.routeToken(for: store.state.value.route) else {
             return
         }
-
-        isSyncingFromKotlin = true
-        defer { isSyncingFromKotlin = false }
 
         let isBack = direction == .back
         switch onEnum(of: route) {
@@ -638,20 +684,23 @@ private struct SearchTabStarterView: View {
             }
         }
         .overlay {
-            if uiState.search.loading {
-                ProgressView()
-            } else if tracks.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 40, weight: .regular))
-                        .foregroundStyle(.tertiary)
-                    Text(strings.searchPlaceholder)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+            Group {
+                if uiState.search.loading {
+                    ProgressView()
+                } else if tracks.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 40, weight: .regular))
+                            .foregroundStyle(.tertiary)
+                        Text(strings.searchPlaceholder)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 32)
                 }
-                .padding(.horizontal, 32)
             }
+            .allowsHitTesting(false)
         }
         .searchable(text: $searchText, prompt: strings.searchPlaceholder)
         .navigationTitle(strings.navSearch)

@@ -223,6 +223,7 @@ struct FullscreenPlayerSheet: View {
                                     .padding(.vertical, 2)
                                     .background(.white.opacity(0.16), in: Capsule())
                                     .foregroundStyle(.white.opacity(0.85))
+                                    .fixedSize()
                             }
                         }
                     }
