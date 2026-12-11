@@ -1,7 +1,7 @@
 import SwiftUI
 import Shared
 
-private enum PlayerPanelTab: CaseIterable, Identifiable {
+fileprivate enum PlayerPanelTab: CaseIterable, Identifiable {
     case artwork
     case lyrics
     case queue
@@ -25,7 +25,15 @@ struct FullscreenPlayerSheet: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @Environment(\.dismiss) private var dismiss
 
-    @State private var selectedPanel: PlayerPanelTab = .artwork
+    @State private var selectedPanel: PlayerPanelTab
+
+    init() {
+        _selectedPanel = State(initialValue: .artwork)
+    }
+
+    fileprivate init(initialPanel: PlayerPanelTab) {
+        _selectedPanel = State(initialValue: initialPanel)
+    }
 
     var body: some View {
         Group {
@@ -831,3 +839,29 @@ private struct SyncedLyricsPanel: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Fullscreen Player — Artwork") {
+    let session = AppSessionViewModel.preview(
+        isPlaying: true,
+        withTrack: true,
+        withLyrics: true,
+        positionSec: 68
+    )
+    return FullscreenPlayerSheet()
+        .environmentObject(session)
+        .tint(session.accentColor)
+}
+
+#Preview("Fullscreen Player — Synced Lyrics") {
+    let session = AppSessionViewModel.preview(
+        isPlaying: true,
+        withTrack: true,
+        withLyrics: true,
+        positionSec: 72
+    )
+    return FullscreenPlayerSheet(initialPanel: .lyrics)
+        .environmentObject(session)
+        .tint(session.accentColor)
+}
+#endif

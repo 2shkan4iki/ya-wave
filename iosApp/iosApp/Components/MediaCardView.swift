@@ -121,3 +121,18 @@ extension MediaCardView {
         )
     }
 }
+
+#if DEBUG
+#Preview("Media Cards") {
+    let cards = IosPreviewFixtures.shared.sampleCards()
+    return ScrollView(.horizontal, showsIndicators: false) {
+        HStack(alignment: .top, spacing: 14) {
+            ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
+                MediaCardView(card: card, onTap: {})
+            }
+        }
+        .padding(20)
+    }
+    .preferredColorScheme(.dark)
+}
+#endif

@@ -128,3 +128,60 @@ extension View {
         modifier(MiniPlayerSafeAreaModifier(isVisible: isVisible))
     }
 }
+
+#if DEBUG
+#Preview("Adaptive Glass Surfaces") {
+    ZStack {
+        LinearGradient(
+            colors: [
+                Color(red: 0.48, green: 0.25, blue: 0.88),
+                Color(red: 0.14, green: 0.38, blue: 0.72),
+                Color(red: 0.08, green: 0.09, blue: 0.16),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        .ignoresSafeArea()
+
+        VStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Adaptive Glass Card")
+                    .font(.headline)
+                Text("Liquid Glass on iOS 26+ with ultraThinMaterial fallback on iOS 16–18.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .adaptiveGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+
+            AdaptiveGlassContainer(spacing: 12) {
+                HStack(spacing: 12) {
+                    Image(systemName: "waveform")
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 48, height: 48)
+                        .adaptiveGlass(in: Circle(), interactive: true, tint: .purple)
+
+                    Text("Interactive Pill")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 18)
+                        .frame(height: 48)
+                        .adaptiveGlass(in: Capsule(), interactive: true)
+                }
+            }
+
+            HStack(spacing: 12) {
+                Button("Glass") {}
+                    .controlSize(.large)
+                    .adaptiveGlassButtonStyle(prominent: false)
+
+                Button("Prominent") {}
+                    .controlSize(.large)
+                    .adaptiveGlassButtonStyle(prominent: true)
+            }
+        }
+        .padding(24)
+    }
+    .preferredColorScheme(.dark)
+}
+#endif

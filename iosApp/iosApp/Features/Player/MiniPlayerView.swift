@@ -167,3 +167,86 @@ struct MiniPlayerAccessoryView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Floating MiniPlayer (iOS 16–18)") {
+    let track = IosPreviewFixtures.shared.sampleTracks()[0]
+    let progress = PlaybackProgressObserver.preview(positionSec: 68, durationSec: 214)
+    return ZStack(alignment: .bottom) {
+        LinearGradient(
+            colors: [
+                Color(red: 0.24, green: 0.16, blue: 0.44),
+                Color(.systemBackground),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .ignoresSafeArea()
+
+        MiniPlayerView(
+            track: track,
+            isPlaying: true,
+            progress: progress,
+            onTap: {},
+            onTogglePlayPause: {},
+            onNext: {}
+        )
+        .padding(.horizontal, MiniPlayerMetrics.floatingHorizontalPadding)
+        .padding(.bottom, 24)
+    }
+    .tint(.yaWaveDefaultAccent)
+    .preferredColorScheme(.dark)
+}
+
+#Preview("Liquid Glass Accessory (iOS 26.1+)") {
+    let track = IosPreviewFixtures.shared.sampleTracks()[0]
+    let progress = PlaybackProgressObserver.preview(positionSec: 68, durationSec: 214)
+    return Group {
+        if #available(iOS 26.1, *) {
+            TabView {
+                Tab("Волна", systemImage: "waveform") {
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.30, green: 0.18, blue: 0.56),
+                            Color(.systemBackground),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .ignoresSafeArea()
+                }
+                Tab("Коллекция", systemImage: "music.note.list") {
+                    Color(.systemBackground).ignoresSafeArea()
+                }
+            }
+            .tabViewBottomAccessory(isEnabled: true) {
+                MiniPlayerAccessoryView(
+                    track: track,
+                    isPlaying: true,
+                    progress: progress,
+                    onTap: {},
+                    onTogglePlayPause: {},
+                    onNext: {}
+                )
+            }
+        } else {
+            VStack(spacing: 12) {
+                Text("Requires iOS 26.1+ Simulator")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                MiniPlayerView(
+                    track: track,
+                    isPlaying: true,
+                    progress: progress,
+                    onTap: {},
+                    onTogglePlayPause: {},
+                    onNext: {}
+                )
+                .padding(.horizontal, MiniPlayerMetrics.floatingHorizontalPadding)
+            }
+        }
+    }
+    .tint(.yaWaveDefaultAccent)
+    .preferredColorScheme(.dark)
+}
+#endif

@@ -44,13 +44,30 @@ final class PlaybackProgressObserver: ObservableObject {
         sleepTimerRemainingSec = nil
         sleepTimerEndOfTrack = false
     }
+
+    #if DEBUG
+    static func preview(
+        positionSec: Float = 68,
+        durationSec: Float = 214,
+        sleepTimerRemainingSec: Int? = nil,
+        sleepTimerEndOfTrack: Bool = false
+    ) -> PlaybackProgressObserver {
+        let observer = PlaybackProgressObserver()
+        observer.positionSec = positionSec
+        observer.durationSec = durationSec
+        observer.progress = durationSec > 0 ? min(max(positionSec / durationSec, 0), 1) : 0
+        observer.sleepTimerRemainingSec = sleepTimerRemainingSec
+        observer.sleepTimerEndOfTrack = sleepTimerEndOfTrack
+        return observer
+    }
+    #endif
 }
 
 /// Root SwiftUI session ViewModel owning [IosAppContainer] and bridging KMP StateFlows
 /// into structural UI state ([uiState]) and isolated high-frequency progress ([playbackProgress]).
 @MainActor
 final class AppSessionViewModel: ObservableObject {
-    let container: IosAppContainer
+    let container: IosAppContainer?
     let playbackProgress = PlaybackProgressObserver()
 
     @Published private(set) var authState: AuthUiState
@@ -58,7 +75,7 @@ final class AppSessionViewModel: ObservableObject {
     @Published private(set) var uiState: AppUiState?
     @Published var isPlayerPresented: Bool = false
 
-    private let initialSettings: PersistedSettings
+    private let initialSettings: PersistedSettings?
     private var lastStructuralState: AppUiState?
     private var authTask: Task<Void, Never>?
     private var storeTask: Task<Void, Never>?
@@ -71,8 +88,67 @@ final class AppSessionViewModel: ObservableObject {
         self.authState = container.authState.value
         self.appStore = container.appStore.value
 
-        startObserving()
+        startObserving(container: container)
     }
+
+    #if DEBUG
+    private init(
+        previewAuthState: AuthUiState,
+        previewStore: AppStore?,
+        previewUiState: AppUiState?
+    ) {
+        self.container = nil
+        self.initialSettings = nil
+        self.authState = previewAuthState
+        self.appStore = previewStore
+        if let previewUiState {
+            self.playbackProgress.update(from: previewUiState.player)
+            let structural = previewUiState.withoutPlaybackTickFields()
+            self.lastStructuralState = structural
+            self.uiState = structural
+        } else {
+            self.uiState = nil
+        }
+    }
+
+    static func preview(
+        isPlaying: Bool = true,
+        withTrack: Bool = true,
+        withLyrics: Bool = true,
+        positionSec: Float = 68,
+        lang: String = "ru"
+    ) -> AppSessionViewModel {
+        let state = IosPreviewFixtures.shared.sampleUiState(
+            isPlaying: isPlaying,
+            withTrack: withTrack,
+            withLyrics: withLyrics,
+            positionSec: positionSec,
+            lang: lang
+        )
+        let store = IosPreviewFixtures.shared.createPreviewStore(initialState: state)
+        return AppSessionViewModel(
+            previewAuthState: IosPreviewFixtures.shared.sampleAuthenticated(),
+            previewStore: store,
+            previewUiState: state
+        )
+    }
+
+    static func previewLoggedOut(
+        isLoading: Bool = false,
+        withDeviceCode: Bool = false,
+        error: String? = nil
+    ) -> AppSessionViewModel {
+        AppSessionViewModel(
+            previewAuthState: IosPreviewFixtures.shared.sampleLoggedOut(
+                isLoading: isLoading,
+                withDeviceCode: withDeviceCode,
+                error: error
+            ),
+            previewStore: nil,
+            previewUiState: nil
+        )
+    }
+    #endif
 
     deinit {
         authTask?.cancel()
@@ -81,7 +157,11 @@ final class AppSessionViewModel: ObservableObject {
     }
 
     var strings: AppStrings {
-        container.strings(lang: uiState?.lang ?? initialSettings.lang)
+        let lang = uiState?.lang ?? initialSettings?.lang ?? "ru"
+        if let container {
+            return container.strings(lang: lang)
+        }
+        return AppStringsKt.stringsForLang(lang: lang)
     }
 
     var accentColor: Color {
@@ -92,7 +172,10 @@ final class AppSessionViewModel: ObservableObject {
         if let mode = uiState?.themeMode {
             return YaWaveColors.preferredColorScheme(for: mode)
         }
-        return YaWaveColors.preferredColorScheme(for: initialSettings.parsedThemeMode())
+        if let mode = initialSettings?.parsedThemeMode() {
+            return YaWaveColors.preferredColorScheme(for: mode)
+        }
+        return .dark
     }
 
     var hasCurrentTrack: Bool {
@@ -112,10 +195,10 @@ final class AppSessionViewModel: ObservableObject {
 
     func logout() {
         isPlayerPresented = false
-        container.logout()
+        container?.logout()
     }
 
-    private func startObserving() {
+    private func startObserving(container: IosAppContainer) {
         authTask = Task { [weak self, container] in
             for await nextAuth in container.authState {
                 guard !Task.isCancelled, let self else { break }

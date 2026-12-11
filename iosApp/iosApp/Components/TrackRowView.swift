@@ -142,3 +142,35 @@ struct TrackRowView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Track Rows") {
+    let tracks = IosPreviewFixtures.shared.sampleTracks()
+    let strings = IosPreviewFixtures.shared.strings(lang: "ru")
+    return List {
+        ForEach(Array(tracks.enumerated()), id: \.offset) { idx, track in
+            TrackRowView(
+                track: track,
+                isCurrent: idx == 1,
+                isPlaying: idx == 1,
+                isLiked: idx == 2,
+                isDisliked: false,
+                isAiFlagged: idx == 3,
+                strings: strings,
+                onTap: {},
+                onToggleLike: {},
+                onToggleDislike: {},
+                onPlayNext: {},
+                onAddToQueue: {},
+                onStartTrackWave: {},
+                onOpenAlbum: {},
+                onOpenArtist: { _ in },
+                onTrackInfo: {}
+            )
+        }
+    }
+    .listStyle(.plain)
+    .tint(.yaWaveDefaultAccent)
+    .preferredColorScheme(.dark)
+}
+#endif

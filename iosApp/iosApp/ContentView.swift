@@ -94,7 +94,9 @@ struct ContentView: View {
                 loggedOut: loggedOut,
                 strings: session.strings,
                 accentColor: session.accentColor,
-                authController: session.container.authController
+                onStartDeviceFlow: { session.container?.authController.startDeviceFlow() },
+                onCancelDeviceFlow: { session.container?.authController.cancelDeviceFlow() },
+                onOpenVerificationPage: { url in session.container?.authController.openVerificationPage(url: url) }
             )
         case .authenticated:
             if let uiState = session.uiState, let store = session.appStore {
@@ -740,3 +742,21 @@ private struct RoutePlaceholderView: View {
         .navigationTitle(title)
     }
 }
+
+#if DEBUG
+#Preview("Main Shell (Authenticated)") {
+    let session = AppSessionViewModel.preview()
+    return ContentView()
+        .environmentObject(session)
+        .tint(session.accentColor)
+        .preferredColorScheme(session.preferredColorScheme)
+}
+
+#Preview("Auth Flow (Logged Out)") {
+    let session = AppSessionViewModel.previewLoggedOut()
+    return ContentView()
+        .environmentObject(session)
+        .tint(session.accentColor)
+        .preferredColorScheme(session.preferredColorScheme)
+}
+#endif

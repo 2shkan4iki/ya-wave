@@ -142,3 +142,48 @@ struct CollageCoverView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Cover & Collage Variants") {
+    VStack(spacing: 24) {
+        HStack(spacing: 24) {
+            VStack(spacing: 8) {
+                CoverArtView(uri: nil, size: 112, cornerRadius: 16)
+                Text("Square")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(spacing: 8) {
+                CoverArtView(
+                    uri: nil,
+                    size: 112,
+                    isCircle: true,
+                    placeholderIcon: "person.fill"
+                )
+                Text("Circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+
+        HStack(spacing: 24) {
+            VStack(spacing: 8) {
+                CoverArtView(uri: nil, size: 112, cornerRadius: 16, isLikes: true)
+                Text("Likes")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(spacing: 8) {
+                CollageCoverView(covers: ["", "", "", ""], size: 112, cornerRadius: 16)
+                Text("2x2 Collage")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+    .padding(24)
+    .preferredColorScheme(.dark)
+}
+#endif

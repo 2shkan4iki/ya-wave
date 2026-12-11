@@ -37,10 +37,44 @@ struct LoginView: View {
     let loggedOut: AuthUiStateLoggedOut
     let strings: AppStrings
     let accentColor: Color
-    let authController: AuthController
+    let onStartDeviceFlow: () -> Void
+    let onCancelDeviceFlow: () -> Void
+    let onOpenVerificationPage: (String) -> Void
 
     @State private var copiedCode: Bool = false
     @State private var remainingSec: Int = 300
+
+    init(
+        loggedOut: AuthUiStateLoggedOut,
+        strings: AppStrings,
+        accentColor: Color,
+        onStartDeviceFlow: @escaping () -> Void,
+        onCancelDeviceFlow: @escaping () -> Void,
+        onOpenVerificationPage: @escaping (String) -> Void
+    ) {
+        self.loggedOut = loggedOut
+        self.strings = strings
+        self.accentColor = accentColor
+        self.onStartDeviceFlow = onStartDeviceFlow
+        self.onCancelDeviceFlow = onCancelDeviceFlow
+        self.onOpenVerificationPage = onOpenVerificationPage
+    }
+
+    init(
+        loggedOut: AuthUiStateLoggedOut,
+        strings: AppStrings,
+        accentColor: Color,
+        authController: AuthController
+    ) {
+        self.init(
+            loggedOut: loggedOut,
+            strings: strings,
+            accentColor: accentColor,
+            onStartDeviceFlow: { authController.startDeviceFlow() },
+            onCancelDeviceFlow: { authController.cancelDeviceFlow() },
+            onOpenVerificationPage: { url in authController.openVerificationPage(url: url) }
+        )
+    }
 
     var body: some View {
         ZStack {
@@ -90,7 +124,7 @@ struct LoginView: View {
                         .adaptiveGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                     } else {
                         Button {
-                            authController.startDeviceFlow()
+                            onStartDeviceFlow()
                         } label: {
                             Label(strings.authButton, systemImage: "person.badge.key.fill")
                                 .font(.headline)
@@ -181,7 +215,7 @@ struct LoginView: View {
             AdaptiveGlassContainer(spacing: 12) {
                 VStack(spacing: 10) {
                     Button {
-                        authController.openVerificationPage(url: code.url)
+                        onOpenVerificationPage(code.url)
                     } label: {
                         Label(strings.authOpenUrl(url: code.url), systemImage: "safari.fill")
                             .font(.headline)
@@ -192,7 +226,7 @@ struct LoginView: View {
                     .adaptiveGlassButtonStyle(prominent: true)
 
                     Button(role: .cancel) {
-                        authController.cancelDeviceFlow()
+                        onCancelDeviceFlow()
                     } label: {
                         Text(strings.cancel)
                             .font(.subheadline.weight(.medium))
@@ -208,3 +242,58 @@ struct LoginView: View {
         .adaptiveGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 }
+
+#if DEBUG
+#Preview("SplashView") {
+    SplashView(accentColor: .yaWaveDefaultAccent)
+        .preferredColorScheme(.dark)
+}
+
+#Preview("LoginView — Default") {
+    LoginView(
+        loggedOut: IosPreviewFixtures.shared.sampleLoggedOut(
+            isLoading: false,
+            withDeviceCode: false,
+            error: nil
+        ),
+        strings: IosPreviewFixtures.shared.strings(lang: "ru"),
+        accentColor: .yaWaveDefaultAccent,
+        onStartDeviceFlow: {},
+        onCancelDeviceFlow: {},
+        onOpenVerificationPage: { _ in }
+    )
+    .preferredColorScheme(.dark)
+}
+
+#Preview("LoginView — Device Code") {
+    LoginView(
+        loggedOut: IosPreviewFixtures.shared.sampleLoggedOut(
+            isLoading: false,
+            withDeviceCode: true,
+            error: nil
+        ),
+        strings: IosPreviewFixtures.shared.strings(lang: "ru"),
+        accentColor: .yaWaveDefaultAccent,
+        onStartDeviceFlow: {},
+        onCancelDeviceFlow: {},
+        onOpenVerificationPage: { _ in }
+    )
+    .preferredColorScheme(.dark)
+}
+
+#Preview("LoginView — Error") {
+    LoginView(
+        loggedOut: IosPreviewFixtures.shared.sampleLoggedOut(
+            isLoading: false,
+            withDeviceCode: false,
+            error: "Сессия истекла, войдите снова"
+        ),
+        strings: IosPreviewFixtures.shared.strings(lang: "ru"),
+        accentColor: .yaWaveDefaultAccent,
+        onStartDeviceFlow: {},
+        onCancelDeviceFlow: {},
+        onOpenVerificationPage: { _ in }
+    )
+    .preferredColorScheme(.dark)
+}
+#endif
