@@ -123,9 +123,6 @@ import com.yawave.app.network.ClipsApi
 import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
-import com.yawave.app.ui.components.PlatformLiquidGlassSurface
-import com.yawave.app.ui.components.liquidGlassButtonIosFallback
-import com.yawave.app.ui.components.liquidGlassButtonTint
 import com.yawave.app.ui.components.rememberAuraClock
 import com.yawave.app.ui.components.rememberBeatLevel
 import com.yawave.app.ui.components.resolveCoverUrl
@@ -550,10 +547,12 @@ fun WavePage(
                                 animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
                                 label = "mobileWavePlayScale",
                             )
-                            PlatformLiquidGlassSurface(
+                            Box(
                                 modifier = Modifier
                                     .size(stageMetrics.playButtonSize)
                                     .scale(mobilePlayScale)
+                                    .clip(CircleShape)
+                                    .background(colors.controlsColorPrimaryDefaultEnabled, CircleShape)
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .clickable(
                                         interactionSource = mobilePlayInteraction,
@@ -561,21 +560,14 @@ fun WavePage(
                                     ) {
                                         if (currentTrack != null) store.togglePlayPause() else store.playWave()
                                     },
-                                shape = CircleShape,
-                                cornerRadius = stageMetrics.playButtonSize / 2,
-                                tintColor = liquidGlassButtonTint(colors.controlsColorPrimaryDefaultEnabled, primary = true),
-                                fallbackColor = colors.controlsColorPrimaryDefaultEnabled,
-                                iosFallbackColor = liquidGlassButtonIosFallback(colors.controlsColorPrimaryDefaultEnabled, primary = true),
-                                interactive = true,
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    YaIcon(
-                                        icon = YaIconId.PlayBig,
-                                        size = stageMetrics.playIconSize,
-                                        tint = colors.controlsColorPrimaryOnDefaultEnabled,
-                                        contentDescription = strings.play,
-                                    )
-                                }
+                                YaIcon(
+                                    icon = YaIconId.PlayBig,
+                                    size = stageMetrics.playIconSize,
+                                    tint = colors.controlsColorPrimaryOnDefaultEnabled,
+                                    contentDescription = strings.play,
+                                )
                             }
                         } else if (shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover)) {
                             CoverImage(
@@ -593,20 +585,17 @@ fun WavePage(
                             if (!isPlayingWave || shouldShowWaveStageCover(hasTrack = true, waveTrackCoverEnabled = state.waveTrackCover)) {
                                 Spacer(Modifier.height(stageMetrics.playToPillGap))
                             }
-                            PlatformLiquidGlassSurface(
+                            Box(
                                 modifier = Modifier
                                     .widthIn(max = 340.dp)
                                     .fillMaxWidth()
                                     .height(52.dp)
                                     .graphicsLayer { translationX = waveSwipeController.offsetX.value * 0.7f }
+                                    .clip(CircleShape)
+                                    .background(Color(0xB8141414), CircleShape)
                                     .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape)
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .clickable { store.setFullscreen(true) },
-                                shape = CircleShape,
-                                cornerRadius = 26.dp,
-                                tintColor = Color(0x52141414),
-                                fallbackColor = Color(0xB8141414),
-                                interactive = true,
                             ) {
                             Row(
                                 modifier = Modifier
@@ -623,29 +612,25 @@ fun WavePage(
                                         animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
                                         label = "mobileWavePillPlayScale",
                                     )
-                                    PlatformLiquidGlassSurface(
+                                    Box(
                                         modifier = Modifier
                                             .size(38.dp)
                                             .scale(pillPlayScale)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.14f), CircleShape)
                                             .pointerHoverIcon(PointerIcon.Hand)
                                             .clickable(
                                                 interactionSource = pillPlayInteraction,
                                                 indication = null,
                                             ) { store.togglePlayPause() },
-                                        shape = CircleShape,
-                                        cornerRadius = 19.dp,
-                                        tintColor = Color.White.copy(alpha = 0.16f),
-                                        fallbackColor = Color.White.copy(alpha = 0.14f),
-                                        interactive = true,
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                            YaIcon(
-                                                icon = YaIconId.PauseSmall,
-                                                size = 18.dp,
-                                                tint = Color.White,
-                                                contentDescription = strings.pause,
-                                            )
-                                        }
+                                        YaIcon(
+                                            icon = YaIconId.PauseSmall,
+                                            size = 18.dp,
+                                            tint = Color.White,
+                                            contentDescription = strings.pause,
+                                        )
                                     }
                                 } else {
                                     Spacer(Modifier.size(38.dp))

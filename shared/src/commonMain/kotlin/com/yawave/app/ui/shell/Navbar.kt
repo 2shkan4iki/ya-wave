@@ -44,7 +44,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.yawave.app.ui.components.AccountDropdownMenu
-import com.yawave.app.ui.components.PlatformLiquidGlassSurface
 import com.yawave.app.ui.components.YaIconButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -579,23 +578,16 @@ fun MobileNavbar(
     val typo = YaWaveTheme.typography
     val strings = LocalStrings.current
     val isWave = currentRoute is AppRoute.Wave
-    val bgTint = if (isWave) {
-        Color.Black.copy(alpha = 0.28f)
-    } else {
-        colors.backgroundColorPrimaryEnabledBasic.copy(alpha = 0.48f)
-    }
-    val fallbackBg = if (isWave) {
+    val barBg = if (isWave) {
         Color.Black.copy(alpha = 0.78f)
     } else {
         colors.backgroundColorPrimaryEnabledBasic.copy(alpha = 0.90f)
     }
 
-    PlatformLiquidGlassSurface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(0.dp),
-        cornerRadius = 0.dp,
-        tintColor = bgTint,
-        fallbackColor = fallbackBg,
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(barBg),
     ) {
     Column(
         modifier = Modifier

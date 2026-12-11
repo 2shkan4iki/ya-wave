@@ -206,10 +206,12 @@ fun YaCircleButton(
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
     )
 
-    PlatformLiquidGlassSurface(
+    Box(
         modifier = modifier
             .size(size)
             .scale(btnScale)
+            .clip(CircleShape)
+            .background(bg, CircleShape)
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .clickable(
                 enabled = enabled,
@@ -217,16 +219,9 @@ fun YaCircleButton(
                 indication = null,
                 onClick = onClick,
             ),
-        shape = CircleShape,
-        cornerRadius = size / 2,
-        tintColor = liquidGlassButtonTint(bg, primary = primary),
-        fallbackColor = bg,
-        iosFallbackColor = liquidGlassButtonIosFallback(bg, primary = primary),
-        interactive = enabled,
+        contentAlignment = Alignment.Center,
     ) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            YaIcon(icon = icon, size = iconSize, tint = fg, contentDescription = contentDescription)
-        }
+        YaIcon(icon = icon, size = iconSize, tint = fg, contentDescription = contentDescription)
     }
 }
 
@@ -276,10 +271,12 @@ fun YaPillButton(
     )
 
     val pillShape = RoundedCornerShape(100.dp)
-    PlatformLiquidGlassSurface(
+    Box(
         modifier = modifier
             .height(height)
             .scale(pillScale)
+            .clip(pillShape)
+            .background(bg, pillShape)
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .clickable(
                 enabled = enabled,
@@ -287,12 +284,6 @@ fun YaPillButton(
                 indication = null,
                 onClick = onClick,
             ),
-        shape = pillShape,
-        cornerRadius = height / 2,
-        tintColor = liquidGlassButtonTint(bg, primary = primary),
-        fallbackColor = bg,
-        iosFallbackColor = liquidGlassButtonIosFallback(bg, primary = primary),
-        interactive = enabled,
     ) {
         Row(
             modifier = Modifier
@@ -401,10 +392,12 @@ fun NavArrows(
                 animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
             )
 
-            PlatformLiquidGlassSurface(
+            Box(
                 modifier = Modifier
                     .size(32.dp)
                     .scale(backScale)
+                    .clip(CircleShape)
+                    .background(backBg, CircleShape)
                     .then(if (canBack) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
                     .clickable(
                         enabled = canBack,
@@ -412,22 +405,15 @@ fun NavArrows(
                         indication = null,
                         onClick = onBack,
                     ),
-                shape = CircleShape,
-                cornerRadius = 16.dp,
-                tintColor = liquidGlassButtonTint(backBg, primary = false),
-                fallbackColor = backBg,
-                iosFallbackColor = liquidGlassButtonIosFallback(backBg, primary = false),
-                interactive = canBack,
+                contentAlignment = Alignment.Center,
             ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    YaIcon(
-                        icon = YaIconId.ArrowLeftSmall,
-                        size = 16.dp,
-                        tint = backFg,
-                        contentDescription = strings.back,
-                        modifier = Modifier.offset(x = arrowNudgeX),
-                    )
-                }
+                YaIcon(
+                    icon = YaIconId.ArrowLeftSmall,
+                    size = 16.dp,
+                    tint = backFg,
+                    contentDescription = strings.back,
+                    modifier = Modifier.offset(x = arrowNudgeX),
+                )
             }
         }
 

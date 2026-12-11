@@ -98,13 +98,10 @@ import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
-import com.yawave.app.ui.components.PlatformLiquidGlassSurface
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.YaMobileBottomSheetOverlay
-import com.yawave.app.ui.components.liquidGlassButtonIosFallback
-import com.yawave.app.ui.components.liquidGlassButtonTint
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.resolveCoverUrl
@@ -821,40 +818,35 @@ internal fun MobileFullscreenPlayerView(
                                     targetValue = if (mobilePlayPressed) 0.92f else 1f,
                                     animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
                                 )
-                                PlatformLiquidGlassSurface(
+                                Box(
                                     modifier = Modifier
                                         .size(68.dp)
                                         .scale(mobilePlayScale)
+                                        .clip(CircleShape)
+                                        .background(colors.controlsColorPrimaryDefaultEnabled, CircleShape)
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .clickable(
                                             interactionSource = mobilePlayInteraction,
                                             indication = null,
                                             onClick = onTogglePlay,
                                         ),
-                                    shape = CircleShape,
-                                    cornerRadius = 34.dp,
-                                    tintColor = liquidGlassButtonTint(colors.controlsColorPrimaryDefaultEnabled, primary = true),
-                                    fallbackColor = colors.controlsColorPrimaryDefaultEnabled,
-                                    iosFallbackColor = liquidGlassButtonIosFallback(colors.controlsColorPrimaryDefaultEnabled, primary = true),
-                                    interactive = true,
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        AnimatedContent(
-                                            targetState = player.isPlaying,
-                                            transitionSpec = {
-                                                (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
-                                                    .togetherWith(
-                                                        fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
-                                                    )
-                                            },
-                                            label = "mobileFullscreenPlayPauseIcon",
-                                        ) { playing ->
-                                            YaIcon(
-                                                icon = if (playing) YaIconId.PauseBig else YaIconId.PlayBig,
-                                                size = 30.dp,
-                                                tint = colors.controlsColorPrimaryOnDefaultEnabled,
-                                            )
-                                        }
+                                    AnimatedContent(
+                                        targetState = player.isPlaying,
+                                        transitionSpec = {
+                                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
+                                                .togetherWith(
+                                                    fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
+                                                )
+                                        },
+                                        label = "mobileFullscreenPlayPauseIcon",
+                                    ) { playing ->
+                                        YaIcon(
+                                            icon = if (playing) YaIconId.PauseBig else YaIconId.PlayBig,
+                                            size = 30.dp,
+                                            tint = colors.controlsColorPrimaryOnDefaultEnabled,
+                                        )
                                     }
                                 }
                                 PosterRoundButton(
@@ -1171,11 +1163,14 @@ internal fun MobileFullscreenPlayerView(
         ) {
             if (track != null) {
                 val stickySwipeController = rememberTrackSwipeController()
-                PlatformLiquidGlassSurface(
+                val stickyShape = RoundedCornerShape(16.dp)
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(60.dp)
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                        .clip(stickyShape)
+                        .background(bgColor.copy(alpha = 0.88f), stickyShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), stickyShape)
                         .horizontalTrackSwipe(
                             enabled = true,
                             controller = stickySwipeController,
@@ -1187,11 +1182,6 @@ internal fun MobileFullscreenPlayerView(
                         .clickable {
                             coroutineScope.launch { scrollState.animateScrollTo(0) }
                         },
-                    shape = RoundedCornerShape(16.dp),
-                    cornerRadius = 16.dp,
-                    tintColor = bgColor.copy(alpha = 0.56f),
-                    fallbackColor = bgColor.copy(alpha = 0.86f),
-                    interactive = true,
                 ) {
                 Row(
                     modifier = Modifier
@@ -1343,10 +1333,12 @@ private fun MobilePlayerPillButton(
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(height / 2)
-    PlatformLiquidGlassSurface(
+    Box(
         modifier = Modifier
             .width(width)
             .height(height)
+            .clip(shape)
+            .background(Color.White.copy(alpha = if (active) 0.18f else 0.08f), shape)
             .then(
                 if (enabled) {
                     Modifier
@@ -1356,15 +1348,9 @@ private fun MobilePlayerPillButton(
                     Modifier
                 },
             ),
-        shape = shape,
-        cornerRadius = height / 2,
-        tintColor = Color.White.copy(alpha = if (active) 0.22f else 0.08f),
-        fallbackColor = Color.White.copy(alpha = if (active) 0.18f else 0.08f),
-        interactive = enabled,
+        contentAlignment = Alignment.Center,
     ) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            content()
-        }
+        content()
     }
 }
 
@@ -1501,24 +1487,20 @@ private fun MobilePlayerArtistCard(
                     }
                 }
                 Spacer(Modifier.width(12.dp))
-                PlatformLiquidGlassSurface(
+                Box(
                     modifier = Modifier
                         .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.18f), CircleShape)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable(onClick = onToggleLike),
-                    shape = CircleShape,
-                    cornerRadius = 22.dp,
-                    tintColor = Color.White.copy(alpha = 0.18f),
-                    fallbackColor = Color.White.copy(alpha = 0.18f),
-                    interactive = true,
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        YaIcon(
-                            icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
-                            size = 20.dp,
-                            tint = if (isLiked) Color(0xFFFF3B30) else Color.White,
-                        )
-                    }
+                    YaIcon(
+                        icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                        size = 20.dp,
+                        tint = if (isLiked) Color(0xFFFF3B30) else Color.White,
+                    )
                 }
             }
         }
@@ -1557,21 +1539,17 @@ private fun SleepTimerBottomSheet(
     ) {
         // Close X row
         Box(modifier = Modifier.fillMaxWidth()) {
-            PlatformLiquidGlassSurface(
+            Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f), CircleShape)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(onClick = onDismiss),
-                shape = CircleShape,
-                cornerRadius = 16.dp,
-                tintColor = Color.White.copy(alpha = 0.12f),
-                fallbackColor = Color.White.copy(alpha = 0.12f),
-                interactive = true,
+                contentAlignment = Alignment.Center,
             ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    YaIcon(icon = YaIconId.CloseSmall, size = 16.dp, tint = Color.White.copy(alpha = 0.85f))
-                }
+                YaIcon(icon = YaIconId.CloseSmall, size = 16.dp, tint = Color.White.copy(alpha = 0.85f))
             }
         }
 
@@ -1634,10 +1612,12 @@ private fun SleepTimerBottomSheet(
             // Start / Stop button
             val buttonBg = colors.controlsColorPrimaryDefaultEnabled
             val buttonTextColor = colors.controlsColorPrimaryOnDefaultEnabled
-            PlatformLiquidGlassSurface(
+            Box(
                 modifier = Modifier
                     .widthIn(min = 200.dp, max = 260.dp)
                     .height(50.dp)
+                    .clip(CircleShape)
+                    .background(buttonBg, CircleShape)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable {
                         when (buttonAction) {
@@ -1645,21 +1625,14 @@ private fun SleepTimerBottomSheet(
                             SleepTimerSheetAction.Start -> onStart(selectedMinutes, endOfTrack)
                         }
                     },
-                shape = CircleShape,
-                cornerRadius = 25.dp,
-                tintColor = liquidGlassButtonTint(buttonBg, primary = true),
-                fallbackColor = buttonBg,
-                iosFallbackColor = liquidGlassButtonIosFallback(buttonBg, primary = true),
-                interactive = true,
+                contentAlignment = Alignment.Center,
             ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = if (buttonAction == SleepTimerSheetAction.Stop) strings.sleepTimerStop else strings.sleepTimerStart,
-                        color = buttonTextColor,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                Text(
+                    text = if (buttonAction == SleepTimerSheetAction.Stop) strings.sleepTimerStop else strings.sleepTimerStart,
+                    color = buttonTextColor,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
     }
 }

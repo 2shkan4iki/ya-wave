@@ -806,7 +806,7 @@ fun YaMobileBottomSheetOverlay(
             )
 
             val morphScale = 0.90f + 0.10f * progress
-            PlatformLiquidGlassSurface(
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
@@ -821,19 +821,12 @@ fun YaMobileBottomSheetOverlay(
                         alpha = progress.coerceIn(0f, 1f)
                     }
                     .shadow(24.dp, sheetShape, ambientColor = Color(0x88000000), spotColor = Color(0x88000000))
-                    .border(
-                        width = 1.dp,
-                        color = Color.White.copy(alpha = 0.10f),
-                        shape = sheetShape,
-                    )
+                    .clip(sheetShape)
+                    .background(backgroundColor, sheetShape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) {},
-                shape = sheetShape,
-                cornerRadius = 24.dp,
-                tintColor = backgroundColor.copy(alpha = 0.62f),
-                fallbackColor = backgroundColor.copy(alpha = 0.92f),
             ) {
             Column(
                 modifier = Modifier

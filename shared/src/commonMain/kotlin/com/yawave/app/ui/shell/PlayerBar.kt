@@ -80,9 +80,6 @@ import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
-import com.yawave.app.ui.components.PlatformLiquidGlassSurface
-import com.yawave.app.ui.components.liquidGlassButtonIosFallback
-import com.yawave.app.ui.components.liquidGlassButtonTint
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.SoundSettingsDropdown
@@ -868,10 +865,12 @@ fun MiniPlayer(
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
-        PlatformLiquidGlassSurface(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(60.dp)
+                .clip(shape)
+                .background(bgColor.copy(alpha = 0.88f), shape)
                 .border(1.dp, borderColor, shape)
                 .horizontalTrackSwipe(
                     enabled = track != null,
@@ -882,11 +881,6 @@ fun MiniPlayer(
                 )
                 .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
                 .clickable(enabled = track != null, onClick = onOpenFullscreen),
-            shape = shape,
-            cornerRadius = 14.dp,
-            tintColor = bgColor.copy(alpha = 0.52f),
-            fallbackColor = bgColor.copy(alpha = 0.86f),
-            interactive = track != null,
         ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Box(
@@ -960,37 +954,32 @@ fun MiniPlayer(
                 targetValue = if (miniPlayPressed) 0.92f else 1f,
                 animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
             )
-            PlatformLiquidGlassSurface(
+            Box(
                 modifier = Modifier
                     .size(36.dp)
                     .scale(miniPlayScale)
+                    .clip(CircleShape)
+                    .background(colors.controlsColorPrimaryDefaultEnabled, CircleShape)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(interactionSource = miniPlayInteraction, indication = null, onClick = onTogglePlay),
-                shape = CircleShape,
-                cornerRadius = 18.dp,
-                tintColor = liquidGlassButtonTint(colors.controlsColorPrimaryDefaultEnabled, primary = true),
-                fallbackColor = colors.controlsColorPrimaryDefaultEnabled,
-                iosFallbackColor = liquidGlassButtonIosFallback(colors.controlsColorPrimaryDefaultEnabled, primary = true),
-                interactive = true,
+                contentAlignment = Alignment.Center,
             ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    AnimatedContent(
-                        targetState = player.isPlaying,
-                        transitionSpec = {
-                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
-                                .togetherWith(
-                                    fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
-                                )
-                        },
-                        label = "miniPlayPauseIcon",
-                    ) { playing ->
-                        YaIcon(
-                            icon = if (playing) YaIconId.Pause else YaIconId.Play,
-                            size = 18.dp,
-                            tint = colors.controlsColorPrimaryOnDefaultEnabled,
-                            contentDescription = if (playing) strings.pause else strings.play,
-                        )
-                    }
+                AnimatedContent(
+                    targetState = player.isPlaying,
+                    transitionSpec = {
+                        (fadeIn(tween(180, easing = FastOutSlowInEasing)) + scaleIn(tween(180, easing = FastOutSlowInEasing), initialScale = 0.72f))
+                            .togetherWith(
+                                fadeOut(tween(140, easing = FastOutSlowInEasing)) + scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.72f),
+                            )
+                    },
+                    label = "miniPlayPauseIcon",
+                ) { playing ->
+                    YaIcon(
+                        icon = if (playing) YaIconId.Pause else YaIconId.Play,
+                        size = 18.dp,
+                        tint = colors.controlsColorPrimaryOnDefaultEnabled,
+                        contentDescription = if (playing) strings.pause else strings.play,
+                    )
                 }
             }
         }
