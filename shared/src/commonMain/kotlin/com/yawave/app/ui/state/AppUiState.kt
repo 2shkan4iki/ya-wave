@@ -276,4 +276,21 @@ data class AppUiState(
         get() = pins.firstOrNull { isLikesTarget(it.target) && !it.cover.isNullOrBlank() }?.cover
             ?: likesCover?.takeIf { it.isNotBlank() }
             ?: collection.data?.likesCover?.takeIf { it.isNotBlank() }
+
+    /**
+     * Returns a copy with high-frequency playback tick fields ([PlayerUiState.positionSec] and
+     * [PlayerUiState.sleepTimerRemainingSec]) normalized away so SwiftUI observers can isolate
+     * structural UI updates from per-tick progress updates.
+     */
+    fun withoutPlaybackTickFields(): AppUiState =
+        if (player.positionSec == 0f && player.sleepTimerRemainingSec == null) {
+            this
+        } else {
+            copy(
+                player = player.copy(
+                    positionSec = 0f,
+                    sleepTimerRemainingSec = null,
+                ),
+            )
+        }
 }
