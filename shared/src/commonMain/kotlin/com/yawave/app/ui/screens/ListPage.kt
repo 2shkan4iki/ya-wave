@@ -554,7 +554,8 @@ fun ListPage(
                     val album = page.album
                     val mobileSubtitle = when {
                         album != null -> buildList {
-                            if (album.artists.isNotBlank()) add(album.artists)
+                            val artists = album.artists.ifBlank { album.artistList.joinToString(", ") { it.name } }
+                            if (artists.isNotBlank()) add(artists)
                             if (album.year != null) add(album.year.toString())
                         }.joinToString(" · ").ifBlank { page.subtitle }
                         else -> page.subtitle
@@ -689,14 +690,24 @@ fun ListPage(
                         )
                         if (mobileSubtitle.isNotBlank()) {
                             Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = mobileSubtitle,
-                                color = heroSubColor,
-                                fontSize = typo.fontSizeLabelM,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (album != null) {
+                                AlbumArtistSubtitle(
+                                    album = album,
+                                    subtitle = mobileSubtitle,
+                                    color = heroSubColor,
+                                    textAlign = TextAlign.Center,
+                                    onOpenArtist = { store.navigate(AppRoute.Artist(it)) },
+                                )
+                            } else {
+                                Text(
+                                    text = mobileSubtitle,
+                                    color = heroSubColor,
+                                    fontSize = typo.fontSizeLabelM,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         Spacer(Modifier.height(20.dp))
                         MobileHeroActionBar(
@@ -758,16 +769,30 @@ fun ListPage(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val resolvedSubtitle = page.subtitle.ifEmpty { if (isLikes) state.accountName else "" }
+                    val resolvedSubtitle = page.subtitle.ifEmpty {
+                        if (isLikes) state.accountName else page.album?.let { album ->
+                            album.artists.ifBlank { album.artistList.joinToString(", ") { it.name } }
+                        }.orEmpty()
+                    }
                     if (resolvedSubtitle.isNotEmpty()) {
                         Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = resolvedSubtitle,
-                            color = colors.controlsColorPrimaryTextEnabled,
-                            fontSize = typo.fontSizeLabelM,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        val album = page.album
+                        if (album != null) {
+                            AlbumArtistSubtitle(
+                                album = album,
+                                subtitle = resolvedSubtitle,
+                                color = colors.controlsColorPrimaryTextEnabled,
+                                onOpenArtist = { store.navigate(AppRoute.Artist(it)) },
+                            )
+                        } else {
+                            Text(
+                                text = resolvedSubtitle,
+                                color = colors.controlsColorPrimaryTextEnabled,
+                                fontSize = typo.fontSizeLabelM,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     val modifiedLabel = if (!isOwnLikes && page.playlist != null) {
                         Fmt.playlistModifiedLabel(page.playlist.modified)
