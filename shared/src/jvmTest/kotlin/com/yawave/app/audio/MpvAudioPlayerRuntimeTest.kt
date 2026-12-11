@@ -279,4 +279,110 @@ class MpvAudioPlayerRuntimeTest {
             Files.deleteIfExists(silentWav)
         }
     }
+
+    @Test
+    fun mpvBeatTimelineAlignsBurstsToAudibleClockAndPreservesShortKicks() {
+        val timeline = MpvBeatTimeline()
+        // Simulate mpv lavfi bursting 4 frames (~85ms) in <1ms, 300ms ahead of audible time-pos
+        timeline.enqueue(ptsSec = 1.00, targetEnergy = 0.92f)
+        timeline.enqueue(ptsSec = 1.02, targetEnergy = 0.05f)
+        timeline.enqueue(ptsSec = 1.04, targetEnergy = 0.00f)
+        timeline.enqueue(ptsSec = 1.06, targetEnergy = 0.00f)
+
+        val t0 = 10_000_000_000L
+        // Audible playback is at 0.70s — kick at 1.00s MUST NOT fire early
+        timeline.updatePlaybackClock(timePosSec = 0.70, nowNanos = t0)
+        assertEquals(null, timeline.pollDueTarget(t0 + 10_000_000L))
+
+        // Audible playback reaches 1.005s — kick at 1.00s MUST fire (not overwritten by 1.06s!)
+        timeline.updatePlaybackClock(timePosSec = 1.005, nowNanos = t0 + 305_000_000L)
+        assertEquals(0.92f, timeline.pollDueTarget(t0 + 305_000_000L))
+
+        // Audible playback reaches 1.065s — later quiet frames drain cleanly
+        assertEquals(0.05f, timeline.pollDueTarget(t0 + 365_000_000L))
+
+        // Backward PTS jump (seek) discards stale future entries
+        timeline.enqueue(ptsSec = 2.00, targetEnergy = 0.80f)
+        timeline.enqueue(ptsSec = 0.20, targetEnergy = 0.40f)
+        timeline.updatePlaybackClock(timePosSec = 0.25, nowNanos = t0 + 500_000_000L)
+        assertEquals(0.40f, timeline.pollDueTarget(t0 + 500_000_000L))
+        assertEquals(null, timeline.pollDueTarget(t0 + 510_000_000L))
+    }
+
+    @Test
+    fun mpvPlayerDelaysEarlyDecodedKickUntilAudiblePlaybackTime() {
+        val player = createAudioPlayer()
+        if (player !is MpvAudioPlayer) {
+            player.release()
+            return
+        }
+        // Build a 2.2s WAV: quiet 80Hz bed until 1.0s, then a single strong kick at 1.00s..1.14s
+        val sr = 48_000
+        val numSamples = (sr * 2.2).toInt()
+        val dataSize = numSamples * 4
+        val buf = ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put("RIFF".toByteArray())
+        buf.putInt(36 + dataSize)
+        buf.put("WAVE".toByteArray())
+        buf.put("fmt ".toByteArray())
+        buf.putInt(16)
+        buf.putShort(1)
+        buf.putShort(2)
+        buf.putInt(sr)
+        buf.putInt(sr * 4)
+        buf.putShort(4)
+        buf.putShort(16)
+        buf.put("data".toByteArray())
+        buf.putInt(dataSize)
+        for (i in 0 until numSamples) {
+            val t = i.toDouble() / sr.toDouble()
+            val amp = if (t in 1.00..1.14) 0.85 else 0.025
+            val s = (amp * sin(2.0 * PI * 80.0 * t) * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
+            buf.putShort(s)
+            buf.putShort(s)
+        }
+        val wav = Files.createTempFile("yawave-single-kick-", ".wav")
+        Files.write(wav, buf.array())
+        try {
+            BassMeterBus.clearPcmTap()
+            BassMeterBus.setSharpnessRaw(0.35f)
+            player.setMuted(true)
+            player.setVolume(0.5f)
+            player.load(wav.toAbsolutePath().toString(), autoPlay = true)
+
+            assertTrue(
+                waitUntil(6_000L) { player.state.value.status == PlaybackStatus.Playing },
+                "Expected single-kick track to reach Playing, got ${player.state.value}",
+            )
+
+            var maxBeforeKick = 0f
+            var maxDuringKick = 0f
+            val deadline = System.currentTimeMillis() + 2_600L
+            while (System.currentTimeMillis() < deadline) {
+                val pos = player.state.value.positionSec
+                val e = BassMeterBus.currentTargetEnergy()
+                if (pos in 0.15f..0.75f && e > maxBeforeKick) {
+                    maxBeforeKick = e
+                }
+                if (pos in 0.90f..1.45f && e > maxDuringKick) {
+                    maxDuringKick = e
+                }
+                if (pos > 1.55f) break
+                Thread.sleep(15L)
+            }
+            assertTrue(
+                maxBeforeKick < 0.25f,
+                "Kick at 1.0s fired too early before audible playback (maxBeforeKick=$maxBeforeKick)",
+            )
+            assertTrue(
+                maxDuringKick > 0.35f,
+                "Expected kick at 1.0s to peak during audible window 0.90..1.45s (got $maxDuringKick)",
+            )
+            player.stop()
+        } finally {
+            player.release()
+            BassMeterBus.reset()
+            Files.deleteIfExists(wav)
+        }
+    }
 }

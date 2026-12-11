@@ -28,6 +28,8 @@ internal class AndroidAudioPlayer : AudioPlayer {
     private var visualizer: Visualizer? = null
     private var bassMeter: BassMeter? = null
     private var bassMeterSampleRate: Float = 0f
+    private var lastWaveformNanos: Long = 0L
+    private var lastVisualizerRetryMs: Long = 0L
     private var waveformScratch: FloatArray = FloatArray(1024)
     private var prepared = false
     private var desiredPlaying = false
@@ -117,7 +119,11 @@ internal class AndroidAudioPlayer : AudioPlayer {
                 mp.seekTo(0)
             }
             mp.start()
-            setVisualizerEnabled(true)
+            if (visualizer == null) {
+                attachVisualizer(mp, enabled = true)
+            } else {
+                setVisualizerEnabled(true)
+            }
             _state.update { it.copy(status = PlaybackStatus.Playing) }
             startPositionPolling()
         }
@@ -188,6 +194,13 @@ internal class AndroidAudioPlayer : AudioPlayer {
                 if (!prepared) continue
                 val playing = runCatching { mp.isPlaying }.getOrDefault(false)
                 if (!playing) continue
+                if (visualizer == null) {
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - lastVisualizerRetryMs >= 2_000L) {
+                        lastVisualizerRetryMs = nowMs
+                        attachVisualizer(mp, enabled = true)
+                    }
+                }
                 val pos = runCatching { mp.currentPosition / 1000f }.getOrDefault(0f)
                 val dur = runCatching { mp.duration / 1000f }.getOrDefault(0f)
                 _state.update { cur ->
@@ -212,7 +225,7 @@ internal class AndroidAudioPlayer : AudioPlayer {
             val captureSize = 1024.coerceIn(minSize, maxSize)
             vis.captureSize = captureSize
             runCatching { vis.scalingMode = Visualizer.SCALING_MODE_AS_PLAYED }
-            val captureRate = (Visualizer.getMaxCaptureRate() / 2).coerceAtLeast(1000)
+            val captureRate = Visualizer.getMaxCaptureRate().coerceAtLeast(1000)
             vis.setDataCaptureListener(
                 object : Visualizer.OnDataCaptureListener {
                     override fun onWaveFormDataCapture(
@@ -221,6 +234,13 @@ internal class AndroidAudioPlayer : AudioPlayer {
                         samplingRate: Int,
                     ) {
                         if (waveform == null || waveform.isEmpty() || !desiredPlaying) return
+                        val nowNanos = System.nanoTime()
+                        val elapsedSec = if (lastWaveformNanos > 0L) {
+                            ((nowNanos - lastWaveformNanos) / 1_000_000_000.0).toFloat().coerceIn(0.004f, 0.08f)
+                        } else {
+                            null
+                        }
+                        lastWaveformNanos = nowNanos
                         val sr = (samplingRate / 1000f).let { if (it < 8_000f) 44_100f else it }
                         var meter = bassMeter
                         if (meter == null || kotlin.math.abs(bassMeterSampleRate - sr) > 1f) {
@@ -235,7 +255,7 @@ internal class AndroidAudioPlayer : AudioPlayer {
                         for (i in waveform.indices) {
                             dst[i] = ((waveform[i].toInt() and 0xFF) - 128) / 128f
                         }
-                        meter.processFloatBuffer(dst, frames = waveform.size)
+                        meter.processFloatBuffer(dst, frames = waveform.size, dtSecOverride = elapsedSec)
                     }
 
                     override fun onFftDataCapture(
@@ -268,6 +288,7 @@ internal class AndroidAudioPlayer : AudioPlayer {
         visualizer = null
         bassMeter = null
         bassMeterSampleRate = 0f
+        lastWaveformNanos = 0L
     }
 
     private fun releasePlayerOnly() {

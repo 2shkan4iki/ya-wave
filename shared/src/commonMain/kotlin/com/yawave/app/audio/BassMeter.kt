@@ -186,6 +186,8 @@ class BassMeter(
         ch1: FloatArray? = null,
         frames: Int = ch0.size,
         sharpness: Float = BassMeterBus.sharpness,
+        dtSecOverride: Float? = null,
+        publishToBus: Boolean = true,
     ): Float {
         val safeFrames = minOf(frames, ch0.size, ch1?.size ?: frames)
         if (safeFrames <= 0) return lastTargetEnergy
@@ -203,7 +205,14 @@ class BassMeter(
         }
         lpLow = localLpLow
         lpMid = localLpMid
-        return finishBlock(localSumSqLow, localSumSqMid, safeFrames, sharpness)
+        return finishBlock(
+            blockSumSqLow = localSumSqLow,
+            blockSumSqMid = localSumSqMid,
+            frames = safeFrames,
+            sharpness = sharpness,
+            dtSecOverride = dtSecOverride,
+            publishToBus = publishToBus,
+        )
     }
 
     /**
@@ -290,6 +299,7 @@ class BassMeter(
         rmsMid: Float,
         dtSec: Float = (blockSize.toDouble() / sr).toFloat(),
         sharpness: Float = BassMeterBus.sharpness,
+        publishToBus: Boolean = true,
     ): Float {
         val safeLow = if (rmsLow.isFinite() && rmsLow > 0f) rmsLow else 0f
         val safeMid = if (rmsMid.isFinite() && rmsMid > 0f) rmsMid else 0f
@@ -333,9 +343,11 @@ class BassMeter(
         }
 
         lastTargetEnergy = target
-        BassMeterBus.publishTargetEnergy(target)
-        val smoothed = internalSmoother.step(target, dt.toDouble(), sharpness)
-        BassMeterBus.publishPcmLevel(smoothed)
+        if (publishToBus) {
+            BassMeterBus.publishTargetEnergy(target)
+            val smoothed = internalSmoother.step(target, dt.toDouble(), sharpness)
+            BassMeterBus.publishPcmLevel(smoothed)
+        }
         return target
     }
 
@@ -344,11 +356,19 @@ class BassMeter(
         blockSumSqMid: Double,
         frames: Int,
         sharpness: Float,
+        dtSecOverride: Float? = null,
+        publishToBus: Boolean = true,
     ): Float {
         val rmsLow = sqrt((blockSumSqLow / frames.toDouble()).toFloat())
         val rmsMid = sqrt((blockSumSqMid / frames.toDouble()).toFloat())
-        val dt = (frames.toDouble() / sr).toFloat()
-        return processBandRms(rmsLow = rmsLow, rmsMid = rmsMid, dtSec = dt, sharpness = sharpness)
+        val dt = dtSecOverride ?: (frames.toDouble() / sr).toFloat()
+        return processBandRms(
+            rmsLow = rmsLow,
+            rmsMid = rmsMid,
+            dtSec = dt,
+            sharpness = sharpness,
+            publishToBus = publishToBus,
+        )
     }
 
     companion object {

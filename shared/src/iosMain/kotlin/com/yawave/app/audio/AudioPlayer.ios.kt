@@ -65,6 +65,7 @@ import platform.AVFoundation.AVPlayerItemFailedToPlayToEndTimeErrorKey
 import platform.AVFoundation.AVPlayerItemFailedToPlayToEndTimeNotification
 import platform.AVFoundation.AVPlayerItemStatusFailed
 import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
+import platform.AVFoundation.AVPlayerItemTrack
 import platform.AVFoundation.AVPlayerStatusFailed
 import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.allowsExternalPlayback
@@ -126,6 +127,8 @@ internal class IosAudioPlayer : AudioPlayer {
     private var prepareJob: Job? = null
     private var loadGeneration: Long = 0L
     private var audioTapAttachedGen: Long = -1L
+    private var audioTapAttachAttempts: Int = 0
+    private var activeTapState: IosBeatTapState? = null
     private var currentLoadUrl: String? = null
     private var currentUserAgent: String = ""
     private var currentExpectFlac: Boolean = false
@@ -164,6 +167,8 @@ internal class IosAudioPlayer : AudioPlayer {
         prepareJob?.cancel()
         prepareJob = null
         clearItemObservers()
+        activeTapState?.isActive = false
+        activeTapState = null
         BassMeterBus.reset()
         wasPlayingBeforeInterruption = false
         desiredPlaying = autoPlay
@@ -259,6 +264,7 @@ internal class IosAudioPlayer : AudioPlayer {
             if (gen != loadGeneration) return@addObserverForName
             desiredPlaying = false
             positionJob?.cancel()
+            activeTapState?.isActive = false
             BassMeterBus.reset()
             _state.update { cur ->
                 cur.copy(
@@ -334,6 +340,8 @@ internal class IosAudioPlayer : AudioPlayer {
 
         fallbackDownloadAttempted = true
         clearItemObservers()
+        activeTapState?.isActive = false
+        activeTapState = null
         BassMeterBus.reset()
         player?.pause()
         _state.update { it.copy(status = PlaybackStatus.Loading, error = null) }
@@ -425,6 +433,7 @@ internal class IosAudioPlayer : AudioPlayer {
             avPlayer.seekToTime(CMTimeMakeWithSeconds(0.0, 1000))
         }
         avPlayer.play()
+        activeTapState?.isActive = true
         val nextStatus = if (item.status == AVPlayerItemStatusReadyToPlay) {
             PlaybackStatus.Playing
         } else {
@@ -439,6 +448,7 @@ internal class IosAudioPlayer : AudioPlayer {
         desiredPlaying = false
         player?.pause()
         positionJob?.cancel()
+        activeTapState?.isActive = false
         BassMeterBus.reset()
         if (_state.value.status != PlaybackStatus.Idle && _state.value.status != PlaybackStatus.Error) {
             _state.update { it.copy(status = PlaybackStatus.Paused) }
@@ -452,6 +462,8 @@ internal class IosAudioPlayer : AudioPlayer {
         wasPlayingBeforeInterruption = false
         desiredPlaying = false
         clearItemObservers()
+        activeTapState?.isActive = false
+        activeTapState = null
         BassMeterBus.reset()
         player?.pause()
         player?.replaceCurrentItemWithPlayerItem(null)
@@ -493,6 +505,8 @@ internal class IosAudioPlayer : AudioPlayer {
         prepareJob = null
         clearItemObservers()
         clearSessionObservers()
+        activeTapState?.isActive = false
+        activeTapState = null
         BassMeterBus.reset()
         player?.pause()
         player?.replaceCurrentItemWithPlayerItem(null)
@@ -624,9 +638,11 @@ internal class IosAudioPlayer : AudioPlayer {
                 val safeDur = if (dur.isFinite() && dur > 0.0) dur.toFloat() else _state.value.durationSec
 
                 if (item.status == AVPlayerItemStatusReadyToPlay) {
-                    if (audioTapAttachedGen != gen) {
-                        audioTapAttachedGen = gen
-                        attachBeatAudioTap(item)
+                    if (audioTapAttachedGen != gen && audioTapAttachAttempts < 12) {
+                        audioTapAttachAttempts++
+                        if (attachBeatAudioTap(item)) {
+                            audioTapAttachedGen = gen
+                        }
                     }
                     val nextStatus = if (desiredPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused
                     _state.update {
@@ -656,12 +672,21 @@ internal class IosAudioPlayer : AudioPlayer {
         failedObserver?.let { center.removeObserver(it) }
         failedObserver = null
         audioTapAttachedGen = -1L
+        audioTapAttachAttempts = 0
     }
 
-    private fun attachBeatAudioTap(item: AVPlayerItem) {
-        val tracks = item.asset.tracksWithMediaType(AVMediaTypeAudio)
-        val audioTrack = tracks.firstOrNull() as? AVAssetTrack ?: return
-        val tapStateRef = StableRef.create(IosBeatTapState())
+    private fun attachBeatAudioTap(item: AVPlayerItem): Boolean {
+        val assetTrack = item.asset.tracksWithMediaType(AVMediaTypeAudio).firstOrNull() as? AVAssetTrack
+        val itemTrack = if (assetTrack == null) {
+            item.tracks
+                .mapNotNull { (it as? AVPlayerItemTrack)?.assetTrack }
+                .firstOrNull { it.mediaType == AVMediaTypeAudio }
+        } else {
+            null
+        }
+        val audioTrack = assetTrack ?: itemTrack ?: return false
+        val tapState = IosBeatTapState().apply { isActive = desiredPlaying }
+        val tapStateRef = StableRef.create(tapState)
         var tapRef: MTAudioProcessingTapRef? = null
         val created = memScoped {
             val callbacks = alloc<MTAudioProcessingTapCallbacks>().apply {
@@ -724,7 +749,7 @@ internal class IosAudioPlayer : AudioPlayer {
         }
         if (!created || tapRef == null) {
             tapStateRef.dispose()
-            return
+            return false
         }
         val params = AVMutableAudioMixInputParameters.audioMixInputParametersWithTrack(audioTrack)
         params.audioTapProcessor = tapRef
@@ -732,6 +757,9 @@ internal class IosAudioPlayer : AudioPlayer {
         val mix = AVMutableAudioMix.audioMix()
         mix.inputParameters = listOf(params)
         item.audioMix = mix
+        activeTapState?.isActive = false
+        activeTapState = tapState
+        return true
     }
 
     private fun clearSessionObservers() {
@@ -758,6 +786,8 @@ internal class IosAudioPlayer : AudioPlayer {
 }
 
 private class IosBeatTapState {
+    @kotlin.concurrent.Volatile
+    var isActive: Boolean = true
     private var sampleRate: Double = 44_100.0
     private var channels: Int = 2
     private var isFloat: Boolean = true
@@ -783,6 +813,7 @@ private class IosBeatTapState {
     }
 
     fun processAudioBuffers(bufferListPtr: CPointer<AudioBufferList>, frames: Int) {
+        if (!isActive) return
         val list = bufferListPtr.pointed
         val numBuffers = list.mNumberBuffers.toInt()
         if (numBuffers <= 0 || frames <= 0) return
