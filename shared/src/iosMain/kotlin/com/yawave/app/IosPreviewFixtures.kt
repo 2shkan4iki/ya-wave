@@ -7,11 +7,15 @@ import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Artist
+import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.Banner
 import com.yawave.app.network.model.BlockDef
 import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.ChartTrack
 import com.yawave.app.network.model.DeviceCodeResponse
+import com.yawave.app.network.model.HistoryDay
+import com.yawave.app.network.model.HistoryGroup
+import com.yawave.app.network.model.HistoryKind
 import com.yawave.app.network.model.LBlock
 import com.yawave.app.network.model.LCard
 import com.yawave.app.network.model.LandingTab
@@ -27,6 +31,7 @@ import com.yawave.app.network.model.Skeleton
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.TopArtist
 import com.yawave.app.network.model.Track
+import com.yawave.app.network.model.TrackInfo
 import com.yawave.app.network.model.UserCollection
 import com.yawave.app.network.model.WAVE
 import com.yawave.app.network.model.WaveSettingGroup
@@ -34,13 +39,21 @@ import com.yawave.app.network.model.WaveSettingOption
 import com.yawave.app.network.model.WheelItem
 import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.i18n.stringsForLang
+import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.ArtistPageUiState
+import com.yawave.app.ui.state.ChartUiState
+import com.yawave.app.ui.state.CollectionSectionUiState
 import com.yawave.app.ui.state.CollectionUiState
+import com.yawave.app.ui.state.HistoryUiState
 import com.yawave.app.ui.state.LandingPageUiState
+import com.yawave.app.ui.state.ListPageUiState
+import com.yawave.app.ui.state.MyArtistsUiState
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.SearchUiState
 import com.yawave.app.ui.state.ThemeMode
+import com.yawave.app.ui.state.TrackInfoPanelUiState
 import com.yawave.app.ui.state.WaveUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -359,14 +372,82 @@ object IosPreviewFixtures {
             ),
             inline = trendsBlocks,
         )
+        val sampleChartTracks = tracks.mapIndexed { idx, track ->
+            ChartTrack(
+                track = track,
+                position = idx + 1,
+                progress = when (idx) {
+                    0 -> "up"
+                    1 -> "same"
+                    2 -> "new"
+                    else -> "down"
+                },
+            )
+        }
         val searchLanding = SearchLanding(
             suggestions = listOf("Синтвейв", "Ночной проспект", "Kiro", "Инди-поп", "Лоуфай"),
             mixes = sampleCards(),
             newPlaylists = sampleCards().reversed(),
-            chart = tracks.mapIndexed { idx, track ->
-                ChartTrack(track = track, position = idx + 1, progress = if (idx == 0) "up" else "same")
-            },
+            chart = sampleChartTracks,
             history = sampleCards().take(2),
+        )
+        val sampleArtistFull = ArtistFull(
+            id = "artist-1",
+            name = "Сиреневый Эфир",
+            color = RgbColor(138, 92, 246),
+            listeners = 482_900L,
+            popular = tracks,
+            familiarTracks = 18L,
+            familiarAlbums = 3L,
+            studio = sampleCards().filter { it.kind == "album" },
+            albums = sampleCards().filter { it.kind == "album" }.reversed(),
+            playlists = sampleCards().filter { it.kind == "playlist" },
+            compilations = sampleCards().take(2),
+            similar = listOf(
+                Card(title = "Kiro", round = true, target = ApiTarget.artist("artist-2"), kind = "artist"),
+                Card(title = "Северная Станция", round = true, target = ApiTarget.artist("artist-4"), kind = "artist"),
+                Card(title = "Neural Drift", round = true, target = ApiTarget.artist("artist-5"), kind = "artist"),
+            ),
+            release = Card(
+                title = "Неоновые огни",
+                subtitle = "Сиреневый Эфир",
+                year = "2025",
+                target = ApiTarget.album("album-101"),
+                kind = "album",
+            ),
+        )
+        val sampleHistoryDays = listOf(
+            HistoryDay(
+                date = "Сегодня",
+                groups = listOf(
+                    HistoryGroup(
+                        kind = HistoryKind.Wave,
+                        target = "station:$WAVE",
+                        title = s.myWave,
+                        subtitle = "Бодрое",
+                        tracks = tracks.take(2),
+                    ),
+                    HistoryGroup(
+                        kind = HistoryKind.Album,
+                        target = ApiTarget.album("album-101"),
+                        title = "Неоновые огни",
+                        subtitle = "Сиреневый Эфир",
+                        tracks = tracks.drop(2),
+                    ),
+                ),
+            ),
+            HistoryDay(
+                date = "Вчера",
+                groups = listOf(
+                    HistoryGroup(
+                        kind = HistoryKind.Playlist,
+                        target = ApiTarget.playlist("100500", "1001"),
+                        title = "Ночной синтвейв",
+                        subtitle = "YaWave Preview",
+                        tracks = tracks,
+                    ),
+                ),
+            ),
         )
         return AppUiState(
             darkTheme = true,
@@ -382,6 +463,8 @@ object IosPreviewFixtures {
                 Pin(title = "Сиреневый Эфир", subtitle = s.artist, round = true, target = ApiTarget.artist("artist-1")),
             ),
             likedTrackIds = setOf("preview-1", "preview-3"),
+            likedAlbumIds = setOf("album-101"),
+            likedArtistIds = setOf("artist-1"),
             sloplessAiTrackIds = setOf("preview-4"),
             userPlaylists = userPlaylists,
             player = PlayerUiState(
@@ -421,6 +504,15 @@ object IosPreviewFixtures {
                     ),
                 ),
             ),
+            collectionSection = CollectionSectionUiState(
+                block = "playlists",
+                title = s.myPlaylists,
+                tabs = listOf(
+                    s.myPlaylists to sampleCards(),
+                    s.youLiked to sampleCards().reversed(),
+                ),
+                selectedTab = 0,
+            ),
             search = SearchUiState(
                 landing = searchLanding,
                 historyTracks = tracks.take(2),
@@ -432,6 +524,21 @@ object IosPreviewFixtures {
                     albums = sampleAlbums,
                     playlists = userPlaylists,
                 ),
+            ),
+            listPage = ListPageUiState(
+                target = ApiTarget.playlist("100500", "1001"),
+                title = "Ночной синтвейв",
+                subtitle = "YaWave Preview · 4 трека",
+                tracks = tracks,
+                playlist = userPlaylists.first(),
+                isOwnPlaylist = true,
+            ),
+            artistPage = ArtistPageUiState(
+                id = "artist-1",
+                data = sampleArtistFull,
+            ),
+            myArtists = MyArtistsUiState(
+                artists = sampleArtists,
             ),
             landings = mapOf(
                 "main" to LandingPageUiState(
@@ -448,6 +555,49 @@ object IosPreviewFixtures {
                     skeleton = Skeleton(title = s.navNonMusic),
                 ),
             ),
+            history = HistoryUiState(
+                days = sampleHistoryDays,
+                selectedDayIndex = 0,
+            ),
+            chart = ChartUiState(
+                tracks = sampleChartTracks,
+            ),
+        )
+    }
+
+    fun sampleTrackAboutModal(): ActiveModal.TrackAbout = ActiveModal.TrackAbout(
+        track = sampleTracks().first(),
+        info = TrackInfo(
+            shortDescription = "Атмосферный синтвейв-трек о ночных огнях мегаполиса.",
+            albumId = "album-101",
+            albumTitle = "Неоновые огни",
+        ),
+        credits = listOf(
+            "Автор музыки" to "Сиреневый Эфир",
+            "Продюсер" to "Kiro",
+            "Лейбл" to "YaWave Records",
+        ),
+        loading = false,
+    )
+
+    fun sampleTrackInfoPanel(): TrackInfoPanelUiState {
+        val tracks = sampleTracks()
+        return TrackInfoPanelUiState(
+            track = tracks.first(),
+            album = Album(id = "album-101", title = "Неоновые огни", artists = "Сиреневый Эфир", year = 2025),
+            albumTrackCount = 10,
+            lyrics = sampleLyrics(),
+            similarTracks = tracks.drop(1),
+            info = TrackInfo(
+                shortDescription = "Атмосферный синтвейв-трек о ночных огнях мегаполиса.",
+                albumId = "album-101",
+                albumTitle = "Неоновые огни",
+            ),
+            credits = listOf(
+                "Автор музыки" to "Сиреневый Эфир",
+                "Продюсер" to "Kiro",
+            ),
+            loading = false,
         )
     }
 
