@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -80,6 +81,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
@@ -933,6 +935,7 @@ fun YaDropdownPopover(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 6.dp)
                     .padding(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 content = content,
             )
         }
@@ -980,6 +983,7 @@ fun YaDropdownMenuItem(
 ) {
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
 
@@ -992,23 +996,23 @@ fun YaDropdownMenuItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(36.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .then(if (isMobile) Modifier.heightIn(min = 48.dp) else Modifier.height(36.dp))
+            .clip(RoundedCornerShape(if (isMobile) 12.dp else 8.dp))
             .background(if (hovered) colors.surfaceColorPrimaryEnabledList else Color.Transparent)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp, vertical = if (isMobile) 12.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            YaIcon(icon = icon, size = 18.dp, tint = ink)
-            Spacer(Modifier.width(12.dp))
+            YaIcon(icon = icon, size = if (isMobile) 20.dp else 18.dp, tint = ink)
+            Spacer(Modifier.width(if (isMobile) 14.dp else 12.dp))
         }
 
         Text(
             text = text,
             color = if (destructive) colors.messageColorErrorTextEnabled else colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = typo.fontSizeLabelM,
+            fontSize = if (isMobile) 15.sp else typo.fontSizeLabelM,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1017,7 +1021,7 @@ fun YaDropdownMenuItem(
 
         if (checked) {
             Spacer(Modifier.width(8.dp))
-            YaIcon(icon = YaIconId.Check, size = 16.dp, tint = colors.controlsColorPrimaryDefaultEnabled)
+            YaIcon(icon = YaIconId.Check, size = if (isMobile) 18.dp else 16.dp, tint = colors.controlsColorPrimaryDefaultEnabled)
         }
     }
 }

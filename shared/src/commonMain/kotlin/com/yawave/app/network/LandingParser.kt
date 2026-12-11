@@ -612,17 +612,32 @@ object LandingParser {
         }
 
         val cleanPath = link.substringBefore('?').substringBefore('#').trimEnd('/')
-        when (cleanPath) {
+        val lowerPath = cleanPath.lowercase()
+        when (lowerPath) {
             "/chart", "/chart/tracks" -> return "chart"
             "/non-music/bookshelf" -> return "shelf"
             "/non-music/bookshelf/new-episodes" -> return "new-episodes"
             "/new-releases",
+            "/new_releases",
             "/editorial-new-releases",
+            "/editorial_new_releases",
             "/landing/new-releases",
-            "/landing/editorial-new-releases", -> return "new-releases"
+            "/landing/new_releases",
+            "/landing/editorial-new-releases",
+            "/landing/editorial_new_releases", -> return "new-releases"
             else -> {
-                if (cleanPath.startsWith("/chart/")) {
+                if (lowerPath.startsWith("/chart/")) {
                     return "chart"
+                }
+                if (
+                    lowerPath.endsWith("/new-releases") ||
+                    lowerPath.endsWith("/new_releases") ||
+                    lowerPath.contains("/new-releases/") ||
+                    lowerPath.contains("/new_releases/") ||
+                    lowerPath.contains("editorial-new-releases") ||
+                    lowerPath.contains("editorial_new_releases")
+                ) {
+                    return "new-releases"
                 }
                 if (cleanPath.startsWith("/non-music/category/") && cleanPath.endsWith("/albums")) {
                     val id = cleanPath.removePrefix("/non-music/category/").removeSuffix("/albums")

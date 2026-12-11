@@ -723,14 +723,22 @@ private fun LandingBlockView(
                 def.kind == "CONTINUE_LISTEN" -> strings.continueListen
                 else -> def.kind
             }
-            val moreTarget = def.moreTarget?.takeIf { it.isNotBlank() } ?: block.target?.takeIf { it.isNotBlank() }
+            val rawMoreTarget = def.moreTarget?.takeIf { it.isNotBlank() } ?: block.target?.takeIf { it.isNotBlank() }
+            val moreTarget = when {
+                isNewReleases && (rawMoreTarget.isNullOrBlank() || rawMoreTarget.startsWith("url:")) -> "new-releases"
+                else -> rawMoreTarget
+            }
             val onMoreClick: (() -> Unit)? = when {
-                !moreTarget.isNullOrBlank() -> {
+                !moreTarget.isNullOrBlank() && !moreTarget.startsWith("url:") -> {
                     { store.openTarget(moreTarget, resolvedTitle) }
                 }
 
-                def.more && cards.isNotEmpty() -> {
+                (def.more || !moreTarget.isNullOrBlank()) && cards.isNotEmpty() -> {
                     { store.openGrid(resolvedTitle, asGridCards) }
+                }
+
+                !moreTarget.isNullOrBlank() -> {
+                    { store.openTarget(moreTarget, resolvedTitle) }
                 }
 
                 cards.size > 6 && !isWaveLandingBlock(def, cards.first()) && !isDonations -> {

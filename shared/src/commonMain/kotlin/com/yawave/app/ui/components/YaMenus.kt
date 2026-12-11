@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -122,24 +123,6 @@ fun TrackDropdownMenu(
     val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
 
     if (isMobile) {
-        val isDark = YaWaveTheme.isDark
-        val primaryInk = colors.controlsColorPrimaryTextEnabledVariant
-        val secondaryInk = colors.controlsColorPrimaryTextEnabled
-        val bannerBgStops = if (isDark) {
-            listOf(
-                Color(0xFF232229),
-                colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.30f),
-                Color(0xFF282630),
-            )
-        } else {
-            listOf(
-                colors.controlsColorSecondaryDefaultEnabled,
-                colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f),
-                colors.controlsColorSecondaryDefaultEnabled,
-            )
-        }
-        val bannerBorder = if (isDark) Color.White.copy(alpha = 0.10f) else colors.outlineColorPrimaryDisabled
-
         YaMobileBottomSheetOverlay(
             expanded = expanded,
             onDismissRequest = {
@@ -149,350 +132,37 @@ fun TrackDropdownMenu(
             backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
             maxHeightFraction = 0.90f,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 6.dp)
-                    .padding(bottom = 18.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .then(
-                            if (!track.albumId.isNullOrBlank()) {
-                                Modifier.clickable {
-                                    callbacks.onOpenAlbum(ApiTarget.album(track.albumId), track.albumTitle)
-                                    onDismiss()
-                                }
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CoverImage(url = track.cover, size = 56.dp, cornerRadius = 10.dp, requestPx = 180)
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            fontFamily = typo.headlineFontFamily,
-                            color = primaryInk,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (track.durationMs > 0L) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = Fmt.mmSs(track.durationMs),
-                                color = secondaryInk,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    if (!track.albumId.isNullOrBlank()) {
-                        Spacer(Modifier.width(8.dp))
-                        YaIcon(
-                            icon = YaIconId.ArrowRightSmall,
-                            size = 18.dp,
-                            tint = secondaryInk,
-                        )
-                    }
-                }
-
-                val primaryArtist = artists.firstOrNull()
-                var headerArtistPickerOpen by remember(expanded, track.id) { mutableStateOf(false) }
-                if (track.artists.isNotBlank()) {
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .then(
-                                if (artists.isNotEmpty()) {
-                                    Modifier.clickable {
-                                        if (artists.size > 1) {
-                                            headerArtistPickerOpen = true
-                                        } else {
-                                            callbacks.onOpenArtist(artists.first().id)
-                                            onDismiss()
-                                        }
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CoverImage(url = primaryArtist?.cover ?: track.cover, size = 30.dp, round = true, requestPx = 100)
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = track.artists,
-                            color = primaryInk,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (artists.size > 1) {
-                            Spacer(Modifier.width(6.dp))
-                            YaIcon(
-                                icon = YaIconId.ArrowRightSmall,
-                                size = 16.dp,
-                                tint = secondaryInk,
-                            )
-                        }
-                    }
-                    if (artists.size > 1) {
-                        ArtistPickerMenu(
-                            artists = artists,
-                            expanded = headerArtistPickerOpen,
-                            onDismiss = { headerArtistPickerOpen = false },
-                            onSelectArtist = { artistId ->
-                                headerArtistPickerOpen = false
-                                callbacks.onOpenArtist(artistId)
-                                onDismiss()
-                            },
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-
-                val bannerShape = RoundedCornerShape(16.dp)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .clip(bannerShape)
-                        .background(Brush.horizontalGradient(bannerBgStops))
-                        .border(1.dp, bannerBorder, bannerShape)
-                        .clickable {
-                            callbacks.onStartTrackWave(track)
-                            onDismiss()
-                        }
-                        .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = strings.myWaveByTrack,
-                            color = secondaryInk,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            YaIcon(icon = YaIconId.PlaySmall, size = 13.dp, tint = primaryInk)
-                            Text(
-                                text = track.title,
-                                fontFamily = typo.headlineFontFamily,
-                                color = primaryInk,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(18.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    MobileTrackSheetQuickAction(
-                        icon = if (liked) YaIconId.Liked else YaIconId.Like,
-                        iconTint = if (liked) Color(0xFFFF3B30) else primaryInk,
-                        label = if (liked) strings.unlike else strings.like,
-                        onClick = {
-                            callbacks.onToggleLike(track)
-                            onDismiss()
-                        },
-                    )
-                    MobileTrackSheetQuickAction(
-                        icon = YaIconId.DownloadSmall,
-                        iconTint = primaryInk,
-                        label = strings.replaceTrackAudio,
-                        onClick = {
-                            onDismiss()
-                            callbacks.onReplaceTrackAudio(track)
-                        },
-                    )
-                    MobileTrackSheetQuickAction(
-                        icon = YaIconId.Info,
-                        iconTint = primaryInk,
-                        label = strings.aboutTrack,
-                        onClick = {
-                            onDismiss()
-                            callbacks.onOpenTrackAbout(track)
-                        },
-                    )
-                }
-
-                Spacer(Modifier.height(16.dp))
-
-                YaDropdownMenuItem(
-                    text = strings.share,
-                    icon = YaIconId.Share,
-                    onClick = {
-                        callbacks.onCopyLink(ApiLinks.trackLink(track))
-                        onDismiss()
-                    },
-                )
-
-                MenuSubmenuItem(
-                    text = strings.addToPlaylist,
-                    icon = YaIconId.AddToPlaylist,
-                    expanded = openSubmenu == 1,
-                    onToggle = { openSubmenu = if (openSubmenu == 1) 0 else 1 },
-                    onHoverOpen = { openSubmenu = 1 },
-                ) {
-                    YaDropdownMenuItem(
-                        text = strings.createPlaylist,
-                        icon = YaIconId.Add,
-                        onClick = {
-                            onDismiss()
-                            callbacks.onCreatePlaylist()
-                        },
-                    )
-                    callbacks.ownPlaylists.forEach { pl ->
-                        YaDropdownMenuItem(
-                            text = pl.title,
-                            onClick = {
-                                callbacks.onAddToPlaylist(track, pl)
-                                onDismiss()
-                            },
-                        )
-                    }
-                }
-
-                YaDropdownMenuItem(
-                    text = strings.playNext,
-                    icon = YaIconId.PlayNext,
-                    onClick = {
-                        callbacks.onPlayNext(track)
-                        onDismiss()
-                    },
-                )
-
-                YaDropdownMenuItem(
-                    text = strings.addToQueueEnd,
-                    icon = YaIconId.PlayLast,
-                    onClick = {
-                        callbacks.onAppendToQueue(track)
-                        onDismiss()
-                    },
-                )
-
-                if (isCurrent) {
-                    YaDropdownMenuItem(
-                        text = strings.showLyrics,
-                        icon = YaIconId.Lyrics,
-                        onClick = {
-                            callbacks.onOpenLyrics()
-                            onDismiss()
-                        },
-                    )
-                    YaDropdownMenuItem(
-                        text = strings.openQueue,
-                        icon = YaIconId.Queue,
-                        onClick = {
-                            callbacks.onOpenQueue()
-                            onDismiss()
-                        },
-                    )
-                }
-
-                if (!track.albumId.isNullOrBlank()) {
-                    YaDropdownMenuItem(
-                        text = strings.goToAlbum,
-                        icon = YaIconId.Album,
-                        onClick = {
-                            callbacks.onOpenAlbum(ApiTarget.album(track.albumId), track.albumTitle)
-                            onDismiss()
-                        },
-                    )
-                }
-
-                if (artists.size > 1) {
-                    MenuSubmenuItem(
-                        text = strings.goToArtists,
-                        icon = YaIconId.Artist,
-                        expanded = openSubmenu == 3,
-                        onToggle = { openSubmenu = if (openSubmenu == 3) 0 else 3 },
-                        onHoverOpen = { openSubmenu = 3 },
-                    ) {
-                        artists.forEach { artist ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        callbacks.onOpenArtist(artist.id)
-                                        onDismiss()
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                CoverImage(url = artist.cover, size = 24.dp, round = true, requestPx = 100)
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = artist.name,
-                                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                                    fontSize = typo.fontSizeLabelS,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                } else if (artists.size == 1) {
-                    YaDropdownMenuItem(
-                        text = strings.goToArtist,
-                        icon = YaIconId.Artist,
-                        onClick = {
-                            callbacks.onOpenArtist(artists.first().id)
-                            onDismiss()
-                        },
-                    )
-                }
-
-                YaDropdownMenuItem(
-                    text = if (disliked) strings.removeFromDisliked else strings.dislike,
-                    icon = if (disliked) YaIconId.Disliked else YaIconId.Dislike,
-                    onClick = {
-                        callbacks.onToggleDislike(track)
-                        onDismiss()
-                    },
-                )
-
-                if (com.yawave.app.network.LocalAudioReplacements.hasLocalAudio(track.id)) {
-                    YaDropdownMenuItem(
-                        text = strings.removeLocalReplacement,
-                        icon = YaIconId.Dislike,
-                        onClick = {
-                            onDismiss()
-                            callbacks.onRemoveLocalAudio(track)
-                        },
-                    )
-                }
-            }
+            MobileTrackMenuSheetContent(
+                track = track,
+                expanded = expanded,
+                liked = liked,
+                disliked = disliked,
+                isCurrent = isCurrent,
+                ownPlaylists = callbacks.ownPlaylists,
+                onDismiss = {
+                    openSubmenu = 0
+                    onDismiss()
+                },
+                onToggleLike = { callbacks.onToggleLike(track) },
+                onToggleDislike = { callbacks.onToggleDislike(track) },
+                onStartWave = { callbacks.onStartTrackWave(track) },
+                onPlayNext = { callbacks.onPlayNext(track) },
+                onAppendToQueue = { callbacks.onAppendToQueue(track) },
+                onOpenQueue = if (isCurrent) callbacks.onOpenQueue else null,
+                onOpenLyrics = if (isCurrent) callbacks.onOpenLyrics else null,
+                onAddToPlaylist = { pl -> callbacks.onAddToPlaylist(track, pl) },
+                onCreatePlaylist = callbacks.onCreatePlaylist,
+                onShare = { callbacks.onCopyLink(ApiLinks.trackLink(track)) },
+                onOpenAlbum = if (!track.albumId.isNullOrBlank()) {
+                    { callbacks.onOpenAlbum(ApiTarget.album(track.albumId), track.albumTitle) }
+                } else {
+                    null
+                },
+                onOpenArtist = callbacks.onOpenArtist,
+                onOpenTrackAbout = { callbacks.onOpenTrackAbout(track) },
+                onReplaceTrackAudio = { callbacks.onReplaceTrackAudio(track) },
+                onRemoveLocalAudio = { callbacks.onRemoveLocalAudio(track) },
+            )
         }
         return
     }
@@ -911,24 +581,26 @@ fun WaveVibeDropdownMenu(
                 onHoverOpen = { openSubmenu = 3 },
             ) {
                 artists.forEach { artist ->
+                    val mobileArtistRow = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .then(if (mobileArtistRow) Modifier.heightIn(min = 48.dp) else Modifier)
+                            .clip(RoundedCornerShape(if (mobileArtistRow) 12.dp else 8.dp))
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable {
                                 callbacks.onOpenArtist(artist.id)
                                 onDismiss()
                             }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .padding(horizontal = 10.dp, vertical = if (mobileArtistRow) 12.dp else 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        CoverImage(url = artist.cover, size = 24.dp, round = true, requestPx = 100)
+                        CoverImage(url = artist.cover, size = if (mobileArtistRow) 28.dp else 24.dp, round = true, requestPx = 100)
                         Spacer(Modifier.width(10.dp))
                         Text(
                             text = artist.name,
                             color = colors.controlsColorPrimaryTextEnabledVariant,
-                            fontSize = typo.fontSizeLabelS,
+                            fontSize = if (mobileArtistRow) 15.sp else typo.fontSizeLabelS,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1209,28 +881,28 @@ private fun MenuSubmenuItem(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .then(if (isMobile) Modifier.heightIn(min = 48.dp) else Modifier.height(36.dp))
+                    .clip(RoundedCornerShape(if (isMobile) 12.dp else 8.dp))
                     .background(
                         if (hovered || expanded) colors.surfaceColorPrimaryEnabledList else Color.Transparent,
                     )
                     .hoverable(interaction)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(interactionSource = interaction, indication = null, onClick = onToggle)
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = if (isMobile) 12.dp else 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 YaIcon(
                     icon = icon,
-                    size = 18.dp,
+                    size = if (isMobile) 20.dp else 18.dp,
                     tint = if (hovered || expanded) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
                 )
 
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(if (isMobile) 14.dp else 12.dp))
                 Text(
                     text = text,
                     color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = typo.fontSizeLabelM,
+                    fontSize = if (isMobile) 15.sp else typo.fontSizeLabelM,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1240,7 +912,7 @@ private fun MenuSubmenuItem(
                 Spacer(Modifier.width(6.dp))
                 YaIcon(
                     icon = YaIconId.ArrowRightSmall,
-                    size = 14.dp,
+                    size = if (isMobile) 16.dp else 14.dp,
                     tint = colors.controlsColorPrimaryTextEnabled,
                 )
             }
@@ -1264,6 +936,7 @@ private fun MenuSubmenuItem(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 6.dp)
                         .padding(bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Row(
                         modifier = Modifier
@@ -1411,7 +1084,10 @@ fun AccountDropdownMenu(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     YandexIdVectorRow(
                         icon = YandexIdIcons.HistoryClock,
                         text = strings.listeningHistory,
@@ -1454,6 +1130,7 @@ fun AccountDropdownMenu(
                                 .verticalScroll(rememberScrollState())
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                                 .padding(bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             YandexIdPickRow(
                                 code = "ru",
@@ -1491,7 +1168,10 @@ fun AccountDropdownMenu(
                         .height(1.dp)
                         .background(dividerColor),
                 )
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     YandexIdVectorRow(
                         icon = YandexIdIcons.Sun,
                         text = strings.appearance,
@@ -1512,6 +1192,7 @@ fun AccountDropdownMenu(
                                 .verticalScroll(rememberScrollState())
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                                 .padding(bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             YandexIdPickRow(
                                 code = null,
@@ -2114,6 +1795,7 @@ fun SoundSettingsDropdown(
                     .verticalScroll(rememberScrollState())
                     .padding(vertical = 8.dp)
                     .padding(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 content = soundSettingsBody,
             )
         }
@@ -2491,17 +2173,466 @@ fun WaveTuneDropdown(
     }
 }
 
+/**
+ * Shared mobile bottom-sheet content for track context menus (used by both
+ * [TrackDropdownMenu] and [com.yawave.app.ui.screens.ModalOverlay] `ActiveModal.TrackMenu`).
+ */
+@Composable
+fun MobileTrackMenuSheetContent(
+    track: Track,
+    expanded: Boolean,
+    liked: Boolean,
+    disliked: Boolean,
+    isCurrent: Boolean,
+    ownPlaylists: List<Playlist>,
+    onDismiss: () -> Unit,
+    onToggleLike: () -> Unit,
+    onToggleDislike: (() -> Unit)? = null,
+    onStartWave: (() -> Unit)? = null,
+    onPlayNext: () -> Unit,
+    onAppendToQueue: () -> Unit,
+    onOpenQueue: (() -> Unit)? = null,
+    onOpenLyrics: (() -> Unit)? = null,
+    onAddToPlaylist: (Playlist) -> Unit,
+    onCreatePlaylist: () -> Unit,
+    onShare: (() -> Unit)? = null,
+    onOpenAlbum: (() -> Unit)? = null,
+    onOpenArtist: (String) -> Unit,
+    onOpenTrackAbout: (() -> Unit)? = null,
+    onReplaceTrackAudio: (() -> Unit)? = null,
+    onRemoveLocalAudio: (() -> Unit)? = null,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val isDark = YaWaveTheme.isDark
+    val primaryInk = colors.controlsColorPrimaryTextEnabledVariant
+    val secondaryInk = colors.controlsColorPrimaryTextEnabled
+    val artists = remember(track.id, track.artistList) { navigableTrackArtists(track) }
+    val primaryArtist = artists.firstOrNull()
+    val coverLoader = LocalArtistCoverLoader.current
+    var resolvedArtistCover by remember(track.id, primaryArtist?.id, primaryArtist?.cover) {
+        mutableStateOf(primaryArtist?.cover?.takeIf { it.isNotBlank() })
+    }
+    LaunchedEffect(expanded, primaryArtist?.id, primaryArtist?.cover, coverLoader) {
+        if (!expanded) return@LaunchedEffect
+        val direct = primaryArtist?.cover?.takeIf { it.isNotBlank() }
+        if (direct != null) {
+            resolvedArtistCover = direct
+            return@LaunchedEffect
+        }
+        val artistId = primaryArtist?.id?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val loaded = coverLoader?.invoke(artistId)?.takeIf { it.isNotBlank() }
+        if (loaded != null) {
+            resolvedArtistCover = loaded
+        }
+    }
+
+    var playlistSubmenuOpen by remember(expanded, track.id) { mutableStateOf(false) }
+    var headerArtistPickerOpen by remember(expanded, track.id) { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 6.dp)
+            .padding(bottom = 18.dp),
+    ) {
+        // Track Header Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .then(
+                        if (onOpenAlbum != null && !track.albumId.isNullOrBlank()) {
+                            Modifier.clickable {
+                                onOpenAlbum()
+                                onDismiss()
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CoverImage(url = track.cover, size = 56.dp, cornerRadius = 10.dp, requestPx = 180)
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = track.title,
+                            fontFamily = typo.headlineFontFamily,
+                            color = primaryInk,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (track.explicit) {
+                            ExplicitMark(tint = secondaryInk)
+                        }
+                    }
+                    if (track.durationMs > 0L) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = Fmt.mmSs(track.durationMs),
+                            color = secondaryInk,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            if (onShare != null) {
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            onShare()
+                            onDismiss()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YaIcon(
+                        icon = YaIconId.Share,
+                        size = 20.dp,
+                        tint = primaryInk,
+                        contentDescription = strings.share,
+                    )
+                }
+            }
+        }
+
+        // Artist Row
+        val artistDisplayName = track.artists.ifBlank { artists.joinToString(", ") { it.name } }
+        if (artistDisplayName.isNotBlank()) {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .then(
+                        if (artists.isNotEmpty()) {
+                            Modifier.clickable {
+                                if (artists.size > 1) {
+                                    headerArtistPickerOpen = true
+                                } else {
+                                    onOpenArtist(artists.first().id)
+                                    onDismiss()
+                                }
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CoverImage(
+                    url = resolvedArtistCover ?: track.cover,
+                    size = 32.dp,
+                    round = true,
+                    requestPx = 120,
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = artistDisplayName,
+                    color = primaryInk,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (artists.size > 1) {
+                    Spacer(Modifier.width(6.dp))
+                    YaIcon(
+                        icon = YaIconId.ArrowRightSmall,
+                        size = 16.dp,
+                        tint = secondaryInk,
+                    )
+                }
+            }
+            if (artists.size > 1) {
+                ArtistPickerMenu(
+                    artists = artists,
+                    expanded = headerArtistPickerOpen,
+                    onDismiss = { headerArtistPickerOpen = false },
+                    onSelectArtist = { artistId ->
+                        headerArtistPickerOpen = false
+                        onOpenArtist(artistId)
+                        onDismiss()
+                    },
+                )
+            }
+        }
+
+        // "Моя волна по треку" Gradient Banner Card
+        if (onStartWave != null) {
+            Spacer(Modifier.height(14.dp))
+            val bannerShape = RoundedCornerShape(14.dp)
+            val bannerBgStops = if (isDark) {
+                listOf(
+                    Color(0xFF2B223C),
+                    lerp(Color(0xFF42305A), colors.controlsColorPrimaryDefaultEnabled, 0.16f),
+                    Color(0xFF282036),
+                )
+            } else {
+                listOf(
+                    colors.controlsColorSecondaryDefaultEnabled,
+                    colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f),
+                    colors.controlsColorSecondaryDefaultEnabled,
+                )
+            }
+            val bannerBorder = if (isDark) Color.White.copy(alpha = 0.12f) else colors.outlineColorPrimaryDisabled
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(68.dp)
+                    .clip(bannerShape)
+                    .background(Brush.horizontalGradient(bannerBgStops))
+                    .border(1.dp, bannerBorder, bannerShape)
+                    .clickable {
+                        onDismiss()
+                        onStartWave()
+                    }
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = strings.myWaveByTrack,
+                        color = secondaryInk,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        YaIcon(icon = YaIconId.PlaySmall, size = 12.dp, tint = primaryInk)
+                        Text(
+                            text = track.title,
+                            fontFamily = typo.headlineFontFamily,
+                            color = primaryInk,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4 Circular Quick Action Buttons Row
+        Spacer(Modifier.height(18.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.Top,
+        ) {
+            MobileTrackSheetQuickAction(
+                icon = if (liked) YaIconId.Liked else YaIconId.Like,
+                iconTint = if (liked) Color(0xFFFF3B30) else primaryInk,
+                label = if (liked) strings.unlike else strings.like,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    onToggleLike()
+                    onDismiss()
+                },
+            )
+            if (onToggleDislike != null) {
+                MobileTrackSheetQuickAction(
+                    icon = if (disliked) YaIconId.Disliked else YaIconId.Dislike,
+                    iconTint = primaryInk,
+                    label = strings.dislike,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onToggleDislike()
+                        onDismiss()
+                    },
+                )
+            }
+            if (onReplaceTrackAudio != null) {
+                MobileTrackSheetQuickAction(
+                    icon = YaIconId.DownloadSmall,
+                    iconTint = primaryInk,
+                    label = strings.replaceTrackAudio,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        onReplaceTrackAudio()
+                    },
+                )
+            }
+            if (onOpenTrackAbout != null) {
+                MobileTrackSheetQuickAction(
+                    icon = YaIconId.Info,
+                    iconTint = primaryInk,
+                    label = strings.aboutTrack,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        onOpenTrackAbout()
+                    },
+                )
+            }
+        }
+
+        // Action List Items
+        Spacer(Modifier.height(16.dp))
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            MenuSubmenuItem(
+                text = strings.addToPlaylist,
+                icon = YaIconId.AddToPlaylist,
+                expanded = playlistSubmenuOpen,
+                onToggle = { playlistSubmenuOpen = !playlistSubmenuOpen },
+                onHoverOpen = { playlistSubmenuOpen = true },
+            ) {
+                YaDropdownMenuItem(
+                    text = strings.createPlaylist,
+                    icon = YaIconId.Add,
+                    onClick = {
+                        playlistSubmenuOpen = false
+                        onDismiss()
+                        onCreatePlaylist()
+                    },
+                )
+                ownPlaylists.forEach { pl ->
+                    YaDropdownMenuItem(
+                        text = pl.title,
+                        onClick = {
+                            playlistSubmenuOpen = false
+                            onAddToPlaylist(pl)
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+
+            YaDropdownMenuItem(
+                text = strings.playNext,
+                icon = YaIconId.PlayNext,
+                onClick = {
+                    onPlayNext()
+                    onDismiss()
+                },
+            )
+
+            YaDropdownMenuItem(
+                text = strings.addToQueueEnd,
+                icon = YaIconId.PlayLast,
+                onClick = {
+                    onAppendToQueue()
+                    onDismiss()
+                },
+            )
+
+            if (isCurrent && onOpenLyrics != null) {
+                YaDropdownMenuItem(
+                    text = strings.showLyrics,
+                    icon = YaIconId.Lyrics,
+                    onClick = {
+                        onOpenLyrics()
+                        onDismiss()
+                    },
+                )
+            }
+
+            if (isCurrent && onOpenQueue != null) {
+                YaDropdownMenuItem(
+                    text = strings.openQueue,
+                    icon = YaIconId.Queue,
+                    onClick = {
+                        onOpenQueue()
+                        onDismiss()
+                    },
+                )
+            }
+
+            if (onRemoveFromPlaylist != null) {
+                YaDropdownMenuItem(
+                    text = strings.removeFromCollection,
+                    icon = YaIconId.BucketSmall,
+                    onClick = {
+                        onRemoveFromPlaylist()
+                        onDismiss()
+                    },
+                )
+            }
+
+            if (onOpenAlbum != null && !track.albumId.isNullOrBlank()) {
+                YaDropdownMenuItem(
+                    text = strings.goToAlbum,
+                    icon = YaIconId.Album,
+                    onClick = {
+                        onOpenAlbum()
+                        onDismiss()
+                    },
+                )
+            }
+
+            if (artistDisplayName.isBlank() && artists.isNotEmpty()) {
+                YaDropdownMenuItem(
+                    text = strings.goToArtist,
+                    icon = YaIconId.Artist,
+                    onClick = {
+                        onOpenArtist(artists.first().id)
+                        onDismiss()
+                    },
+                )
+            }
+
+            if (onRemoveLocalAudio != null && com.yawave.app.network.LocalAudioReplacements.hasLocalAudio(track.id)) {
+                YaDropdownMenuItem(
+                    text = strings.removeLocalReplacement,
+                    icon = YaIconId.Dislike,
+                    onClick = {
+                        onDismiss()
+                        onRemoveLocalAudio()
+                    },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun MobileTrackSheetQuickAction(
     icon: YaIconId,
     iconTint: Color,
     label: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val colors = YaWaveTheme.colors
+    val circleBg = if (YaWaveTheme.isDark) {
+        Color.White.copy(alpha = 0.09f)
+    } else {
+        colors.controlsColorSecondaryDefaultEnabled
+    }
     Column(
-        modifier = Modifier
-            .widthIn(min = 76.dp, max = 104.dp)
+        modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp),
@@ -2509,9 +2640,9 @@ private fun MobileTrackSheetQuickAction(
     ) {
         Box(
             modifier = Modifier
-                .size(54.dp)
+                .size(56.dp)
                 .clip(CircleShape)
-                .background(colors.controlsColorSecondaryDefaultEnabled),
+                .background(circleBg),
             contentAlignment = Alignment.Center,
         ) {
             YaIcon(icon = icon, size = 24.dp, tint = iconTint)
@@ -2525,6 +2656,7 @@ private fun MobileTrackSheetQuickAction(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 2.dp),
         )
     }
 }

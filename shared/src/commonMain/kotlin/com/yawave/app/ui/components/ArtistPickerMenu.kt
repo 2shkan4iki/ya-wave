@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -124,6 +125,7 @@ fun ArtistPickerMenu(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp, vertical = 6.dp)
                     .padding(bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = strings.artists,
@@ -133,7 +135,7 @@ fun ArtistPickerMenu(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(bottom = 10.dp),
+                    modifier = Modifier.padding(bottom = 8.dp),
                 )
                 artists.forEach { artist ->
                     Row(
@@ -144,7 +146,7 @@ fun ArtistPickerMenu(
                                 onDismiss()
                                 onSelectArtist(artist.id)
                             }
-                            .padding(horizontal = 4.dp, vertical = 10.dp),
+                            .padding(horizontal = 4.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CoverImage(
