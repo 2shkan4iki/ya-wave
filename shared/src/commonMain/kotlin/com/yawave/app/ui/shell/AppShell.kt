@@ -229,6 +229,8 @@ fun AppShell(
         )
     }
 
+    val isDark = YaWaveTheme.isDark
+    val waveBaseBg = if (isDark) Color.Black else colors.backgroundColorPrimaryEnabledBasic
     CompositionLocalProvider(
         LocalTextInputFocusTracker provides textInputFocusTracker,
         LocalTrackMenuCallbacks provides trackMenuCallbacks,
@@ -236,7 +238,7 @@ fun AppShell(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(if (isWave) Color.Black else colors.backgroundColorPrimaryEnabledBasic)
+                .background(if (isWave) waveBaseBg else colors.backgroundColorPrimaryEnabledBasic)
                 .focusRequester(rootFocusRequester)
                 .focusable()
                 .pointerInput(store) {
@@ -404,8 +406,10 @@ fun AppShell(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(
-                                    if (isWave) {
+                                    if (isWave && isDark) {
                                         Modifier.background(Brush.verticalGradient(waveStops))
+                                    } else if (isWave) {
+                                        Modifier.background(waveBaseBg)
                                     } else {
                                         Modifier.background(colors.backgroundColorPrimaryEnabledContent)
                                     },
@@ -416,7 +420,7 @@ fun AppShell(
                     }
 
                     if (!state.player.fullscreenOpen) {
-                        val renderMobileTopBar: @Composable () -> Unit = {
+                        Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
                             MobileTopBar(
                                 state = state,
                                 controller = mobileTopBarController,
@@ -432,22 +436,6 @@ fun AppShell(
                                 onOpenShortcuts = { store.openModal(ActiveModal.Shortcuts) },
                                 onLogout = onLogout,
                             )
-                        }
-                        Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
-                            if (isWave) {
-                                val currentTheme = YaWaveTheme.state
-                                YaWaveTheme(
-                                    dark = true,
-                                    customAccent = currentTheme.customAccent,
-                                    accent = currentTheme.accent,
-                                    bodyFontFamily = currentTheme.typography.bodyFontFamily,
-                                    headlineFontFamily = currentTheme.typography.headlineFontFamily,
-                                ) {
-                                    renderMobileTopBar()
-                                }
-                            } else {
-                                renderMobileTopBar()
-                            }
                         }
                     }
 
@@ -467,29 +455,13 @@ fun AppShell(
                                 onNext = store::nextTrack,
                             )
                         }
-                        val renderMobileNavbar: @Composable () -> Unit = {
-                            MobileNavbar(
-                                currentRoute = state.route,
-                                hideNavTrends = state.hideNavTrends,
-                                hideNavConcerts = state.hideNavConcerts,
-                                hideNavNonMusic = state.hideNavNonMusic,
-                                onSelectRoute = store::navigate,
-                            )
-                        }
-                        if (isWave) {
-                            val currentTheme = YaWaveTheme.state
-                            YaWaveTheme(
-                                dark = true,
-                                customAccent = currentTheme.customAccent,
-                                accent = currentTheme.accent,
-                                bodyFontFamily = currentTheme.typography.bodyFontFamily,
-                                headlineFontFamily = currentTheme.typography.headlineFontFamily,
-                            ) {
-                                renderMobileNavbar()
-                            }
-                        } else {
-                            renderMobileNavbar()
-                        }
+                        MobileNavbar(
+                            currentRoute = state.route,
+                            hideNavTrends = state.hideNavTrends,
+                            hideNavConcerts = state.hideNavConcerts,
+                            hideNavNonMusic = state.hideNavNonMusic,
+                            onSelectRoute = store::navigate,
+                        )
                     }
                 }
             }
@@ -530,29 +502,16 @@ fun AppShell(
                         onLogout = onLogout,
                         modifier = Modifier
                             .padding(start = 8.dp)
-                            .then(if (isWave) Modifier.background(Color.Black) else Modifier),
+                            .then(if (isWave) Modifier.background(waveBaseBg) else Modifier),
                     )
                 }
-                if (isWave) {
-                    val currentTheme = YaWaveTheme.state
-                    YaWaveTheme(
-                        dark = true,
-                        customAccent = currentTheme.customAccent,
-                        accent = currentTheme.accent,
-                        bodyFontFamily = currentTheme.typography.bodyFontFamily,
-                        headlineFontFamily = currentTheme.typography.headlineFontFamily,
-                    ) {
-                        renderNavbar()
-                    }
-                } else {
-                    renderNavbar()
-                }
+                renderNavbar()
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
                 ) {
-                    // Content Frame: seamless pure black on WavePage (no border), rounded 16dp frame on other pages.
+                    // Content Frame: seamless background on WavePage (no border), rounded 16dp frame on other pages.
                     // Right TrackInfoSidePanel overlays main content instead of squeezing it.
                     val frameShape = RoundedCornerShape(sizes.radiusSizeXl)
                     val trackPanel = state.trackInfoPanel
@@ -566,7 +525,7 @@ fun AppShell(
                             .fillMaxWidth()
                             .then(
                                 if (isWave) {
-                                    Modifier.background(Color.Black)
+                                    Modifier.background(waveBaseBg)
                                 } else {
                                     Modifier.padding(top = 8.dp, start = 12.dp, end = 12.dp)
                                 },
@@ -577,7 +536,7 @@ fun AppShell(
                                 .fillMaxSize()
                                 .then(
                                     if (isWave) {
-                                        Modifier.background(Color.Black)
+                                        Modifier.background(waveBaseBg)
                                     } else {
                                         Modifier
                                             .clip(frameShape)

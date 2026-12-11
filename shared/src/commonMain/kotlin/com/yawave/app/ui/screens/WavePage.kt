@@ -165,6 +165,130 @@ import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+internal data class WaveSurfacePalette(
+    val baseBg: Color,
+    val useDarkContent: Boolean,
+    val titleColor: Color,
+    val controlBg: Color,
+    val controlHoverBg: Color,
+    val controlPressedBg: Color,
+    val controlTint: Color,
+    val disabledControlTint: Color,
+    val likeIdleTint: Color,
+    val pillBg: Color,
+    val pillFill: Color,
+    val pillSeekFill: Color,
+    val pillText: Color,
+    val mobilePillBg: Color,
+    val mobilePillBorder: Color,
+    val mobilePillPlayBg: Color,
+    val mobilePillText: Color,
+    val contextPillBg: Color,
+    val contextPillHoverBg: Color,
+    val contextPillText: Color,
+    val contextCloseTint: Color,
+    val contextCloseHoverTint: Color,
+    val playPauseBg: Color,
+    val playPauseHoverBg: Color,
+    val playPauseFg: Color,
+    val tuneIconTint: Color,
+    val tuneTextTint: Color,
+    val wheelFallbackBg: Color,
+    val wheelFallbackIconTint: Color,
+    val wheelSubtitle: Color,
+    val wheelTitleSelected: Color,
+    val wheelTitleNormal: Color,
+    val mobileWheelLabelSelected: Color,
+    val mobileWheelLabelNormal: Color,
+    val auraAlpha: Float,
+)
+
+internal fun resolveWaveSurfacePalette(
+    isDark: Boolean,
+    hasMediaBackdrop: Boolean,
+): WaveSurfacePalette {
+    val lightInk = !isDark && !hasMediaBackdrop
+    val baseBg = if (isDark) Color.Black else Color(0xFFF5F5F5)
+    return if (lightInk) {
+        val ink = Color(0xFF141414)
+        WaveSurfacePalette(
+            baseBg = baseBg,
+            useDarkContent = true,
+            titleColor = ink,
+            controlBg = Color.Black.copy(alpha = 0.08f),
+            controlHoverBg = Color.Black.copy(alpha = 0.14f),
+            controlPressedBg = Color.Black.copy(alpha = 0.20f),
+            controlTint = ink.copy(alpha = 0.85f),
+            disabledControlTint = ink.copy(alpha = 0.28f),
+            likeIdleTint = ink.copy(alpha = 0.72f),
+            pillBg = Color.Black.copy(alpha = 0.08f),
+            pillFill = Color.Black.copy(alpha = 0.08f),
+            pillSeekFill = Color.Black.copy(alpha = 0.15f),
+            pillText = ink.copy(alpha = 0.92f),
+            mobilePillBg = Color.White.copy(alpha = 0.84f),
+            mobilePillBorder = Color.Black.copy(alpha = 0.10f),
+            mobilePillPlayBg = Color.Black.copy(alpha = 0.08f),
+            mobilePillText = ink,
+            contextPillBg = Color.Black.copy(alpha = 0.08f),
+            contextPillHoverBg = Color.Black.copy(alpha = 0.14f),
+            contextPillText = ink,
+            contextCloseTint = ink.copy(alpha = 0.56f),
+            contextCloseHoverTint = ink.copy(alpha = 0.90f),
+            playPauseBg = Color.Black.copy(alpha = 0.12f),
+            playPauseHoverBg = Color.Black.copy(alpha = 0.18f),
+            playPauseFg = ink,
+            tuneIconTint = ink.copy(alpha = 0.88f),
+            tuneTextTint = ink.copy(alpha = 0.92f),
+            wheelFallbackBg = Color.Black.copy(alpha = 0.08f),
+            wheelFallbackIconTint = ink,
+            wheelSubtitle = ink.copy(alpha = 0.54f),
+            wheelTitleSelected = ink,
+            wheelTitleNormal = ink.copy(alpha = 0.86f),
+            mobileWheelLabelSelected = ink,
+            mobileWheelLabelNormal = ink.copy(alpha = 0.72f),
+            auraAlpha = 0.60f,
+        )
+    } else {
+        WaveSurfacePalette(
+            baseBg = baseBg,
+            useDarkContent = false,
+            titleColor = Color.White,
+            controlBg = Color.White.copy(alpha = 0.12f),
+            controlHoverBg = Color.White.copy(alpha = 0.20f),
+            controlPressedBg = Color.White.copy(alpha = 0.26f),
+            controlTint = Color.White.copy(alpha = 0.85f),
+            disabledControlTint = Color.White.copy(alpha = 0.25f),
+            likeIdleTint = Color.White.copy(alpha = 0.72f),
+            pillBg = Color.White.copy(alpha = 0.12f),
+            pillFill = Color.White.copy(alpha = 0.10f),
+            pillSeekFill = Color.White.copy(alpha = 0.16f),
+            pillText = Color.White.copy(alpha = 0.92f),
+            mobilePillBg = Color(0xB8141414),
+            mobilePillBorder = Color.White.copy(alpha = 0.10f),
+            mobilePillPlayBg = Color.White.copy(alpha = 0.14f),
+            mobilePillText = Color.White,
+            contextPillBg = Color(0x4D000000),
+            contextPillHoverBg = Color(0x66000000),
+            contextPillText = Color.White,
+            contextCloseTint = Color(0x80FFFFFF),
+            contextCloseHoverTint = Color(0xE6FFFFFF),
+            playPauseBg = Color.White.copy(alpha = 0.24f),
+            playPauseHoverBg = Color.White.copy(alpha = 0.32f),
+            playPauseFg = Color.White,
+            tuneIconTint = Color.White.copy(alpha = 0.90f),
+            tuneTextTint = Color.White.copy(alpha = 0.92f),
+            wheelFallbackBg = Color.White.copy(alpha = 0.12f),
+            wheelFallbackIconTint = Color.White,
+            wheelSubtitle = Color.White.copy(alpha = 0.50f),
+            wheelTitleSelected = Color.White,
+            wheelTitleNormal = Color.White.copy(alpha = 0.92f),
+            mobileWheelLabelSelected = Color.White,
+            mobileWheelLabelNormal = Color.White.copy(alpha = 0.78f),
+            auraAlpha = 1f,
+        )
+    }
+}
+
 internal fun shouldShowWaveStageCover(
     hasTrack: Boolean,
     waveTrackCoverEnabled: Boolean,
@@ -373,11 +497,17 @@ fun WavePage(
         sharpnessPercent = state.playerPulseSharpness,
     )
     val waveAuraTime = rememberAuraClock(active = state.waveLiveAura || state.waveAnimationStyle == WaveAnimationStyle.Aura)
+    val isDark = YaWaveTheme.isDark
+    val resolvedCoverUrl = resolveCoverUrl(currentTrack?.cover, 800)
+    val hasMediaBackdrop = (state.waveVideoClips && clipFrame != null) ||
+        (state.waveTrackCover && resolvedCoverUrl != null)
+    val stagePalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = hasMediaBackdrop)
+    val wheelPalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = false)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(stagePalette.baseBg),
     ) {
         if (narrow) {
             val topOverlayPadding = LocalMobileTopOverlayPadding.current
@@ -387,6 +517,7 @@ fun WavePage(
                 enabled = true,
                 title = "",
                 transparentBackground = true,
+                lightIconsOnTransparent = !stagePalette.useDarkContent,
                 waveContextPill = if (canPinWave) {
                     {
                         WaveContextPill(
@@ -399,6 +530,7 @@ fun WavePage(
                                 )
                             },
                             closeContentDescription = strings.backToMyWave,
+                            palette = stagePalette,
                             compact = true,
                         )
                     }
@@ -445,12 +577,14 @@ fun WavePage(
                     isPlaying = isPlayingWave,
                     likePulseCount = likePulseCount,
                     clipFrame = clipFrame,
-                    coverUrl = resolveCoverUrl(currentTrack?.cover, 800),
+                    coverUrl = resolvedCoverUrl,
                     beatLevel = waveBeatLevel,
                     auraTime = waveAuraTime,
                     stageStartFraction = 0f,
                     centerXFraction = 0.5f,
                     centerYFraction = 0.36f,
+                    baseBg = stagePalette.baseBg,
+                    auraAlpha = stagePalette.auraAlpha,
                     mobileTopFadeHeight = topOverlayPadding + 44.dp,
                     mobileBottomFadeHeight = stageMetrics.wheelHeight + bottomOverlayPadding + 52.dp,
                     modifier = Modifier.fillMaxSize(),
@@ -534,6 +668,7 @@ fun WavePage(
                             text = stageTitle,
                             maxLines = 2,
                             compact = stageMetrics.compactTitle,
+                            color = stagePalette.titleColor,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .graphicsLayer { translationX = waveSwipeController.offsetX.value * 0.5f },
@@ -592,8 +727,8 @@ fun WavePage(
                                     .height(52.dp)
                                     .graphicsLayer { translationX = waveSwipeController.offsetX.value * 0.7f }
                                     .clip(CircleShape)
-                                    .background(Color(0xB8141414), CircleShape)
-                                    .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape)
+                                    .background(stagePalette.mobilePillBg, CircleShape)
+                                    .border(1.dp, stagePalette.mobilePillBorder, CircleShape)
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .clickable { store.setFullscreen(true) },
                             ) {
@@ -617,7 +752,7 @@ fun WavePage(
                                             .size(38.dp)
                                             .scale(pillPlayScale)
                                             .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.14f), CircleShape)
+                                            .background(stagePalette.mobilePillPlayBg, CircleShape)
                                             .pointerHoverIcon(PointerIcon.Hand)
                                             .clickable(
                                                 interactionSource = pillPlayInteraction,
@@ -628,7 +763,7 @@ fun WavePage(
                                         YaIcon(
                                             icon = YaIconId.PauseSmall,
                                             size = 18.dp,
-                                            tint = Color.White,
+                                            tint = stagePalette.mobilePillText,
                                             contentDescription = strings.pause,
                                         )
                                     }
@@ -644,7 +779,7 @@ fun WavePage(
                                         Text(
                                             text = currentTrack.title,
                                             fontFamily = typo.headlineFontFamily,
-                                            color = Color.White,
+                                            color = stagePalette.mobilePillText,
                                             fontSize = typo.fontSizeLabelL,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
@@ -662,7 +797,7 @@ fun WavePage(
                                         )
                                     }
                                     if (currentTrack.explicit) {
-                                        ExplicitMark(tint = Color.White.copy(alpha = 0.65f))
+                                        ExplicitMark(tint = stagePalette.mobilePillText.copy(alpha = 0.65f))
                                     }
                                 }
                                 YaIconButton(
@@ -670,7 +805,7 @@ fun WavePage(
                                     onClick = { store.toggleLike(currentTrack) },
                                     size = 38.dp,
                                     iconSize = 20.dp,
-                                    tint = if (isLiked) Color(0xFFFF3B30) else Color.White,
+                                    tint = if (isLiked) Color(0xFFFF3B30) else stagePalette.mobilePillText,
                                     contentDescription = if (isLiked) strings.unlike else strings.like,
                                 )
                             }
@@ -680,6 +815,7 @@ fun WavePage(
                         Box {
                             WaveTunePill(
                                 badgeCount = wave.selectedSettings.size,
+                                palette = stagePalette,
                                 onClick = {
                                     tuneOpen = !tuneOpen
                                     if (tuneOpen && wave.settingGroups.isEmpty()) {
@@ -709,6 +845,7 @@ fun WavePage(
                             selectedIndex = wave.selectedWheelIndex,
                             activeBurstIndex = activeBurst?.itemIndex,
                             burstProgress = activeBurstProgress,
+                            palette = stagePalette,
                             onSelect = { idx, item, originXFraction, originYInWheelPx ->
                                 val burstColor = item.color?.let { Color(it.r, it.g, it.b) }
                                     ?: colors.controlsColorPrimaryDefaultEnabled
@@ -761,12 +898,14 @@ fun WavePage(
                 isPlaying = isPlayingWave,
                 likePulseCount = likePulseCount,
                 clipFrame = clipFrame,
-                coverUrl = resolveCoverUrl(currentTrack?.cover, 800),
+                coverUrl = resolvedCoverUrl,
                 beatLevel = waveBeatLevel,
                 auraTime = waveAuraTime,
                 stageStartFraction = wheelWeight,
                 centerXFraction = wheelWeight + stageWeight / 2f,
                 centerYFraction = layout.auraCenterY,
+                baseBg = stagePalette.baseBg,
+                auraAlpha = stagePalette.auraAlpha,
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -785,6 +924,7 @@ fun WavePage(
                     WaveArcWheel(
                         items = wave.wheel,
                         selectedIndex = wave.selectedWheelIndex,
+                        palette = wheelPalette,
                         onSelect = { idx, item ->
                             store.selectWheelItem(idx)
                             store.playWave(item.seeds, titleOverride = item.name)
@@ -828,6 +968,7 @@ fun WavePage(
                             )
                         },
                         closeContentDescription = strings.backToMyWave,
+                        palette = stagePalette,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .offset(y = layout.headerY),
@@ -836,7 +977,7 @@ fun WavePage(
                     Text(
                         text = strings.myWave,
                         fontFamily = typo.headlineFontFamily,
-                        color = colors.logoColorPrimaryPlayer.copy(alpha = 0.85f),
+                        color = stagePalette.titleColor.copy(alpha = 0.85f),
                         fontSize = typo.fontSizeHeadlineXs,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -869,6 +1010,7 @@ fun WavePage(
                             text = titleText,
                             maxLines = 2,
                             compact = layout.titleAreaH < 64.dp,
+                            color = stagePalette.titleColor,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -940,6 +1082,7 @@ fun WavePage(
                                     icon = if (state.player.muted || state.player.volume <= 0f) YaIconId.VolumeOff else YaIconId.Volume,
                                     onClick = store::toggleMute,
                                     size = controlCircleSize,
+                                    palette = stagePalette,
                                     contentDescription = strings.volume,
                                 )
                                 YaAnchoredPopup(
@@ -1004,9 +1147,10 @@ fun WavePage(
 
                             WaveControlCircle(
                                 icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
-                                tint = if (isDisliked) colors.messageColorErrorTextEnabled else Color.White.copy(alpha = 0.85f),
+                                tint = if (isDisliked) colors.messageColorErrorTextEnabled else stagePalette.controlTint,
                                 onClick = { store.toggleDislike(currentTrack) },
                                 size = controlCircleSize,
+                                palette = stagePalette,
                                 contentDescription = strings.dislike,
                             )
 
@@ -1020,6 +1164,7 @@ fun WavePage(
                                 isPlaying = state.player.isPlaying,
                                 stageTight = stageTight,
                                 stageUltraTight = stageUltraTight,
+                                palette = stagePalette,
                                 onSeek = store::seekTo,
                                 onClick = { store.setFullscreen(true) },
                                 modifier = Modifier
@@ -1029,9 +1174,10 @@ fun WavePage(
 
                             WaveControlCircle(
                                 icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
-                                tint = Color.White.copy(alpha = 0.72f),
+                                tint = if (isLiked) Color(0xFFFF3B30) else stagePalette.likeIdleTint,
                                 onClick = { store.toggleLike(currentTrack) },
                                 size = controlCircleSize,
+                                palette = stagePalette,
                                 contentDescription = strings.like,
                             )
 
@@ -1040,6 +1186,7 @@ fun WavePage(
                                     icon = YaIconId.More,
                                     onClick = { trackMenuOpen = !trackMenuOpen },
                                     size = controlCircleSize,
+                                    palette = stagePalette,
                                     contentDescription = strings.trackMenu,
                                 )
                                 if (trackMenuCallbacks != null) {
@@ -1077,11 +1224,12 @@ fun WavePage(
                         enabled = state.player.index > 0,
                         size = 40.dp,
                         iconSize = 22.dp,
-                        tint = if (state.player.index > 0) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.25f),
+                        tint = if (state.player.index > 0) stagePalette.controlTint else stagePalette.disabledControlTint,
                         contentDescription = strings.previous,
                     )
                     WavePlayButton(
                         isPlaying = isPlayingWave,
+                        palette = stagePalette,
                         onClick = {
                             if (currentTrack != null) store.togglePlayPause() else store.playWave()
                         },
@@ -1093,7 +1241,7 @@ fun WavePage(
                         enabled = currentTrack != null,
                         size = 40.dp,
                         iconSize = 22.dp,
-                        tint = if (currentTrack != null) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.25f),
+                        tint = if (currentTrack != null) stagePalette.controlTint else stagePalette.disabledControlTint,
                         contentDescription = strings.next,
                     )
                 }
@@ -1106,6 +1254,7 @@ fun WavePage(
                 ) {
                     WaveTunePill(
                         badgeCount = wave.selectedSettings.size,
+                        palette = stagePalette,
                         onClick = {
                             tuneOpen = !tuneOpen
                             if (tuneOpen && wave.settingGroups.isEmpty()) {
@@ -1209,6 +1358,7 @@ private fun WaveArcWheel(
     selectedIndex: Int,
     onSelect: (Int, WheelItem) -> Unit,
     modifier: Modifier = Modifier,
+    palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
 ) {
     val typo = YaWaveTheme.typography
     val density = LocalDensity.current
@@ -1398,10 +1548,10 @@ private fun WaveArcWheel(
                                 modifier = Modifier
                                     .size(64.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.12f)),
+                                    .background(palette.wheelFallbackBg),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                YaIcon(icon = YaIconId.NavWave, size = 28.dp, tint = Color.White)
+                                YaIcon(icon = YaIconId.NavWave, size = 28.dp, tint = palette.wheelFallbackIconTint)
                             }
                         }
                         if (playAlpha > 0.01f) {
@@ -1424,7 +1574,7 @@ private fun WaveArcWheel(
                         if (item.description.isNotEmpty()) {
                             Text(
                                 text = localizeWaveText(item.description, wheelStrings.langCode),
-                                color = Color.White.copy(alpha = 0.50f),
+                                color = palette.wheelSubtitle,
                                 fontSize = typo.fontSizeLabelM,
                                 lineHeight = 18.sp,
                                 fontWeight = FontWeight.Medium,
@@ -1434,7 +1584,7 @@ private fun WaveArcWheel(
                         }
                         Text(
                             text = localizeWaveText(item.name, wheelStrings.langCode),
-                            color = if (hovered || isSelected) Color.White else Color.White.copy(alpha = 0.92f),
+                            color = if (hovered || isSelected) palette.wheelTitleSelected else palette.wheelTitleNormal,
                             fontSize = typo.fontSizeLabelL,
                             lineHeight = 20.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1503,6 +1653,7 @@ internal fun FitWaveTitle(
     maxLines: Int,
     compact: Boolean,
     modifier: Modifier = Modifier,
+    color: Color = Color.White,
 ) {
     val typo = YaWaveTheme.typography
     val textMeasurer = rememberTextMeasurer()
@@ -1526,7 +1677,7 @@ internal fun FitWaveTitle(
         Text(
             text = text,
             fontFamily = typo.headlineFontFamily,
-            color = Color.White,
+            color = color,
             fontSize = chosenSize.sp,
             lineHeight = (chosenSize * 1.06f).sp,
             fontWeight = FontWeight.Bold,
@@ -1543,9 +1694,9 @@ private fun WaveContextPill(
     onReset: () -> Unit,
     closeContentDescription: String,
     modifier: Modifier = Modifier,
+    palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
     compact: Boolean = false,
 ) {
-    val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val pillHeight = if (compact) 36.dp else 48.dp
     val pillRadius = if (compact) 18.dp else 24.dp
@@ -1555,18 +1706,18 @@ private fun WaveContextPill(
     val pillInteraction = remember { MutableInteractionSource() }
     val pillHovered by pillInteraction.collectIsHoveredAsState()
     val pillBg by animateColorAsState(
-        targetValue = if (pillHovered) Color(0x66000000) else Color(0x4D000000),
+        targetValue = if (pillHovered) palette.contextPillHoverBg else palette.contextPillBg,
         animationSpec = tween(150),
     )
 
     val closeInteraction = remember { MutableInteractionSource() }
     val closeHovered by closeInteraction.collectIsHoveredAsState()
     val closeBg by animateColorAsState(
-        targetValue = if (closeHovered) Color(0x66000000) else Color(0x4D000000),
+        targetValue = if (closeHovered) palette.contextPillHoverBg else palette.contextPillBg,
         animationSpec = tween(150),
     )
     val closeTint by animateColorAsState(
-        targetValue = if (closeHovered) Color(0xE6FFFFFF) else Color(0x80FFFFFF),
+        targetValue = if (closeHovered) palette.contextCloseHoverTint else palette.contextCloseTint,
         animationSpec = tween(150),
     )
 
@@ -1594,7 +1745,7 @@ private fun WaveContextPill(
             Text(
                 text = text,
                 fontFamily = typo.headlineFontFamily,
-                color = colors.logoColorPrimaryPlayer,
+                color = palette.contextPillText,
                 fontSize = if (compact) typo.fontSizeLabelM else typo.fontSizeHeadlineXs,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -1639,6 +1790,8 @@ private fun WaveBackgroundLayers(
     stageStartFraction: Float,
     centerXFraction: Float,
     centerYFraction: Float,
+    baseBg: Color = Color.Black,
+    auraAlpha: Float = 1f,
     mobileTopFadeHeight: Dp = 0.dp,
     mobileBottomFadeHeight: Dp = 0.dp,
     modifier: Modifier = Modifier,
@@ -1750,10 +1903,10 @@ private fun WaveBackgroundLayers(
                                 .fillMaxHeight()
                                 .background(
                                     Brush.horizontalGradient(
-                                        0.00f to Color.Black,
-                                        0.16f to Color.Black.copy(alpha = 0.95f),
-                                        0.38f to Color.Black.copy(alpha = 0.74f),
-                                        0.66f to Color.Black.copy(alpha = 0.40f),
+                                        0.00f to baseBg,
+                                        0.16f to baseBg.copy(alpha = 0.95f),
+                                        0.38f to baseBg.copy(alpha = 0.74f),
+                                        0.66f to baseBg.copy(alpha = 0.40f),
                                         1.00f to Color.Transparent,
                                     ),
                                 ),
@@ -1794,10 +1947,10 @@ private fun WaveBackgroundLayers(
                                 .fillMaxHeight()
                                 .background(
                                     Brush.horizontalGradient(
-                                        0.00f to Color.Black,
-                                        0.16f to Color.Black.copy(alpha = 0.95f),
-                                        0.38f to Color.Black.copy(alpha = 0.74f),
-                                        0.66f to Color.Black.copy(alpha = 0.40f),
+                                        0.00f to baseBg,
+                                        0.16f to baseBg.copy(alpha = 0.95f),
+                                        0.38f to baseBg.copy(alpha = 0.74f),
+                                        0.66f to baseBg.copy(alpha = 0.40f),
                                         1.00f to Color.Transparent,
                                     ),
                                 ),
@@ -1813,7 +1966,7 @@ private fun WaveBackgroundLayers(
                     timeSec = auraTime,
                     centerXFraction = centerXFraction,
                     centerYFraction = centerYFraction,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().alpha(auraAlpha),
                 )
             }
 
@@ -1824,7 +1977,7 @@ private fun WaveBackgroundLayers(
                     likePulseCount = likePulseCount,
                     centerXFraction = centerXFraction,
                     centerYFraction = centerYFraction,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().alpha(auraAlpha),
                 )
             }
         }
@@ -2068,6 +2221,7 @@ internal fun WaveTrackTitlePill(
     modifier: Modifier = Modifier,
     artists: String = "",
     isPlaying: Boolean = true,
+    palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
 ) {
     val typo = YaWaveTheme.typography
     val density = LocalDensity.current
@@ -2140,7 +2294,7 @@ internal fun WaveTrackTitlePill(
                 .fillMaxWidth()
                 .height(pillHeight)
                 .clip(RoundedCornerShape(pillRadius))
-                .background(Color.White.copy(alpha = 0.12f))
+                .background(palette.pillBg)
                 .hoverable(hoverInteraction)
                 .onSizeChanged { pillWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerHoverIcon(PointerIcon.Hand)
@@ -2208,7 +2362,7 @@ internal fun WaveTrackTitlePill(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            val fillColor = Color.White.copy(alpha = if (seekActive) 0.16f else 0.10f)
+            val fillColor = if (seekActive) palette.pillSeekFill else palette.pillFill
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val fillW = (size.width * shownProgress).coerceIn(0f, size.width)
                 if (fillW > 0f) {
@@ -2262,7 +2416,7 @@ internal fun WaveTrackTitlePill(
                             Text(
                                 text = "${Fmt.mmss(shownProgress * durationSec)} / ${Fmt.mmss(durationSec)}",
                                 fontFamily = typo.headlineFontFamily,
-                                color = Color.White.copy(alpha = 0.92f),
+                                color = palette.pillText,
                                 fontSize = typo.fontSizeHeadlineXs,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -2304,7 +2458,7 @@ internal fun WaveTrackTitlePill(
                                 Text(
                                     text = targetTitle,
                                     fontFamily = typo.headlineFontFamily,
-                                    color = Color.White.copy(alpha = 0.92f),
+                                    color = palette.pillText,
                                     fontSize = typo.fontSizeHeadlineXs,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -2336,7 +2490,8 @@ private fun WaveControlCircle(
     icon: YaIconId,
     onClick: () -> Unit,
     size: Dp = 48.dp,
-    tint: Color = Color.White.copy(alpha = 0.85f),
+    palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
+    tint: Color = palette.controlTint,
     contentDescription: String? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -2344,7 +2499,11 @@ private fun WaveControlCircle(
     val pressed by interaction.collectIsPressedAsState()
 
     val bg by animateColorAsState(
-        targetValue = Color.White.copy(alpha = if (pressed) 0.26f else if (hovered) 0.20f else 0.12f),
+        targetValue = when {
+            pressed -> palette.controlPressedBg
+            hovered -> palette.controlHoverBg
+            else -> palette.controlBg
+        },
         animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
         label = "waveControlBg",
     )
@@ -2376,6 +2535,7 @@ private fun WaveControlCircle(
 private fun WavePlayButton(
     isPlaying: Boolean,
     onClick: () -> Unit,
+    palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -2383,11 +2543,11 @@ private fun WavePlayButton(
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
     val targetBg = if (isPlaying) {
-        Color.White.copy(alpha = if (hovered) 0.32f else 0.24f)
+        if (hovered) palette.playPauseHoverBg else palette.playPauseBg
     } else {
         if (hovered) colors.controlsColorPrimaryDefaultHovered else colors.controlsColorPrimaryDefaultEnabled
     }
-    val targetFg = if (isPlaying) Color.White else colors.controlsColorPrimaryOnDefaultEnabled
+    val targetFg = if (isPlaying) palette.playPauseFg else colors.controlsColorPrimaryOnDefaultEnabled
 
     val bg by animateColorAsState(
         targetValue = targetBg,
@@ -2444,6 +2604,7 @@ private fun WavePlayButton(
 private fun WaveTunePill(
     badgeCount: Int,
     onClick: () -> Unit,
+    palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
 ) {
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
@@ -2451,7 +2612,7 @@ private fun WaveTunePill(
     val hovered by interaction.collectIsHoveredAsState()
 
     val bg by animateColorAsState(
-        targetValue = Color.White.copy(alpha = if (hovered) 0.20f else 0.12f),
+        targetValue = if (hovered) palette.controlHoverBg else palette.controlBg,
         animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
         label = "waveTuneBg",
     )
@@ -2466,10 +2627,10 @@ private fun WaveTunePill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        YaIcon(icon = YaIconId.Settings, size = 16.dp, tint = Color.White.copy(alpha = 0.90f))
+        YaIcon(icon = YaIconId.Settings, size = 16.dp, tint = palette.tuneIconTint)
         Text(
             text = if (badgeCount > 0) strings.tuneWaveWithCount(badgeCount) else strings.tuneWaveShort,
-            color = Color.White.copy(alpha = 0.92f),
+            color = palette.tuneTextTint,
             fontSize = typo.fontSizeLabelM,
             fontWeight = FontWeight.Medium,
         )
@@ -2570,6 +2731,7 @@ private fun MobileHorizontalWaveArcWheel(
     burstProgress: Float = 0f,
     onSelect: (Int, WheelItem, Float, Float) -> Unit,
     modifier: Modifier = Modifier,
+    palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
 ) {
     val typo = YaWaveTheme.typography
     val strings = LocalStrings.current
@@ -2762,17 +2924,17 @@ private fun MobileHorizontalWaveArcWheel(
                                 modifier = Modifier
                                     .size(60.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.14f)),
+                                    .background(palette.wheelFallbackBg),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                YaIcon(icon = YaIconId.NavWave, size = 26.dp, tint = Color.White)
+                                YaIcon(icon = YaIconId.NavWave, size = 26.dp, tint = palette.wheelFallbackIconTint)
                             }
                         }
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = localizeWaveText(item.name, strings.langCode),
-                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.78f),
+                        color = if (isSelected) palette.mobileWheelLabelSelected else palette.mobileWheelLabelNormal,
                         fontSize = typo.fontSizeLabelS,
                         lineHeight = 15.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,

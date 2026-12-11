@@ -577,11 +577,12 @@ fun MobileNavbar(
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val strings = LocalStrings.current
+    val isDark = YaWaveTheme.isDark
     val isWave = currentRoute is AppRoute.Wave
-    val barBg = if (isWave) {
-        Color.Black.copy(alpha = 0.78f)
-    } else {
-        colors.backgroundColorPrimaryEnabledBasic.copy(alpha = 0.90f)
+    val barBg = when {
+        isWave && isDark -> Color.Black.copy(alpha = 0.78f)
+        isWave -> colors.backgroundColorPrimaryEnabledBasic.copy(alpha = 0.88f)
+        else -> colors.backgroundColorPrimaryEnabledBasic.copy(alpha = 0.90f)
     }
 
     Box(

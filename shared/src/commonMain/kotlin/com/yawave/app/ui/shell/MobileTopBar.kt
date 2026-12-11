@@ -149,7 +149,7 @@ fun MobileTopBar(
         Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
     }
 
-    val useLightOverlayIcons = isWave || (isTransparent && controller.lightIconsOnTransparent)
+    val useLightOverlayIcons = isTransparent && controller.lightIconsOnTransparent
     val iconTint = if (useLightOverlayIcons) Color.White else colors.controlsColorPrimaryTextEnabledVariant
     val buttonBg = when {
         useLightOverlayIcons -> Color.Black.copy(alpha = 0.28f)
