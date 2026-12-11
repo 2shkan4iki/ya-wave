@@ -202,10 +202,10 @@ class YaMusicApiTest {
         )
         assertEquals("https://example.com/video.mp4", ClipsApi.extractMp4FromVh(vh))
 
-        assertTrue(SloplessApi.evaluate(SloplessMode.Balance, 0.10f, listOf(ArtistVerdict(0.15f, false, true)), null))
-        assertFalse(SloplessApi.evaluate(SloplessMode.Balance, 0.10f, listOf(ArtistVerdict(0.05f, false, true)), TrackVerdict(0.2f, true)))
-        assertTrue(SloplessApi.evaluate(SloplessMode.Paranoid, 0.10f, listOf(ArtistVerdict(0.05f, false, true)), null))
-        assertTrue(SloplessApi.evaluate(SloplessMode.TrackOnly, 0.10f, listOf(ArtistVerdict(0.99f, false, true)), TrackVerdict(0.8f, true)))
+        assertTrue(SloplessApi.evaluate(SloplessApiMode.Balance, 0.10f, listOf(ArtistVerdict(0.15f, false, true)), null))
+        assertFalse(SloplessApi.evaluate(SloplessApiMode.Balance, 0.10f, listOf(ArtistVerdict(0.05f, false, true)), TrackVerdict(0.2f, true)))
+        assertTrue(SloplessApi.evaluate(SloplessApiMode.Paranoid, 0.10f, listOf(ArtistVerdict(0.05f, false, true)), null))
+        assertTrue(SloplessApi.evaluate(SloplessApiMode.TrackOnly, 0.10f, listOf(ArtistVerdict(0.99f, false, true)), TrackVerdict(0.8f, true)))
 
         assertTrue(WaveHelpers.stationLikable("genre:rock"))
         assertTrue(WaveHelpers.stationSharable("genre:rock"))

@@ -109,7 +109,9 @@ struct SettingsView: View {
 
             Section {
                 Button {
-                    ImagePipeline.shared.cache.removeAll()
+                    ImageCache.shared.removeAll()
+                    (ImagePipeline.shared.configuration.dataCache as? DataCache)?.removeAll()
+                    URLCache.shared.removeAllCachedResponses()
                     store.clearCache()
                 } label: {
                     Label(strings.settingsClearCache, systemImage: "trash")

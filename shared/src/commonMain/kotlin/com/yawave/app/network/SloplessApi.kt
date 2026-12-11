@@ -13,13 +13,13 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
 
-enum class SloplessMode(val key: String) {
+enum class SloplessApiMode(val key: String) {
     Balance("balance"),
     Paranoid("paranoid"),
     TrackOnly("track_only");
 
     companion object {
-        fun parse(s: String): SloplessMode = when (s) {
+        fun parse(s: String): SloplessApiMode = when (s) {
             "paranoid" -> Paranoid
             "track_only" -> TrackOnly
             else -> Balance
@@ -69,17 +69,17 @@ class SloplessApi(
         const val USER_AGENT = "YaWave/1.0"
 
         fun evaluate(
-            mode: SloplessMode,
+            mode: SloplessApiMode,
             artistThreshold: Float,
             artists: List<ArtistVerdict>,
             track: TrackVerdict?,
         ): Boolean {
             val thr = artistThreshold.coerceIn(0.01f, 1.0f)
             return when (mode) {
-                SloplessMode.TrackOnly -> track != null && track.score > TRACK_AI_THRESHOLD
-                SloplessMode.Paranoid ->
+                SloplessApiMode.TrackOnly -> track != null && track.score > TRACK_AI_THRESHOLD
+                SloplessApiMode.Paranoid ->
                     artists.any { it.aiRatio > 0f } || (track != null && track.score > TRACK_AI_THRESHOLD)
-                SloplessMode.Balance ->
+                SloplessApiMode.Balance ->
                     artists.any { it.aiRatio >= thr } || (track != null && track.score > TRACK_AI_THRESHOLD)
             }
         }
@@ -139,11 +139,11 @@ class SloplessApi(
     suspend fun checkTrack(
         trackId: String,
         artistIds: List<String>,
-        mode: SloplessMode = SloplessMode.Balance,
+        mode: SloplessApiMode = SloplessApiMode.Balance,
         artistThreshold: Float = 0.10f,
     ): Boolean {
         if (trackId.isEmpty() || isWhitelisted(trackId)) return false
-        if (mode == SloplessMode.TrackOnly) {
+        if (mode == SloplessApiMode.TrackOnly) {
             return evaluate(mode, artistThreshold, emptyList(), trackVerdict(trackId))
         }
         val artistVerdicts = artistIds.map { artistVerdict(it) }
