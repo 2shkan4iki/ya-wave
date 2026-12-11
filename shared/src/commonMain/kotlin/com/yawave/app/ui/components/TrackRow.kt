@@ -441,6 +441,7 @@ fun AlbumTrackRow(
     isLiked: Boolean = false,
     onLike: (() -> Unit)? = null,
     onMore: (() -> Unit)? = null,
+    onArtistClick: ((String) -> Unit)? = null,
 ) {
     TrackRow(
         track = track,
@@ -452,6 +453,7 @@ fun AlbumTrackRow(
         leadingNumber = number,
         onLike = onLike,
         onMore = onMore,
+        onArtistClick = onArtistClick,
     )
 }
 

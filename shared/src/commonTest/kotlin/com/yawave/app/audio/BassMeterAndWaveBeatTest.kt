@@ -144,4 +144,54 @@ class BassMeterAndWaveBeatTest {
         assertEquals(0f, uniformsBeat.audio[1])
         assertEquals(0f, uniformsBeat.audio[2])
     }
+
+    @Test
+    fun bassMeterPcm16LeMatchesFloatAndHandlesMalformedBounds() {
+        BassMeterBus.clearPcmTap()
+        val sr = 48_000f
+        BassMeterBus.setSharpnessRaw(0.35f)
+        val meterPcm = BassMeter(sampleRate = sr, channels = 2, blockSize = 1024)
+        val meterFloat = BassMeter(sampleRate = sr, channels = 2, blockSize = 1024)
+
+        val amplitudes = listOf(0.05f, 0.05f, 0.65f, 0.10f)
+        var sampleIdx = 0
+        for (amp in amplitudes) {
+            val ch0 = FloatArray(1024)
+            val ch1 = FloatArray(1024)
+            val pcm = ByteArray(1024 * 4)
+            for (i in 0 until 1024) {
+                val t = (sampleIdx++).toDouble() / sr.toDouble()
+                val s16 = (amp * sin(2.0 * PI * 90.0 * t) * 32767.0).toInt().coerceIn(-32768, 32767)
+                val flt = s16 / 32768f
+                ch0[i] = flt
+                ch1[i] = flt
+                val off = i * 4
+                val lo = (s16 and 0xFF).toByte()
+                val hi = ((s16 shr 8) and 0xFF).toByte()
+                pcm[off] = lo
+                pcm[off + 1] = hi
+                pcm[off + 2] = lo
+                pcm[off + 3] = hi
+            }
+            val expected = meterFloat.processFloatBuffer(ch0, ch1, sharpness = 0.35f)
+            meterPcm.processPcm16Le(pcm, pcm.size)
+            assertTrue(
+                abs(expected - meterPcm.lastTargetEnergy) < 1e-5f,
+                "PCM16 path should match float path (expected=$expected, actual=${meterPcm.lastTargetEnergy})",
+            )
+        }
+
+        // Defensive bounds: oversized length/frames and zero-channel meter must not throw
+        meterPcm.processPcm16Le(ByteArray(4), length = 999)
+        meterPcm.processPcm16Le(ByteArray(4), length = -5)
+        meterFloat.processFloatBuffer(FloatArray(4), FloatArray(2), frames = 100)
+        val zeroChMeter = BassMeter(sampleRate = sr, channels = 0, blockSize = 4)
+        zeroChMeter.processPcm16Le(ByteArray(8), length = 8)
+
+        // Sharpness percent mapping clamps into [0.15, 1.0]
+        BassMeterBus.setSharpnessPercent(-20)
+        assertEquals(0.15f, BassMeterBus.sharpness)
+        BassMeterBus.setSharpnessPercent(200)
+        assertEquals(1.0f, BassMeterBus.sharpness)
+    }
 }

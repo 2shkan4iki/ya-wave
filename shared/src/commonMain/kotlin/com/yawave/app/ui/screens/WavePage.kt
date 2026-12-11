@@ -509,15 +509,15 @@ fun WavePage(
         videoUrl = if (state.waveVideoClips) resolvedClipUrl else null,
         playing = state.player.isPlaying,
     )
-    val waveBeatLevel = rememberBeatLevel(
-        active = state.waveAuraPulse,
-        isPlaying = state.player.isPlaying,
-        sharpnessPercent = state.playerPulseSharpness,
-    )
     val isDark = YaWaveTheme.isDark
     val resolvedCoverUrl = resolveCoverUrl(currentTrack?.cover, 800)
     val hasMediaBackdrop = (state.waveVideoClips && clipFrame != null) ||
         (state.waveTrackCover && resolvedCoverUrl != null)
+    val waveBeatLevel = rememberBeatLevel(
+        active = state.waveAuraPulse && !hasMediaBackdrop,
+        isPlaying = state.player.isPlaying,
+        sharpnessPercent = state.playerPulseSharpness,
+    )
     val stagePalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = hasMediaBackdrop)
     val wheelPalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = false)
 

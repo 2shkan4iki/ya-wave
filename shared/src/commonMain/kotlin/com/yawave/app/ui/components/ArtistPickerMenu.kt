@@ -78,7 +78,7 @@ fun ArtistPickerMenu(
     preferAbove: Boolean = false,
     horizontalAlignment: Alignment.Horizontal = Alignment.Start,
 ) {
-    if (!expanded || artists.isEmpty()) return
+    if (artists.isEmpty()) return
 
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors

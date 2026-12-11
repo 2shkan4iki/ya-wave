@@ -187,12 +187,13 @@ class BassMeter(
         frames: Int = ch0.size,
         sharpness: Float = BassMeterBus.sharpness,
     ): Float {
-        if (frames <= 0) return lastTargetEnergy
+        val safeFrames = minOf(frames, ch0.size, ch1?.size ?: frames)
+        if (safeFrames <= 0) return lastTargetEnergy
         var localLpLow = lpLow
         var localLpMid = lpMid
         var localSumSqLow = 0.0
         var localSumSqMid = 0.0
-        for (i in 0 until frames) {
+        for (i in 0 until safeFrames) {
             val x = if (ch1 != null) 0.5f * (ch0[i] + ch1[i]) else ch0[i]
             localLpLow += alphaLow * (x - localLpLow)
             localLpMid += alphaMid * (x - localLpMid)
@@ -202,23 +203,25 @@ class BassMeter(
         }
         lpLow = localLpLow
         lpMid = localLpMid
-        return finishBlock(localSumSqLow, localSumSqMid, frames, sharpness)
+        return finishBlock(localSumSqLow, localSumSqMid, safeFrames, sharpness)
     }
 
     fun processPcm16Le(buf: ByteArray, length: Int) {
-        val bytesPerFrame = channels * 2
-        val frames = length / bytesPerFrame
+        val safeChannels = channels.coerceAtLeast(1)
+        val safeLength = length.coerceIn(0, buf.size)
+        val bytesPerFrame = safeChannels * 2
+        val frames = safeLength / bytesPerFrame
         var offset = 0
         for (f in 0 until frames) {
             var mono = 0f
-            for (c in 0 until channels) {
+            for (c in 0 until safeChannels) {
                 val lo = buf[offset].toInt() and 0xFF
                 val hi = buf[offset + 1].toInt()
                 val s16 = (hi shl 8) or lo
                 mono += s16 / 32768f
                 offset += 2
             }
-            mono /= channels.toFloat()
+            mono /= safeChannels.toFloat()
             processMonoSample(mono)
         }
     }

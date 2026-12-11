@@ -1001,6 +1001,7 @@ fun ListPage(
                             },
                             onLike = { store.toggleLike(track) },
                             onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                            onArtistClick = { store.navigate(AppRoute.Artist(it)) },
                         )
                     }
                 } else {

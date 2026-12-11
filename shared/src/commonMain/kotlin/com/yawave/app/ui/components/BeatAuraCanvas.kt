@@ -40,8 +40,11 @@ fun rememberBeatLevel(
     var level by remember { mutableFloatStateOf(0f) }
     val smoother = remember { BeatEnvelopeSmoother() }
 
-    LaunchedEffect(active, isPlaying, sharpnessPercent) {
+    LaunchedEffect(sharpnessPercent) {
         BassMeterBus.setSharpnessPercent(sharpnessPercent)
+    }
+
+    LaunchedEffect(active, isPlaying) {
         if (!active || !isPlaying) {
             smoother.reset()
             level = 0f

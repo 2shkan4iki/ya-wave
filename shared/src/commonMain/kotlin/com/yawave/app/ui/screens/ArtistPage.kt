@@ -581,6 +581,7 @@ fun ArtistPage(
                                     onPlay = { store.playOrToggleQueueTrack(artist.popular, idx, artist.name) },
                                     onLike = { store.toggleLike(track) },
                                     onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
                                 )
                             }
                         }
@@ -646,6 +647,7 @@ fun ArtistPage(
                                 onPlay = { store.playOrToggleQueueTrack(artist.popular, idx, artist.name) },
                                 onLike = { store.toggleLike(track) },
                                 onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                onArtistClick = { store.navigate(AppRoute.Artist(it)) },
                             )
                         }
                     }
@@ -671,6 +673,7 @@ fun ArtistPage(
                                     onPlay = { store.playOrToggleQueueTrack(artist.popular, idx, artist.name) },
                                     onLike = { store.toggleLike(track) },
                                     onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
                                 )
                             }
                         }
