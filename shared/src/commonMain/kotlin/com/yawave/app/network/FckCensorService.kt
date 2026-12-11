@@ -2,9 +2,13 @@ package com.yawave.app.network
 
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.network.JsonParsers.asArr
+import com.yawave.app.network.JsonParsers.asBool
 import com.yawave.app.network.JsonParsers.asLong
 import com.yawave.app.network.JsonParsers.asObj
 import com.yawave.app.network.JsonParsers.asStr
+import com.yawave.app.network.JsonParsers.pointer
+import com.yawave.app.network.JsonParsers.s
+import com.yawave.app.network.model.Named
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
@@ -37,13 +41,26 @@ object FckCensorService {
         val title: String? = null,
         val durationMs: Long? = null,
         val cover: String? = null,
+        val artists: List<Named> = emptyList(),
         val audioSourceId: String? = null,
         val hasAudio: Boolean = false,
+    )
+
+    data class AlbumOverride(
+        val title: String? = null,
+        val cover: String? = null,
+        val year: Int? = null,
+        val kind: String? = null,
+        val artists: List<Named> = emptyList(),
+        val volumes: List<List<String>> = emptyList(),
+        val virtual: Boolean = false,
+        val replaceArtistsInAlbumVolumes: Boolean = false,
     )
 
     internal data class Catalog(
         val remoteAudio: Map<String, String> = emptyMap(),
         val tracks: Map<String, TrackOverride> = emptyMap(),
+        val albums: Map<String, AlbumOverride> = emptyMap(),
     )
 
     @Volatile
@@ -108,6 +125,17 @@ object FckCensorService {
         return (ov ?: TrackOverride()).copy(hasAudio = hasAudio)
     }
 
+    fun albumOverride(albumId: String): AlbumOverride? {
+        if (!enabled) return null
+        return catalog.albums[albumId]
+    }
+
+    internal fun setCatalogForTest(newCatalog: Catalog) {
+        catalog = newCatalog
+        lastLoadedAtMs = currentEpochMillis()
+        lastErrorAtMs = 0L
+    }
+
     private suspend fun fetchFirstAvailable(client: HttpClient, urls: List<String>): String? {
         for (url in urls) {
             val text = runCatching {
@@ -123,6 +151,7 @@ object FckCensorService {
         val root = json.parseToJsonElement(rawJson).asObj() ?: return Catalog()
         val remoteAudio = HashMap<String, String>()
         val tracks = HashMap<String, TrackOverride>()
+        val albums = HashMap<String, AlbumOverride>()
 
         val sources = root["sources"].asArr()
         if (sources != null) {
@@ -130,10 +159,40 @@ object FckCensorService {
                 val src = srcElem.asObj() ?: continue
                 if (!matchesSupportedVersions(src["supportedVersions"])) continue
 
-                // Metadata: first matching source wins
+                // Metadata: first matching source wins, later sources fill missing fields
                 src["tracks"].asObj()?.forEach { (id, elem) ->
-                    if (id !in tracks) {
-                        parseTrackOverride(elem)?.let { tracks[id] = it }
+                    val parsed = parseTrackOverride(elem) ?: return@forEach
+                    val existing = tracks[id]
+                    tracks[id] = if (existing == null) {
+                        parsed
+                    } else {
+                        existing.copy(
+                            title = existing.title ?: parsed.title,
+                            durationMs = existing.durationMs ?: parsed.durationMs,
+                            cover = existing.cover ?: parsed.cover,
+                            artists = existing.artists.ifEmpty { parsed.artists },
+                            audioSourceId = existing.audioSourceId ?: parsed.audioSourceId,
+                        )
+                    }
+                }
+
+                // Album metadata & missing track volumes
+                src["albums"].asObj()?.forEach { (id, elem) ->
+                    val parsed = parseAlbumOverride(elem) ?: return@forEach
+                    val existing = albums[id]
+                    albums[id] = if (existing == null) {
+                        parsed
+                    } else {
+                        existing.copy(
+                            title = existing.title ?: parsed.title,
+                            cover = existing.cover ?: parsed.cover,
+                            year = existing.year ?: parsed.year,
+                            kind = existing.kind ?: parsed.kind,
+                            artists = existing.artists.ifEmpty { parsed.artists },
+                            volumes = existing.volumes.ifEmpty { parsed.volumes },
+                            virtual = existing.virtual || parsed.virtual,
+                            replaceArtistsInAlbumVolumes = existing.replaceArtistsInAlbumVolumes || parsed.replaceArtistsInAlbumVolumes,
+                        )
                     }
                 }
 
@@ -144,12 +203,17 @@ object FckCensorService {
                     val template = storage["urlTemplate"].asStr()
 
                     storage["trackIds"].asArr().orEmpty().forEach { item ->
+                        val itemObj = item.asObj()
                         val idStr = when (item) {
                             is JsonPrimitive -> item.content
-                            else -> item.asObj()?.get("id").asStr()
+                            else -> itemObj?.get("id")?.let(::s)
                         }
                         if (!idStr.isNullOrBlank()) {
                             resolveAudioUrl(idStr, template)?.let { remoteAudio[idStr] = it }
+                            val itemDuration = itemObj?.get("durationMs").asLong()
+                            if (itemDuration != null && tracks[idStr]?.durationMs == null) {
+                                tracks[idStr] = (tracks[idStr] ?: TrackOverride()).copy(durationMs = itemDuration)
+                            }
                         }
                     }
 
@@ -177,8 +241,21 @@ object FckCensorService {
             }
         }
 
-        return Catalog(remoteAudio = remoteAudio, tracks = tracks)
+        return Catalog(remoteAudio = remoteAudio, tracks = tracks, albums = albums)
     }
+
+    private fun parseNamedArtists(elem: JsonElement?): List<Named> =
+        elem.asArr().orEmpty().mapNotNull { a ->
+            val obj = a.asObj() ?: return@mapNotNull null
+            val name = obj["name"].asStr()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            Named(
+                id = s(obj["id"]) ?: "",
+                name = name,
+                cover = obj.pointer("/cover/uri").asStr(),
+                cutout = obj.pointer("/cutoutCover/uri").asStr(),
+                various = obj["various"].asBool() ?: false,
+            )
+        }
 
     private fun parseTrackOverride(elem: JsonElement): TrackOverride? {
         val obj = elem.asObj() ?: return null
@@ -187,7 +264,34 @@ object FckCensorService {
             title = obj["title"].asStr()?.takeIf { it.isNotBlank() },
             durationMs = obj["durationMs"].asLong(),
             cover = (obj["coverUri"] ?: obj["ogImage"]).asStr()?.takeIf { it.isNotBlank() },
+            artists = parseNamedArtists(obj["artists"]),
             audioSourceId = fc?.get("audioSourceId").asStr()?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    private fun parseAlbumOverride(elem: JsonElement): AlbumOverride? {
+        val obj = elem.asObj() ?: return null
+        val fc = obj["__fckCensor"].asObj()
+        val volumes = obj["volumes"].asArr().orEmpty().mapNotNull { volElem ->
+            val ids = volElem.asArr().orEmpty().mapNotNull { item ->
+                when (item) {
+                    is JsonPrimitive -> item.content.takeIf { it.isNotBlank() }
+                    else -> item.asObj()?.get("id")?.let(::s)?.takeIf { it.isNotBlank() }
+                }
+            }
+            ids.takeIf { it.isNotEmpty() }
+        }
+        val year = obj["year"].asLong()?.toInt()
+            ?: obj["releaseDate"].asStr()?.take(4)?.toIntOrNull()
+        return AlbumOverride(
+            title = obj["title"].asStr()?.takeIf { it.isNotBlank() },
+            cover = (obj["coverUri"] ?: obj["ogImage"]).asStr()?.takeIf { it.isNotBlank() },
+            year = year,
+            kind = (s(obj["type"]) ?: s(obj["albumType"]))?.takeIf { it.isNotBlank() },
+            artists = parseNamedArtists(obj["artists"]),
+            volumes = volumes,
+            virtual = fc?.get("virtual").asBool() ?: false,
+            replaceArtistsInAlbumVolumes = fc?.get("replaceArtistsInAlbumVolumes").asBool() ?: false,
         )
     }
 
