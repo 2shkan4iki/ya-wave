@@ -97,6 +97,8 @@ import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.ArtistClickAction
+import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
@@ -105,6 +107,7 @@ import com.yawave.app.ui.components.YaMobileBottomSheetOverlay
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.resolveCoverUrl
+import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
@@ -728,23 +731,41 @@ internal fun MobileFullscreenPlayerView(
                                             ExplicitMark(tint = Color.White.copy(alpha = 0.7f))
                                         }
                                     }
-                                    Text(
-                                        text = track?.artists ?: "",
-                                        color = Color.White.copy(alpha = 0.62f),
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .then(if (!trackArtists.firstOrNull()?.id.isNullOrBlank()) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                                            .clickable(enabled = trackArtists.isNotEmpty()) {
-                                                val artistId = trackArtists.firstOrNull()?.id
-                                                if (!artistId.isNullOrBlank()) {
+                                    val artistAction = remember(track?.id, track?.artistList) { resolveTrackArtistClick(track) }
+                                    var artistPickerOpen by remember(track?.id) { mutableStateOf(false) }
+                                    Box {
+                                        Text(
+                                            text = track?.artists ?: "",
+                                            color = Color.White.copy(alpha = 0.62f),
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .then(if (artistAction != ArtistClickAction.None) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                                                .clickable(enabled = artistAction != ArtistClickAction.None) {
+                                                    when (artistAction) {
+                                                        is ArtistClickAction.OpenDirect -> {
+                                                            onClose()
+                                                            onArtistClick(artistAction.artistId)
+                                                        }
+                                                        is ArtistClickAction.ShowPicker -> artistPickerOpen = true
+                                                        ArtistClickAction.None -> Unit
+                                                    }
+                                                },
+                                        )
+                                        if (artistAction is ArtistClickAction.ShowPicker) {
+                                            ArtistPickerMenu(
+                                                artists = artistAction.artists,
+                                                expanded = artistPickerOpen,
+                                                onDismiss = { artistPickerOpen = false },
+                                                onSelectArtist = { artistId ->
                                                     onClose()
                                                     onArtistClick(artistId)
-                                                }
-                                            },
-                                    )
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
 
                                 PosterRoundButton(

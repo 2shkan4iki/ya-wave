@@ -116,7 +116,7 @@ fun TrackDropdownMenu(
     val liked = track.id in callbacks.likedTrackIds
     val disliked = track.id in callbacks.dislikedTrackIds
     val isCurrent = callbacks.currentTrackId == track.id
-    val artists = remember(track.id) { track.artistList.filter { it.id.isNotBlank() } }
+    val artists = remember(track.id, track.artistList) { navigableTrackArtists(track) }
     // 0 = none, 1 = playlists, 2 = share, 3 = artists
     var openSubmenu by remember(expanded, track.id) { mutableStateOf(0) }
     val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
@@ -206,6 +206,7 @@ fun TrackDropdownMenu(
                 }
 
                 val primaryArtist = artists.firstOrNull()
+                var headerArtistPickerOpen by remember(expanded, track.id) { mutableStateOf(false) }
                 if (track.artists.isNotBlank()) {
                     Spacer(Modifier.height(10.dp))
                     Row(
@@ -213,10 +214,14 @@ fun TrackDropdownMenu(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .then(
-                                if (primaryArtist != null) {
+                                if (artists.isNotEmpty()) {
                                     Modifier.clickable {
-                                        callbacks.onOpenArtist(primaryArtist.id)
-                                        onDismiss()
+                                        if (artists.size > 1) {
+                                            headerArtistPickerOpen = true
+                                        } else {
+                                            callbacks.onOpenArtist(artists.first().id)
+                                            onDismiss()
+                                        }
                                     }
                                 } else {
                                     Modifier
@@ -234,6 +239,27 @@ fun TrackDropdownMenu(
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (artists.size > 1) {
+                            Spacer(Modifier.width(6.dp))
+                            YaIcon(
+                                icon = YaIconId.ArrowRightSmall,
+                                size = 16.dp,
+                                tint = secondaryInk,
+                            )
+                        }
+                    }
+                    if (artists.size > 1) {
+                        ArtistPickerMenu(
+                            artists = artists,
+                            expanded = headerArtistPickerOpen,
+                            onDismiss = { headerArtistPickerOpen = false },
+                            onSelectArtist = { artistId ->
+                                headerArtistPickerOpen = false
+                                callbacks.onOpenArtist(artistId)
+                                onDismiss()
+                            },
                         )
                     }
                 }
@@ -724,7 +750,7 @@ fun WaveVibeDropdownMenu(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
-    val artists = remember(track.id) { track.artistList.filter { it.id.isNotBlank() } }
+    val artists = remember(track.id, track.artistList) { navigableTrackArtists(track) }
     var openSubmenu by remember(expanded, track.id) { mutableStateOf(0) }
 
     YaDropdownPopover(

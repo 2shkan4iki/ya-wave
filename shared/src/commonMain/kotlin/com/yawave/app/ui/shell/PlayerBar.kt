@@ -50,8 +50,11 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import com.yawave.app.ui.components.ArtistClickAction
+import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.YaAnchoredPopup
 import com.yawave.app.ui.components.YaVerticalVolumeSlider
+import com.yawave.app.ui.components.resolveTrackArtistClick
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -367,22 +370,41 @@ fun DesktopPlayerBar(
                         }
                     }
                     if (!track?.artists.isNullOrEmpty()) {
-                        val firstArtistId = track.artistList.firstOrNull()?.id?.takeIf { it.isNotEmpty() }
-                        Text(
-                            text = track.artists,
-                            color = Color.White.copy(alpha = 0.55f),
-                            fontSize = typo.fontSizeLabelM,
-                            lineHeight = typo.fontLineHeightLabelM,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = if (firstArtistId != null) {
-                                Modifier
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { onArtistClick(firstArtistId) }
-                            } else {
-                                Modifier
-                            },
-                        )
+                        val artistAction = remember(track.id, track.artistList) { resolveTrackArtistClick(track) }
+                        var artistPickerOpen by remember(track.id) { mutableStateOf(false) }
+                        Box {
+                            Text(
+                                text = track.artists,
+                                color = Color.White.copy(alpha = 0.55f),
+                                fontSize = typo.fontSizeLabelM,
+                                lineHeight = typo.fontLineHeightLabelM,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (artistAction != ArtistClickAction.None) {
+                                    Modifier
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable {
+                                            when (artistAction) {
+                                                is ArtistClickAction.OpenDirect -> onArtistClick(artistAction.artistId)
+                                                is ArtistClickAction.ShowPicker -> artistPickerOpen = true
+                                                ArtistClickAction.None -> Unit
+                                            }
+                                        }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            if (artistAction is ArtistClickAction.ShowPicker) {
+                                ArtistPickerMenu(
+                                    artists = artistAction.artists,
+                                    expanded = artistPickerOpen,
+                                    onDismiss = { artistPickerOpen = false },
+                                    onSelectArtist = onArtistClick,
+                                    preferAbove = true,
+                                    horizontalAlignment = Alignment.Start,
+                                )
+                            }
+                        }
                     }
                 }
             }

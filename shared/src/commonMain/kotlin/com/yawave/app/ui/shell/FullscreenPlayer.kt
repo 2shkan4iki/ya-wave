@@ -95,6 +95,8 @@ import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.ArtistClickAction
+import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
@@ -105,6 +107,7 @@ import com.yawave.app.ui.components.computeBeatCoverScale
 import com.yawave.app.ui.components.rememberAuraClock
 import com.yawave.app.ui.components.rememberBeatLevel
 import com.yawave.app.ui.components.resolveCoverUrl
+import com.yawave.app.ui.components.resolveTrackArtistClick
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
@@ -850,30 +853,48 @@ private fun DesktopPoster(
         Spacer(Modifier.height(4.dp))
 
         // Artist links
-        val firstArtistId = track?.artistList?.firstOrNull()?.id?.takeIf { it.isNotEmpty() }
+        val artistAction = remember(track?.id, track?.artistList) { resolveTrackArtistClick(track) }
+        var artistPickerOpen by remember(track?.id) { mutableStateOf(false) }
         val artistInteraction = remember { MutableInteractionSource() }
         val artistHovered by artistInteraction.collectIsHoveredAsState()
-        Text(
-            text = track?.artists ?: "",
-            color = if (firstArtistId != null && artistHovered) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.62f),
-            fontSize = typo.fontSizeLabelM,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .widthIn(max = posterSize)
-                .hoverable(artistInteraction)
-                .then(
-                    if (firstArtistId != null) {
-                        Modifier
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { onArtistClick(firstArtistId) }
-                    } else {
-                        Modifier
-                    },
-                ),
-        )
+        Box {
+            Text(
+                text = track?.artists ?: "",
+                color = if (artistAction != ArtistClickAction.None && artistHovered) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.62f),
+                fontSize = typo.fontSizeLabelM,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .widthIn(max = posterSize)
+                    .hoverable(artistInteraction)
+                    .then(
+                        if (artistAction != ArtistClickAction.None) {
+                            Modifier
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable {
+                                    when (artistAction) {
+                                        is ArtistClickAction.OpenDirect -> onArtistClick(artistAction.artistId)
+                                        is ArtistClickAction.ShowPicker -> artistPickerOpen = true
+                                        ArtistClickAction.None -> Unit
+                                    }
+                                }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+            if (artistAction is ArtistClickAction.ShowPicker) {
+                ArtistPickerMenu(
+                    artists = artistAction.artists,
+                    expanded = artistPickerOpen,
+                    onDismiss = { artistPickerOpen = false },
+                    onSelectArtist = onArtistClick,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                )
+            }
+        }
 
         Spacer(Modifier.height(20.dp))
 
@@ -1766,23 +1787,41 @@ private fun MobileFullscreenContent(
                             )
                         },
                 )
-                Text(
-                    text = track?.artists ?: "",
-                    color = Color.White.copy(alpha = 0.65f),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .then(if (!track?.artistList?.firstOrNull()?.id.isNullOrBlank()) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                        .clickable {
-                            val artistId = track?.artistList?.firstOrNull()?.id
-                            if (!artistId.isNullOrBlank()) {
+                val compactArtistAction = remember(track?.id, track?.artistList) { resolveTrackArtistClick(track) }
+                var compactArtistPickerOpen by remember(track?.id) { mutableStateOf(false) }
+                Box {
+                    Text(
+                        text = track?.artists ?: "",
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .then(if (compactArtistAction != ArtistClickAction.None) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                            .clickable(enabled = compactArtistAction != ArtistClickAction.None) {
+                                when (compactArtistAction) {
+                                    is ArtistClickAction.OpenDirect -> {
+                                        onClose()
+                                        onArtistClick(compactArtistAction.artistId)
+                                    }
+                                    is ArtistClickAction.ShowPicker -> compactArtistPickerOpen = true
+                                    ArtistClickAction.None -> Unit
+                                }
+                            },
+                    )
+                    if (compactArtistAction is ArtistClickAction.ShowPicker) {
+                        ArtistPickerMenu(
+                            artists = compactArtistAction.artists,
+                            expanded = compactArtistPickerOpen,
+                            onDismiss = { compactArtistPickerOpen = false },
+                            onSelectArtist = { artistId ->
                                 onClose()
                                 onArtistClick(artistId)
-                            }
-                        },
-                )
+                            },
+                        )
+                    }
+                }
             }
             Box {
                 PosterRoundButton(
