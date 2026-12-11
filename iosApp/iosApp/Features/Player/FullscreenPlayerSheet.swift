@@ -55,46 +55,46 @@ struct FullscreenPlayerSheet: View {
         let player = uiState.player
         let strings = session.strings
 
-        ZStack {
-            playerBackground(uiState: uiState, track: track)
+        VStack(spacing: 16) {
+            topBar(player: player, strings: strings, store: store)
 
-            VStack(spacing: 16) {
-                topBar(player: player, strings: strings, store: store)
-
-                Group {
-                    switch selectedPanel {
-                    case .artwork:
-                        artworkPanel(uiState: uiState, store: store, track: track)
-                    case .lyrics:
-                        SyncedLyricsPanel(
-                            lyrics: player.lyrics,
-                            isLoading: player.lyricsLoading,
-                            strings: strings,
-                            progress: session.playbackProgress,
-                            onSeek: { sec in store.seekToPosition(sec: sec) }
-                        )
-                    case .queue:
-                        queuePanel(uiState: uiState, store: store)
-                    case .similar:
-                        similarPanel(uiState: uiState, store: store)
-                    case .equalizer:
-                        equalizerPanel(uiState: uiState, store: store, strings: strings)
-                    }
+            Group {
+                switch selectedPanel {
+                case .artwork:
+                    artworkPanel(uiState: uiState, store: store, track: track)
+                case .lyrics:
+                    SyncedLyricsPanel(
+                        lyrics: player.lyrics,
+                        isLoading: player.lyricsLoading,
+                        strings: strings,
+                        progress: session.playbackProgress,
+                        onSeek: { sec in store.seekToPosition(sec: sec) }
+                    )
+                case .queue:
+                    queuePanel(uiState: uiState, store: store)
+                case .similar:
+                    similarPanel(uiState: uiState, store: store)
+                case .equalizer:
+                    equalizerPanel(uiState: uiState, store: store, strings: strings)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                PlayerScrubberView(
-                    progress: session.playbackProgress,
-                    onSeek: { sec in store.seekToPosition(sec: sec) }
-                )
-                .padding(.horizontal, 24)
-
-                transportControls(player: player, store: store)
-
-                panelSwitcher(strings: strings)
-                    .padding(.bottom, 8)
             }
-            .padding(.top, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            PlayerScrubberView(
+                progress: session.playbackProgress,
+                onSeek: { sec in store.seekToPosition(sec: sec) }
+            )
+            .padding(.horizontal, 24)
+
+            transportControls(player: player, store: store)
+
+            panelSwitcher(strings: strings)
+                .padding(.bottom, 8)
+        }
+        .padding(.top, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            playerBackground(uiState: uiState, track: track)
         }
         .preferredColorScheme(.dark)
     }
@@ -104,34 +104,39 @@ struct FullscreenPlayerSheet: View {
     @ViewBuilder
     private func playerBackground(uiState: AppUiState, track: Track) -> some View {
         let palette = YaWaveColors.auraPalette(for: track.color)
-        ZStack {
-            Color(red: 0.06, green: 0.06, blue: 0.09)
+        GeometryReader { geo in
+            ZStack {
+                Color(red: 0.06, green: 0.06, blue: 0.09)
 
-            if uiState.playerBlurredBg {
-                CoverArtView(uri: track.cover, size: 520, cornerRadius: 0)
-                    .scaleEffect(1.35)
-                    .blur(radius: 64)
-                    .opacity(0.45)
+                if uiState.playerBlurredBg {
+                    let coverSize = max(geo.size.width, geo.size.height, 1)
+                    CoverArtView(uri: track.cover, size: coverSize, cornerRadius: 0)
+                        .scaleEffect(1.35)
+                        .blur(radius: 64)
+                        .opacity(0.45)
 
-                LinearGradient(
-                    colors: [
-                        palette[0].opacity(0.42),
-                        palette[min(1, palette.count - 1)].opacity(0.24),
-                        Color.black.opacity(0.78),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            } else {
-                LinearGradient(
-                    colors: [
-                        palette[0].opacity(0.20),
-                        Color.black.opacity(0.88),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+                    LinearGradient(
+                        colors: [
+                            palette[0].opacity(0.42),
+                            palette[min(1, palette.count - 1)].opacity(0.24),
+                            Color.black.opacity(0.78),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                } else {
+                    LinearGradient(
+                        colors: [
+                            palette[0].opacity(0.20),
+                            Color.black.opacity(0.88),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
         }
         .ignoresSafeArea()
     }

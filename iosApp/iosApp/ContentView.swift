@@ -42,6 +42,18 @@ enum AppTab: Hashable {
         }
     }
 
+    static func from(route: AppRoute) -> AppTab? {
+        switch onEnum(of: route) {
+        case .wave: return .wave
+        case .trends: return .trends
+        case .concerts: return .concerts
+        case .nonMusic: return .nonMusic
+        case .collection: return .collection
+        case .search: return .search
+        default: return nil
+        }
+    }
+
     /// Computes primary tabs (excluding `.search`) strictly capped at 4 items so iOS never
     /// synthesizes a system "More" tab when paired with `Tab(..., role: .search)`.
     static func visiblePrimaryTabs(for state: AppUiState) -> [AppTab] {
@@ -115,7 +127,11 @@ private struct MainTabShellView: View {
     }
 
     private var routeChangeToken: String {
-        switch onEnum(of: uiState.route) {
+        Self.routeToken(for: uiState.route)
+    }
+
+    private static func routeToken(for route: AppRoute) -> String {
+        switch onEnum(of: route) {
         case .wave: return "wave"
         case .search: return "search"
         case .trends: return "trends"
@@ -151,8 +167,9 @@ private struct MainTabShellView: View {
                 .environmentObject(session)
         }
         .onChange(of: selectedTab) { newTab in
-            guard !isSyncingFromKotlin else { return }
-            store.navigate(route: newTab.appRoute)
+            if AppTab.from(route: store.state.value.route) != newTab {
+                store.navigate(route: newTab.appRoute)
+            }
         }
         .onChange(of: primaryTabs) { tabs in
             if selectedTab != .search && !tabs.contains(selectedTab) {
@@ -325,6 +342,12 @@ private struct MainTabShellView: View {
     }
 
     private func syncFromKotlinRoute(_ route: AppRoute, direction: NavDirection) {
+        // Ignore stale async emissions when Kotlin has already moved to a newer route
+        // (e.g. rapid tab switching).
+        guard Self.routeToken(for: route) == Self.routeToken(for: store.state.value.route) else {
+            return
+        }
+
         isSyncingFromKotlin = true
         defer { isSyncingFromKotlin = false }
 
@@ -571,18 +594,13 @@ private struct SearchTabStarterView: View {
     let store: AppStore
     let strings: AppStrings
 
+    @State private var searchText: String = ""
+
     var body: some View {
-        let queryBinding = Binding<String>(
-            get: { uiState.search.query },
-            set: { store.updateSearchQuery(query: $0) }
-        )
         let tracks = uiState.search.result?.tracks ?? []
 
         List {
-            if uiState.search.loading {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-            } else if !tracks.isEmpty {
+            if !tracks.isEmpty {
                 Section(strings.tracks) {
                     ForEach(Array(tracks.enumerated()), id: \.offset) { idx, track in
                         TrackRowView(
@@ -617,13 +635,41 @@ private struct SearchTabStarterView: View {
                         )
                     }
                 }
-            } else {
-                Text(strings.searchPlaceholder)
-                    .foregroundStyle(.secondary)
             }
         }
-        .searchable(text: queryBinding, prompt: strings.searchPlaceholder)
+        .overlay {
+            if uiState.search.loading {
+                ProgressView()
+            } else if tracks.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 40, weight: .regular))
+                        .foregroundStyle(.tertiary)
+                    Text(strings.searchPlaceholder)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 32)
+            }
+        }
+        .searchable(text: $searchText, prompt: strings.searchPlaceholder)
         .navigationTitle(strings.navSearch)
+        .onAppear {
+            if searchText != uiState.search.query {
+                searchText = uiState.search.query
+            }
+        }
+        .onChange(of: searchText) { newQuery in
+            if newQuery != store.state.value.search.query {
+                store.updateSearchQuery(query: newQuery)
+            }
+        }
+        .onChange(of: uiState.search.query) { kotlinQuery in
+            if kotlinQuery == store.state.value.search.query && kotlinQuery != searchText {
+                searchText = kotlinQuery
+            }
+        }
     }
 }
 
