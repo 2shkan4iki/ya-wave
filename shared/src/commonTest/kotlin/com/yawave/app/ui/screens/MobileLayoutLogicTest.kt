@@ -735,6 +735,42 @@ class MobileLayoutLogicTest {
         )
     }
 
+    @Test
+    fun mobileShareUsesDirectSystemShareAndDesktopFallsBackToClipboard() {
+        assertTrue(com.yawave.app.ui.shell.shouldUseDirectSystemShare(isMobilePlatform = true, isMobileLayout = false))
+        assertTrue(com.yawave.app.ui.shell.shouldUseDirectSystemShare(isMobilePlatform = false, isMobileLayout = true))
+        assertFalse(com.yawave.app.ui.shell.shouldUseDirectSystemShare(isMobilePlatform = false, isMobileLayout = false))
+
+        var sharedUrl: String? = null
+        var copiedUrl: String? = null
+        var toastCount = 0
+        com.yawave.app.ui.shell.shareOrCopyLink(
+            url = "https://music.yandex.ru/track/123",
+            title = "Song",
+            useSystemShare = true,
+            platformShare = { url, _ ->
+                sharedUrl = url
+                true
+            },
+            copyToClipboard = { copiedUrl = it },
+            showCopiedToast = { toastCount++ },
+        )
+        assertEquals("https://music.yandex.ru/track/123", sharedUrl)
+        assertEquals(null, copiedUrl)
+        assertEquals(0, toastCount)
+
+        com.yawave.app.ui.shell.shareOrCopyLink(
+            url = "https://music.yandex.ru/track/456",
+            title = "Song 2",
+            useSystemShare = false,
+            platformShare = { _, _ -> true },
+            copyToClipboard = { copiedUrl = it },
+            showCopiedToast = { toastCount++ },
+        )
+        assertEquals("https://music.yandex.ru/track/456", copiedUrl)
+        assertEquals(1, toastCount)
+    }
+
     private fun mockApi(responseForPath: (String) -> String): YaMusicApi {
         val engine = MockEngine { req ->
             val body = responseForPath(req.url.encodedPath)

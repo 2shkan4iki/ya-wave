@@ -191,12 +191,16 @@ fun AppShell(
             .distinctBy { it.kind }
     }
 
+    val platformShare = rememberPlatformShare()
+    val useSystemShare = com.yawave.app.getPlatform().isMobile
     val trackMenuCallbacks = remember(
         state.likedTrackIds,
         state.dislikedTrackIds,
         state.player.currentTrack?.id,
         ownPlaylists,
         store,
+        platformShare,
+        useSystemShare,
     ) {
         TrackMenuCallbacks(
             likedTrackIds = state.likedTrackIds,
@@ -213,8 +217,13 @@ fun AppShell(
             onAddToPlaylist = store::addTrackToPlaylist,
             onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
             onCopyLink = { link ->
-                clipboard.setText(AnnotatedString(link))
-                store.showToast(strings.linkCopied)
+                shareOrCopyLink(
+                    url = link,
+                    useSystemShare = useSystemShare,
+                    platformShare = platformShare,
+                    copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                    showCopiedToast = { store.showToast(strings.linkCopied) },
+                )
             },
             onCopyHtml = { html ->
                 clipboard.setText(AnnotatedString(html))
@@ -695,8 +704,14 @@ fun AppShell(
                     store.openTrackInfoPanel(track)
                 },
                 onShareTrack = { track ->
-                    clipboard.setText(AnnotatedString(com.yawave.app.network.ApiLinks.trackLink(track)))
-                    store.showToast(strings.linkCopied)
+                    shareOrCopyLink(
+                        url = com.yawave.app.network.ApiLinks.trackLink(track),
+                        title = track.title,
+                        useSystemShare = useSystemShare,
+                        platformShare = platformShare,
+                        copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                        showCopiedToast = { store.showToast(strings.linkCopied) },
+                    )
                 },
                 onStartSleepTimer = store::startSleepTimer,
                 onCancelSleepTimer = store::cancelSleepTimer,

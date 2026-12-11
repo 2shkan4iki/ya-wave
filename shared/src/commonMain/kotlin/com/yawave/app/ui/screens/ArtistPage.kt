@@ -88,6 +88,7 @@ fun ArtistPage(
     val artist = page.data
     val listState = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
+    val platformShare = com.yawave.app.ui.shell.rememberPlatformShare()
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
     val density = LocalDensity.current
@@ -137,8 +138,14 @@ fun ArtistPage(
                         icon = YaIconId.Share,
                         onClick = {
                             onDismiss()
-                            clipboard.setText(AnnotatedString(ApiLinks.artistLink(artist.id)))
-                            store.showToast(strings.linkCopied)
+                            com.yawave.app.ui.shell.shareOrCopyLink(
+                                url = ApiLinks.artistLink(artist.id),
+                                title = artist.name,
+                                useSystemShare = com.yawave.app.getPlatform().isMobile,
+                                platformShare = platformShare,
+                                copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                                showCopiedToast = { store.showToast(strings.linkCopied) },
+                            )
                         },
                     )
                 }
@@ -463,8 +470,14 @@ fun ArtistPage(
                                     icon = YaIconId.Share,
                                     onClick = {
                                         artistMenuOpen = false
-                                        clipboard.setText(AnnotatedString(ApiLinks.artistLink(artist.id)))
-                                        store.showToast(strings.linkCopied)
+                                        com.yawave.app.ui.shell.shareOrCopyLink(
+                                            url = ApiLinks.artistLink(artist.id),
+                                            title = artist.name,
+                                            useSystemShare = com.yawave.app.getPlatform().isMobile,
+                                            platformShare = platformShare,
+                                            copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                                            showCopiedToast = { store.showToast(strings.linkCopied) },
+                                        )
                                     },
                                 )
                             }

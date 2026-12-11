@@ -8,10 +8,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import com.yawave.app.getPlatform
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.localizeWaveText
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileTopBarController
+import com.yawave.app.ui.shell.shouldUseDirectSystemShare
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -309,30 +311,14 @@ fun TrackDropdownMenu(
 
                 Spacer(Modifier.height(16.dp))
 
-                MenuSubmenuItem(
+                YaDropdownMenuItem(
                     text = strings.share,
                     icon = YaIconId.Share,
-                    expanded = openSubmenu == 2,
-                    onToggle = { openSubmenu = if (openSubmenu == 2) 0 else 2 },
-                    onHoverOpen = { openSubmenu = 2 },
-                ) {
-                    YaDropdownMenuItem(
-                        text = strings.copyLink,
-                        icon = YaIconId.LinkArrow,
-                        onClick = {
-                            callbacks.onCopyLink(ApiLinks.trackLink(track))
-                            onDismiss()
-                        },
-                    )
-                    YaDropdownMenuItem(
-                        text = strings.htmlCode,
-                        icon = YaIconId.Code,
-                        onClick = {
-                            callbacks.onCopyHtml(ApiLinks.trackIframe(track))
-                            onDismiss()
-                        },
-                    )
-                }
+                    onClick = {
+                        callbacks.onCopyLink(ApiLinks.trackLink(track))
+                        onDismiss()
+                    },
+                )
 
                 MenuSubmenuItem(
                     text = strings.addToPlaylist,
@@ -580,30 +566,45 @@ fun TrackDropdownMenu(
             )
         }
 
-        MenuSubmenuItem(
-            text = strings.share,
-            icon = YaIconId.Share,
-            expanded = openSubmenu == 2,
-            onToggle = { openSubmenu = if (openSubmenu == 2) 0 else 2 },
-            onHoverOpen = { openSubmenu = 2 },
-        ) {
+        val directShare = shouldUseDirectSystemShare(
+            isMobilePlatform = getPlatform().isMobile,
+            isMobileLayout = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null,
+        )
+        if (directShare) {
             YaDropdownMenuItem(
-                text = strings.copyLink,
-                icon = YaIconId.LinkArrow,
+                text = strings.share,
+                icon = YaIconId.Share,
                 onClick = {
                     callbacks.onCopyLink(ApiLinks.trackLink(track))
                     onDismiss()
                 },
             )
+        } else {
+            MenuSubmenuItem(
+                text = strings.share,
+                icon = YaIconId.Share,
+                expanded = openSubmenu == 2,
+                onToggle = { openSubmenu = if (openSubmenu == 2) 0 else 2 },
+                onHoverOpen = { openSubmenu = 2 },
+            ) {
+                YaDropdownMenuItem(
+                    text = strings.copyLink,
+                    icon = YaIconId.LinkArrow,
+                    onClick = {
+                        callbacks.onCopyLink(ApiLinks.trackLink(track))
+                        onDismiss()
+                    },
+                )
 
-            YaDropdownMenuItem(
-                text = strings.htmlCode,
-                icon = YaIconId.Code,
-                onClick = {
-                    callbacks.onCopyHtml(ApiLinks.trackIframe(track))
-                    onDismiss()
-                },
-            )
+                YaDropdownMenuItem(
+                    text = strings.htmlCode,
+                    icon = YaIconId.Code,
+                    onClick = {
+                        callbacks.onCopyHtml(ApiLinks.trackIframe(track))
+                        onDismiss()
+                    },
+                )
+            }
         }
 
         if (!track.albumId.isNullOrBlank()) {
@@ -813,30 +814,45 @@ fun WaveVibeDropdownMenu(
             }
         }
 
-        MenuSubmenuItem(
-            text = strings.share,
-            icon = YaIconId.Share,
-            expanded = openSubmenu == 2,
-            onToggle = { openSubmenu = if (openSubmenu == 2) 0 else 2 },
-            onHoverOpen = { openSubmenu = 2 },
-        ) {
+        val directShare = shouldUseDirectSystemShare(
+            isMobilePlatform = getPlatform().isMobile,
+            isMobileLayout = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null,
+        )
+        if (directShare) {
             YaDropdownMenuItem(
-                text = strings.copyLink,
-                icon = YaIconId.LinkArrow,
+                text = strings.share,
+                icon = YaIconId.Share,
                 onClick = {
                     callbacks.onCopyLink(ApiLinks.trackLink(track))
                     onDismiss()
                 },
             )
+        } else {
+            MenuSubmenuItem(
+                text = strings.share,
+                icon = YaIconId.Share,
+                expanded = openSubmenu == 2,
+                onToggle = { openSubmenu = if (openSubmenu == 2) 0 else 2 },
+                onHoverOpen = { openSubmenu = 2 },
+            ) {
+                YaDropdownMenuItem(
+                    text = strings.copyLink,
+                    icon = YaIconId.LinkArrow,
+                    onClick = {
+                        callbacks.onCopyLink(ApiLinks.trackLink(track))
+                        onDismiss()
+                    },
+                )
 
-            YaDropdownMenuItem(
-                text = strings.htmlCode,
-                icon = YaIconId.Code,
-                onClick = {
-                    callbacks.onCopyHtml(ApiLinks.trackIframe(track))
-                    onDismiss()
-                },
-            )
+                YaDropdownMenuItem(
+                    text = strings.htmlCode,
+                    icon = YaIconId.Code,
+                    onClick = {
+                        callbacks.onCopyHtml(ApiLinks.trackIframe(track))
+                        onDismiss()
+                    },
+                )
+            }
         }
 
         if (!track.albumId.isNullOrBlank()) {
@@ -1049,31 +1065,46 @@ fun ListEntityDropdownMenu(
         }
 
         if (shareLink.isNotBlank()) {
-            MenuSubmenuItem(
-                text = strings.share,
-                icon = YaIconId.Share,
-                expanded = openSubmenu == 2,
-                onToggle = { openSubmenu = if (openSubmenu == 2) 0 else 2 },
-                onHoverOpen = { openSubmenu = 2 },
-            ) {
+            val directEntityShare = shouldUseDirectSystemShare(
+                isMobilePlatform = getPlatform().isMobile,
+                isMobileLayout = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null,
+            )
+            if (directEntityShare) {
                 YaDropdownMenuItem(
-                    text = strings.copyLink,
-                    icon = YaIconId.LinkArrow,
+                    text = strings.share,
+                    icon = YaIconId.Share,
                     onClick = {
                         onCopyLink(shareLink)
                         onDismiss()
                     },
                 )
-
-                if (shareHtml.isNotBlank()) {
+            } else {
+                MenuSubmenuItem(
+                    text = strings.share,
+                    icon = YaIconId.Share,
+                    expanded = openSubmenu == 2,
+                    onToggle = { openSubmenu = if (openSubmenu == 2) 0 else 2 },
+                    onHoverOpen = { openSubmenu = 2 },
+                ) {
                     YaDropdownMenuItem(
-                        text = strings.htmlCode,
-                        icon = YaIconId.Code,
+                        text = strings.copyLink,
+                        icon = YaIconId.LinkArrow,
                         onClick = {
-                            onCopyHtml(shareHtml)
+                            onCopyLink(shareLink)
                             onDismiss()
                         },
                     )
+
+                    if (shareHtml.isNotBlank()) {
+                        YaDropdownMenuItem(
+                            text = strings.htmlCode,
+                            icon = YaIconId.Code,
+                            onClick = {
+                                onCopyHtml(shareHtml)
+                                onDismiss()
+                            },
+                        )
+                    }
                 }
             }
         }

@@ -125,6 +125,7 @@ fun ListPage(
         queryFiltered
     }
 
+    val platformShare = com.yawave.app.ui.shell.rememberPlatformShare()
     val entityKind = when {
         isOwnLikes -> ListEntityKind.Likes
         isAlbum -> ListEntityKind.Album
@@ -307,8 +308,14 @@ fun ListPage(
                     onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
                     onDownload = onDownload,
                     onCopyLink = { link ->
-                        clipboard.setText(AnnotatedString(link))
-                        store.showToast(strings.linkCopied)
+                        com.yawave.app.ui.shell.shareOrCopyLink(
+                            url = link,
+                            title = page.title.ifBlank { null },
+                            useSystemShare = com.yawave.app.getPlatform().isMobile,
+                            platformShare = platformShare,
+                            copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                            showCopiedToast = { store.showToast(strings.linkCopied) },
+                        )
                     },
                     onCopyHtml = { html ->
                         clipboard.setText(AnnotatedString(html))
@@ -748,8 +755,14 @@ fun ListPage(
                                         onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
                                         onDownload = onDownload,
                                         onCopyLink = { link ->
-                                            clipboard.setText(AnnotatedString(link))
-                                            store.showToast(strings.linkCopied)
+                                            com.yawave.app.ui.shell.shareOrCopyLink(
+                                                url = link,
+                                                title = page.title.ifBlank { null },
+                                                useSystemShare = com.yawave.app.getPlatform().isMobile,
+                                                platformShare = platformShare,
+                                                copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                                                showCopiedToast = { store.showToast(strings.linkCopied) },
+                                            )
                                         },
                                         onCopyHtml = { html ->
                                             clipboard.setText(AnnotatedString(html))
@@ -811,8 +824,14 @@ fun ListPage(
                                         onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
                                         onDownload = onDownload,
                                         onCopyLink = { link ->
-                                            clipboard.setText(AnnotatedString(link))
-                                            store.showToast(strings.linkCopied)
+                                            com.yawave.app.ui.shell.shareOrCopyLink(
+                                                url = link,
+                                                title = page.title.ifBlank { null },
+                                                useSystemShare = com.yawave.app.getPlatform().isMobile,
+                                                platformShare = platformShare,
+                                                copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                                                showCopiedToast = { store.showToast(strings.linkCopied) },
+                                            )
                                         },
                                         onCopyHtml = { html ->
                                             clipboard.setText(AnnotatedString(html))
@@ -866,8 +885,14 @@ fun ListPage(
                                         onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
                                         onDownload = onDownload,
                                         onCopyLink = { link ->
-                                            clipboard.setText(AnnotatedString(link))
-                                            store.showToast(strings.linkCopied)
+                                            com.yawave.app.ui.shell.shareOrCopyLink(
+                                                url = link,
+                                                title = page.title.ifBlank { null },
+                                                useSystemShare = com.yawave.app.getPlatform().isMobile,
+                                                platformShare = platformShare,
+                                                copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                                                showCopiedToast = { store.showToast(strings.linkCopied) },
+                                            )
                                         },
                                         onCopyHtml = { html ->
                                             clipboard.setText(AnnotatedString(html))
