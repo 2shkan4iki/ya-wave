@@ -18,6 +18,7 @@ import kotlin.time.TimeSource
  */
 object BassMeterBus {
     private val STALE_AUDIO_TIMEOUT = 350.milliseconds
+    private val PEAK_HOLD_WINDOW = 35.milliseconds
 
     @Volatile
     var targetEnergy: Float = 0f
@@ -38,6 +39,9 @@ object BassMeterBus {
     @Volatile
     private var lastAudioMark: TimeMark? = null
 
+    @Volatile
+    private var peakHoldMark: TimeMark? = null
+
     fun setSharpnessPercent(percent: Int) {
         val norm = percent.coerceIn(0, 100) / 100f
         sharpness = (0.15f + 0.85f * norm).coerceIn(0.15f, 1.0f)
@@ -49,7 +53,12 @@ object BassMeterBus {
 
     fun publishTargetEnergy(target: Float, mark: TimeMark = TimeSource.Monotonic.markNow()) {
         hasLivePcmTap = true
-        targetEnergy = target.coerceIn(0f, 1f)
+        val clamped = target.coerceIn(0f, 1f)
+        val holdMark = peakHoldMark
+        if (clamped >= targetEnergy || holdMark == null || holdMark.elapsedNow() >= PEAK_HOLD_WINDOW) {
+            targetEnergy = clamped
+            peakHoldMark = mark
+        }
         lastAudioMark = mark
     }
 
@@ -71,12 +80,14 @@ object BassMeterBus {
         targetEnergy = 0f
         bassLevel = 0f
         lastAudioMark = null
+        peakHoldMark = null
     }
 
     fun reset() {
         targetEnergy = 0f
         bassLevel = 0f
         lastAudioMark = null
+        peakHoldMark = null
     }
 }
 
@@ -177,8 +188,7 @@ class BassMeter(
         prevLog = 0f
         lastTargetEnergy = 0f
         internalSmoother.reset()
-        BassMeterBus.publishTargetEnergy(0f)
-        BassMeterBus.publishPcmLevel(0f)
+        BassMeterBus.reset()
     }
 
     /**

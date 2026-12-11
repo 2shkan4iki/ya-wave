@@ -383,11 +383,11 @@ class MpvAudioPlayerRuntimeTest {
                 if (pos in 0.15f..0.75f && e > maxBeforeKick) {
                     maxBeforeKick = e
                 }
-                if (pos in 0.90f..1.45f && e > maxDuringKick) {
+                if (pos in 0.90f..1.25f && e > maxDuringKick) {
                     maxDuringKick = e
                 }
-                if (pos > 1.55f) break
-                Thread.sleep(15L)
+                if (pos > 1.45f) break
+                Thread.sleep(10L)
             }
             assertTrue(
                 maxBeforeKick < 0.25f,
@@ -395,7 +395,7 @@ class MpvAudioPlayerRuntimeTest {
             )
             assertTrue(
                 maxDuringKick > 0.35f,
-                "Expected kick at 1.0s to peak during audible window 0.90..1.45s (got $maxDuringKick)",
+                "Expected kick at 1.0s to peak tightly around audible window 0.90..1.25s (got $maxDuringKick)",
             )
             player.stop()
         } finally {

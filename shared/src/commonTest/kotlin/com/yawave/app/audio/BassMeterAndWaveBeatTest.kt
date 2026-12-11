@@ -246,4 +246,22 @@ class BassMeterAndWaveBeatTest {
         BassMeterBus.reset()
         assertEquals(0f, BassMeterBus.currentTargetEnergy())
     }
+
+    @Test
+    fun bassMeterBusPeakHoldPreservesShortKickAcrossQuietBlockAndResetsImmediately() {
+        BassMeterBus.reset()
+        val now = kotlin.time.TimeSource.Monotonic.markNow()
+        BassMeterBus.publishTargetEnergy(0.92f, mark = now)
+        // Immediate quiet block within the 35ms peak-hold window must not erase the short kick
+        BassMeterBus.publishTargetEnergy(0.05f, mark = now)
+        assertEquals(0.92f, BassMeterBus.currentTargetEnergy())
+
+        // Stronger transient immediately replaces the held peak
+        BassMeterBus.publishTargetEnergy(0.98f, mark = now)
+        assertEquals(0.98f, BassMeterBus.currentTargetEnergy())
+
+        // Explicit reset clears peak hold immediately (e.g. pause / track change)
+        BassMeterBus.reset()
+        assertEquals(0f, BassMeterBus.currentTargetEnergy())
+    }
 }

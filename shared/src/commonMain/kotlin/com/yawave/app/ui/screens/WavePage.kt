@@ -114,6 +114,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.yawave.app.audio.BassMeterBus
+import com.yawave.app.audio.BeatEnvelopeSmoother
 import com.yawave.app.audio.easeBeat
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
@@ -128,7 +130,6 @@ import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.nextHoverState
-import com.yawave.app.ui.components.rememberBeatLevel
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.state.AppRoute
@@ -515,11 +516,6 @@ fun WavePage(
     val resolvedCoverUrl = resolveCoverUrl(currentTrack?.cover, 800)
     val hasMediaBackdrop = (state.waveVideoClips && clipFrame != null) ||
         (state.waveTrackCover && resolvedCoverUrl != null)
-    val waveBeatLevel = rememberBeatLevel(
-        active = state.waveAuraPulse && !hasMediaBackdrop,
-        isPlaying = state.player.isPlaying,
-        sharpnessPercent = state.playerPulseSharpness,
-    )
     val stagePalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = hasMediaBackdrop)
     val wheelPalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = false)
 
@@ -597,7 +593,7 @@ fun WavePage(
                     likePulseCount = likePulseCount,
                     clipFrame = clipFrame,
                     coverUrl = resolvedCoverUrl,
-                    beatLevel = waveBeatLevel,
+                    beatSharpnessPercent = state.playerPulseSharpness,
                     stageStartFraction = 0f,
                     centerXFraction = 0.5f,
                     centerYFraction = 0.36f,
@@ -954,7 +950,7 @@ fun WavePage(
                 likePulseCount = likePulseCount,
                 clipFrame = clipFrame,
                 coverUrl = resolvedCoverUrl,
-                beatLevel = waveBeatLevel,
+                beatSharpnessPercent = state.playerPulseSharpness,
                 stageStartFraction = wheelWeight,
                 centerXFraction = wheelWeight + stageWeight / 2f,
                 centerYFraction = layout.auraCenterY,
@@ -1880,7 +1876,7 @@ private fun WaveBackgroundLayers(
     likePulseCount: Int,
     clipFrame: ImageBitmap?,
     coverUrl: String?,
-    beatLevel: Float,
+    beatSharpnessPercent: Int,
     stageStartFraction: Float,
     centerXFraction: Float,
     centerYFraction: Float,
@@ -2058,7 +2054,7 @@ private fun WaveBackgroundLayers(
                     accentRgb = accentRgb,
                     isPlaying = isPlaying,
                     likePulseCount = likePulseCount,
-                    beatLevel = beatLevel,
+                    beatSharpnessPercent = beatSharpnessPercent,
                     beatReactive = state.waveAuraPulse,
                     centerXFraction = centerXFraction,
                     centerYFraction = centerYFraction,
@@ -2077,7 +2073,7 @@ private fun OriginalWaveVibeCanvas(
     accentRgb: ApiRgbColor?,
     isPlaying: Boolean,
     likePulseCount: Int,
-    beatLevel: Float,
+    beatSharpnessPercent: Int,
     beatReactive: Boolean,
     centerXFraction: Float,
     centerYFraction: Float,
@@ -2089,13 +2085,18 @@ private fun OriginalWaveVibeCanvas(
     val currentPalette by rememberUpdatedState(palette)
     val currentPlaying by rememberUpdatedState(isPlaying)
     val currentLikePulse by rememberUpdatedState(likePulseCount)
-    val currentBeatLevel by rememberUpdatedState(beatLevel)
     val currentBeatReactive by rememberUpdatedState(beatReactive)
+
+    LaunchedEffect(beatSharpnessPercent) {
+        BassMeterBus.setSharpnessPercent(beatSharpnessPercent)
+    }
 
     val gpuShader = remember { createOriginalVibeGpuShader() }
     val workerState = remember { VibeWorkerState() }
+    val beatSmoother = remember { BeatEnvelopeSmoother() }
     val uniforms = remember { VibeUniforms() }
     var gpuFrameTick by remember { mutableIntStateOf(0) }
+    var latestBeatLevel by remember { mutableFloatStateOf(0f) }
     var frameBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
     if (gpuShader != null) {
@@ -2110,6 +2111,17 @@ private fun OriginalWaveVibeCanvas(
                         ((frameNanos - lastNanos) / 1_000_000.0).coerceIn(4.0, 50.0)
                     }
                     lastNanos = frameNanos
+                    val beatNow = if (currentBeatReactive && currentPlaying) {
+                        beatSmoother.step(
+                            rawTarget = BassMeterBus.currentTargetEnergy(),
+                            dtSec = dtMs / 1000.0,
+                            sharpness = BassMeterBus.sharpness,
+                        )
+                    } else {
+                        beatSmoother.reset()
+                        0f
+                    }
+                    latestBeatLevel = beatNow
                     workerState.setPlaying(currentPlaying)
                     workerState.setPalette(currentPalette)
                     if (currentLikePulse != handledLikePulse) {
@@ -2119,7 +2131,7 @@ private fun OriginalWaveVibeCanvas(
                     workerState.step(
                         dtMs = dtMs,
                         out = uniforms,
-                        beatLevel = currentBeatLevel,
+                        beatLevel = beatNow,
                         beatReactive = currentBeatReactive,
                     )
                     gpuFrameTick++
@@ -2132,7 +2144,7 @@ private fun OriginalWaveVibeCanvas(
             if (gpuFrameTick == 0) return@Canvas
             val cx = size.width * centerXFraction
             val cy = size.height * centerYFraction
-            val beatScale = if (beatReactive && isPlaying) 1f + easeBeat(beatLevel) * 0.14f else 1f
+            val beatScale = if (currentBeatReactive && currentPlaying) 1f + easeBeat(latestBeatLevel) * 0.14f else 1f
             val side = (maxOf(size.width * 0.6f * 2.35f, size.height * 1.45f) * beatScale).coerceAtLeast(1f)
             gpuShader.draw(
                 scope = this,
@@ -2148,14 +2160,6 @@ private fun OriginalWaveVibeCanvas(
             var handledLikePulse = currentLikePulse
             var lastFrameAtNanos = 0L
             while (isActive) {
-                workerState.setPlaying(currentPlaying)
-                workerState.setPalette(currentPalette)
-                if (currentLikePulse != handledLikePulse) {
-                    handledLikePulse = currentLikePulse
-                    workerState.triggerLike()
-                }
-                val beatNow = currentBeatLevel
-                val beatActive = currentBeatReactive
                 val nowNanos = withFrameNanos { it }
                 val dtMs = if (lastFrameAtNanos == 0L) {
                     33.3333
@@ -2163,6 +2167,25 @@ private fun OriginalWaveVibeCanvas(
                     ((nowNanos - lastFrameAtNanos) / 1_000_000.0).coerceIn(8.0, 60.0)
                 }
                 lastFrameAtNanos = nowNanos
+                val beatActive = currentBeatReactive
+                val playingNow = currentPlaying
+                val beatNow = if (beatActive && playingNow) {
+                    beatSmoother.step(
+                        rawTarget = BassMeterBus.currentTargetEnergy(),
+                        dtSec = dtMs / 1000.0,
+                        sharpness = BassMeterBus.sharpness,
+                    )
+                } else {
+                    beatSmoother.reset()
+                    0f
+                }
+                latestBeatLevel = beatNow
+                workerState.setPlaying(playingNow)
+                workerState.setPalette(currentPalette)
+                if (currentLikePulse != handledLikePulse) {
+                    handledLikePulse = currentLikePulse
+                    workerState.triggerLike()
+                }
                 val bmp = withContext(Dispatchers.Default) {
                     workerState.step(dtMs, uniforms, beatLevel = beatNow, beatReactive = beatActive)
                     renderer.renderFrame(uniforms)
@@ -2176,7 +2199,7 @@ private fun OriginalWaveVibeCanvas(
             val bmp = frameBitmap ?: return@Canvas
             val cx = size.width * centerXFraction
             val cy = size.height * centerYFraction
-            val beatScale = if (beatReactive && isPlaying) 1f + easeBeat(beatLevel) * 0.14f else 1f
+            val beatScale = if (currentBeatReactive && currentPlaying) 1f + easeBeat(latestBeatLevel) * 0.14f else 1f
             val side = (maxOf(size.width * 0.6f * 2.35f, size.height * 1.45f) * beatScale).roundToInt().coerceAtLeast(1)
             val dstLeft = (cx - side / 2f).roundToInt()
             val dstTop = (cy - side / 2f).roundToInt()

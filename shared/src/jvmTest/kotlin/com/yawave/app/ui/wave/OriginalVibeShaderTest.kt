@@ -127,4 +127,28 @@ class OriginalVibeShaderTest {
             "Expected GPU shader to closely match CPU reference renderer (meanAbsDiff=$meanAbsDiff)",
         )
     }
+
+    @Test
+    fun gpuVibeShaderHandlesExactCenterPixelAndExtremeLikeBeatWithoutNanOrClipping() {
+        val shader = createOriginalVibeGpuShader()
+        assertNotNull(shader, "Expected Skia GPU shader on JVM")
+
+        val state = VibeWorkerState(initialTime = 18.0)
+        val uniforms = VibeUniforms()
+        state.setPalette(VibePalette.DEFAULT)
+        state.setPlaying(true)
+        state.triggerLike()
+        repeat(6) { state.step(16.67, uniforms, beatLevel = 1.0f, beatReactive = true) }
+
+        // Odd size ensures pixel (64, 64) lands on exact center (ux == 0, uy == 0)
+        val size = 129
+        val rgba = renderGpuShaderToRgba(shader, uniforms, size)
+        val centerOffset = (64 * size + 64) * 4
+        val ca = rgba[centerOffset + 3].toInt() and 0xFF
+        val cr = rgba[centerOffset].toInt() and 0xFF
+        val cg = rgba[centerOffset + 1].toInt() and 0xFF
+        val cb = rgba[centerOffset + 2].toInt() and 0xFF
+        assertTrue(ca > 0, "Exact center pixel (ux=0, uy=0) must not turn transparent/NaN: rgba=($cr,$cg,$cb,$ca)")
+        assertTrue(cr <= ca + 1 && cg <= ca + 1 && cb <= ca + 1, "Premul invariant failed at center")
+    }
 }

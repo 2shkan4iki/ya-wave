@@ -39,7 +39,11 @@ uniform float3 uColor4;
 uniform float3 uColor5;
 
 float safeSmoothstep(float e0, float e1, float x) {
-    float t = clamp((x - e0) / (e1 - e0), 0.0, 1.0);
+    float d = e1 - e0;
+    if (abs(d) < 1e-6) {
+        return (x >= e1) ? 1.0 : 0.0;
+    }
+    float t = clamp((x - e0) / d, 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
 }
 
@@ -184,11 +188,11 @@ half4 main(float2 fragCoord) {
     float len = sqrt(ux * ux + uy * uy);
 
     // Quick bounding reject before computing spark / simplex noise
-    if (len >= 6.0) {
+    if (len >= 8.0) {
         return half4(0.0);
     }
 
-    float angle = atan(uy, ux);
+    float angle = (len > 1e-6) ? atan(uy, ux) : 0.0;
     float sp = spark(angle, uTime);
 
     float3 rr = float3(0.0);
@@ -244,7 +248,7 @@ half4 main(float2 fragCoord) {
         return half4(0.0);
     }
     float outA = min(alpha, 1.0) * uOpacity;
-    if (outA < (3.0 / 255.0)) {
+    if (outA < (0.5 / 255.0)) {
         return half4(0.0);
     }
     float3 outRgb = clamp(rr, 0.0, 1.0) * outA;
