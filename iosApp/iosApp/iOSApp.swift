@@ -75,11 +75,31 @@ private struct AppearanceRootView: View {
     let session: AppSessionViewModel
     @ObservedObject var appearance: AppAppearanceObserver
 
+    @State private var showLaunchSplash: Bool = true
+    @Environment(\.colorScheme) private var systemColorScheme
+
+    private var splashIsDark: Bool {
+        switch appearance.preferredColorScheme {
+        case .light: return false
+        case .dark: return true
+        default: return systemColorScheme != .light
+        }
+    }
+
     var body: some View {
-        ContentView(session: session, auth: session.auth)
-            .environmentObject(session)
-            .tint(appearance.accentColor)
-            .preferredColorScheme(appearance.preferredColorScheme)
+        ZStack {
+            ContentView(session: session, auth: session.auth)
+                .environmentObject(session)
+                .tint(appearance.accentColor)
+                .preferredColorScheme(appearance.preferredColorScheme)
+
+            if showLaunchSplash {
+                LaunchSplashOverlay(dark: splashIsDark) {
+                    showLaunchSplash = false
+                }
+                .zIndex(999)
+            }
+        }
     }
 }
 

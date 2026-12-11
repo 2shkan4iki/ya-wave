@@ -245,22 +245,12 @@ struct FullscreenPlayerSheet: View {
                         dismiss()
                         store.onTrackTitleClick(track: track)
                     } label: {
-                        HStack(spacing: 6) {
-                            Text(track.title)
-                                .font(.title3.weight(.bold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-
-                            if !uiState.player.formatLabel.isEmpty {
-                                Text(uiState.player.formatLabel)
-                                    .font(.system(size: 10, weight: .bold))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(.white.opacity(0.16), in: Capsule())
-                                    .foregroundStyle(.white.opacity(0.85))
-                                    .fixedSize()
-                            }
-                        }
+                        Text(track.title)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
