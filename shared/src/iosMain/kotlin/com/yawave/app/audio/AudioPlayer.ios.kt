@@ -60,6 +60,7 @@ import platform.AVFAudio.AVAudioSessionRouteSharingPolicyLongFormAudio
 import platform.AVFAudio.AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
 import platform.AVFAudio.setActive
 import platform.AVFoundation.AVAssetTrack
+import platform.AVFoundation.AVKeyValueStatusLoaded
 import platform.AVFoundation.AVMediaTypeAudio
 import platform.AVFoundation.AVMutableAudioMix
 import platform.AVFoundation.AVMutableAudioMixInputParameters
@@ -136,7 +137,6 @@ internal class IosAudioPlayer : AudioPlayer {
     private var prepareJob: Job? = null
     private var loadGeneration: Long = 0L
     private var audioTapAttachedGen: Long = -1L
-    private var audioTapAttachAttempts: Int = 0
     private var activeTapState: IosAudioTapState? = null
     private var outgoingPlayer: AVPlayer? = null
     private var outgoingTapState: IosAudioTapState? = null
@@ -417,12 +417,15 @@ internal class IosAudioPlayer : AudioPlayer {
         avPlayer.volume = if (muted) 0f else loudness.gainFor(volume) * incomingFadeFactor
         avPlayer.muted = muted
 
-        if (attachBeatAudioTap(item)) {
-            audioTapAttachedGen = gen
+        if (item.asset.statusOfValueForKey("tracks", error = null) == AVKeyValueStatusLoaded) {
+            if (attachBeatAudioTap(item)) {
+                audioTapAttachedGen = gen
+            }
         } else {
             item.asset.loadValuesAsynchronouslyForKeys(listOf("tracks")) {
                 scope.launch {
                     if (gen != loadGeneration || audioTapAttachedGen == gen) return@launch
+                    if (item.asset.statusOfValueForKey("tracks", error = null) != AVKeyValueStatusLoaded) return@launch
                     if (player?.currentItem !== item) return@launch
                     if (attachBeatAudioTap(item)) {
                         audioTapAttachedGen = gen
@@ -831,12 +834,6 @@ internal class IosAudioPlayer : AudioPlayer {
                 val safeDur = if (dur.isFinite() && dur > 0.0) dur.toFloat() else _state.value.durationSec
 
                 if (item.status == AVPlayerItemStatusReadyToPlay) {
-                    if (audioTapAttachedGen != gen && audioTapAttachAttempts < 12) {
-                        audioTapAttachAttempts++
-                        if (attachBeatAudioTap(item)) {
-                            audioTapAttachedGen = gen
-                        }
-                    }
                     val nextStatus = if (desiredPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused
                     _state.update {
                         it.copy(
@@ -865,7 +862,6 @@ internal class IosAudioPlayer : AudioPlayer {
         failedObserver?.let { center.removeObserver(it) }
         failedObserver = null
         audioTapAttachedGen = -1L
-        audioTapAttachAttempts = 0
     }
 
     private fun attachBeatAudioTap(item: AVPlayerItem): Boolean {
@@ -1024,9 +1020,9 @@ private class IosAudioTapState(
         update(initialNormalizedEq)
     }
     private var crossover: ThreeBandCrossover = ThreeBandCrossover(sampleRate = 44_100.0, channels = 2)
-    private var ch0Scratch: FloatArray = FloatArray(2048)
-    private var ch1Scratch: FloatArray = FloatArray(2048)
-    private var interleavedScratch: FloatArray = FloatArray(4096)
+    private val ch0Scratch: FloatArray = FloatArray(16384)
+    private val ch1Scratch: FloatArray = FloatArray(16384)
+    private val interleavedScratch: FloatArray = FloatArray(32768)
 
     fun updateEq(settings: AudioEqSettings) {
         pendingEqSettings = settings.normalized()
@@ -1120,15 +1116,15 @@ private class IosAudioTapState(
                 }
                 if (publishBeat) {
                     val ptr0 = list.mBuffers[0].mData?.reinterpret<FloatVar>() ?: return
-                    if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
-                    for (i in 0 until frames) {
+                    val safeFrames = frames.coerceAtMost(ch0Scratch.size)
+                    for (i in 0 until safeFrames) {
                         ch0Scratch[i] = ptr0[i]
                     }
                     val ch1 = if (numBuffers >= 2) {
                         val ptr1 = list.mBuffers[1].mData?.reinterpret<FloatVar>()
                         if (ptr1 != null) {
-                            if (ch1Scratch.size < frames) ch1Scratch = FloatArray(frames)
-                            for (i in 0 until frames) {
+                            val safeCh1Frames = safeFrames.coerceAtMost(ch1Scratch.size)
+                            for (i in 0 until safeCh1Frames) {
                                 ch1Scratch[i] = ptr1[i]
                             }
                             ch1Scratch
@@ -1138,15 +1134,14 @@ private class IosAudioTapState(
                     } else {
                         null
                     }
-                    bassMeter.processFloatBuffer(ch0Scratch, ch1, frames)
+                    bassMeter.processFloatBuffer(ch0Scratch, ch1, safeFrames)
                 }
             } else {
                 val chCount = list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels)
                 val totalSamples = frames * chCount
                 val ptr = list.mBuffers[0].mData?.reinterpret<FloatVar>() ?: return
-                if (publishBeat && interleavedScratch.size < totalSamples) {
-                    interleavedScratch = FloatArray(totalSamples)
-                }
+                val safeTotal = totalSamples.coerceAtMost(interleavedScratch.size)
+                val safeBeatFrames = (safeTotal / chCount).coerceAtMost(frames)
                 if (modifySamples) {
                     var idx = 0
                     for (f in 0 until frames) {
@@ -1155,19 +1150,19 @@ private class IosAudioTapState(
                             if (applyEq) s = eqProcessor.processSample(s, c)
                             if (applyCross) s = crossover.process(c, s, loG, midG, hiG)
                             ptr[idx] = s
-                            if (publishBeat) {
+                            if (publishBeat && idx < safeTotal) {
                                 interleavedScratch[idx] = s
                             }
                             idx++
                         }
                     }
                 } else if (publishBeat) {
-                    for (i in 0 until totalSamples) {
+                    for (i in 0 until safeTotal) {
                         interleavedScratch[i] = ptr[i]
                     }
                 }
-                if (publishBeat) {
-                    bassMeter.processInterleavedFloat(interleavedScratch, frames, chCount)
+                if (publishBeat && safeBeatFrames > 0) {
+                    bassMeter.processInterleavedFloat(interleavedScratch, safeBeatFrames, chCount)
                 }
             }
         } else if (isSignedInt16) {
@@ -1202,22 +1197,22 @@ private class IosAudioTapState(
             }
             if (publishBeat) {
                 val ptr0 = list.mBuffers[0].mData?.reinterpret<ShortVar>() ?: return
-                if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
+                val safeFrames = frames.coerceAtMost(ch0Scratch.size)
                 if (isNonInterleaved) {
                     val ptr1 = if (numBuffers >= 2) list.mBuffers[1].mData?.reinterpret<ShortVar>() else null
-                    for (i in 0 until frames) {
+                    for (i in 0 until safeFrames) {
                         val s0 = ptr0[i] / 32768f
                         ch0Scratch[i] = if (ptr1 != null) 0.5f * (s0 + ptr1[i] / 32768f) else s0
                     }
                 } else {
                     var idx = 0
-                    for (i in 0 until frames) {
+                    for (i in 0 until safeFrames) {
                         val s0 = ptr0[idx] / 32768f
                         ch0Scratch[i] = if (chCount >= 2) 0.5f * (s0 + ptr0[idx + 1] / 32768f) else s0
                         idx += chCount
                     }
                 }
-                bassMeter.processFloatBuffer(ch0Scratch, null, frames)
+                bassMeter.processFloatBuffer(ch0Scratch, null, safeFrames)
             }
         } else if (isSignedInt32) {
             val chCount = if (isNonInterleaved) 1 else list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels)
@@ -1257,10 +1252,10 @@ private class IosAudioTapState(
             }
             if (publishBeat) {
                 val ptr0 = list.mBuffers[0].mData?.reinterpret<IntVar>() ?: return
-                if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
+                val safeFrames = frames.coerceAtMost(ch0Scratch.size)
                 if (isNonInterleaved) {
                     val ptr1 = if (numBuffers >= 2) list.mBuffers[1].mData?.reinterpret<IntVar>() else null
-                    for (i in 0 until frames) {
+                    for (i in 0 until safeFrames) {
                         val s0 = (ptr0[i].toDouble() / scale).toFloat()
                         ch0Scratch[i] = if (ptr1 != null) {
                             0.5f * (s0 + (ptr1[i].toDouble() / scale).toFloat())
@@ -1270,7 +1265,7 @@ private class IosAudioTapState(
                     }
                 } else {
                     var idx = 0
-                    for (i in 0 until frames) {
+                    for (i in 0 until safeFrames) {
                         val s0 = (ptr0[idx].toDouble() / scale).toFloat()
                         ch0Scratch[i] = if (chCount >= 2) {
                             0.5f * (s0 + (ptr0[idx + 1].toDouble() / scale).toFloat())
@@ -1280,7 +1275,7 @@ private class IosAudioTapState(
                         idx += chCount
                     }
                 }
-                bassMeter.processFloatBuffer(ch0Scratch, null, frames)
+                bassMeter.processFloatBuffer(ch0Scratch, null, safeFrames)
             }
         } else if (isSignedInt24Packed) {
             val chCount = if (isNonInterleaved) 1 else list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels)
@@ -1316,11 +1311,11 @@ private class IosAudioTapState(
             }
             if (publishBeat) {
                 val ptr0 = list.mBuffers[0].mData?.reinterpret<ByteVar>() ?: return
-                if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
+                val safeFrames = frames.coerceAtMost(ch0Scratch.size)
                 if (isNonInterleaved) {
                     val ptr1 = if (numBuffers >= 2) list.mBuffers[1].mData?.reinterpret<ByteVar>() else null
                     var byteIdx = 0
-                    for (i in 0 until frames) {
+                    for (i in 0 until safeFrames) {
                         val s0 = readInt24Le(ptr0, byteIdx) / 8_388_608f
                         ch0Scratch[i] = if (ptr1 != null) {
                             0.5f * (s0 + readInt24Le(ptr1, byteIdx) / 8_388_608f)
@@ -1332,7 +1327,7 @@ private class IosAudioTapState(
                 } else {
                     val frameStride = chCount * 3
                     var byteIdx = 0
-                    for (i in 0 until frames) {
+                    for (i in 0 until safeFrames) {
                         val s0 = readInt24Le(ptr0, byteIdx) / 8_388_608f
                         ch0Scratch[i] = if (chCount >= 2) {
                             0.5f * (s0 + readInt24Le(ptr0, byteIdx + 3) / 8_388_608f)
@@ -1342,7 +1337,7 @@ private class IosAudioTapState(
                         byteIdx += frameStride
                     }
                 }
-                bassMeter.processFloatBuffer(ch0Scratch, null, frames)
+                bassMeter.processFloatBuffer(ch0Scratch, null, safeFrames)
             }
         }
     }

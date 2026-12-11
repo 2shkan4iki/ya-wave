@@ -7,7 +7,6 @@ import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sqrt
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -17,8 +16,9 @@ import kotlin.time.TimeSource
  * (`YMProcessAudioPCMBufferForBeat` + `YMPlayerBeatPulseDriver.tick:`).
  */
 object BassMeterBus {
-    private val STALE_AUDIO_TIMEOUT = 350.milliseconds
-    private val PEAK_HOLD_WINDOW = 35.milliseconds
+    private const val STALE_AUDIO_TIMEOUT_NANOS = 350_000_000L
+    private const val PEAK_HOLD_WINDOW_NANOS = 35_000_000L
+    private val originMark = TimeSource.Monotonic.markNow()
 
     @Volatile
     var targetEnergy: Float = 0f
@@ -37,10 +37,10 @@ object BassMeterBus {
         private set
 
     @Volatile
-    private var lastAudioMark: TimeMark? = null
+    private var lastAudioNanos: Long = -1L
 
     @Volatile
-    private var peakHoldMark: TimeMark? = null
+    private var peakHoldNanos: Long = -1L
 
     fun setSharpnessPercent(percent: Int) {
         val norm = percent.coerceIn(0, 100) / 100f
@@ -51,15 +51,25 @@ object BassMeterBus {
         sharpness = value.coerceIn(0.15f, 1.0f)
     }
 
-    fun publishTargetEnergy(target: Float, mark: TimeMark = TimeSource.Monotonic.markNow()) {
+    fun publishTargetEnergy(target: Float) {
+        publishTargetEnergyAtNanos(target, originMark.elapsedNow().inWholeNanoseconds)
+    }
+
+    fun publishTargetEnergy(target: Float, mark: TimeMark) {
+        val nowNanos = originMark.elapsedNow().inWholeNanoseconds
+        val markNanos = (nowNanos - mark.elapsedNow().inWholeNanoseconds).coerceAtLeast(0L)
+        publishTargetEnergyAtNanos(target, markNanos)
+    }
+
+    private fun publishTargetEnergyAtNanos(target: Float, timestampNanos: Long) {
         hasLivePcmTap = true
         val clamped = target.coerceIn(0f, 1f)
-        val holdMark = peakHoldMark
-        if (clamped >= targetEnergy || holdMark == null || holdMark.elapsedNow() >= PEAK_HOLD_WINDOW) {
+        val holdNanos = peakHoldNanos
+        if (clamped >= targetEnergy || holdNanos < 0L || (timestampNanos - holdNanos) >= PEAK_HOLD_WINDOW_NANOS) {
             targetEnergy = clamped
-            peakHoldMark = mark
+            peakHoldNanos = timestampNanos
         }
-        lastAudioMark = mark
+        lastAudioNanos = timestampNanos
     }
 
     fun publishPcmLevel(level: Float) {
@@ -68,8 +78,9 @@ object BassMeterBus {
     }
 
     fun isAudioFresh(): Boolean {
-        val mark = lastAudioMark ?: return false
-        return mark.elapsedNow() < STALE_AUDIO_TIMEOUT
+        val lastNanos = lastAudioNanos
+        if (lastNanos < 0L) return false
+        return (originMark.elapsedNow().inWholeNanoseconds - lastNanos) < STALE_AUDIO_TIMEOUT_NANOS
     }
 
     fun currentTargetEnergy(): Float =
@@ -79,15 +90,15 @@ object BassMeterBus {
         hasLivePcmTap = false
         targetEnergy = 0f
         bassLevel = 0f
-        lastAudioMark = null
-        peakHoldMark = null
+        lastAudioNanos = -1L
+        peakHoldNanos = -1L
     }
 
     fun reset() {
         targetEnergy = 0f
         bassLevel = 0f
-        lastAudioMark = null
-        peakHoldMark = null
+        lastAudioNanos = -1L
+        peakHoldNanos = -1L
     }
 }
 
