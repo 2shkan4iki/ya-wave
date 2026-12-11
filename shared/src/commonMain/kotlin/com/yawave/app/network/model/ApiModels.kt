@@ -212,6 +212,7 @@ data class WheelItem(
     val name: String,
     val description: String = "",
     val cover: String? = null,
+    val covers: List<String> = emptyList(),
     val round: Boolean = false,
     val controlAccent: Boolean = false,
     val seeds: List<String> = emptyList(),
@@ -231,6 +232,7 @@ data class Pin(
     val title: String,
     val subtitle: String,
     val cover: String? = null,
+    val covers: List<String> = emptyList(),
     val round: Boolean = false,
     val target: String,
 )

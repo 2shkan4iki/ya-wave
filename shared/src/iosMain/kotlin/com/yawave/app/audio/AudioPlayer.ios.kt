@@ -131,7 +131,13 @@ internal class IosAudioPlayer : AudioPlayer {
     private var loadGeneration: Long = 0L
     private var audioTapAttachedGen: Long = -1L
     private var audioTapAttachAttempts: Int = 0
-    private var activeTapState: IosBeatTapState? = null
+    private var activeTapState: IosAudioTapState? = null
+    private var outgoingPlayer: AVPlayer? = null
+    private var outgoingTapState: IosAudioTapState? = null
+    private var crossfadeJob: Job? = null
+    private var incomingFadeFactor: Float = 1f
+    private var incomingDjMode: Boolean = false
+    private var eqSettings: AudioEqSettings = AudioEqSettings()
     private var currentLoadUrl: String? = null
     private var currentUserAgent: String = ""
     private var currentExpectFlac: Boolean = false
@@ -166,6 +172,61 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
+        cancelOutgoingCrossfade()
+        loadInternal(
+            url = url,
+            userAgent = userAgent,
+            autoPlay = autoPlay,
+            expectFlac = expectFlac,
+        )
+    }
+
+    override fun crossfadeTo(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        durationSec: Float,
+        djMode: Boolean,
+    ) {
+        val prevPlayer = player
+        if (prevPlayer == null || prevPlayer.currentItem == null) {
+            load(url = url, userAgent = userAgent, autoPlay = true, expectFlac = expectFlac)
+            return
+        }
+        cancelOutgoingCrossfade()
+        prepareJob?.cancel()
+        prepareJob = null
+        clearItemObservers()
+
+        val prevTap = activeTapState
+        prevTap?.publishBeat = false
+        outgoingPlayer = prevPlayer
+        outgoingTapState = prevTap
+        player = null
+        activeTapState = null
+
+        val fadeSec = durationSec.coerceIn(0.5f, 12f)
+        incomingDjMode = djMode
+        incomingFadeFactor = if (djMode) 1f else 0.01f
+        if (djMode) {
+            prevTap?.setCrossoverGains(1f, 1f, 1f)
+        }
+
+        val gen = loadInternal(
+            url = url,
+            userAgent = userAgent,
+            autoPlay = true,
+            expectFlac = expectFlac,
+        )
+        startCrossfadeRamp(gen = gen, fadeSec = fadeSec, djMode = djMode)
+    }
+
+    private fun loadInternal(
+        url: String,
+        userAgent: String,
+        autoPlay: Boolean,
+        expectFlac: Boolean,
+    ): Long {
         val gen = ++loadGeneration
         prepareJob?.cancel()
         prepareJob = null
@@ -189,7 +250,7 @@ internal class IosAudioPlayer : AudioPlayer {
         }
         if (nsUrl == null) {
             _state.value = AudioPlaybackState(status = PlaybackStatus.Error, error = "Некорректная ссылка на аудио")
-            return
+            return gen
         }
 
         configureAudioSession()
@@ -204,7 +265,7 @@ internal class IosAudioPlayer : AudioPlayer {
                 overrideMimeType = null,
                 autoPlay = autoPlay,
             )
-            return
+            return gen
         }
 
         // Extensionless remote URL (e.g. FckCensorData raw.githubusercontent.com/tracks/<id>
@@ -223,6 +284,95 @@ internal class IosAudioPlayer : AudioPlayer {
                 autoPlay = desiredPlaying,
             )
         }
+        return gen
+    }
+
+    private fun startCrossfadeRamp(gen: Long, fadeSec: Float, djMode: Boolean) {
+        crossfadeJob?.cancel()
+        crossfadeJob = scope.launch {
+            // Wait briefly for the incoming stream item to become ReadyToPlay so we don't fade out into silence.
+            var waitedMs = 0L
+            while (isActive && gen == loadGeneration && waitedMs < 4_000L) {
+                val item = player?.currentItem
+                if (item != null && item.status == AVPlayerItemStatusReadyToPlay) {
+                    if (!djMode || audioTapAttachedGen == gen || waitedMs >= 400L) {
+                        break
+                    }
+                }
+                delay(40L)
+                waitedMs += 40L
+            }
+            if (!isActive || gen != loadGeneration) return@launch
+
+            if (djMode) {
+                val (inLo, inMid, inHi) = DjCrossover.incomingGains(0f)
+                activeTapState?.setCrossoverGains(inLo, inMid, inHi)
+            }
+
+            val stepMs = 40L
+            val steps = ((fadeSec * 1000f) / stepMs).toInt().coerceIn(10, 300)
+            for (step in 1..steps) {
+                if (!isActive || gen != loadGeneration) return@launch
+                delay(stepMs)
+                if (!isActive || gen != loadGeneration) return@launch
+
+                val p = step.toFloat() / steps.toFloat()
+                val baseVol = if (muted) 0f else loudness.gainFor(volume)
+                if (djMode) {
+                    val (outLo, outMid, outHi) = DjCrossover.outgoingGains(p)
+                    val (inLo, inMid, inHi) = DjCrossover.incomingGains(p)
+                    val outTap = outgoingTapState
+                    if (outTap != null && outTap.isPrepared) {
+                        outTap.setCrossoverGains(outLo, outMid, outHi)
+                        outgoingPlayer?.volume = baseVol
+                    } else {
+                        val outFactor = (0.35f * outLo + 0.35f * outMid + 0.30f * outHi).coerceIn(0f, 1f)
+                        outgoingPlayer?.volume = baseVol * outFactor
+                    }
+                    val inTap = activeTapState
+                    if (inTap != null && inTap.isPrepared) {
+                        inTap.setCrossoverGains(inLo, inMid, inHi)
+                        incomingFadeFactor = 1f
+                    } else {
+                        incomingFadeFactor = (0.35f * inLo + 0.35f * inMid + 0.30f * inHi).coerceIn(0.01f, 1f)
+                    }
+                    player?.volume = baseVol * incomingFadeFactor
+                } else {
+                    val outGain = kotlin.math.cos(p.toDouble() * kotlin.math.PI * 0.5).toFloat().coerceIn(0f, 1f)
+                    val inGain = kotlin.math.sin(p.toDouble() * kotlin.math.PI * 0.5).toFloat().coerceIn(0.01f, 1f)
+                    outgoingPlayer?.volume = baseVol * outGain
+                    incomingFadeFactor = inGain
+                    player?.volume = baseVol * incomingFadeFactor
+                }
+            }
+
+            if (gen == loadGeneration) {
+                activeTapState?.clearCrossover()
+                incomingFadeFactor = 1f
+                incomingDjMode = false
+                player?.volume = loudness.gainFor(volume)
+                releaseOutgoingPlayer()
+            }
+        }
+    }
+
+    private fun cancelOutgoingCrossfade() {
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        incomingFadeFactor = 1f
+        incomingDjMode = false
+        activeTapState?.clearCrossover()
+        releaseOutgoingPlayer()
+        player?.volume = loudness.gainFor(volume)
+    }
+
+    private fun releaseOutgoingPlayer() {
+        outgoingTapState?.isActive = false
+        outgoingTapState?.clearCrossover()
+        outgoingTapState = null
+        outgoingPlayer?.pause()
+        outgoingPlayer?.replaceCurrentItemWithPlayerItem(null)
+        outgoingPlayer = null
     }
 
     private fun attachAndStartItem(
@@ -256,7 +406,7 @@ internal class IosAudioPlayer : AudioPlayer {
             player = it
         }
         avPlayer.replaceCurrentItemWithPlayerItem(item)
-        avPlayer.volume = loudness.gainFor(volume)
+        avPlayer.volume = loudness.gainFor(volume) * incomingFadeFactor
         avPlayer.muted = muted
 
         endObserver = NSNotificationCenter.defaultCenter.addObserverForName(
@@ -462,6 +612,7 @@ internal class IosAudioPlayer : AudioPlayer {
         loadGeneration++
         prepareJob?.cancel()
         prepareJob = null
+        cancelOutgoingCrossfade()
         wasPlayingBeforeInterruption = false
         desiredPlaying = false
         clearItemObservers()
@@ -489,23 +640,32 @@ internal class IosAudioPlayer : AudioPlayer {
 
     override fun setVolume(volume: Float) {
         this.volume = volume.coerceIn(0f, 1f)
-        player?.volume = loudness.gainFor(this.volume)
+        player?.volume = loudness.gainFor(this.volume) * incomingFadeFactor
     }
 
     override fun setLoudness(loudness: AudioLoudness) {
         this.loudness = loudness
-        player?.volume = loudness.gainFor(this.volume)
+        player?.volume = loudness.gainFor(this.volume) * incomingFadeFactor
+    }
+
+    override fun setEqualizer(settings: AudioEqSettings) {
+        val normalized = settings.normalized()
+        this.eqSettings = normalized
+        activeTapState?.updateEq(normalized)
+        outgoingTapState?.updateEq(normalized)
     }
 
     override fun setMuted(muted: Boolean) {
         this.muted = muted
         player?.muted = muted
+        outgoingPlayer?.muted = muted
     }
 
     override fun release() {
         loadGeneration++
         prepareJob?.cancel()
         prepareJob = null
+        cancelOutgoingCrossfade()
         clearItemObservers()
         clearSessionObservers()
         activeTapState?.isActive = false
@@ -688,7 +848,14 @@ internal class IosAudioPlayer : AudioPlayer {
             null
         }
         val audioTrack = assetTrack ?: itemTrack ?: return false
-        val tapState = IosBeatTapState().apply { isActive = desiredPlaying }
+        val tapState = IosAudioTapState(initialEq = eqSettings).apply {
+            isActive = desiredPlaying
+            publishBeat = true
+            if (incomingDjMode) {
+                val (lo, mid, hi) = DjCrossover.incomingGains(0f)
+                setCrossoverGains(lo, mid, hi)
+            }
+        }
         val tapStateRef = StableRef.create(tapState)
         var tapRef: MTAudioProcessingTapRef? = null
         val created = memScoped {
@@ -702,10 +869,10 @@ internal class IosAudioPlayer : AudioPlayer {
                 }
                 finalize = staticCFunction { tap ->
                     val storage = MTAudioProcessingTapGetStorage(tap)
-                    storage?.asStableRef<IosBeatTapState>()?.dispose()
+                    storage?.asStableRef<IosAudioTapState>()?.dispose()
                 }
                 prepare = staticCFunction { tap, _, processingFormat ->
-                    val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosBeatTapState>()?.get()
+                    val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosAudioTapState>()?.get()
                         ?: return@staticCFunction
                     val desc = processingFormat?.pointed ?: return@staticCFunction
                     state.onPrepare(
@@ -716,7 +883,7 @@ internal class IosAudioPlayer : AudioPlayer {
                     )
                 }
                 unprepare = staticCFunction { tap ->
-                    val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosBeatTapState>()?.get()
+                    val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosAudioTapState>()?.get()
                     state?.onUnprepare()
                 }
                 process = staticCFunction { tap, numberFrames, _, bufferListInOut, numberFramesOut, flagsOut ->
@@ -731,7 +898,7 @@ internal class IosAudioPlayer : AudioPlayer {
                     if (status != 0) return@staticCFunction
                     val frames = numberFramesOut?.pointed?.value?.toInt() ?: 0
                     if (frames <= 0 || bufferListInOut == null) return@staticCFunction
-                    val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosBeatTapState>()?.get()
+                    val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosAudioTapState>()?.get()
                         ?: return@staticCFunction
                     state.processAudioBuffers(bufferListInOut, frames)
                 }
@@ -788,31 +955,80 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 }
 
-private class IosBeatTapState {
+private class IosAudioTapState(
+    initialEq: AudioEqSettings = AudioEqSettings(),
+) {
     @kotlin.concurrent.Volatile
     var isActive: Boolean = true
+    @kotlin.concurrent.Volatile
+    var publishBeat: Boolean = true
+    @kotlin.concurrent.Volatile
+    var isPrepared: Boolean = false
+        private set
+    @kotlin.concurrent.Volatile
+    private var pendingEqSettings: AudioEqSettings = initialEq.normalized()
+    @kotlin.concurrent.Volatile
+    private var crossoverActive: Boolean = false
+    @kotlin.concurrent.Volatile
+    private var crossLowGain: Float = 1f
+    @kotlin.concurrent.Volatile
+    private var crossMidGain: Float = 1f
+    @kotlin.concurrent.Volatile
+    private var crossHighGain: Float = 1f
+
     private var sampleRate: Double = 44_100.0
     private var channels: Int = 2
     private var isFloat: Boolean = true
     private var isNonInterleaved: Boolean = true
     private var isSignedInt16: Boolean = false
     private var bassMeter: BassMeter = BassMeter(sampleRate = 44_100f, channels = 2)
+    private var eqProcessor: AudioEqProcessor = AudioEqProcessor(sampleRate = 44_100f, channels = 2).apply {
+        update(initialEq)
+    }
+    private var crossover: ThreeBandCrossover = ThreeBandCrossover(sampleRate = 44_100.0, channels = 2)
     private var ch0Scratch: FloatArray = FloatArray(2048)
     private var ch1Scratch: FloatArray = FloatArray(2048)
     private var interleavedScratch: FloatArray = FloatArray(4096)
 
+    fun updateEq(settings: AudioEqSettings) {
+        pendingEqSettings = settings.normalized()
+    }
+
+    fun setCrossoverGains(low: Float, mid: Float, high: Float) {
+        crossLowGain = low.coerceIn(0f, 1.25f)
+        crossMidGain = mid.coerceIn(0f, 1.25f)
+        crossHighGain = high.coerceIn(0f, 1.25f)
+        crossoverActive = true
+    }
+
+    fun clearCrossover() {
+        crossoverActive = false
+        crossLowGain = 1f
+        crossMidGain = 1f
+        crossHighGain = 1f
+    }
+
     fun onPrepare(sampleRate: Double, channels: Int, formatFlags: UInt, bitsPerChannel: Int) {
         val sr = if (sampleRate < 8_000.0) 44_100.0 else sampleRate
+        val ch = channels.coerceAtLeast(1)
         this.sampleRate = sr
-        this.channels = channels.coerceAtLeast(1)
+        this.channels = ch
         this.isFloat = (formatFlags and kAudioFormatFlagIsFloat) != 0u
         this.isNonInterleaved = (formatFlags and kAudioFormatFlagIsNonInterleaved) != 0u
         this.isSignedInt16 = (formatFlags and kAudioFormatFlagIsSignedInteger) != 0u && bitsPerChannel == 16
-        this.bassMeter = BassMeter(sampleRate = sr.toFloat(), channels = this.channels)
+        this.bassMeter = BassMeter(sampleRate = sr.toFloat(), channels = ch)
+        this.eqProcessor = AudioEqProcessor(sampleRate = sr.toFloat(), channels = ch).apply {
+            update(pendingEqSettings)
+        }
+        this.crossover = ThreeBandCrossover(sampleRate = sr, channels = ch)
+        this.isPrepared = true
     }
 
     fun onUnprepare() {
-        BassMeterBus.reset()
+        isPrepared = false
+        if (publishBeat) {
+            BassMeterBus.reset()
+        }
     }
 
     fun processAudioBuffers(bufferListPtr: CPointer<AudioBufferList>, frames: Int) {
@@ -821,59 +1037,130 @@ private class IosBeatTapState {
         val numBuffers = list.mNumberBuffers.toInt()
         if (numBuffers <= 0 || frames <= 0) return
 
+        val eq = pendingEqSettings
+        eqProcessor.update(eq)
+        val applyEq = eq.enabled
+        val applyCross = crossoverActive
+        val loG = crossLowGain
+        val midG = crossMidGain
+        val hiG = crossHighGain
+        val modifySamples = applyEq || applyCross
+
         if (isFloat) {
             if (isNonInterleaved) {
-                val ptr0 = list.mBuffers[0].mData?.reinterpret<FloatVar>() ?: return
-                if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
-                for (i in 0 until frames) {
-                    ch0Scratch[i] = ptr0[i]
-                }
-                val ch1 = if (numBuffers >= 2) {
-                    val ptr1 = list.mBuffers[1].mData?.reinterpret<FloatVar>()
-                    if (ptr1 != null) {
-                        if (ch1Scratch.size < frames) ch1Scratch = FloatArray(frames)
+                if (modifySamples) {
+                    for (b in 0 until numBuffers) {
+                        val ptr = list.mBuffers[b].mData?.reinterpret<FloatVar>() ?: continue
+                        val ch = b.coerceAtMost(channels - 1)
                         for (i in 0 until frames) {
-                            ch1Scratch[i] = ptr1[i]
+                            var s = ptr[i]
+                            if (applyEq) s = eqProcessor.processSample(s, ch)
+                            if (applyCross) s = crossover.process(ch, s, loG, midG, hiG)
+                            ptr[i] = s
                         }
-                        ch1Scratch
+                    }
+                }
+                if (publishBeat) {
+                    val ptr0 = list.mBuffers[0].mData?.reinterpret<FloatVar>() ?: return
+                    if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
+                    for (i in 0 until frames) {
+                        ch0Scratch[i] = ptr0[i]
+                    }
+                    val ch1 = if (numBuffers >= 2) {
+                        val ptr1 = list.mBuffers[1].mData?.reinterpret<FloatVar>()
+                        if (ptr1 != null) {
+                            if (ch1Scratch.size < frames) ch1Scratch = FloatArray(frames)
+                            for (i in 0 until frames) {
+                                ch1Scratch[i] = ptr1[i]
+                            }
+                            ch1Scratch
+                        } else {
+                            null
+                        }
                     } else {
                         null
                     }
-                } else {
-                    null
+                    bassMeter.processFloatBuffer(ch0Scratch, ch1, frames)
                 }
-                bassMeter.processFloatBuffer(ch0Scratch, ch1, frames)
             } else {
                 val chCount = list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels)
                 val totalSamples = frames * chCount
                 val ptr = list.mBuffers[0].mData?.reinterpret<FloatVar>() ?: return
-                if (interleavedScratch.size < totalSamples) {
+                if (publishBeat && interleavedScratch.size < totalSamples) {
                     interleavedScratch = FloatArray(totalSamples)
                 }
-                for (i in 0 until totalSamples) {
-                    interleavedScratch[i] = ptr[i]
+                if (modifySamples) {
+                    var idx = 0
+                    for (f in 0 until frames) {
+                        for (c in 0 until chCount) {
+                            var s = ptr[idx]
+                            if (applyEq) s = eqProcessor.processSample(s, c)
+                            if (applyCross) s = crossover.process(c, s, loG, midG, hiG)
+                            ptr[idx] = s
+                            if (publishBeat) {
+                                interleavedScratch[idx] = s
+                            }
+                            idx++
+                        }
+                    }
+                } else if (publishBeat) {
+                    for (i in 0 until totalSamples) {
+                        interleavedScratch[i] = ptr[i]
+                    }
                 }
-                bassMeter.processInterleavedFloat(interleavedScratch, frames, chCount)
+                if (publishBeat) {
+                    bassMeter.processInterleavedFloat(interleavedScratch, frames, chCount)
+                }
             }
         } else if (isSignedInt16) {
             val chCount = if (isNonInterleaved) 1 else list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels)
-            val ptr0 = list.mBuffers[0].mData?.reinterpret<ShortVar>() ?: return
-            if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
-            if (isNonInterleaved) {
-                val ptr1 = if (numBuffers >= 2) list.mBuffers[1].mData?.reinterpret<ShortVar>() else null
-                for (i in 0 until frames) {
-                    val s0 = ptr0[i] / 32768f
-                    ch0Scratch[i] = if (ptr1 != null) 0.5f * (s0 + ptr1[i] / 32768f) else s0
-                }
-            } else {
-                var idx = 0
-                for (i in 0 until frames) {
-                    val s0 = ptr0[idx] / 32768f
-                    ch0Scratch[i] = if (chCount >= 2) 0.5f * (s0 + ptr0[idx + 1] / 32768f) else s0
-                    idx += chCount
+            if (modifySamples) {
+                if (isNonInterleaved) {
+                    for (b in 0 until numBuffers) {
+                        val ptr = list.mBuffers[b].mData?.reinterpret<ShortVar>() ?: continue
+                        val ch = b.coerceAtMost(channels - 1)
+                        for (i in 0 until frames) {
+                            var s = ptr[i] / 32768f
+                            if (applyEq) s = eqProcessor.processSample(s, ch)
+                            if (applyCross) s = crossover.process(ch, s, loG, midG, hiG)
+                            val q = (s * 32767f).toInt().coerceIn(-32768, 32767)
+                            ptr[i] = q.toShort()
+                        }
+                    }
+                } else {
+                    val ptr = list.mBuffers[0].mData?.reinterpret<ShortVar>() ?: return
+                    var idx = 0
+                    for (f in 0 until frames) {
+                        for (c in 0 until chCount) {
+                            var s = ptr[idx] / 32768f
+                            if (applyEq) s = eqProcessor.processSample(s, c)
+                            if (applyCross) s = crossover.process(c, s, loG, midG, hiG)
+                            val q = (s * 32767f).toInt().coerceIn(-32768, 32767)
+                            ptr[idx] = q.toShort()
+                            idx++
+                        }
+                    }
                 }
             }
-            bassMeter.processFloatBuffer(ch0Scratch, null, frames)
+            if (publishBeat) {
+                val ptr0 = list.mBuffers[0].mData?.reinterpret<ShortVar>() ?: return
+                if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
+                if (isNonInterleaved) {
+                    val ptr1 = if (numBuffers >= 2) list.mBuffers[1].mData?.reinterpret<ShortVar>() else null
+                    for (i in 0 until frames) {
+                        val s0 = ptr0[i] / 32768f
+                        ch0Scratch[i] = if (ptr1 != null) 0.5f * (s0 + ptr1[i] / 32768f) else s0
+                    }
+                } else {
+                    var idx = 0
+                    for (i in 0 until frames) {
+                        val s0 = ptr0[idx] / 32768f
+                        ch0Scratch[i] = if (chCount >= 2) 0.5f * (s0 + ptr0[idx + 1] / 32768f) else s0
+                        idx += chCount
+                    }
+                }
+                bassMeter.processFloatBuffer(ch0Scratch, null, frames)
+            }
         }
     }
 }

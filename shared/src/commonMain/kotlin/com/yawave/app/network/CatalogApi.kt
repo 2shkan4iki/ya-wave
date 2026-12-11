@@ -92,7 +92,7 @@ internal fun promotionCard(kind: String, item: JsonElement, genreResolver: (List
 }
 
 /** Trailer for an artist, album, or playlist. */
-suspend fun YaMusicApi.trailer(path: String): Result<Pair<String, List<Track>>> = runCatching {
+suspend fun YaMusicApi.trailer(path: String): Result<Pair<String, List<Track>>> = runSuspendCatching {
     val v = getRaw("/$path/trailer")
     val t = v.asObj()?.get("trailer") ?: v
     val title = t.asObj()?.get("title").asStr() ?: "Трейлер"
@@ -117,10 +117,10 @@ private fun parseChartTracks(v: JsonElement): List<ChartTrack> {
     }
 }
 
-suspend fun YaMusicApi.chartTracks(): Result<List<ChartTrack>> = runCatching {
-    val fromLanding3 = runCatching { get("/landing3/chart") }.getOrNull()?.let(::parseChartTracks).orEmpty()
-    if (fromLanding3.size > 15) return@runCatching fromLanding3
-    val fromLandingBlock = runCatching { getRaw("/landing/block/chart") }.getOrNull()?.let(::parseChartTracks).orEmpty()
+suspend fun YaMusicApi.chartTracks(): Result<List<ChartTrack>> = runSuspendCatching {
+    val fromLanding3 = runSuspendCatching { get("/landing3/chart") }.getOrNull()?.let(::parseChartTracks).orEmpty()
+    if (fromLanding3.size > 15) return@runSuspendCatching fromLanding3
+    val fromLandingBlock = runSuspendCatching { getRaw("/landing/block/chart") }.getOrNull()?.let(::parseChartTracks).orEmpty()
     listOf(fromLanding3, fromLandingBlock)
         .maxByOrNull { it.size }
         ?.takeIf { it.isNotEmpty() }
@@ -128,7 +128,7 @@ suspend fun YaMusicApi.chartTracks(): Result<List<ChartTrack>> = runCatching {
 }
 
 /** User search history returning tracks and entity cards. */
-suspend fun YaMusicApi.searchHistory(uid: String): Result<Pair<List<Track>, List<Card>>> = runCatching {
+suspend fun YaMusicApi.searchHistory(uid: String): Result<Pair<List<Track>, List<Card>>> = runSuspendCatching {
     val v = get(
         "/users/$uid/search-history",
         listOf("supportedTypes" to "artist,album,track,playlist,wave,podcast,podcast_episode"),
@@ -183,13 +183,13 @@ suspend fun YaMusicApi.searchHistory(uid: String): Result<Pair<List<Track>, List
     tracks to cards
 }
 
-suspend fun YaMusicApi.searchLanding(): Result<SearchLanding> = runCatching {
-    val sug = runCatching { getRaw("/search/suggestions/q2v") }.getOrDefault(JsonNull)
-    val chart = runCatching { getRaw("/landing/block/chart") }.getOrDefault(JsonNull)
-    val mixes = cards(runCatching { getRaw("/landing/block/mixes/mixes_music") }.getOrDefault(JsonNull))
-    val missed = cards(runCatching { getRaw("/landing/block/editorial/compilation/foreign") }.getOrDefault(JsonNull))
-    val newPlaylists = cards(runCatching { getRaw("/landing-blocks/new-playlists") }.getOrDefault(JsonNull))
-    val history = cards(runCatching { getRaw("/landing-blocks/history") }.getOrDefault(JsonNull))
+suspend fun YaMusicApi.searchLanding(): Result<SearchLanding> = runSuspendCatching {
+    val sug = runSuspendCatching { getRaw("/search/suggestions/q2v") }.getOrDefault(JsonNull)
+    val chart = runSuspendCatching { getRaw("/landing/block/chart") }.getOrDefault(JsonNull)
+    val mixes = cards(runSuspendCatching { getRaw("/landing/block/mixes/mixes_music") }.getOrDefault(JsonNull))
+    val missed = cards(runSuspendCatching { getRaw("/landing/block/editorial/compilation/foreign") }.getOrDefault(JsonNull))
+    val newPlaylists = cards(runSuspendCatching { getRaw("/landing-blocks/new-playlists") }.getOrDefault(JsonNull))
+    val history = cards(runSuspendCatching { getRaw("/landing-blocks/history") }.getOrDefault(JsonNull))
     SearchLanding(
         suggestions = sug.asObj()?.get("items").asArr().orEmpty().mapNotNull { it.asObj()?.get("query").asStr() },
         mixes = mixes,
@@ -200,16 +200,16 @@ suspend fun YaMusicApi.searchLanding(): Result<SearchLanding> = runCatching {
     )
 }
 
-suspend fun YaMusicApi.artistFull(id: String): Result<ArtistFull> = runCatching {
+suspend fun YaMusicApi.artistFull(id: String): Result<ArtistFull> = runSuspendCatching {
     val info = getRaw("/artists/$id/info")
     val a = info.asObj()?.get("artist")?.let(::parseArtist) ?: error("нет данных об исполнителе")
-    val tracks = runCatching { getRaw("/artists/$id/tracks") }.getOrDefault(JsonNull)
-    val fam = runCatching {
+    val tracks = runSuspendCatching { getRaw("/artists/$id/tracks") }.getOrDefault(JsonNull)
+    val fam = runSuspendCatching {
         getRaw("/artists/$id/familiar-you/info?withWaveInfo=true&withCollectionInfo=true")
     }.getOrDefault(JsonNull)
 
     suspend fun block(b: String): List<Card> =
-        cards(runCatching { getRaw("/artists/$id/blocks/$b") }.getOrDefault(JsonNull))
+        cards(runSuspendCatching { getRaw("/artists/$id/blocks/$b") }.getOrDefault(JsonNull))
 
     fun byYear(list: List<Card>): List<Card> =
         list.sortedByDescending { c -> c.year.take(4).toIntOrNull() ?: 0 }
@@ -229,17 +229,17 @@ suspend fun YaMusicApi.artistFull(id: String): Result<ArtistFull> = runCatching 
         playlists = block("artist-playlists"),
         compilations = block("artist-compilations"),
         similar = block("similar-artists"),
-        release = runCatching { getRaw("/artists/$id/blocks/artist-release") }.getOrNull()?.let(::releaseCard),
+        release = runSuspendCatching { getRaw("/artists/$id/blocks/artist-release") }.getOrNull()?.let(::releaseCard),
     )
 }
 
 /** Full landing block content, first page of 100 cards. */
-suspend fun YaMusicApi.blockEntities(id: String): Result<List<Card>> = runCatching {
+suspend fun YaMusicApi.blockEntities(id: String): Result<List<Card>> = runSuspendCatching {
     cards(getRaw("/landing/block/$id/entities?page=0&pageSize=100"))
 }
 
 /** Podcast subcategory title and albums. */
-suspend fun YaMusicApi.nonmusicCategory(id: String): Result<Pair<String, List<Card>>> = runCatching {
+suspend fun YaMusicApi.nonmusicCategory(id: String): Result<Pair<String, List<Card>>> = runSuspendCatching {
     val v = getRaw("/non-music/category/$id/albums")
     val ids = v.asObj()?.get("albums").asArr().orEmpty().mapNotNull(::s)
     val resultCards = mutableListOf<Card>()
@@ -251,7 +251,7 @@ suspend fun YaMusicApi.nonmusicCategory(id: String): Result<Pair<String, List<Ca
 }
 
 /** User bookshelf with recently played and saved items. */
-suspend fun YaMusicApi.bookshelf(): Result<List<Pair<String, List<Card>>>> = runCatching {
+suspend fun YaMusicApi.bookshelf(): Result<List<Pair<String, List<Card>>>> = runSuspendCatching {
     listOf("recently-played", "liked").map { part ->
         val v = getRaw("/non-music/bookshelf/$part")
         val list = v.asObj()?.get("entities").asArr().orEmpty()
@@ -262,7 +262,7 @@ suspend fun YaMusicApi.bookshelf(): Result<List<Pair<String, List<Card>>>> = run
 }
 
 /** New podcast episodes from the bookshelf. */
-suspend fun YaMusicApi.newEpisodes(): Result<Pair<String, List<Track>>> = runCatching {
+suspend fun YaMusicApi.newEpisodes(): Result<Pair<String, List<Track>>> = runSuspendCatching {
     val v = getRaw("/non-music/new-episodes")
     val tracks = v.asObj()?.get("blocks").asArr().orEmpty()
         .flatMap { b -> b.asObj()?.get("entities").asArr().orEmpty() }
@@ -271,7 +271,7 @@ suspend fun YaMusicApi.newEpisodes(): Result<Pair<String, List<Track>>> = runCat
 }
 
 /** Tag collection title and playlists. */
-suspend fun YaMusicApi.tagPlaylists(id: String): Result<Pair<String, List<Card>>> = runCatching {
+suspend fun YaMusicApi.tagPlaylists(id: String): Result<Pair<String, List<Card>>> = runSuspendCatching {
     val v = getRaw("/tags/$id/playlist-ids")
     val title = v.pointer("/tag/name").asStr() ?: ""
     val ids = v.asObj()?.get("ids").asArr().orEmpty().mapNotNull { x ->
@@ -279,7 +279,7 @@ suspend fun YaMusicApi.tagPlaylists(id: String): Result<Pair<String, List<Card>>
         val kind = s(x.asObj()?.get("kind")) ?: return@mapNotNull null
         "$uid:$kind"
     }
-    if (ids.isEmpty()) return@runCatching title to emptyList()
+    if (ids.isEmpty()) return@runSuspendCatching title to emptyList()
     val plResp = getRaw("/playlists?resumeStream=false&playlistIds=${ids.joinToString(",")}")
     val list = plResp.asObj()?.get("playlists").asArr().orEmpty().mapNotNull { x ->
         val p = parsePlaylist(x) ?: return@mapNotNull null
@@ -289,7 +289,7 @@ suspend fun YaMusicApi.tagPlaylists(id: String): Result<Pair<String, List<Card>>
 }
 
 /** Promotion post with title, description, and linked cards. */
-suspend fun YaMusicApi.promotion(id: String): Result<Triple<String, String, List<Card>>> = runCatching {
+suspend fun YaMusicApi.promotion(id: String): Result<Triple<String, String, List<Card>>> = runSuspendCatching {
     val v = getRaw("/feed/promotions/$id")
     val kind = strOf(v, "promotionType")
     val items = v.asObj()?.get(kind).asArr().orEmpty()
@@ -298,12 +298,12 @@ suspend fun YaMusicApi.promotion(id: String): Result<Triple<String, String, List
 }
 
 /** Artist albums by section: `discography-albums`, `direct-albums`, or `also-albums`. */
-suspend fun YaMusicApi.artistAlbums(id: String, path: String): Result<List<Card>> = runCatching {
+suspend fun YaMusicApi.artistAlbums(id: String, path: String): Result<List<Card>> = runSuspendCatching {
     val v = getRaw("/artists/$id/$path?page=0&page-size=200&sort-by=year")
     v.asObj()?.get("albums").asArr().orEmpty().mapNotNull(::parseAlbum).map(::albumCard)
 }
 
-suspend fun YaMusicApi.labelAlbums(id: String, limit: Int, byPopularity: Boolean): Result<List<Card>> = runCatching {
+suspend fun YaMusicApi.labelAlbums(id: String, limit: Int, byPopularity: Boolean): Result<List<Card>> = runSuspendCatching {
     val sort = if (byPopularity) "rating" else "year"
     val v = get(
         "/labels/$id/albums",
@@ -312,30 +312,30 @@ suspend fun YaMusicApi.labelAlbums(id: String, limit: Int, byPopularity: Boolean
     v.asObj()?.get("albums").asArr().orEmpty().mapNotNull(::parseAlbum).map(::albumCard)
 }
 
-suspend fun YaMusicApi.labelArtists(id: String, limit: Int): Result<List<Card>> = runCatching {
+suspend fun YaMusicApi.labelArtists(id: String, limit: Int): Result<List<Card>> = runSuspendCatching {
     val v = get("/labels/$id/artists", listOf("page" to "0", "pageSize" to limit.toString()))
     v.asObj()?.get("artists").asArr().orEmpty().mapNotNull(::parseArtist).map { artistCard(it, ::genreNames) }
 }
 
-suspend fun YaMusicApi.similarArtists(id: String): Result<List<Card>> = runCatching {
+suspend fun YaMusicApi.similarArtists(id: String): Result<List<Card>> = runSuspendCatching {
     val v = getRaw("/artists/$id/similar")
     v.asObj()?.get("similarArtists").asArr().orEmpty().mapNotNull(::parseArtist).map { artistCard(it, ::genreNames) }
 }
 
 /** Similar tracks for a given track ID. */
-suspend fun YaMusicApi.similarTracks(trackId: String): Result<List<Track>> = runCatching {
+suspend fun YaMusicApi.similarTracks(trackId: String): Result<List<Track>> = runSuspendCatching {
     val v = get("/tracks/$trackId/similar")
     v.asObj()?.get("similarTracks").asArr().orEmpty().mapNotNull(::parseTrack)
 }
 
 /** Artist brief info and monthly listener count. */
-suspend fun YaMusicApi.artistBrief(id: String): Result<Pair<Artist, Long?>> = runCatching {
+suspend fun YaMusicApi.artistBrief(id: String): Result<Pair<Artist, Long?>> = runSuspendCatching {
     val info = getRaw("/artists/$id/brief-info")
     val a = info.asObj()?.get("artist")?.let(::parseArtist) ?: error("нет данных об исполнителе")
     a to info.pointer("/stats/lastMonthListeners").asLong()
 }
 
-suspend fun YaMusicApi.tracks(ids: List<String>): Result<List<Track>> = runCatching {
+suspend fun YaMusicApi.tracks(ids: List<String>): Result<List<Track>> = runSuspendCatching {
     val out = mutableListOf<Track>()
     for (chunk in ids.chunked(250)) {
         val v = send(HttpMethod.Post, "/tracks", form = listOf("track-ids" to chunk.joinToString(",")))
@@ -344,7 +344,7 @@ suspend fun YaMusicApi.tracks(ids: List<String>): Result<List<Track>> = runCatch
     out
 }
 
-suspend fun YaMusicApi.search(text: String, kind: String = "all"): Result<SearchResult> = runCatching {
+suspend fun YaMusicApi.search(text: String, kind: String = "all"): Result<SearchResult> = runSuspendCatching {
     val v = get("/search", listOf("text" to text, "type" to kind, "page" to "0", "nocorrect" to "false"))
     SearchResult(
         tracks = results(v, "tracks", ::parseTrack),
@@ -365,7 +365,7 @@ suspend fun YaMusicApi.sendSearchFeedback(
     blockPosition: Int = 0,
     position: Int = 0,
     page: Int = 0,
-): Result<Unit> = runCatching {
+): Result<Unit> = runSuspendCatching {
     val nowIso = ApiCrypto.isoNow()
     val body = buildJsonObject {
         put("blockType", blockType)
@@ -384,7 +384,7 @@ suspend fun YaMusicApi.sendSearchFeedback(
 }
 
 /** Search suggestions with best match and query completions. */
-suspend fun YaMusicApi.searchSuggest(part: String): Result<Pair<Card?, List<String>>> = runCatching {
+suspend fun YaMusicApi.searchSuggest(part: String): Result<Pair<Card?, List<String>>> = runSuspendCatching {
     val v = get("/search/suggest", listOf("part" to part))
     val best = v.asObj()?.get("best")?.asObj()?.let { b ->
         val item = b["result"] ?: return@let null
@@ -409,7 +409,7 @@ suspend fun YaMusicApi.searchSuggest(part: String): Result<Pair<Card?, List<Stri
 }
 
 /** Genre display names, loaded once per session. */
-suspend fun YaMusicApi.loadGenres(): Result<Unit> = runCatching {
+suspend fun YaMusicApi.loadGenres(): Result<Unit> = runSuspendCatching {
     if (genresMap.isEmpty()) {
         val out = mutableMapOf<String, String>()
         collectGenres(get("/genres"), out)
@@ -418,7 +418,7 @@ suspend fun YaMusicApi.loadGenres(): Result<Unit> = runCatching {
 }
 
 /** Familiar tracks for an artist: collection tracks followed by My Vibe history. */
-suspend fun YaMusicApi.artistFamiliar(id: String): Result<List<Track>> = runCatching {
+suspend fun YaMusicApi.artistFamiliar(id: String): Result<List<Track>> = runSuspendCatching {
     val v = getRaw("/artists/$id/familiar-you?waveTracksLimit=100&collectionTracksLimit=100&collectionAlbumsLimit=20")
     val seen = mutableSetOf<String>()
     val out = mutableListOf<Track>()
@@ -431,19 +431,19 @@ suspend fun YaMusicApi.artistFamiliar(id: String): Result<List<Track>> = runCatc
     out
 }
 
-suspend fun YaMusicApi.artistTracks(id: String): Result<List<Track>> = runCatching {
+suspend fun YaMusicApi.artistTracks(id: String): Result<List<Track>> = runSuspendCatching {
     collectArtistTracks { page -> getRaw("/artists/$id/tracks?page=$page&page-size=100") }
 }
 
-suspend fun YaMusicApi.album(id: String): Result<Pair<Album, List<Track>>> = runCatching {
+suspend fun YaMusicApi.album(id: String): Result<Pair<Album, List<Track>>> = runSuspendCatching {
     if (FckCensorService.enabled) {
-        runCatching { FckCensorService.ensureLoaded() }
+        runSuspendCatching { FckCensorService.ensureLoaded() }
     }
     val albumOv = FckCensorService.albumOverride(id)
     val remoteRes = if (albumOv?.virtual == true) {
         Result.failure(IllegalStateException("virtual album"))
     } else {
-        runCatching { get("/albums/$id/with-tracks") }
+        runSuspendCatching { get("/albums/$id/with-tracks") }
     }
     val remoteJson = remoteRes.getOrNull()
 
@@ -479,7 +479,7 @@ suspend fun YaMusicApi.album(id: String): Result<Pair<Album, List<Track>>> = run
 
     val baseVols = remoteJson?.let(::albumVolumes).orEmpty()
     if (albumOv == null || albumOv.volumes.isEmpty()) {
-        return@runCatching album to flattenAlbumVolumes(baseVols)
+        return@runSuspendCatching album to flattenAlbumVolumes(baseVols)
     }
 
     val existingById = baseVols.flatMap { it.second }.associateBy { it.id }
@@ -488,7 +488,7 @@ suspend fun YaMusicApi.album(id: String): Result<Pair<Album, List<Track>>> = run
         tid !in existingById && FckCensorService.trackOverride(tid)?.virtual != true
     }
     val fetchedById = if (missingIds.isNotEmpty()) {
-        runCatching { tracks(missingIds).getOrDefault(emptyList()) }
+        runSuspendCatching { tracks(missingIds).getOrDefault(emptyList()) }
             .getOrDefault(emptyList())
             .associateBy { it.id }
     } else {
@@ -559,19 +559,19 @@ suspend fun YaMusicApi.album(id: String): Result<Pair<Album, List<Track>>> = run
 }
 
 /** Resolve a clip `playerId` by clip ID. */
-suspend fun YaMusicApi.clipPlayerId(clipId: String): Result<String?> = runCatching {
+suspend fun YaMusicApi.clipPlayerId(clipId: String): Result<String?> = runSuspendCatching {
     val v = get("/clips", listOf("clip-ids" to clipId))
     v.asArr()?.firstOrNull()?.asObj()?.get("playerId").asStr()?.takeIf { it.isNotEmpty() }
 }
 
 /** Fetch track lyrics with LRCLIB fallback. */
-suspend fun YaMusicApi.lyricsFor(track: Track): Result<Lyrics> = runCatching {
+suspend fun YaMusicApi.lyricsFor(track: Track): Result<Lyrics> = runSuspendCatching {
     if (hasPlusKnownFalse) {
-        return@runCatching lrclib.fetch(track.id, track.title, track.artists, track.albumTitle, track.durationMs)
+        return@runSuspendCatching lrclib.fetch(track.id, track.title, track.artists, track.albumTitle, track.durationMs)
             ?: Lyrics()
     }
     if (!lrclib.enabled) {
-        return@runCatching lyrics(track.id).getOrThrow()
+        return@runSuspendCatching lyrics(track.id).getOrThrow()
     }
     val yandex = lyrics(track.id)
     yandex.fold(
@@ -589,14 +589,14 @@ suspend fun YaMusicApi.lyricsFor(track: Track): Result<Lyrics> = runCatching {
     )
 }
 
-suspend fun YaMusicApi.lyrics(trackId: String): Result<Lyrics> = runCatching {
+suspend fun YaMusicApi.lyrics(trackId: String): Result<Lyrics> = runSuspendCatching {
     val ts = currentEpochSeconds().toString()
     val sg = ApiCrypto.sign("$trackId$ts")
-    val vResult = runCatching {
+    val vResult = runSuspendCatching {
         get("/tracks/$trackId/lyrics", listOf("format" to "LRC", "timeStamp" to ts, "sign" to sg))
     }
     val v = vResult.getOrElse { err ->
-        if (err.message?.startsWith("HTTP 404") == true) return@runCatching Lyrics()
+        if (err.message?.startsWith("HTTP 404") == true) return@runSuspendCatching Lyrics()
         throw err
     }
     val url = v.asObj()?.get("downloadUrl").asStr() ?: error("нет ссылки на текст")
@@ -606,7 +606,7 @@ suspend fun YaMusicApi.lyrics(trackId: String): Result<Lyrics> = runCatching {
     }
     val text = resp.bodyAsText()
     if (isPlusLyricsStub(text)) {
-        return@runCatching Lyrics()
+        return@runSuspendCatching Lyrics()
     }
     val writers = v.asObj()?.get("writers").asArr().orEmpty().mapNotNull { it.asStr() }.joinToString(", ")
     val source = v.pointer("/major/prettyName").asStr() ?: ""
@@ -619,12 +619,12 @@ suspend fun YaMusicApi.lyrics(trackId: String): Result<Lyrics> = runCatching {
 }
 
 /** Track recording credits. */
-suspend fun YaMusicApi.trackCredits(id: String): Result<List<Pair<String, String>>> = runCatching {
+suspend fun YaMusicApi.trackCredits(id: String): Result<List<Pair<String, String>>> = runSuspendCatching {
     parseCredits(get("/tracks/$id/credits"))
 }
 
 /** Full track info including episode or chapter description and album. */
-suspend fun YaMusicApi.trackFullInfo(id: String, albumId: String? = null): Result<TrackInfo> = runCatching {
+suspend fun YaMusicApi.trackFullInfo(id: String, albumId: String? = null): Result<TrackInfo> = runSuspendCatching {
     val path = if (albumId != null) "/tracks/$id:$albumId/full-info" else "/tracks/$id/full-info"
     val v = get(path)
     val t = v.asObj()?.get("track") ?: v
@@ -637,7 +637,7 @@ suspend fun YaMusicApi.trackFullInfo(id: String, albumId: String? = null): Resul
 }
 
 /** Plain-text episode supplement description. */
-suspend fun YaMusicApi.trackSupplement(id: String): Result<String> = runCatching {
+suspend fun YaMusicApi.trackSupplement(id: String): Result<String> = runSuspendCatching {
     val v = get("/tracks/$id/supplement")
     plainText(strOf(v, "description"))
 }

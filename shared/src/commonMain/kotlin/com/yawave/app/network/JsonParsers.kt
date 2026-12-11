@@ -581,10 +581,17 @@ object JsonParsers {
                 val isDuoWave = stationId.startsWith("multivibe:") ||
                     header.contains("на двоих", ignoreCase = true) ||
                     title.contains("на двоих", ignoreCase = true)
+                val memberCovers = d.asObj()?.get("members").asArr().orEmpty()
+                    .mapNotNull { m -> s(m.pointer("/cover/uri")) }
+                val agentCovers = d.pointer("/agent/covers").asArr().orEmpty()
+                    .mapNotNull { c -> c.asObj()?.get("uri").asStr() ?: s(c) }
+                val primaryCover = cover("/agent/cover/uri") ?: cover("/backgroundImageUrl")
+                val allCovers = (memberCovers + agentCovers + listOfNotNull(primaryCover)).distinct()
                 Pin(
                     title = title,
                     subtitle = header,
-                    cover = cover("/agent/cover/uri") ?: cover("/backgroundImageUrl"),
+                    cover = primaryCover ?: allCovers.firstOrNull(),
+                    covers = allCovers,
                     round = isDuoWave,
                     target = "station:$stationId",
                 )

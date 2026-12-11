@@ -634,13 +634,23 @@ private struct LandingBlockSectionView: View {
     }
 
     private func buildMoreAction(cards: [LCard]) -> (() -> Void)? {
-        if let moreTarget = def.moreTarget, !moreTarget.isEmpty {
+        let isExternalTarget: (String) -> Bool = { target in
+            let t = target.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.hasPrefix("url:") || t.hasPrefix("http://") || t.hasPrefix("https://")
+        }
+        let allowExternalBrowser = def.kind == "DONATIONS" || def.kind.hasPrefix("CONCERTS")
+
+        if let moreTarget = def.moreTarget, !moreTarget.isEmpty,
+           allowExternalBrowser || !isExternalTarget(moreTarget) || cards.isEmpty {
             return { store.openTarget(target: moreTarget, title: resolvedTitle) }
         }
-        if let blockTarget = block.target, !blockTarget.isEmpty {
+        if let blockTarget = block.target, !blockTarget.isEmpty,
+           allowExternalBrowser || !isExternalTarget(blockTarget) || cards.isEmpty {
             return { store.openTarget(target: blockTarget, title: resolvedTitle) }
         }
-        if def.more || (cards.count > 6 && !isWaveBlock && def.kind != "DONATIONS") {
+        let hasSuppressedExternalTarget =
+            (def.moreTarget.map(isExternalTarget) == true) || (block.target.map(isExternalTarget) == true)
+        if def.more || hasSuppressedExternalTarget || (cards.count > 6 && !isWaveBlock && def.kind != "DONATIONS") {
             let gridCards = cards.map { c in
                 Card(
                     title: c.title,

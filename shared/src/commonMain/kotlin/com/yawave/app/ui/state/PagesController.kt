@@ -73,6 +73,7 @@ import com.yawave.app.network.WaveHelpers
 import com.yawave.app.network.waveSession
 import com.yawave.app.network.waveSettingGroups
 import com.yawave.app.network.wheel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -98,6 +99,7 @@ internal class PagesController(
             store.api.searchLanding().onSuccess { landing ->
                 store._state.update { it.copy(search = it.search.copy(landing = landing, loading = false)) }
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 store._state.update { it.copy(search = it.search.copy(loading = false, error = err.message)) }
             }
         }
@@ -178,11 +180,11 @@ internal class PagesController(
     }
 
     fun updateSearchQuery(query: String) {
-        store._state.update { it.copy(search = it.search.copy(query = query)) }
+        store._state.update { it.copy(search = it.search.copy(query = query, error = null)) }
         searchJob?.cancel()
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
-            store._state.update { it.copy(search = it.search.copy(result = null, suggestions = emptyList(), loading = false)) }
+            store._state.update { it.copy(search = it.search.copy(result = null, suggestions = emptyList(), loading = false, error = null)) }
             return
         }
         searchJob = store.scope.launch {
@@ -190,10 +192,11 @@ internal class PagesController(
             store.api.searchSuggest(trimmed).onSuccess { (_, suggests) ->
                 store._state.update { it.copy(search = it.search.copy(suggestions = suggests)) }
             }
-            store._state.update { it.copy(search = it.search.copy(loading = true)) }
+            store._state.update { it.copy(search = it.search.copy(loading = true, error = null)) }
             store.api.search(trimmed).onSuccess { res ->
-                store._state.update { it.copy(search = it.search.copy(result = res, loading = false)) }
+                store._state.update { it.copy(search = it.search.copy(result = res, loading = false, error = null)) }
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 store._state.update { it.copy(search = it.search.copy(loading = false, error = err.message)) }
             }
         }
@@ -424,6 +427,7 @@ internal class PagesController(
                 if (store._state.value.artistPage.id != id) return@onSuccess
                 store._state.update { it.copy(artistPage = ArtistPageUiState(id = id, data = full)) }
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 if (store._state.value.artistPage.id != id) return@onFailure
                 store._state.update { it.copy(artistPage = ArtistPageUiState(id = id, error = err.message)) }
             }

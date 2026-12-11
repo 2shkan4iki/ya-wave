@@ -29,28 +29,28 @@ import kotlinx.serialization.json.put
  */
 
 /** Load a landing skeleton and its tab metadata. */
-suspend fun YaMusicApi.landingSkeleton(id: String): Result<Skeleton> = runCatching {
+suspend fun YaMusicApi.landingSkeleton(id: String): Result<Skeleton> = runSuspendCatching {
     val v = getRaw("/landing/skeleton/$id?showWizard=false")
     val tabsUri = v.asObj()?.get("blocks").asArr().orEmpty()
         .firstNotNullOfOrNull { b -> b.pointer("/data/source/uri").asStr()?.takeIf { it.endsWith("/tabs") } }
-    val tabs = tabsUri?.let { u -> runCatching { getRaw(u) }.getOrNull() }
+    val tabs = tabsUri?.let { u -> runSuspendCatching { getRaw(u) }.getOrNull() }
     LandingParser.parseSkeleton(v, tabs)
 }
 
 /** Load an individual landing block by its source URI. */
-suspend fun YaMusicApi.landingBlock(kind: String, uri: String): Result<LBlock> = runCatching {
+suspend fun YaMusicApi.landingBlock(kind: String, uri: String): Result<LBlock> = runSuspendCatching {
     LandingParser.parseBlock(kind, getRaw(uri))
 }
 
 /** Load the full entity list for a landing block. */
-suspend fun YaMusicApi.landingBlockEntities(kind: String, id: String): Result<LBlock> = runCatching {
+suspend fun YaMusicApi.landingBlockEntities(kind: String, id: String): Result<LBlock> = runSuspendCatching {
     LandingParser.parseBlock(kind, getRaw("/landing/block/$id/entities?page=0&pageSize=100"))
 }
 
 private const val HISTORY_MAX_TRACKS = 1000
 
 /** Load user listening history grouped by day. */
-suspend fun YaMusicApi.history(): Result<List<HistoryDay>> = runCatching {
+suspend fun YaMusicApi.history(): Result<List<HistoryDay>> = runSuspendCatching {
     val raw = getRaw("/music-history?fullModelsCount=50")
     val trimmed = trimHistory(raw)
     val filled = fillHistory(this, trimmed)
@@ -110,7 +110,7 @@ private suspend fun fillHistory(api: YaMusicApi, v: JsonElement): JsonElement {
 
     val got = mutableMapOf<String, JsonElement>()
     for (chunk in want.chunked(200)) {
-        val resp = runCatching {
+        val resp = runSuspendCatching {
             api.postRaw("/music-history/items", buildJsonObject { put("items", JsonArray(chunk)) })
         }.getOrNull() ?: break
         for (it in resp.asObj()?.get("items").asArr().orEmpty()) {

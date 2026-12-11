@@ -723,13 +723,20 @@ private fun LandingBlockView(
                 def.kind == "CONTINUE_LISTEN" -> strings.continueListen
                 else -> def.kind
             }
-            val moreTarget = def.moreTarget?.takeIf { it.isNotBlank() } ?: block.target?.takeIf { it.isNotBlank() }
+            val rawMoreTarget = def.moreTarget?.takeIf { it.isNotBlank() } ?: block.target?.takeIf { it.isNotBlank() }
+            val isExternalUrlTarget = rawMoreTarget?.let {
+                it.startsWith("url:") || it.startsWith("http://") || it.startsWith("https://")
+            } == true
+            val preferGridInsteadOfBrowser = isExternalUrlTarget &&
+                cards.isNotEmpty() &&
+                !isDonations &&
+                !def.kind.startsWith("CONCERTS")
             val onMoreClick: (() -> Unit)? = when {
-                !moreTarget.isNullOrBlank() -> {
-                    { store.openTarget(moreTarget, resolvedTitle) }
+                !rawMoreTarget.isNullOrBlank() && !preferGridInsteadOfBrowser -> {
+                    { store.openTarget(rawMoreTarget, resolvedTitle) }
                 }
 
-                def.more && cards.isNotEmpty() -> {
+                (def.more || preferGridInsteadOfBrowser) && cards.isNotEmpty() -> {
                     { store.openGrid(resolvedTitle, asGridCards) }
                 }
 

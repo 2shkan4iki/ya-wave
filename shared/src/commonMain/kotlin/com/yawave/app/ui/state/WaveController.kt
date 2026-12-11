@@ -72,6 +72,7 @@ import com.yawave.app.network.WaveHelpers
 import com.yawave.app.network.waveSession
 import com.yawave.app.network.waveSettingGroups
 import com.yawave.app.network.wheel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -192,6 +193,7 @@ internal class WaveController(
                     maybeFetchMoreWaveTracks()
                 }
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 if (reqGen != store.waveGeneration) return@onFailure
                 store._state.update { it.copy(wave = it.wave.copy(loading = false, error = err.message)) }
                 store.showToast(err.message ?: store.strings.waveStartFailed)
@@ -287,6 +289,7 @@ internal class WaveController(
                     store.selectQueueIndex(oldSize)
                 }
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 if (reqGen != store.waveGeneration) return@onFailure
                 if (store.pendingWaveAdvance) {
                     store.pendingWaveAdvance = false
@@ -326,6 +329,7 @@ internal class WaveController(
                     )
                 }
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 store._state.update {
                     it.copy(
                         wave = it.wave.copy(

@@ -192,6 +192,7 @@ class AppStore(
     private val waveController = WaveController(this)
     private val libraryController = LibraryController(this)
     private val pagesController = PagesController(this)
+    private val clipsApi by lazy { com.yawave.app.network.ClipsApi(api.client) }
 
     private var tickerJob: Job? = null
     private var audioObserverJob: Job? = null
@@ -589,6 +590,19 @@ class AppStore(
             NavDirection.Forward
         }
         applyRoute(next, direction)
+    }
+
+    fun syncToTabRoot(route: AppRoute) {
+        if (!isTopLevelNavRoute(route)) return
+        router.navigate(route)
+        _state.update {
+            it.copy(
+                route = route,
+                navDirection = NavDirection.Back,
+                canBack = router.canBack,
+                canForward = router.canForward,
+            )
+        }
     }
 
     private fun isTopLevelNavRoute(route: AppRoute): Boolean = when (route) {
@@ -1217,6 +1231,34 @@ class AppStore(
             maybeFetchMoreWaveTracks(advanceOnArrival = true)
         }
     }
+
+    fun prevTrackCandidate(): Track? {
+        val p = _state.value.player
+        if (p.queue.isEmpty()) return null
+        val idx = computePrevIndex(p) ?: return null
+        return p.queue.getOrNull(idx)
+    }
+
+    fun nextTrackCandidate(): Track? {
+        val p = _state.value.player
+        if (p.queue.isEmpty()) return null
+        val idx = computeNextIndex(p, reshuffleOnWrap = false) ?: return null
+        return p.queue.getOrNull(idx)
+    }
+
+    fun skipToPrevTrack() {
+        val p = _state.value.player
+        if (p.queue.isEmpty()) return
+        val prevIdx = computePrevIndex(p)
+        if (prevIdx == null || prevIdx == p.index) {
+            seekTo(0f)
+            return
+        }
+        selectQueueIndex(prevIdx)
+    }
+
+    suspend fun resolveWaveClipUrl(track: Track): String? =
+        clipsApi.resolveVideoUrl(api, track)
 
     fun prevTrack() {
         val p = _state.value.player
