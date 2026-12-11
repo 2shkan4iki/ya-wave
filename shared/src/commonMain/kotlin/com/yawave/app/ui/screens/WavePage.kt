@@ -437,6 +437,48 @@ internal fun resolveWaveStageArtistClick(
         ArtistClickAction.None
     }
 
+internal fun resolveWaveSourceLabel(
+    canPinWave: Boolean,
+    sourceTitle: String,
+    selectedName: String?,
+    myWaveLabel: String,
+    langCode: String,
+): String {
+    if (!canPinWave) return myWaveLabel
+    return sourceTitle.takeIf { it.isNotEmpty() }?.let { localizeWaveText(it, langCode) }
+        ?: selectedName
+        ?: myWaveLabel
+}
+
+internal fun resolveWaveTopHeaderLabel(
+    canPinWave: Boolean,
+    sourceTitle: String,
+    sourceLabel: String,
+    myWaveLabel: String,
+    langCode: String,
+): String {
+    if (!canPinWave) return myWaveLabel
+    val raw = localizeWaveText(sourceTitle, langCode).trim()
+    val stripped = raw
+        .removePrefix("Моя волна по ")
+        .removePrefix("My Vibe by ")
+        .trim()
+        .removeSurrounding("«", "»")
+    return stripped.ifBlank { sourceLabel }
+}
+
+internal fun resolveWaveStageTitle(
+    isPlayingWave: Boolean,
+    currentTrackArtists: String?,
+    topHeaderLabel: String,
+): String {
+    return if (isPlayingWave && !currentTrackArtists.isNullOrBlank()) {
+        currentTrackArtists
+    } else {
+        topHeaderLabel
+    }
+}
+
 @Composable
 fun WavePage(
     state: AppUiState,
@@ -452,18 +494,35 @@ fun WavePage(
     val currentTrack = state.player.currentTrack
     val isPlayingWave = state.player.isPlaying && currentTrack != null
     val selectedName = selected?.name?.takeIf { it.isNotEmpty() }?.let { localizeWaveText(it, strings.langCode) }
-    val sourceLabel = state.player.sourceTitle.takeIf { it.isNotEmpty() }?.let { localizeWaveText(it, strings.langCode) }
-        ?: selectedName
-        ?: strings.myWave
-    val stageTitle = if (isPlayingWave && currentTrack.artists.isNotBlank()) {
-        currentTrack.artists
-    } else {
-        selectedName ?: strings.myWave
+    val activeStation = wave.activeStation
+    val canPinWave = activeStation.isNotBlank() && activeStation != com.yawave.app.network.model.WAVE
+    val isWavePinned = canPinWave && state.pins.any { it.target == "station:$activeStation" }
+    val sourceLabel = resolveWaveSourceLabel(
+        canPinWave = canPinWave,
+        sourceTitle = state.player.sourceTitle,
+        selectedName = selectedName,
+        myWaveLabel = strings.myWave,
+        langCode = strings.langCode,
+    )
+    val topHeaderLabel = remember(canPinWave, state.player.sourceTitle, sourceLabel, strings.myWave, strings.langCode) {
+        resolveWaveTopHeaderLabel(
+            canPinWave = canPinWave,
+            sourceTitle = state.player.sourceTitle,
+            sourceLabel = sourceLabel,
+            myWaveLabel = strings.myWave,
+            langCode = strings.langCode,
+        )
     }
     val stageArtistAction = remember(isPlayingWave, currentTrack?.id, currentTrack?.artistList) {
         resolveWaveStageArtistClick(isPlayingWave = isPlayingWave, currentTrack = currentTrack)
     }
     var stageArtistPickerOpen by remember(currentTrack?.id, isPlayingWave) { mutableStateOf(false) }
+
+    val stageTitle = resolveWaveStageTitle(
+        isPlayingWave = isPlayingWave,
+        currentTrackArtists = currentTrack?.artists,
+        topHeaderLabel = topHeaderLabel,
+    )
     var tuneOpen by remember { mutableStateOf(false) }
     var volumeOpen by remember { mutableStateOf(false) }
     var volumeIconHovered by remember { mutableStateOf(false) }
@@ -480,18 +539,6 @@ fun WavePage(
             kotlinx.coroutines.delay(200)
             volumeOpen = false
         }
-    }
-    val activeStation = wave.activeStation
-    val canPinWave = activeStation.isNotBlank() && activeStation != com.yawave.app.network.model.WAVE
-    val isWavePinned = canPinWave && state.pins.any { it.target == "station:$activeStation" }
-    val topHeaderLabel = remember(state.player.sourceTitle, sourceLabel, strings.langCode) {
-        val raw = localizeWaveText(state.player.sourceTitle, strings.langCode).trim()
-        val stripped = raw
-            .removePrefix("Моя волна по ")
-            .removePrefix("My Vibe by ")
-            .trim()
-            .removeSurrounding("«", "»")
-        stripped.ifBlank { sourceLabel }
     }
 
     val isLiked = currentTrack?.id in state.likedTrackIds

@@ -463,4 +463,59 @@ class WaveAndUiParityTest {
         scope.cancel()
         api.close()
     }
+
+    @Test
+    fun waveDisplayTitlesUseMyWaveWhenNoCustomStationIsActive() {
+        val defaultSource = resolveWaveSourceLabel(
+            canPinWave = false,
+            sourceTitle = "",
+            selectedName = "Назад к привычному",
+            myWaveLabel = "Моя волна",
+            langCode = "ru",
+        )
+        val defaultTop = resolveWaveTopHeaderLabel(
+            canPinWave = false,
+            sourceTitle = "",
+            sourceLabel = defaultSource,
+            myWaveLabel = "Моя волна",
+            langCode = "ru",
+        )
+        val defaultStagePaused = resolveWaveStageTitle(
+            isPlayingWave = false,
+            currentTrackArtists = "UEKI, TOLCHONOV, glichery",
+            topHeaderLabel = defaultTop,
+        )
+        assertEquals("Моя волна", defaultSource)
+        assertEquals("Моя волна", defaultTop)
+        assertEquals("Моя волна", defaultStagePaused)
+
+        val defaultStagePlaying = resolveWaveStageTitle(
+            isPlayingWave = true,
+            currentTrackArtists = "UEKI, TOLCHONOV, glichery",
+            topHeaderLabel = defaultTop,
+        )
+        assertEquals("UEKI, TOLCHONOV, glichery", defaultStagePlaying)
+
+        val customSource = resolveWaveSourceLabel(
+            canPinWave = true,
+            sourceTitle = "Моя волна по «Linkin Park»",
+            selectedName = "Назад к привычному",
+            myWaveLabel = "Моя волна",
+            langCode = "ru",
+        )
+        val customTop = resolveWaveTopHeaderLabel(
+            canPinWave = true,
+            sourceTitle = "Моя волна по «Linkin Park»",
+            sourceLabel = customSource,
+            myWaveLabel = "Моя волна",
+            langCode = "ru",
+        )
+        val customStagePaused = resolveWaveStageTitle(
+            isPlayingWave = false,
+            currentTrackArtists = "Linkin Park",
+            topHeaderLabel = customTop,
+        )
+        assertEquals("Linkin Park", customTop)
+        assertEquals("Linkin Park", customStagePaused)
+    }
 }
