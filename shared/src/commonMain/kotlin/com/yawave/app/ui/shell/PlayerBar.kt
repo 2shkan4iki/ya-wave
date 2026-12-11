@@ -80,6 +80,7 @@ import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.nextHoverState
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.SoundSettingsDropdown
@@ -582,8 +583,9 @@ fun DesktopPlayerBar(
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
                                     when (event.type) {
-                                        PointerEventType.Enter, PointerEventType.Move -> volumeIconHovered = true
-                                        PointerEventType.Exit -> volumeIconHovered = false
+                                        PointerEventType.Enter, PointerEventType.Move, PointerEventType.Exit -> {
+                                            volumeIconHovered = event.nextHoverState(volumeIconHovered)
+                                        }
                                         PointerEventType.Scroll -> {
                                             val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
                                             if (dy != 0f) {

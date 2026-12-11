@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.yawave.app.ui.components.AccountDropdownMenu
 import com.yawave.app.ui.components.YaIconButton
+import com.yawave.app.ui.components.nextHoverState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -162,11 +163,7 @@ fun DesktopNavbar(
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        when (event.type) {
-                            PointerEventType.Enter, PointerEventType.Move -> sidebarHovered = true
-                            PointerEventType.Exit -> sidebarHovered = false
-                            else -> Unit
-                        }
+                        sidebarHovered = event.nextHoverState(sidebarHovered)
                     }
                 }
             }
@@ -362,11 +359,7 @@ fun DesktopNavbar(
                             awaitPointerEventScope {
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    when (event.type) {
-                                        PointerEventType.Enter, PointerEventType.Move -> pointerHovered = true
-                                        PointerEventType.Exit -> pointerHovered = false
-                                        else -> Unit
-                                    }
+                                    pointerHovered = event.nextHoverState(pointerHovered)
                                 }
                             }
                         }

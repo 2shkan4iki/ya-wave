@@ -302,11 +302,7 @@ fun CardTile(
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        when (event.type) {
-                            PointerEventType.Enter, PointerEventType.Move -> pointerHovered = true
-                            PointerEventType.Exit -> pointerHovered = false
-                            else -> Unit
-                        }
+                        pointerHovered = event.nextHoverState(pointerHovered)
                     }
                 }
             }

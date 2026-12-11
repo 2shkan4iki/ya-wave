@@ -703,6 +703,38 @@ class MobileLayoutLogicTest {
         mismatchApi.close()
     }
 
+    @Test
+    fun touchPointerMoveNeverSticksHoverStateWhileMouseHoverStillWorks() {
+        assertFalse(
+            com.yawave.app.ui.components.nextPointerHoverState(
+                currentHovered = false,
+                eventType = androidx.compose.ui.input.pointer.PointerEventType.Move,
+                pointerTypes = listOf(androidx.compose.ui.input.pointer.PointerType.Touch),
+            ),
+        )
+        assertFalse(
+            com.yawave.app.ui.components.nextPointerHoverState(
+                currentHovered = true,
+                eventType = androidx.compose.ui.input.pointer.PointerEventType.Enter,
+                pointerTypes = listOf(androidx.compose.ui.input.pointer.PointerType.Touch),
+            ),
+        )
+        assertTrue(
+            com.yawave.app.ui.components.nextPointerHoverState(
+                currentHovered = false,
+                eventType = androidx.compose.ui.input.pointer.PointerEventType.Move,
+                pointerTypes = listOf(androidx.compose.ui.input.pointer.PointerType.Mouse),
+            ),
+        )
+        assertFalse(
+            com.yawave.app.ui.components.nextPointerHoverState(
+                currentHovered = true,
+                eventType = androidx.compose.ui.input.pointer.PointerEventType.Exit,
+                pointerTypes = listOf(androidx.compose.ui.input.pointer.PointerType.Mouse),
+            ),
+        )
+    }
+
     private fun mockApi(responseForPath: (String) -> String): YaMusicApi {
         val engine = MockEngine { req ->
             val body = responseForPath(req.url.encodedPath)
