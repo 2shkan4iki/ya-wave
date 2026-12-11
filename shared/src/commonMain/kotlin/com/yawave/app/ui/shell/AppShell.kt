@@ -462,6 +462,7 @@ fun AppShell(
                                 onOpenFullscreen = { store.setFullscreen(true) },
                                 onPrev = store::prevTrack,
                                 onNext = store::nextTrack,
+                                onSeek = store::seekTo,
                             )
                         }
                         MobileNavbar(

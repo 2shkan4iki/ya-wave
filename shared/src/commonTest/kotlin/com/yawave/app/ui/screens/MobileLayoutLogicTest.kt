@@ -771,6 +771,19 @@ class MobileLayoutLogicTest {
         assertEquals(1, toastCount)
     }
 
+    @Test
+    fun miniPlayerHoldScrubProgressAndSwipeDisambiguationWorkCleanly() {
+        assertEquals(0f, com.yawave.app.ui.shell.computeMiniPlayerScrubProgress(-20f, 300f), 0.0001f)
+        assertEquals(0.5f, com.yawave.app.ui.shell.computeMiniPlayerScrubProgress(150f, 300f), 0.0001f)
+        assertEquals(1f, com.yawave.app.ui.shell.computeMiniPlayerScrubProgress(350f, 300f), 0.0001f)
+        assertEquals(0f, com.yawave.app.ui.shell.computeMiniPlayerScrubProgress(100f, 0f), 0.0001f)
+
+        assertTrue(com.yawave.app.ui.shell.shouldStartMiniPlayerSwipe(totalDx = -24f, totalDy = 4f, touchSlop = 8f))
+        assertTrue(com.yawave.app.ui.shell.shouldStartMiniPlayerSwipe(totalDx = 24f, totalDy = 4f, touchSlop = 8f))
+        assertFalse(com.yawave.app.ui.shell.shouldStartMiniPlayerSwipe(totalDx = 5f, totalDy = 2f, touchSlop = 8f))
+        assertFalse(com.yawave.app.ui.shell.shouldStartMiniPlayerSwipe(totalDx = 12f, totalDy = 20f, touchSlop = 8f))
+    }
+
     private fun mockApi(responseForPath: (String) -> String): YaMusicApi {
         val engine = MockEngine { req ->
             val body = responseForPath(req.url.encodedPath)
