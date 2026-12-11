@@ -243,6 +243,7 @@ private struct LandingBlockSectionView: View {
     let strings: AppStrings
 
     @State private var selectedSubTab: Int = 0
+    @Environment(\.prepareZoomSource) private var prepareZoomSource
 
     private var resolvedTitle: String {
         if !def.title.isEmpty && def.title != "CONTINUE_LISTEN" {
@@ -261,6 +262,10 @@ private struct LandingBlockSectionView: View {
         guard !block.tabs.isEmpty else { return [] }
         let idx = min(max(selectedSubTab, 0), block.tabs.count - 1)
         return (block.tabs[idx].third as? [LCard]) ?? []
+    }
+
+    private var isNewReleases: Bool {
+        def.kind == "NEW_RELEASES" || def.kind == "EDITORIAL_NEW_RELEASES"
     }
 
     private var isWaveBlock: Bool {
@@ -471,10 +476,27 @@ private struct LandingBlockSectionView: View {
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
+                LazyHStack(alignment: .top, spacing: isNewReleases ? 16 : 14) {
+                    ForEach(Array(cards.enumerated()), id: \.offset) { idx, card in
+                        let zoomID = "landing-\(skeletonId)-\(def.id)-\(idx)-\(card.target)"
                         if isWaveBlock {
                             wavePillCard(card)
+                        } else if isNewReleases {
+                            NewReleaseCardView(
+                                card: card,
+                                zoomID: zoomID,
+                                onOpen: {
+                                    if !card.target.isEmpty {
+                                        prepareZoomSource?(zoomID)
+                                        store.openTarget(target: card.target, title: card.title)
+                                    }
+                                },
+                                onPlay: {
+                                    if !card.target.isEmpty {
+                                        store.playTarget(target: card.target, title: card.title)
+                                    }
+                                }
+                            )
                         } else if card.date != nil || def.kind.hasPrefix("CONCERTS_") || def.kind == "VIEWED_CONCERTS" {
                             concertCard(card, width: 168)
                         } else {
@@ -668,6 +690,128 @@ private struct LandingBlockSectionView: View {
             return { store.openGrid(title: resolvedTitle, cards: gridCards, target: "") }
         }
         return nil
+    }
+}
+
+// MARK: - New Release Card (Item 16 — matches reference screenshot 3 & Kotlin NewReleaseCard)
+
+private struct NewReleaseCardView: View {
+    let card: LCard
+    let zoomID: String
+    let onOpen: () -> Void
+    let onPlay: () -> Void
+
+    private var artistPhoto: String? {
+        card.covers.first(where: { !$0.isEmpty })
+    }
+
+    private var albumCover: String? {
+        if card.covers.count > 1, !card.covers[1].isEmpty {
+            return card.covers[1]
+        }
+        return artistPhoto
+    }
+
+    private var barColor: Color {
+        if let rgb = card.bg ?? card.bg2 {
+            let r = Double(rgb.r) / 255.0
+            let g = Double(rgb.g) / 255.0
+            let b = Double(rgb.b) / 255.0
+            let luminance = 0.299 * r + 0.587 * g + 0.114 * b
+            let scale = luminance > 0.42 ? (0.36 / luminance) : 1.0
+            return Color(red: r * scale, green: g * scale, blue: b * scale)
+        }
+        return Color(red: 0.29, green: 0.25, blue: 0.22)
+    }
+
+    var body: some View {
+        let cardWidth: CGFloat = 248
+        let circleSize: CGFloat = 188
+
+        Button(action: onOpen) {
+            ZStack(alignment: .top) {
+                // Large circular artist photo with overlaid artist name
+                ZStack(alignment: .bottom) {
+                    CoverArtView(
+                        uri: artistPhoto,
+                        size: circleSize,
+                        isCircle: true,
+                        placeholderIcon: "person.fill"
+                    )
+
+                    LinearGradient(
+                        colors: [.clear, .black.opacity(0.76)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 92)
+
+                    if !card.subtitle.isEmpty {
+                        Text(card.subtitle)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(1)
+                            .padding(.horizontal, 18)
+                            .padding(.bottom, 22)
+                    }
+                }
+                .frame(width: circleSize, height: circleSize)
+                .clipShape(Circle())
+                .frame(maxWidth: .infinity, alignment: .center)
+
+                // Colored bottom album bar overlapping the bottom edge of the circle
+                HStack(spacing: 12) {
+                    CoverArtView(uri: albumCover, size: 60, cornerRadius: 10)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text(card.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+
+                            if card.explicit {
+                                Text("E")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .padding(.horizontal, 3)
+                                    .padding(.vertical, 1)
+                                    .background(Color.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+
+                        if !card.sub2.isEmpty {
+                            Text(card.sub2)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.78))
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Button(action: onPlay) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(barColor)
+                            .frame(width: 38, height: 38)
+                            .background(Color.white, in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 11)
+                .frame(width: cardWidth, height: 82)
+                .background(barColor, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+            .frame(width: cardWidth, height: circleSize + 64)
+            .matchedZoomSource(id: zoomID)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

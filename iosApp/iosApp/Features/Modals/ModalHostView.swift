@@ -195,22 +195,6 @@ private struct AccountMenuSheetView: View {
                                 Text(uiState.accountName.isEmpty ? strings.navProfile : uiState.accountName)
                                     .font(.headline)
                                     .lineLimit(1)
-
-                                if uiState.hasPlus {
-                                    Text("Plus")
-                                        .font(.caption2.weight(.bold))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(
-                                            LinearGradient(
-                                                colors: [.purple, .pink],
-                                                startPoint: .leading,
-                                                endPoint: .trailing
-                                            ),
-                                            in: Capsule()
-                                        )
-                                        .foregroundStyle(.white)
-                                }
                             }
 
                             if !uiState.accountLogin.isEmpty {
@@ -532,10 +516,13 @@ private struct SoundSettingsSheetView: View {
 
         return NavigationStack {
             List {
-                Section(strings.audioQuality) {
+                Section {
                     qualityRow(value: 0, title: strings.qualitySuperb, subtitle: strings.qualitySuperbDesc)
                     qualityRow(value: 1, title: strings.qualityOptimal, subtitle: strings.qualityOptimalDesc)
                     qualityRow(value: 2, title: strings.qualityEconomy, subtitle: strings.qualityEconomyDesc)
+                } header: {
+                    Text(strings.audioQuality)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section(strings.equalizer) {
@@ -643,7 +630,9 @@ private struct SoundSettingsSheetView: View {
                         .foregroundStyle(Color.accentColor)
                 }
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 }
 

@@ -19,8 +19,139 @@ struct TrackRowView: View {
     let onOpenArtist: ((Named) -> Void)?
     let onTrackInfo: () -> Void
 
+    @State private var swipeOffset: CGFloat = 0
+    @State private var isSwipingHorizontally: Bool = false
+
+    private let actionRevealWidth: CGFloat = 112
+
     var body: some View {
-        Button(action: onTap) {
+        ZStack {
+            // Revealed background actions for right & left swipes (Item 19)
+            HStack(spacing: 0) {
+                if swipeOffset > 4 {
+                    HStack(spacing: 6) {
+                        swipeActionButton(
+                            icon: "text.insert",
+                            tint: Color.indigo,
+                            label: strings.playNext
+                        ) {
+                            closeSwipeAndRun(onPlayNext)
+                        }
+                        swipeActionButton(
+                            icon: "text.append",
+                            tint: Color.blue,
+                            label: strings.addToQueueEnd
+                        ) {
+                            closeSwipeAndRun(onAddToQueue)
+                        }
+                    }
+                    .padding(.leading, 4)
+                    .transition(.opacity)
+                }
+
+                Spacer(minLength: 0)
+
+                if swipeOffset < -4 {
+                    HStack(spacing: 6) {
+                        swipeActionButton(
+                            icon: isLiked ? "heart.slash.fill" : "heart.fill",
+                            tint: Color.pink,
+                            label: isLiked ? strings.unlike : strings.like
+                        ) {
+                            closeSwipeAndRun(onToggleLike)
+                        }
+                        swipeActionButton(
+                            icon: "waveform",
+                            tint: Color.orange,
+                            label: strings.myWaveByTrack
+                        ) {
+                            closeSwipeAndRun(onStartTrackWave)
+                        }
+                    }
+                    .padding(.trailing, 4)
+                    .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            rowContentButton
+                .background(Color(uiColor: .systemBackground).opacity(abs(swipeOffset) > 1 ? 0.98 : 0.0))
+                .offset(x: swipeOffset)
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 14, coordinateSpace: .local)
+                        .onChanged { value in
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            if !isSwipingHorizontally {
+                                guard abs(dx) > abs(dy) * 1.35 && abs(dx) > 12 else { return }
+                                isSwipingHorizontally = true
+                            }
+                            let clamped = min(max(dx, -(actionRevealWidth + 32)), actionRevealWidth + 32)
+                            swipeOffset = clamped
+                        }
+                        .onEnded { value in
+                            guard isSwipingHorizontally else { return }
+                            isSwipingHorizontally = false
+                            let dx = value.translation.width
+                            let predicted = value.predictedEndTranslation.width
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                                if dx > actionRevealWidth * 0.95 || predicted > 180 {
+                                    // Full quick-swipe right: trigger Play Next and spring closed
+                                    swipeOffset = 0
+                                    onPlayNext()
+                                } else if dx > 42 {
+                                    swipeOffset = actionRevealWidth
+                                } else if dx < -(actionRevealWidth * 0.95) || predicted < -180 {
+                                    // Full quick-swipe left: trigger Like and spring closed
+                                    swipeOffset = 0
+                                    onToggleLike()
+                                } else if dx < -42 {
+                                    swipeOffset = -actionRevealWidth
+                                } else {
+                                    swipeOffset = 0
+                                }
+                            }
+                        }
+                )
+        }
+        .clipped()
+    }
+
+    private func closeSwipeAndRun(_ action: @escaping () -> Void) {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+            swipeOffset = 0
+        }
+        action()
+    }
+
+    private func swipeActionButton(
+        icon: String,
+        tint: Color,
+        label: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 48, height: 48)
+                .background(tint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private var rowContentButton: some View {
+        Button {
+            if abs(swipeOffset) > 4 {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    swipeOffset = 0
+                }
+            } else {
+                onTap()
+            }
+        } label: {
             HStack(spacing: 12) {
                 ZStack {
                     CoverArtView(uri: track.cover, size: 48, cornerRadius: 8)
@@ -79,7 +210,7 @@ struct TrackRowView: View {
                     Image(systemName: isLiked ? "heart.fill" : "heart")
                         .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(isLiked ? Color.accentColor : Color.secondary)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -91,6 +222,7 @@ struct TrackRowView: View {
                         .frame(minWidth: 36, alignment: .trailing)
                 }
             }
+            .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

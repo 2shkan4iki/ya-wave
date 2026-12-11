@@ -464,13 +464,15 @@ struct ListPageView: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .adaptiveGlass(in: Capsule())
     }
 
     // MARK: - Track List Body

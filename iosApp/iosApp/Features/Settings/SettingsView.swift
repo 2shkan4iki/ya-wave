@@ -115,7 +115,12 @@ struct SettingsView: View {
                     store.clearCache()
                 } label: {
                     Label(strings.settingsClearCache, systemImage: "trash")
+                        .foregroundStyle(.primary)
+                        .singleLineButtonLabel()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
 
             Section(strings.aboutApp) {
@@ -187,22 +192,6 @@ struct SettingsView: View {
                         Text(uiState.accountName.isEmpty ? uiState.accountLogin : uiState.accountName)
                             .font(.headline)
                             .lineLimit(1)
-
-                        if uiState.hasPlus {
-                            Text("Plus")
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    LinearGradient(
-                                        colors: [.purple, .pink],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    ),
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(.white)
-                        }
                     }
 
                     if !uiState.accountLogin.isEmpty {
@@ -288,10 +277,13 @@ struct SettingsDetailView: View {
 
     @ViewBuilder
     private var generalPlaybackContent: some View {
-        Section(strings.audioQuality) {
+        Section {
             qualityRow(value: 0, title: strings.qualitySuperb, subtitle: strings.qualitySuperbDesc)
             qualityRow(value: 1, title: strings.qualityOptimal, subtitle: strings.qualityOptimalDesc)
             qualityRow(value: 2, title: strings.qualityEconomy, subtitle: strings.qualityEconomyDesc)
+        } header: {
+            Text(strings.audioQuality)
+                .foregroundStyle(.secondary)
         }
 
         Section {
@@ -366,7 +358,9 @@ struct SettingsDetailView: View {
                         .foregroundStyle(Color.accentColor)
                 }
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 
     // MARK: 2. Appearance
@@ -457,6 +451,17 @@ struct SettingsDetailView: View {
             )) {
                 settingLabel(strings.settingsWaveTrackCover, subtitle: strings.settingsWaveTrackCoverDesc)
             }
+
+            Toggle(isOn: Binding(
+                get: { uiState.waveVideoClips },
+                set: { store.setWaveVideoClips(enabled: $0) }
+            )) {
+                settingLabel(strings.settingsWaveVideoClips, subtitle: strings.settingsWaveVideoClipsDesc)
+            }
+
+            if uiState.waveAuraPulse && !uiState.waveVideoClips && !uiState.waveTrackCover {
+                pulseSharpnessRow
+            }
         }
 
         Section(strings.settingsFullscreenPlayerGroup) {
@@ -474,6 +479,10 @@ struct SettingsDetailView: View {
                 settingLabel(strings.settingsPlayerBeatPulse, subtitle: strings.settingsPlayerBeatPulseDesc)
             }
 
+            if uiState.playerBeatPulse {
+                pulseSharpnessRow
+            }
+
             Toggle(isOn: Binding(
                 get: { uiState.playerCoverShake },
                 set: { store.setPlayerCoverShake(enabled: $0) }
@@ -481,6 +490,28 @@ struct SettingsDetailView: View {
                 settingLabel(strings.settingsPlayerCoverShake, subtitle: strings.settingsPlayerCoverShakeDesc)
             }
         }
+    }
+
+    private var pulseSharpnessRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(strings.settingsPlayerPulseSharpness)
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text("\(uiState.playerPulseSharpness)%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { Double(uiState.playerPulseSharpness) },
+                    set: { store.setPlayerPulseSharpness(value: Int32($0.rounded())) }
+                ),
+                in: 0...100,
+                step: 1
+            )
+        }
+        .padding(.vertical, 2)
     }
 
     // MARK: 3. Slopless
