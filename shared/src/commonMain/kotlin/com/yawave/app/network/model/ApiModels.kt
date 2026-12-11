@@ -347,7 +347,9 @@ data class ArtistFull(
     val compilations: List<Card> = emptyList(),
     val similar: List<Card> = emptyList(),
     val release: Card? = null,
-)
+) {
+    val latestRelease: Card? get() = release
+}
 
 // ---------- Landing models ----------
 
