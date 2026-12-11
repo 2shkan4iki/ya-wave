@@ -153,14 +153,31 @@ struct ExternalRouteEvent: Equatable {
 final class TabPathController: ObservableObject {
     @Published var path = NavigationPath()
 
+    private var lastSyncedCount: Int = 0
+    private var suppressNextBackSync: Bool = false
+
     func push(_ destination: AppDestination) {
         path.append(destination)
+        lastSyncedCount = path.count
     }
 
     func popToRoot() {
-        if !path.isEmpty {
-            path = NavigationPath()
+        guard !path.isEmpty else { return }
+        suppressNextBackSync = true
+        path = NavigationPath()
+        lastSyncedCount = 0
+    }
+
+    /// Returns how many user-initiated back pops occurred (0 for programmatic `popToRoot()`).
+    func consumeUserPopCount(newCount: Int) -> Int {
+        if suppressNextBackSync {
+            suppressNextBackSync = false
+            lastSyncedCount = newCount
+            return 0
         }
+        let popCount = newCount < lastSyncedCount ? (lastSyncedCount - newCount) : 0
+        lastSyncedCount = newCount
+        return popCount
     }
 }
 
@@ -173,19 +190,16 @@ final class AppShellObserver: ObservableObject {
     @Published private(set) var lang: String = "ru"
     @Published private(set) var externalRouteEvent: ExternalRouteEvent? = nil
 
-    private var pathControllers: [AppTab: TabPathController] = [:]
+    private let pathControllers: [AppTab: TabPathController] = Dictionary(
+        uniqueKeysWithValues: AppTab.allCases.map { ($0, TabPathController()) }
+    )
 
     var strings: AppStrings {
         AppStringsKt.stringsForLang(lang: lang)
     }
 
     func pathController(for tab: AppTab) -> TabPathController {
-        if let existing = pathControllers[tab] {
-            return existing
-        }
-        let controller = TabPathController()
-        pathControllers[tab] = controller
-        return controller
+        pathControllers[tab] ?? TabPathController()
     }
 
     func update(visiblePrimaryTabs: [AppTab], hasCurrentTrack: Bool, lang: String) {

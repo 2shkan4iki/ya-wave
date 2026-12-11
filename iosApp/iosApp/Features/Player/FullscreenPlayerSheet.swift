@@ -63,60 +63,62 @@ struct FullscreenPlayerSheet: View {
         let player = uiState.player
         let strings = session.strings
 
-        GeometryReader { geo in
-            let isCompact = geo.size.height < 720
-            let artworkSize = min(
-                max(geo.size.width - 72, 160),
-                max(geo.size.height * (isCompact ? 0.30 : 0.35), 160),
-                300
-            )
+        ZStack {
+            playerBackground(uiState: uiState, track: track)
+                .ignoresSafeArea()
 
-            VStack(spacing: isCompact ? 12 : 16) {
-                topBar(player: player, strings: strings, store: store)
-
-                Group {
-                    switch selectedPanel {
-                    case .artwork:
-                        artworkPanel(
-                            uiState: uiState,
-                            store: store,
-                            track: track,
-                            artworkSize: artworkSize
-                        )
-                    case .lyrics:
-                        SyncedLyricsPanel(
-                            lyrics: player.lyrics,
-                            isLoading: player.lyricsLoading,
-                            strings: strings,
-                            progress: session.playbackProgress,
-                            onSeek: { sec in store.seekToPosition(sec: sec) }
-                        )
-                    case .queue:
-                        queuePanel(uiState: uiState, store: store)
-                    case .similar:
-                        similarPanel(uiState: uiState, store: store)
-                    case .equalizer:
-                        equalizerPanel(uiState: uiState, store: store, strings: strings)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                PlayerScrubberView(
-                    progress: session.playbackProgress,
-                    onSeek: { sec in store.seekToPosition(sec: sec) }
+            GeometryReader { geo in
+                let isCompact = geo.size.height < 720
+                let artworkSize = min(
+                    max(geo.size.width - 72, 160),
+                    max(geo.size.height * (isCompact ? 0.30 : 0.35), 160),
+                    300
                 )
-                .padding(.horizontal, 24)
 
-                transportControls(player: player, store: store)
+                VStack(spacing: isCompact ? 12 : 16) {
+                    topBar(player: player, strings: strings, store: store)
 
-                panelSwitcher(strings: strings)
-                    .padding(.bottom, 8)
-            }
-            .padding(.top, 16)
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
-            .background {
-                playerBackground(uiState: uiState, track: track, size: geo.size)
+                    Group {
+                        switch selectedPanel {
+                        case .artwork:
+                            artworkPanel(
+                                uiState: uiState,
+                                store: store,
+                                track: track,
+                                artworkSize: artworkSize
+                            )
+                        case .lyrics:
+                            SyncedLyricsPanel(
+                                lyrics: player.lyrics,
+                                isLoading: player.lyricsLoading,
+                                strings: strings,
+                                progress: session.playbackProgress,
+                                onSeek: { sec in store.seekToPosition(sec: sec) }
+                            )
+                        case .queue:
+                            queuePanel(uiState: uiState, store: store)
+                        case .similar:
+                            similarPanel(uiState: uiState, store: store)
+                        case .equalizer:
+                            equalizerPanel(uiState: uiState, store: store, strings: strings)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    PlayerScrubberView(
+                        progress: session.playbackProgress,
+                        onSeek: { sec in store.seekToPosition(sec: sec) }
+                    )
+                    .padding(.horizontal, 24)
+
+                    transportControls(player: player, store: store)
+
+                    panelSwitcher(strings: strings)
+                        .padding(.bottom, 8)
+                }
+                .padding(.top, 16)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
             }
         }
         .preferredColorScheme(.dark)
@@ -125,23 +127,31 @@ struct FullscreenPlayerSheet: View {
     // MARK: - Background
 
     @ViewBuilder
-    private func playerBackground(uiState: AppUiState, track: Track, size: CGSize) -> some View {
+    private func playerBackground(uiState: AppUiState, track: Track) -> some View {
         let palette = YaWaveColors.auraPalette(for: track.color)
-        let coverSize = max(size.width, size.height, 1)
+        let primary = palette.first ?? Color.accentColor
+        let secondary = palette.count > 1 ? palette[1] : primary
 
         ZStack {
             Color(red: 0.06, green: 0.06, blue: 0.09)
 
             if uiState.playerBlurredBg {
-                CoverArtView(uri: track.cover, size: coverSize, cornerRadius: 0)
-                    .scaleEffect(1.35)
-                    .blur(radius: 64)
-                    .opacity(0.45)
+                GeometryReader { bgGeo in
+                    let coverSize = max(bgGeo.size.width, bgGeo.size.height, 1)
+                    Color.clear
+                        .overlay {
+                            CoverArtView(uri: track.cover, size: coverSize, cornerRadius: 0)
+                                .scaleEffect(1.35)
+                                .blur(radius: 64)
+                                .opacity(0.45)
+                        }
+                        .clipped()
+                }
 
                 LinearGradient(
                     colors: [
-                        palette[0].opacity(0.42),
-                        palette[min(1, palette.count - 1)].opacity(0.24),
+                        primary.opacity(0.42),
+                        secondary.opacity(0.24),
                         Color.black.opacity(0.78),
                     ],
                     startPoint: .topLeading,
@@ -150,7 +160,7 @@ struct FullscreenPlayerSheet: View {
             } else {
                 LinearGradient(
                     colors: [
-                        palette[0].opacity(0.20),
+                        primary.opacity(0.20),
                         Color.black.opacity(0.88),
                     ],
                     startPoint: .top,
@@ -158,9 +168,6 @@ struct FullscreenPlayerSheet: View {
                 )
             }
         }
-        .frame(width: size.width, height: size.height)
-        .clipped()
-        .ignoresSafeArea()
     }
 
     // MARK: - Top Bar

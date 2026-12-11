@@ -1,7 +1,7 @@
 import SwiftUI
 import Shared
 
-enum AppTab: Hashable {
+enum AppTab: Hashable, CaseIterable {
     case wave
     case trends
     case concerts
@@ -327,8 +327,6 @@ private struct TabNavigationHost: View {
     let session: AppSessionViewModel
     let hasTrack: Bool
 
-    @State private var lastPathCount: Int = 0
-
     var body: some View {
         NavigationStack(path: $pathController.path) {
             TabRootHostView(tab: tab, session: session)
@@ -339,13 +337,10 @@ private struct TabNavigationHost: View {
                 }
         }
         .onChange(of: pathController.path.count) { newCount in
-            if newCount < lastPathCount {
-                let popCount = lastPathCount - newCount
-                for _ in 0..<popCount {
-                    session.appStore?.back()
-                }
+            let popCount = pathController.consumeUserPopCount(newCount: newCount)
+            for _ in 0..<popCount {
+                session.appStore?.back()
             }
-            lastPathCount = newCount
         }
     }
 }
@@ -359,7 +354,6 @@ private struct SearchTabNavigationHost: View {
     let prompt: String
 
     @State private var searchText: String = ""
-    @State private var lastPathCount: Int = 0
 
     var body: some View {
         NavigationStack(path: $pathController.path) {
@@ -372,13 +366,10 @@ private struct SearchTabNavigationHost: View {
         }
         .searchable(text: $searchText, prompt: prompt)
         .onChange(of: pathController.path.count) { newCount in
-            if newCount < lastPathCount {
-                let popCount = lastPathCount - newCount
-                for _ in 0..<popCount {
-                    session.appStore?.back()
-                }
+            let popCount = pathController.consumeUserPopCount(newCount: newCount)
+            for _ in 0..<popCount {
+                session.appStore?.back()
             }
-            lastPathCount = newCount
         }
     }
 }

@@ -377,9 +377,9 @@ private struct WaveAuraBackgroundView: View {
 
     @ViewBuilder
     private func auraCanvas(phase: Double, beat: CGFloat) -> some View {
-        let c0 = palette[0]
-        let c1 = palette[min(1, palette.count - 1)]
-        let c2 = palette[min(2, palette.count - 1)]
+        let c0 = palette.first ?? Color.accentColor
+        let c1 = palette.count > 1 ? palette[1] : c0
+        let c2 = palette.count > 2 ? palette[2] : c1
 
         Canvas { context, size in
             let w = size.width
