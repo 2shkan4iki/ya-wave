@@ -69,6 +69,7 @@ import platform.AVFoundation.AVPlayerItemTrack
 import platform.AVFoundation.AVPlayerStatusFailed
 import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.allowsExternalPlayback
+import platform.AVFoundation.asset
 import platform.AVFoundation.audioMix
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
@@ -78,6 +79,7 @@ import platform.AVFoundation.pause
 import platform.AVFoundation.play
 import platform.AVFoundation.replaceCurrentItemWithPlayerItem
 import platform.AVFoundation.seekToTime
+import platform.AVFoundation.tracks
 import platform.AVFoundation.tracksWithMediaType
 import platform.AVFoundation.volume
 import platform.CoreAudioTypes.AudioBufferList
@@ -752,10 +754,10 @@ internal class IosAudioPlayer : AudioPlayer {
             return false
         }
         val params = AVMutableAudioMixInputParameters.audioMixInputParametersWithTrack(audioTrack)
-        params.audioTapProcessor = tapRef
+        params.setAudioTapProcessor(tapRef)
         CFRelease(tapRef)
         val mix = AVMutableAudioMix.audioMix()
-        mix.inputParameters = listOf(params)
+        mix.setInputParameters(listOf(params))
         item.audioMix = mix
         activeTapState?.isActive = false
         activeTapState = tapState
