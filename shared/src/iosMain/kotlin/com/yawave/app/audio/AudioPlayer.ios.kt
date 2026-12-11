@@ -5,9 +5,11 @@ package com.yawave.app.audio
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.readAvailable
 import kotlinx.cinterop.ObjCObjectVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
@@ -276,7 +278,16 @@ internal class IosAudioPlayer : AudioPlayer {
             if (!isGenericBinaryContentType(ct)) {
                 return@runCatching null
             }
-            val bytes = resp.readRawBytes()
+            val channel = resp.bodyAsChannel()
+            val buf = ByteArray(16)
+            var total = 0
+            while (total < buf.size) {
+                val n = channel.readAvailable(buf, total, buf.size - total)
+                if (n <= 0) break
+                total += n
+            }
+            channel.cancel(null)
+            val bytes = if (total == buf.size) buf else buf.copyOf(total)
             detectAudioFormatFromMagic(bytes) ?: fallback
         }.getOrDefault(fallback)
     }
@@ -287,8 +298,6 @@ internal class IosAudioPlayer : AudioPlayer {
         if (!remoteUrl.startsWith("http://", ignoreCase = true) && !remoteUrl.startsWith("https://", ignoreCase = true)) {
             return false
         }
-        // Only fall back to local cached file when the URL has no audio extension or format override was needed.
-        if (hasRecognizedAudioExtension(remoteUrl) && currentDetectedFormat == null) return false
 
         fallbackDownloadAttempted = true
         clearItemObservers()
@@ -303,8 +312,18 @@ internal class IosAudioPlayer : AudioPlayer {
             val localPath = withContext(Dispatchers.Default) {
                 downloadToTempAudioFile(remoteUrl, ua, expectFlac, prevFormat)
             }
-            if (gen != loadGeneration) return@launch
+            if (gen != loadGeneration) {
+                if (localPath != null && localPath != lastTempFilePath) {
+                    runCatching { NSFileManager.defaultManager.removeItemAtPath(localPath, error = null) }
+                }
+                return@launch
+            }
             if (localPath != null) {
+                val prevPath = lastTempFilePath
+                if (prevPath != null && prevPath != localPath) {
+                    runCatching { NSFileManager.defaultManager.removeItemAtPath(prevPath, error = null) }
+                }
+                lastTempFilePath = localPath
                 attachAndStartItem(
                     gen = gen,
                     nsUrl = NSURL.fileURLWithPath(localPath),
@@ -347,12 +366,6 @@ internal class IosAudioPlayer : AudioPlayer {
             NSData.create(bytes = pinned.addressOf(0), length = bytes.size.toULong())
         }
         if (!nsData.writeToFile(targetPath, atomically = true)) return null
-
-        val prevPath = lastTempFilePath
-        if (prevPath != null && prevPath != targetPath) {
-            runCatching { NSFileManager.defaultManager.removeItemAtPath(prevPath, error = null) }
-        }
-        lastTempFilePath = targetPath
         return targetPath
     }
 

@@ -787,7 +787,7 @@ fun YaMobileBottomSheetOverlay(
     Popup(
         alignment = Alignment.BottomCenter,
         onDismissRequest = { currentOnDismiss() },
-        properties = PopupProperties(focusable = true, clippingEnabled = false),
+        properties = mobileBottomSheetPopupProperties(),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val sheetMaxHeight = (maxHeight * effectiveMaxHeightFraction).coerceAtLeast(240.dp)

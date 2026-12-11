@@ -43,6 +43,7 @@ object FckCensorService {
         val cover: String? = null,
         val artists: List<Named> = emptyList(),
         val audioSourceId: String? = null,
+        val virtual: Boolean = false,
         val hasAudio: Boolean = false,
     )
 
@@ -172,6 +173,7 @@ object FckCensorService {
                             cover = existing.cover ?: parsed.cover,
                             artists = existing.artists.ifEmpty { parsed.artists },
                             audioSourceId = existing.audioSourceId ?: parsed.audioSourceId,
+                            virtual = existing.virtual || parsed.virtual,
                         )
                     }
                 }
@@ -266,6 +268,7 @@ object FckCensorService {
             cover = (obj["coverUri"] ?: obj["ogImage"]).asStr()?.takeIf { it.isNotBlank() },
             artists = parseNamedArtists(obj["artists"]),
             audioSourceId = fc?.get("audioSourceId").asStr()?.takeIf { it.isNotBlank() },
+            virtual = fc?.get("virtual").asBool() ?: false,
         )
     }
 

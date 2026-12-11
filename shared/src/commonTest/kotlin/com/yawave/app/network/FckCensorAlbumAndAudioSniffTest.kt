@@ -221,7 +221,8 @@ class FckCensorAlbumAndAudioSniffTest {
                       "title": "Virtual Song 1",
                       "durationMs": 150000,
                       "coverUri": "https://cdn.example.com/7001.jpg",
-                      "artists": [{"id": "55", "name": "Virtual Artist"}]
+                      "artists": [{"id": "55", "name": "Virtual Artist"}],
+                      "__fckCensor": {"virtual": true}
                     }
                   },
                   "albums": {
@@ -249,7 +250,9 @@ class FckCensorAlbumAndAudioSniffTest {
         FckCensorService.enabled = true
         FckCensorService.setCatalogForTest(FckCensorService.parseListV2(raw))
 
+        var networkRequests = 0
         val engine = MockEngine {
+            networkRequests++
             respond("{}", HttpStatusCode.NotFound)
         }
         val client = HttpClient(engine) {
@@ -264,6 +267,7 @@ class FckCensorAlbumAndAudioSniffTest {
         )
 
         val (album, tracks) = api.album("2056187525").getOrThrow()
+        assertEquals(0, networkRequests)
         assertEquals("Virtual Album", album.title)
         assertEquals(2016, album.year)
         assertEquals("Virtual Artist", album.artists)

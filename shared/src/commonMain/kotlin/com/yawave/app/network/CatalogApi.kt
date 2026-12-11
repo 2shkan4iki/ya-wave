@@ -440,7 +440,11 @@ suspend fun YaMusicApi.album(id: String): Result<Pair<Album, List<Track>>> = run
         runCatching { FckCensorService.ensureLoaded() }
     }
     val albumOv = FckCensorService.albumOverride(id)
-    val remoteRes = runCatching { get("/albums/$id/with-tracks") }
+    val remoteRes = if (albumOv?.virtual == true) {
+        Result.failure(IllegalStateException("virtual album"))
+    } else {
+        runCatching { get("/albums/$id/with-tracks") }
+    }
     val remoteJson = remoteRes.getOrNull()
 
     val baseAlbum = remoteJson?.let(::parseAlbum)
@@ -480,7 +484,9 @@ suspend fun YaMusicApi.album(id: String): Result<Pair<Album, List<Track>>> = run
 
     val existingById = baseVols.flatMap { it.second }.associateBy { it.id }
     val overrideIds = albumOv.volumes.flatten().distinct()
-    val missingIds = overrideIds.filter { it !in existingById }
+    val missingIds = overrideIds.filter { tid ->
+        tid !in existingById && FckCensorService.trackOverride(tid)?.virtual != true
+    }
     val fetchedById = if (missingIds.isNotEmpty()) {
         runCatching { tracks(missingIds).getOrDefault(emptyList()) }
             .getOrDefault(emptyList())

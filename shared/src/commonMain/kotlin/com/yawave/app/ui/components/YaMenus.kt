@@ -2138,8 +2138,10 @@ fun WaveTuneDropdown(
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val shape = RoundedCornerShape(16.dp)
-    val popoverBg = Color(0xFF181818)
-    val popoverBorder = Color.White.copy(alpha = 0.08f)
+    val popoverBg = colors.backgroundColorPrimaryEnabledPopover
+    val popoverBorder = colors.outlineColorPrimaryDisabled
+    val desktopPrimaryInk = colors.controlsColorPrimaryTextEnabledVariant
+    val desktopSecondaryInk = colors.controlsColorPrimaryTextEnabled
     val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
 
     if (isMobile) {
@@ -2337,7 +2339,7 @@ fun WaveTuneDropdown(
             Text(
                 text = strings.tuneWave,
                 fontFamily = typo.headlineFontFamily,
-                color = Color.White,
+                color = desktopPrimaryInk,
                 fontSize = typo.fontSizeHeadlineXs,
                 fontWeight = FontWeight.Bold,
             )
@@ -2381,7 +2383,7 @@ fun WaveTuneDropdown(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 text = localizeWaveText(group.name, strings.langCode),
-                                color = Color.White.copy(alpha = 0.55f),
+                                color = desktopSecondaryInk,
                                 fontSize = typo.fontSizeLabelS,
                                 fontWeight = FontWeight.Normal,
                             )
@@ -2406,9 +2408,9 @@ fun WaveTuneDropdown(
                                                     .clip(RoundedCornerShape(18.dp))
                                                     .background(
                                                         when {
-                                                            active -> Color.White
-                                                            chipHovered -> Color.White.copy(alpha = 0.15f)
-                                                            else -> Color.White.copy(alpha = 0.08f)
+                                                            active -> desktopPrimaryInk
+                                                            chipHovered -> colors.controlsColorSecondaryDefaultHovered
+                                                            else -> colors.controlsColorSecondaryDefaultEnabled
                                                         },
                                                     )
                                                     .hoverable(chipInteraction)
@@ -2439,7 +2441,7 @@ fun WaveTuneDropdown(
 
                                                 Text(
                                                     text = localizeWaveText(opt.name, strings.langCode),
-                                                    color = if (active) Color.Black else Color.White.copy(alpha = 0.90f),
+                                                    color = if (active) popoverBg else desktopPrimaryInk,
                                                     fontSize = typo.fontSizeLabelM,
                                                     fontWeight = FontWeight.Medium,
                                                     maxLines = 1,
