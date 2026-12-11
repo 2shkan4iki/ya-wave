@@ -738,6 +738,15 @@ private val LocalMobileSheetDepth = compositionLocalOf { 0 }
 internal fun shouldDismissBottomSheetDrag(dragOffsetPx: Float, dismissThresholdPx: Float): Boolean =
     dragOffsetPx >= dismissThresholdPx
 
+internal object FullScreenWindowPopupPositionProvider : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset = IntOffset.Zero
+}
+
 /**
  * Full-screen mobile bottom-sheet overlay with backdrop scrim, rounded top corners,
  * top drag-handle with swipe-down-to-dismiss, safe navigation bar padding, and
@@ -785,7 +794,7 @@ fun YaMobileBottomSheetOverlay(
     val baseScrimAlpha = if (sheetDepth > 0) 0.42f else 0.58f
 
     Popup(
-        alignment = Alignment.BottomCenter,
+        popupPositionProvider = FullScreenWindowPopupPositionProvider,
         onDismissRequest = { currentOnDismiss() },
         properties = mobileBottomSheetPopupProperties(),
     ) {

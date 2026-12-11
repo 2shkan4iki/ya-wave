@@ -1,6 +1,10 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.ClipsApi
 import com.yawave.app.network.Fmt
@@ -15,6 +19,7 @@ import com.yawave.app.network.model.Artist
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.TopArtist
 import com.yawave.app.network.model.Track
+import com.yawave.app.ui.components.FullScreenWindowPopupPositionProvider
 import com.yawave.app.ui.components.chunkIntoMobileColumns
 import com.yawave.app.ui.components.extractQuickArtistFilters
 import com.yawave.app.ui.components.matchesQuickArtistFilter
@@ -423,6 +428,24 @@ class MobileLayoutLogicTest {
         assertFalse(shouldDismissBottomSheetDrag(dragOffsetPx = 99.9f, dismissThresholdPx = 100f))
         assertTrue(shouldDismissBottomSheetDrag(dragOffsetPx = 100f, dismissThresholdPx = 100f))
         assertTrue(shouldDismissBottomSheetDrag(dragOffsetPx = 180f, dismissThresholdPx = 100f))
+    }
+
+    @Test
+    fun fullScreenWindowPopupPositionProviderAlwaysAnchorsToWindowOrigin() {
+        val posTopRight = FullScreenWindowPopupPositionProvider.calculatePosition(
+            anchorBounds = IntRect(left = 320, top = 48, right = 368, bottom = 96),
+            windowSize = IntSize(width = 390, height = 844),
+            layoutDirection = LayoutDirection.Ltr,
+            popupContentSize = IntSize(width = 390, height = 844),
+        )
+        val posMidList = FullScreenWindowPopupPositionProvider.calculatePosition(
+            anchorBounds = IntRect(left = 340, top = 420, right = 380, bottom = 460),
+            windowSize = IntSize(width = 390, height = 844),
+            layoutDirection = LayoutDirection.Rtl,
+            popupContentSize = IntSize(width = 390, height = 844),
+        )
+        assertEquals(IntOffset.Zero, posTopRight)
+        assertEquals(IntOffset.Zero, posMidList)
     }
 
     @Test
