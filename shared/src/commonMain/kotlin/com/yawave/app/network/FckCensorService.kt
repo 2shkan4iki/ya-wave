@@ -10,6 +10,7 @@ import com.yawave.app.network.JsonParsers.pointer
 import com.yawave.app.network.JsonParsers.s
 import com.yawave.app.network.model.Named
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
@@ -25,17 +26,31 @@ import kotlin.concurrent.Volatile
  * Ported from FckYMusic `yamusic-rs/crates/core/src/censor.rs`.
  */
 object FckCensorService {
+    internal const val KAJITSY_MIRROR_ORIGIN = "https://censor.kajitsy.xyz"
+    internal const val KAJITSY_URL = "$KAJITSY_MIRROR_ORIGIN/list_v2.json"
     private const val GITHUB_URL =
         "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/list_v2.json"
     private const val JSDELIVR_URL =
         "https://cdn.jsdelivr.net/gh/Kajitsy/FckCensorData@main/list_v2.json"
+    private val MIRRORABLE_PREFIXES = listOf(
+        "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/",
+        "https://raw.githubusercontent.com/Kajitsy/FckCensorData/main/",
+        "https://cdn.jsdelivr.net/gh/Kajitsy/FckCensorData@main/",
+    )
     private const val REFRESH_INTERVAL_MS = 30L * 60L * 1000L
     private const val ERROR_COOLDOWN_MS = 60_000L
 
     private val COMPAT_VERSION = Triple(2, 1, 2)
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
-    private val plainClient by lazy { HttpClient() }
+    private val plainClient by lazy {
+        HttpClient {
+            install(HttpTimeout) {
+                connectTimeoutMillis = 5_000L
+                requestTimeoutMillis = 8_000L
+            }
+        }
+    }
 
     data class TrackOverride(
         val title: String? = null,
@@ -76,6 +91,9 @@ object FckCensorService {
     @Volatile
     private var lastErrorAtMs: Long = 0L
 
+    @Volatile
+    private var mirrorAvailable: Boolean = true
+
     suspend fun ensureLoaded(client: HttpClient = plainClient) {
         if (!enabled) return
         val now = currentEpochMillis()
@@ -87,11 +105,13 @@ object FckCensorService {
             if (lastLoadedAtMs > 0L && now2 - lastLoadedAtMs < REFRESH_INTERVAL_MS) return
             if (lastErrorAtMs > 0L && now2 - lastErrorAtMs < ERROR_COOLDOWN_MS) return
 
-            val body = fetchFirstAvailable(client, listOf(GITHUB_URL, JSDELIVR_URL))
-            if (body != null) {
+            val fetched = fetchFirstAvailable(client, listOf(KAJITSY_URL, GITHUB_URL, JSDELIVR_URL))
+            if (fetched != null) {
+                val (loadedUrl, body) = fetched
                 val parsed = runCatching { parseListV2(body) }.getOrNull()
                 if (parsed != null) {
                     catalog = parsed
+                    mirrorAvailable = loadedUrl == KAJITSY_URL
                     lastLoadedAtMs = currentEpochMillis()
                     lastErrorAtMs = 0L
                     return
@@ -101,17 +121,29 @@ object FckCensorService {
         }
     }
 
+    internal fun rewriteToMirror(url: String): String {
+        for (prefix in MIRRORABLE_PREFIXES) {
+            if (url.startsWith(prefix, ignoreCase = true)) {
+                return "$KAJITSY_MIRROR_ORIGIN/${url.substring(prefix.length)}"
+            }
+        }
+        return url
+    }
+
     fun replacementUrl(trackId: String): String? {
         LocalAudioReplacements.localAudioPath(trackId)?.let { return it }
         if (!enabled) return null
         val cat = catalog
-        cat.remoteAudio[trackId]?.let { return it }
-        val srcId = cat.tracks[trackId]?.audioSourceId
-        if (!srcId.isNullOrBlank() && srcId != trackId) {
-            LocalAudioReplacements.localAudioPath(srcId)?.let { return it }
-            cat.remoteAudio[srcId]?.let { return it }
+        val remote = cat.remoteAudio[trackId] ?: run {
+            val srcId = cat.tracks[trackId]?.audioSourceId
+            if (!srcId.isNullOrBlank() && srcId != trackId) {
+                LocalAudioReplacements.localAudioPath(srcId)?.let { return it }
+                cat.remoteAudio[srcId]
+            } else {
+                null
+            }
         }
-        return null
+        return remote?.let { if (mirrorAvailable) rewriteToMirror(it) else it }
     }
 
     fun hasAudio(trackId: String): Boolean =
@@ -131,19 +163,27 @@ object FckCensorService {
         return catalog.albums[albumId]
     }
 
-    internal fun setCatalogForTest(newCatalog: Catalog) {
+    internal fun setCatalogForTest(newCatalog: Catalog, useMirror: Boolean = true) {
         catalog = newCatalog
+        mirrorAvailable = useMirror
         lastLoadedAtMs = currentEpochMillis()
         lastErrorAtMs = 0L
     }
 
-    private suspend fun fetchFirstAvailable(client: HttpClient, urls: List<String>): String? {
+    internal fun resetCacheForTest() {
+        catalog = Catalog()
+        mirrorAvailable = true
+        lastLoadedAtMs = 0L
+        lastErrorAtMs = 0L
+    }
+
+    private suspend fun fetchFirstAvailable(client: HttpClient, urls: List<String>): Pair<String, String>? {
         for (url in urls) {
             val text = runCatching {
                 val resp = client.get(url)
                 if (resp.status.isSuccess()) resp.bodyAsText() else null
             }.getOrNull()
-            if (!text.isNullOrBlank()) return text
+            if (!text.isNullOrBlank()) return url to text
         }
         return null
     }

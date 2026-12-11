@@ -22,7 +22,9 @@ class LrclibApi(
     private val client: HttpClient = HttpClientFactory.create(),
 ) {
     companion object {
+        const val MIRROR_API_BASE = "https://censor.kajitsy.xyz/lrclib"
         const val API_BASE = "https://lrclib.net/api"
+        val API_BASES: List<String> = listOf(MIRROR_API_BASE, API_BASE)
         const val MAX_CACHE_ENTRIES = 1000
         const val REQUEST_TIMEOUT_MS = 3_500L
         const val USER_AGENT = "YaWave/1.0"
@@ -94,20 +96,36 @@ class LrclibApi(
         .maxByOrNull { it.second }
         ?.first
 
-    private suspend fun queryGet(artist: String, title: String, album: String, durationSecs: Long?): LrclibItem? {
-        val resp = runCatching {
-            client.get("$API_BASE/get") {
-                header(HttpHeaders.UserAgent, USER_AGENT)
-                parameter("artist_name", artist)
-                parameter("track_name", title)
-                if (album.trim().isNotEmpty()) parameter("album_name", album.trim())
-                if (durationSecs != null && durationSecs > 0L) parameter("duration", durationSecs.toString())
-                timeout {
-                    requestTimeoutMillis = REQUEST_TIMEOUT_MS
-                    connectTimeoutMillis = 3_000L
+    private suspend fun getWithFallback(
+        path: String,
+        configure: io.ktor.client.request.HttpRequestBuilder.() -> Unit,
+    ): io.ktor.client.statement.HttpResponse? {
+        for (base in API_BASES) {
+            val resp = runCatching {
+                client.get("$base$path") {
+                    header(HttpHeaders.UserAgent, USER_AGENT)
+                    configure()
+                    timeout {
+                        requestTimeoutMillis = REQUEST_TIMEOUT_MS
+                        connectTimeoutMillis = 3_000L
+                    }
                 }
-            }
-        }.getOrNull() ?: return null
+            }.getOrNull() ?: continue
+            // Fall back to the next mirror only on server/gateway errors or access blocks,
+            // not on normal 200/404 responses from LRCLIB itself.
+            if (resp.status.value >= 500 || resp.status.value == 403) continue
+            return resp
+        }
+        return null
+    }
+
+    private suspend fun queryGet(artist: String, title: String, album: String, durationSecs: Long?): LrclibItem? {
+        val resp = getWithFallback("/get") {
+            parameter("artist_name", artist)
+            parameter("track_name", title)
+            if (album.trim().isNotEmpty()) parameter("album_name", album.trim())
+            if (durationSecs != null && durationSecs > 0L) parameter("duration", durationSecs.toString())
+        } ?: return null
         if (!resp.status.isSuccess()) return null
         val item = runCatching {
             HttpClientFactory.json.decodeFromString<LrclibItem>(resp.bodyAsText())
@@ -123,16 +141,9 @@ class LrclibApi(
         primaryArtist: String,
         durationSecs: Double?,
     ): LrclibItem? {
-        val resp = runCatching {
-            client.get("$API_BASE/search") {
-                header(HttpHeaders.UserAgent, USER_AGENT)
-                for ((k, v) in params) parameter(k, v)
-                timeout {
-                    requestTimeoutMillis = REQUEST_TIMEOUT_MS
-                    connectTimeoutMillis = 3_000L
-                }
-            }
-        }.getOrNull() ?: return null
+        val resp = getWithFallback("/search") {
+            for ((k, v) in params) parameter(k, v)
+        } ?: return null
         if (!resp.status.isSuccess()) return null
         val items = runCatching {
             HttpClientFactory.json.decodeFromString<List<LrclibItem>>(resp.bodyAsText())

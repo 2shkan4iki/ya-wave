@@ -275,4 +275,133 @@ class FckCensorAlbumAndAudioSniffTest {
         assertEquals("7001", tracks[0].id)
         assertEquals("Virtual Song 1", tracks[0].title)
     }
+
+    @Test
+    fun fckCensorPrefersKajitsyMirrorAndRewritesAudioUrlsWithFallback() = runTest {
+        assertEquals(
+            "https://censor.kajitsy.xyz/tracks/3264.mp3",
+            FckCensorService.rewriteToMirror(
+                "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/tracks/3264.mp3",
+            ),
+        )
+        assertEquals(
+            "https://censor.kajitsy.xyz/tracks/999.flac",
+            FckCensorService.rewriteToMirror(
+                "https://raw.githubusercontent.com/Kajitsy/FckCensorData/main/tracks/999.flac",
+            ),
+        )
+        assertEquals(
+            "https://censor.kajitsy.xyz/tracks/555.mp3",
+            FckCensorService.rewriteToMirror(
+                "https://cdn.jsdelivr.net/gh/Kajitsy/FckCensorData@main/tracks/555.mp3",
+            ),
+        )
+        assertEquals(
+            "https://other.example.com/audio/1.mp3",
+            FckCensorService.rewriteToMirror("https://other.example.com/audio/1.mp3"),
+        )
+
+        val catalogJson = """
+            {
+              "sources": [
+                {
+                  "supportedVersions": ">=2.0.0",
+                  "tracksStorages": [
+                    {
+                      "urlTemplate": "raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/tracks/%%.mp3",
+                      "trackIds": [3264]
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        // 1. Mirror succeeds -> censor.kajitsy.xyz queried first and audio URL rewritten to mirror.
+        FckCensorService.resetCacheForTest()
+        FckCensorService.enabled = true
+        val mirrorRequests = mutableListOf<String>()
+        val mirrorClient = HttpClient(
+            MockEngine { req ->
+                mirrorRequests += req.url.toString()
+                respond(catalogJson, HttpStatusCode.OK)
+            },
+        )
+        FckCensorService.ensureLoaded(mirrorClient)
+        assertEquals(listOf("https://censor.kajitsy.xyz/list_v2.json"), mirrorRequests)
+        assertEquals("https://censor.kajitsy.xyz/tracks/3264.mp3", FckCensorService.replacementUrl("3264"))
+
+        // 2. Mirror returns 502 -> falls back to GitHub and preserves original GitHub audio URL.
+        FckCensorService.resetCacheForTest()
+        FckCensorService.enabled = true
+        val fallbackRequests = mutableListOf<String>()
+        val fallbackClient = HttpClient(
+            MockEngine { req ->
+                val u = req.url.toString()
+                fallbackRequests += u
+                if (u.startsWith("https://censor.kajitsy.xyz")) {
+                    respond("bad gateway", HttpStatusCode.BadGateway)
+                } else {
+                    respond(catalogJson, HttpStatusCode.OK)
+                }
+            },
+        )
+        FckCensorService.ensureLoaded(fallbackClient)
+        assertEquals(2, fallbackRequests.size)
+        assertEquals("https://censor.kajitsy.xyz/list_v2.json", fallbackRequests[0])
+        assertTrue(fallbackRequests[1].startsWith("https://raw.githubusercontent.com/"))
+        assertEquals(
+            "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/tracks/3264.mp3",
+            FckCensorService.replacementUrl("3264"),
+        )
+    }
+
+    @Test
+    fun lrclibPrefersKajitsyMirrorAndFallsBackToDirectApiOnServerError() = runTest {
+        val syncedJson = """
+            {
+              "trackName": "Song",
+              "artistName": "Artist",
+              "duration": 180.0,
+              "instrumental": false,
+              "syncedLyrics": "[00:01.00] Hello world"
+            }
+        """.trimIndent()
+
+        // 1. Mirror returns 200 -> only censor.kajitsy.xyz/lrclib/get is called.
+        val mirrorUrls = mutableListOf<String>()
+        val mirrorApi = LrclibApi(
+            HttpClient(
+                MockEngine { req ->
+                    mirrorUrls += req.url.toString()
+                    respond(syncedJson, HttpStatusCode.OK)
+                },
+            ),
+        )
+        val lyr1 = mirrorApi.fetch("t1", "Song", "Artist", "", 180_000L)
+        assertEquals(1, lyr1?.synced?.size)
+        assertEquals(1, mirrorUrls.size)
+        assertTrue(mirrorUrls[0].startsWith("https://censor.kajitsy.xyz/lrclib/get"))
+
+        // 2. Mirror returns 502 -> falls back to https://lrclib.net/api/get.
+        val fallbackUrls = mutableListOf<String>()
+        val fallbackApi = LrclibApi(
+            HttpClient(
+                MockEngine { req ->
+                    val u = req.url.toString()
+                    fallbackUrls += u
+                    if (u.startsWith("https://censor.kajitsy.xyz/lrclib")) {
+                        respond("bad gateway", HttpStatusCode.BadGateway)
+                    } else {
+                        respond(syncedJson, HttpStatusCode.OK)
+                    }
+                },
+            ),
+        )
+        val lyr2 = fallbackApi.fetch("t2", "Song", "Artist", "", 180_000L)
+        assertEquals(1, lyr2?.synced?.size)
+        assertEquals(2, fallbackUrls.size)
+        assertTrue(fallbackUrls[0].startsWith("https://censor.kajitsy.xyz/lrclib/get"))
+        assertTrue(fallbackUrls[1].startsWith("https://lrclib.net/api/get"))
+    }
 }
