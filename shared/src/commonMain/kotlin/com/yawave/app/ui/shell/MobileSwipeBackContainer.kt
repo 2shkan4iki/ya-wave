@@ -85,11 +85,13 @@ fun MobileSwipeBackContainer(
     val scope = rememberCoroutineScope()
     val currentEnabled by rememberUpdatedState(enabled)
     val currentOnBack by rememberUpdatedState(onBack)
+    val currentRouteKey by rememberUpdatedState(routeKey)
     val hasPreviousContent by rememberUpdatedState(previousContent != null)
 
     val offsetX = remember { Animatable(0f) }
     var containerWidthPx by remember { mutableFloatStateOf(0f) }
     var isAnimatingCompletion by remember { mutableStateOf(false) }
+    var completionStartRouteKey by remember { mutableStateOf<Any?>(null) }
     var completionToken by remember { mutableIntStateOf(0) }
     val edgeWidthPx = with(density) { MOBILE_SWIPE_BACK_EDGE_DP.dp.toPx() }
     val velocityThresholdPx = with(density) { MOBILE_SWIPE_BACK_VELOCITY_DP_PER_SEC.dp.toPx() }
@@ -98,9 +100,10 @@ fun MobileSwipeBackContainer(
     val isDark = YaWaveTheme.isDark
 
     LaunchedEffect(routeKey) {
-        if (isAnimatingCompletion) {
+        if (isAnimatingCompletion && routeKey != completionStartRouteKey) {
             offsetX.snapTo(0f)
             isAnimatingCompletion = false
+            completionStartRouteKey = null
         }
     }
 
@@ -166,6 +169,7 @@ fun MobileSwipeBackContainer(
                         )
                         if (trigger) {
                             if (hasPreviousContent) {
+                                completionStartRouteKey = currentRouteKey
                                 isAnimatingCompletion = true
                                 val token = ++completionToken
                                 scope.launch {
@@ -179,10 +183,12 @@ fun MobileSwipeBackContainer(
                                         if (isAnimatingCompletion && completionToken == token) {
                                             offsetX.snapTo(0f)
                                             isAnimatingCompletion = false
+                                            completionStartRouteKey = null
                                         }
                                     } catch (e: CancellationException) {
                                         if (completionToken == token) {
                                             isAnimatingCompletion = false
+                                            completionStartRouteKey = null
                                         }
                                         throw e
                                     }
@@ -203,9 +209,18 @@ fun MobileSwipeBackContainer(
                 }
             },
     ) {
-        if (offsetX.value > 0f && previousContent != null) {
+        // Synchronously drop the swipe offset on the exact recomposition frame where
+        // routeKey switches to the destination route, preventing the *new* previousRoute
+        // (e.g., Wave) from flashing full-screen for 1 frame before LaunchedEffect runs.
+        val effectiveOffsetX = if (isAnimatingCompletion && routeKey != completionStartRouteKey) {
+            0f
+        } else {
+            offsetX.value
+        }
+
+        if (effectiveOffsetX > 0f && previousContent != null) {
             val progress = if (containerWidthPx > 0f) {
-                (offsetX.value / containerWidthPx).coerceIn(0f, 1f)
+                (effectiveOffsetX / containerWidthPx).coerceIn(0f, 1f)
             } else {
                 0f
             }
@@ -232,14 +247,14 @@ fun MobileSwipeBackContainer(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    translationX = if (previousContent != null) offsetX.value else offsetX.value * 0.45f
-                    shadowElevation = if (previousContent != null && offsetX.value > 0f) 16.dp.toPx() else 0f
+                    translationX = if (previousContent != null) effectiveOffsetX else effectiveOffsetX * 0.45f
+                    shadowElevation = if (previousContent != null && effectiveOffsetX > 0f) 16.dp.toPx() else 0f
                 }
                 .background(colors.backgroundColorPrimaryEnabledContent),
             content = content,
         )
 
-        val dragValue = offsetX.value
+        val dragValue = effectiveOffsetX
         if (previousContent == null && dragValue > 2f) {
             val threshold = (containerWidthPx * MOBILE_SWIPE_BACK_DISTANCE_FRACTION).coerceAtLeast(72f)
             val progress = (dragValue / threshold).coerceIn(0f, 1f)
