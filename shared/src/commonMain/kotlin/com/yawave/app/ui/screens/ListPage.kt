@@ -97,10 +97,18 @@ fun ListPage(
     narrow: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val page = state.listPage
+    if (narrow && page.target == "dislikes") {
+        MobileDislikesContent(state = state, store = store, modifier = modifier)
+        return
+    }
+    if (narrow && page.target.startsWith("artist-tracks:")) {
+        MobileArtistTracksContent(state = state, store = store, modifier = modifier)
+        return
+    }
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
-    val page = state.listPage
     val q = page.filterQuery.trim().lowercase()
     val isAlbum = page.album != null
     val isArtistTracks = page.target.startsWith("artist-tracks:")

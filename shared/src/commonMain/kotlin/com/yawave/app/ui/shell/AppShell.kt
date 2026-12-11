@@ -111,6 +111,7 @@ fun AppShell(
     onLogout: () -> Unit,
     pageContent: @Composable (narrow: Boolean) -> Unit,
     modalOverlay: @Composable (ActiveModal, () -> Unit) -> Unit = { _, _ -> },
+    previousPageContent: (@Composable () -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -395,6 +396,15 @@ fun AppShell(
                 }
             }
 
+            val handleSwipeBack: () -> Unit = {
+                val cur = store.state.value
+                if (cur.canBack && cur.activeModal == null && !cur.player.fullscreenOpen && cur.trackInfoPanel == null) {
+                    store.backInstant()
+                } else {
+                    handleMobileBack()
+                }
+            }
+
             PlatformBackHandler(
                 enabled = canHandleMobileBack,
                 onBack = handleMobileBack,
@@ -408,7 +418,12 @@ fun AppShell(
                 Box(modifier = Modifier.fillMaxSize()) {
                     MobileSwipeBackContainer(
                         enabled = state.canBack || !isMobileTopLevelRoute(state.route),
-                        onBack = handleMobileBack,
+                        onBack = handleSwipeBack,
+                        previousContent = if (state.canBack && previousPageContent != null) {
+                            { previousPageContent() }
+                        } else {
+                            null
+                        },
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         Box(
@@ -436,6 +451,7 @@ fun AppShell(
                                 onBack = handleMobileBack,
                                 onGoHome = { store.navigate(AppRoute.Wave) },
                                 onOpenSearch = { store.navigate(AppRoute.Search) },
+                                onOpenProfile = { store.navigate(AppRoute.Profile) },
                                 onOpenHistory = { store.navigate(AppRoute.History) },
                                 onToggleTheme = store::toggleTheme,
                                 onSetDarkTheme = store::setDarkTheme,

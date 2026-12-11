@@ -1,6 +1,8 @@
 package com.yawave.app
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -48,6 +50,8 @@ import com.yawave.app.ui.screens.GridPage
 import com.yawave.app.ui.screens.HistoryPage
 import com.yawave.app.ui.screens.LandingPage
 import com.yawave.app.ui.screens.ListPage
+import com.yawave.app.ui.screens.MobileArtistFamiliarScreen
+import com.yawave.app.ui.screens.MobileProfileScreen
 import com.yawave.app.ui.screens.ModalOverlay
 import com.yawave.app.ui.screens.MyArtistsPage
 import com.yawave.app.ui.screens.SearchPage
@@ -58,6 +62,7 @@ import com.yawave.app.ui.shell.AppShell
 import com.yawave.app.ui.shell.SplashScreenHost
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.NavDirection
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
@@ -218,49 +223,51 @@ fun App() {
                                 AnimatedContent(
                                     targetState = uiState.route,
                                     transitionSpec = {
-                                        when (uiState.navDirection) {
-                                            NavDirection.Back ->
-                                                (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                                                    slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 })
-                                                    .togetherWith(
-                                                        fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                                                            slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { it / 14 },
-                                                    )
-                                            NavDirection.Forward ->
-                                                (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                                                    slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 10 })
-                                                    .togetherWith(
-                                                        fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                                                            slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { -it / 14 },
-                                                    )
-                                            NavDirection.Tab ->
-                                                (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                                                    slideInVertically(tween(220, easing = FastOutSlowInEasing)) { 12 })
-                                                    .togetherWith(fadeOut(tween(110, easing = FastOutSlowInEasing)))
+                                        if (uiState.skipNextRouteAnimation) {
+                                            EnterTransition.None togetherWith ExitTransition.None
+                                        } else {
+                                            when (uiState.navDirection) {
+                                                NavDirection.Back ->
+                                                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                                        slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 })
+                                                        .togetherWith(
+                                                            fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                                                slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { it / 14 },
+                                                        )
+                                                NavDirection.Forward ->
+                                                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                                        slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 10 })
+                                                        .togetherWith(
+                                                            fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                                                slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { -it / 14 },
+                                                        )
+                                                NavDirection.Tab ->
+                                                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                                        slideInVertically(tween(220, easing = FastOutSlowInEasing)) { 12 })
+                                                        .togetherWith(fadeOut(tween(110, easing = FastOutSlowInEasing)))
+                                            }
                                         }
                                     },
                                     label = "routeTransition",
                                 ) { route ->
-                                    when (route) {
-                                        AppRoute.Wave -> WavePage(uiState, appStore, narrow)
-                                        AppRoute.Search -> SearchPage(uiState, appStore, narrow)
-                                        AppRoute.Trends -> LandingPage("main", strings.navTrends, uiState, appStore, narrow)
-                                        AppRoute.Concerts -> LandingPage("concerts", strings.navConcerts, uiState, appStore, narrow)
-                                        AppRoute.NonMusic -> LandingPage("non_music", strings.navNonMusic, uiState, appStore, narrow)
-                                        AppRoute.Collection -> CollectionPage(uiState, appStore, narrow)
-                                        is AppRoute.CollectionSection -> CollectionSectionPage(uiState, appStore, narrow)
-                                        is AppRoute.ListPage -> ListPage(uiState, appStore, narrow)
-                                        is AppRoute.Artist -> ArtistPage(uiState, appStore, narrow)
-                                        AppRoute.Artists -> MyArtistsPage(uiState, appStore, narrow)
-                                        AppRoute.Settings -> SettingsPage(uiState, appStore, narrow, authController::logout)
-                                        is AppRoute.SettingsDetail -> SettingsDetailPage(route.section, uiState, appStore, narrow)
-                                        is AppRoute.Grid -> GridPage(route.title, route.cards, uiState, appStore, narrow)
-                                        AppRoute.Chart -> ChartPage(uiState, appStore, narrow)
-                                        AppRoute.History -> HistoryPage(uiState, appStore, narrow)
-                                        AppRoute.Profile -> Unit
-                                        is AppRoute.ArtistFamiliar -> Unit
-                                        is AppRoute.Landing -> LandingPage(route.skeletonId, route.title.ifEmpty { strings.navSectionFallback }, uiState, appStore, narrow)
-                                    }
+                                    RenderRoute(
+                                        route = route,
+                                        uiState = uiState,
+                                        appStore = appStore,
+                                        authController = authController,
+                                        narrow = narrow,
+                                    )
+                                }
+                            },
+                            previousPageContent = uiState.previousRoute?.let { prev ->
+                                {
+                                    RenderRoute(
+                                        route = prev,
+                                        uiState = uiState.stateForRoute(prev),
+                                        appStore = appStore,
+                                        authController = authController,
+                                        narrow = true,
+                                    )
                                 }
                             },
                             modalOverlay = { modal, logout ->
@@ -273,5 +280,36 @@ fun App() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RenderRoute(
+    route: AppRoute,
+    uiState: AppUiState,
+    appStore: AppStore,
+    authController: AuthController,
+    narrow: Boolean,
+) {
+    val strings = LocalStrings.current
+    when (route) {
+        AppRoute.Wave -> WavePage(uiState, appStore, narrow)
+        AppRoute.Search -> SearchPage(uiState, appStore, narrow)
+        AppRoute.Trends -> LandingPage("main", strings.navTrends, uiState, appStore, narrow)
+        AppRoute.Concerts -> LandingPage("concerts", strings.navConcerts, uiState, appStore, narrow)
+        AppRoute.NonMusic -> LandingPage("non_music", strings.navNonMusic, uiState, appStore, narrow)
+        AppRoute.Collection -> CollectionPage(uiState, appStore, narrow)
+        is AppRoute.CollectionSection -> CollectionSectionPage(uiState, appStore, narrow)
+        is AppRoute.ListPage -> ListPage(uiState, appStore, narrow)
+        is AppRoute.Artist -> ArtistPage(uiState, appStore, narrow)
+        AppRoute.Artists -> MyArtistsPage(uiState, appStore, narrow)
+        AppRoute.Settings -> SettingsPage(uiState, appStore, narrow, authController::logout)
+        is AppRoute.SettingsDetail -> SettingsDetailPage(route.section, uiState, appStore, narrow)
+        is AppRoute.Grid -> GridPage(route.title, route.cards, uiState, appStore, narrow)
+        AppRoute.Chart -> ChartPage(uiState, appStore, narrow)
+        AppRoute.History -> HistoryPage(uiState, appStore, narrow)
+        AppRoute.Profile -> MobileProfileScreen(uiState, appStore, onLogout = authController::logout)
+        is AppRoute.ArtistFamiliar -> MobileArtistFamiliarScreen(uiState, appStore)
+        is AppRoute.Landing -> LandingPage(route.skeletonId, route.title.ifEmpty { strings.navSectionFallback }, uiState, appStore, narrow)
     }
 }

@@ -123,6 +123,9 @@ val LocalMobileTopBarController = compositionLocalOf<MobileTopBarController?> { 
  */
 val LocalIsMobileLayout = compositionLocalOf { false }
 
+/** True when rendering a previous route as a swipe-back underlay; prevents overwriting active MobileTopBar registrations. */
+val LocalIsSwipeBackUnderlay = compositionLocalOf { false }
+
 @Composable
 fun RegisterMobileTopBar(
     enabled: Boolean,
@@ -133,6 +136,7 @@ fun RegisterMobileTopBar(
     waveContextPill: (@Composable () -> Unit)? = null,
     contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)? = null,
 ) {
+    if (LocalIsSwipeBackUnderlay.current) return
     val controller = LocalMobileTopBarController.current ?: return
     val token = remember { Any() }
     val boundRoute = remember(controller) { controller.currentRoute }

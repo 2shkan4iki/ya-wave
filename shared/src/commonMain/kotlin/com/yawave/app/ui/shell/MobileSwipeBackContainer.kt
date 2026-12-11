@@ -1,8 +1,10 @@
 package com.yawave.app.ui.shell
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -14,9 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -70,15 +74,18 @@ fun MobileSwipeBackContainer(
     enabled: Boolean,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    previousContent: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val currentEnabled by rememberUpdatedState(enabled)
     val currentOnBack by rememberUpdatedState(onBack)
+    val hasPreviousContent by rememberUpdatedState(previousContent != null)
 
     val offsetX = remember { Animatable(0f) }
     var containerWidthPx by remember { mutableFloatStateOf(0f) }
+    var isAnimatingCompletion by remember { mutableStateOf(false) }
     val edgeWidthPx = with(density) { MOBILE_SWIPE_BACK_EDGE_DP.dp.toPx() }
     val velocityThresholdPx = with(density) { MOBILE_SWIPE_BACK_VELOCITY_DP_PER_SEC.dp.toPx() }
 
@@ -86,7 +93,7 @@ fun MobileSwipeBackContainer(
     val isDark = YaWaveTheme.isDark
 
     LaunchedEffect(enabled) {
-        if (!enabled && offsetX.value != 0f) {
+        if (!enabled && !isAnimatingCompletion && offsetX.value != 0f) {
             offsetX.snapTo(0f)
         }
     }
@@ -98,7 +105,7 @@ fun MobileSwipeBackContainer(
             .pointerInput(edgeWidthPx, velocityThresholdPx) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (!currentEnabled || !isSwipeBackEdgeHit(down.position.x, edgeWidthPx)) {
+                    if (!currentEnabled || isAnimatingCompletion || !isSwipeBackEdgeHit(down.position.x, edgeWidthPx)) {
                         return@awaitEachGesture
                     }
 
@@ -146,8 +153,24 @@ fun MobileSwipeBackContainer(
                             velocityThresholdPxPerSec = velocityThresholdPx,
                         )
                         if (trigger) {
-                            currentOnBack()
-                            scope.launch { offsetX.snapTo(0f) }
+                            if (hasPreviousContent) {
+                                isAnimatingCompletion = true
+                                scope.launch {
+                                    try {
+                                        offsetX.animateTo(
+                                            targetValue = containerWidthPx.coerceAtLeast(1f),
+                                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                                        )
+                                        currentOnBack()
+                                        offsetX.snapTo(0f)
+                                    } finally {
+                                        isAnimatingCompletion = false
+                                    }
+                                }
+                            } else {
+                                currentOnBack()
+                                scope.launch { offsetX.snapTo(0f) }
+                            }
                         } else {
                             scope.launch {
                                 offsetX.animateTo(
@@ -160,17 +183,44 @@ fun MobileSwipeBackContainer(
                 }
             },
     ) {
+        if (offsetX.value > 0f && previousContent != null) {
+            val progress = if (containerWidthPx > 0f) {
+                (offsetX.value / containerWidthPx).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            CompositionLocalProvider(LocalIsSwipeBackUnderlay provides true) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = -containerWidthPx * 0.28f * (1f - progress)
+                        }
+                        .background(colors.backgroundColorPrimaryEnabledContent),
+                ) {
+                    previousContent()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.28f * (1f - progress))),
+                    )
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    translationX = offsetX.value * 0.45f
-                },
+                    translationX = if (previousContent != null) offsetX.value else offsetX.value * 0.45f
+                    shadowElevation = if (previousContent != null && offsetX.value > 0f) 16.dp.toPx() else 0f
+                }
+                .background(colors.backgroundColorPrimaryEnabledContent),
             content = content,
         )
 
         val dragValue = offsetX.value
-        if (dragValue > 2f) {
+        if (previousContent == null && dragValue > 2f) {
             val threshold = (containerWidthPx * MOBILE_SWIPE_BACK_DISTANCE_FRACTION).coerceAtLeast(72f)
             val progress = (dragValue / threshold).coerceIn(0f, 1f)
             val indicatorOffsetX = (dragValue * 0.25f).coerceAtMost(with(density) { 44.dp.toPx() })
