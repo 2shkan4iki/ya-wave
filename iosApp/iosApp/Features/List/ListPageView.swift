@@ -254,7 +254,9 @@ struct ListPageView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                if let desc = page.playlist?.description_, !desc.isEmpty {
+                let heroDesc = (page.playlist?.description_.isEmpty == false ? page.playlist?.description_ : nil)
+                    ?? (page.album?.about?.description_.isEmpty == false ? page.album?.about?.description_ : nil)
+                if let desc = heroDesc {
                     Text(desc)
                         .font(.footnote)
                         .foregroundStyle(.secondary)

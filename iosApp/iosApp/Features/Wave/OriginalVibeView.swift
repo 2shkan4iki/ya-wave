@@ -480,7 +480,11 @@ private struct OriginalVibeMetalRepresentable: UIViewRepresentable {
             self.driver = driver
         }
 
-        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+            if !motionEnabled && size.width >= 1 && size.height >= 1 {
+                view.draw()
+            }
+        }
 
         func draw(in view: MTKView) {
             let drawableSize = view.drawableSize
