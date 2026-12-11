@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Shared
 
 struct CollectionView: View {
@@ -8,6 +9,7 @@ struct CollectionView: View {
 
     @State private var isCreatePlaylistPresented: Bool = false
     @State private var newPlaylistTitle: String = ""
+    @Environment(\.prepareZoomSource) private var prepareZoomSource
 
     private var data: UserCollection? {
         uiState.collection.data
@@ -16,8 +18,7 @@ struct CollectionView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
-                likesHeroCard
-                    .padding(.horizontal, 16)
+                likesSection
 
                 quickLinksGrid
                     .padding(.horizontal, 16)
@@ -47,20 +48,15 @@ struct CollectionView: View {
         }
         .navigationTitle(strings.navCollection)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    newPlaylistTitle = ""
-                    isCreatePlaylistPresented = true
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .accessibilityLabel(strings.newPlaylist)
-
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     store.navigate(route: AppRouteSettings.shared)
                 } label: {
-                    Image(systemName: "gearshape")
+                    profileAvatarView(size: 30)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel(strings.settings)
             }
         }
@@ -84,35 +80,216 @@ struct CollectionView: View {
         }
     }
 
-    // MARK: - Hero Likes Card
+    // MARK: - User Avatar (Top Bar)
 
-    private var likesHeroCard: some View {
+    @ViewBuilder
+    private func profileAvatarView(size: CGFloat) -> some View {
+        if let avatarUrl = uiState.avatarUrl, !avatarUrl.isEmpty {
+            CoverArtView(
+                uri: avatarUrl,
+                size: size,
+                isCircle: true,
+                placeholderIcon: "person.fill"
+            )
+            .clipShape(Circle())
+        } else {
+            let displayName = (uiState.accountName.isEmpty ? uiState.accountLogin : uiState.accountName)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            ZStack {
+                Circle()
+                    .fill(Color.accentColor.opacity(0.22))
+                if let initial = displayName.first {
+                    Text(String(initial).uppercased())
+                        .font(.system(size: size * 0.44, weight: .bold))
+                        .foregroundStyle(Color.accentColor)
+                } else {
+                    Image(systemName: "person.fill")
+                        .font(.system(size: size * 0.48, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+        }
+    }
+
+    // MARK: - Likes Section (Matches Kotlin CollectionPage + MobileTrackColumnsGrid)
+
+    private var likesSection: some View {
         let likesCount = data?.likesCount ?? Int64(uiState.likedTrackIds.count)
+        let likesPreview = Array((data?.likesPreview ?? []).prefix(12))
+        let rowsPerColumn = 3
+        let maxColumns = 4
+        let columns: [[Track]] = stride(from: 0, to: min(likesPreview.count, rowsPerColumn * maxColumns), by: rowsPerColumn).map { start in
+            Array(likesPreview[start..<min(start + rowsPerColumn, likesPreview.count)])
+        }
+        let screenWidth = UIScreen.main.bounds.width
+        let columnWidth: CGFloat = columns.count > 1
+            ? min(max(screenWidth - 48, 240), 360)
+            : max(screenWidth - 32, 200)
+        let zoomID = "collection-likes"
 
-        return HStack(spacing: 14) {
-            Button {
-                store.openTarget(target: "likes", title: strings.likesTitle)
-            } label: {
-                HStack(spacing: 14) {
-                    CoverArtView(
-                        uri: uiState.resolvedLikesCover,
-                        size: 64,
-                        cornerRadius: 14,
-                        isLikes: true
-                    )
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Button {
+                    prepareZoomSource?(zoomID)
+                    store.openTarget(target: "likes", title: strings.likesTitle)
+                } label: {
+                    HStack(spacing: 12) {
+                        CoverArtView(
+                            uri: uiState.resolvedLikesCover,
+                            size: 54,
+                            cornerRadius: 10,
+                            isLikes: true
+                        )
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(strings.likesTitle)
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-
-                        if likesCount > 0 {
-                            Text(Fmt.shared.tracksWord(n: likesCount))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(strings.likesTitle)
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
+
+                            if likesCount > 0 {
+                                Text(Fmt.shared.tracksWord(n: likesCount))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
                         }
+
+                        Spacer(minLength: 4)
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .matchedZoomSource(id: zoomID)
+
+                Button {
+                    store.playTarget(target: "likes", title: strings.likesTitle)
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .adaptiveGlass(in: Circle(), interactive: true, tint: Color.accentColor)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(strings.play)
+            }
+            .padding(.horizontal, 16)
+
+            if !columns.isEmpty {
+                likesPreviewCarousel(
+                    columns: columns,
+                    allPreviewTracks: likesPreview,
+                    rowsPerColumn: rowsPerColumn,
+                    columnWidth: columnWidth
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func likesPreviewCarousel(
+        columns: [[Track]],
+        allPreviewTracks: [Track],
+        rowsPerColumn: Int,
+        columnWidth: CGFloat
+    ) -> some View {
+        let content = LazyHStack(alignment: .top, spacing: 12) {
+            ForEach(Array(columns.enumerated()), id: \.offset) { colIdx, colTracks in
+                VStack(spacing: 4) {
+                    ForEach(Array(colTracks.enumerated()), id: \.offset) { rowIdx, track in
+                        compactLikedTrackRow(
+                            track: track,
+                            index: colIdx * rowsPerColumn + rowIdx,
+                            allTracks: allPreviewTracks
+                        )
+                    }
+                }
+                .frame(width: columnWidth)
+            }
+        }
+        .padding(.horizontal, 16)
+
+        if #available(iOS 17.0, *) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                content
+                    .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.viewAligned)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                content
+            }
+        }
+    }
+
+    private func compactLikedTrackRow(track: Track, index: Int, allTracks: [Track]) -> some View {
+        let isCurrent = uiState.player.currentTrack?.id == track.id
+        let isPlaying = uiState.player.isPlaying
+        let isLiked = uiState.likedTrackIds.contains(track.id)
+        let isDisliked = uiState.dislikedTrackIds.contains(track.id)
+        let isAiFlagged = uiState.sloplessAiTrackIds.contains(track.id)
+
+        return HStack(spacing: 10) {
+            Button {
+                store.playOrToggleQueueTrack(
+                    tracks: allTracks,
+                    startIndex: Int32(index),
+                    sourceTitle: strings.likesTitle,
+                    sourceHeader: strings.likesTitle,
+                    sourceTarget: "likes"
+                )
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        CoverArtView(uri: track.cover, size: 44, cornerRadius: 8)
+                        if isCurrent {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(.black.opacity(0.45))
+                            Image(systemName: isPlaying ? "waveform" : "pause.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text(track.title)
+                                .font(.subheadline.weight(isCurrent ? .semibold : .medium))
+                                .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
+                                .lineLimit(1)
+
+                            if track.explicit {
+                                Text("E")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .padding(.horizontal, 3)
+                                    .padding(.vertical, 1)
+                                    .background(Color.secondary.opacity(0.22), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            if isAiFlagged {
+                                Text("AI")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .padding(.horizontal, 3)
+                                    .padding(.vertical, 1)
+                                    .background(Color.orange.opacity(0.24), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+
+                        Text(track.artists)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
 
                     Spacer(minLength: 4)
@@ -122,19 +299,77 @@ struct CollectionView: View {
             .buttonStyle(.plain)
 
             Button {
-                store.playTarget(target: "likes", title: strings.likesTitle)
+                store.toggleLike(track: track)
             } label: {
-                Image(systemName: "play.fill")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .adaptiveGlass(in: Circle(), interactive: true, tint: Color.accentColor)
+                Image(systemName: isLiked ? "heart.fill" : "heart")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(isLiked ? Color.accentColor : Color.secondary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(strings.play)
         }
-        .padding(14)
-        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+        .padding(.vertical, 3)
+        .contextMenu {
+            Button {
+                store.playNextInQueue(track: track)
+            } label: {
+                Label(strings.playNext, systemImage: "text.insert")
+            }
+            Button {
+                store.appendToQueue(track: track)
+            } label: {
+                Label(strings.addToQueueEnd, systemImage: "text.append")
+            }
+            Button {
+                store.startTrackWave(track: track)
+            } label: {
+                Label(strings.myWaveByTrack, systemImage: "waveform.path.ecg")
+            }
+
+            Divider()
+
+            Button {
+                store.toggleLike(track: track)
+            } label: {
+                Label(isLiked ? strings.unlike : strings.like, systemImage: isLiked ? "heart.slash" : "heart")
+            }
+            Button {
+                store.toggleDislike(track: track)
+            } label: {
+                Label(isDisliked ? strings.removeFromDisliked : strings.dislike, systemImage: "hand.thumbsdown")
+            }
+
+            Divider()
+
+            if let albumId = track.albumId, !albumId.isEmpty {
+                Button {
+                    store.openTarget(target: ApiTarget.shared.album(id: albumId), title: track.albumTitle)
+                } label: {
+                    Label(strings.goToAlbum, systemImage: "square.stack")
+                }
+            }
+
+            if let firstArtist = track.allArtists().first {
+                Button {
+                    store.openTarget(target: ApiTarget.shared.artist(id: firstArtist.id), title: firstArtist.name)
+                } label: {
+                    Label(strings.goToArtist, systemImage: "person.wave.2")
+                }
+            }
+
+            Button {
+                store.openTrackInfoPanel(track: track)
+            } label: {
+                Label(strings.aboutTrack, systemImage: "info.circle")
+            }
+
+            if let shareURL = URL(string: ApiLinks.shared.trackLink(track: track)) {
+                ShareLink(item: shareURL) {
+                    Label(strings.share, systemImage: "square.and.arrow.up")
+                }
+            }
+        }
     }
 
     // MARK: - Quick Links (2x2 Grid)
@@ -204,6 +439,7 @@ struct CollectionView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .adaptiveGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -218,8 +454,10 @@ struct CollectionView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    ForEach(Array(uiState.pins.enumerated()), id: \.offset) { _, pin in
+                    ForEach(Array(uiState.pins.enumerated()), id: \.offset) { idx, pin in
+                        let zoomID = "collection-pin-\(idx)-\(pin.target)"
                         Button {
+                            prepareZoomSource?(zoomID)
                             store.openPin(pin: pin)
                         } label: {
                             HStack(spacing: 10) {
@@ -246,8 +484,10 @@ struct CollectionView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                             .adaptiveGlass(in: Capsule(), interactive: true)
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
+                        .matchedZoomSource(id: zoomID)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -266,21 +506,27 @@ struct CollectionView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     ForEach(Array(rooms.enumerated()), id: \.offset) { _, room in
+                        let avatars = room.avatars.compactMap { $0 as? String }.filter { !$0.isEmpty }
                         Button {
                             store.openVibeRoom(room: room)
                         } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: "person.2.wave.2.fill")
-                                    .font(.headline)
-                                    .foregroundStyle(Color.accentColor)
+                                if avatars.count >= 2 {
+                                    DuoAvatarsView(covers: avatars, size: 38)
+                                } else {
+                                    Image(systemName: "person.2.wave.2.fill")
+                                        .font(.headline)
+                                        .foregroundStyle(Color.accentColor)
+                                }
                                 Text(room.name.isEmpty ? strings.myWaveForTwo : room.name)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                             }
                             .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
+                            .padding(.vertical, 10)
                             .adaptiveGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
+                            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
@@ -301,7 +547,9 @@ struct CollectionView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(Array(topArtists.enumerated()), id: \.offset) { _, item in
+                        let zoomID = "collection-top-artist-\(item.artist.id)"
                         Button {
+                            prepareZoomSource?(zoomID)
                             store.openTarget(
                                 target: ApiTarget.shared.artist(id: item.artist.id),
                                 title: item.artist.name
@@ -329,8 +577,10 @@ struct CollectionView: View {
                                     .lineLimit(1)
                                     .frame(width: 96)
                             }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .matchedZoomSource(id: zoomID)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -363,6 +613,10 @@ struct CollectionView: View {
                             Label(strings.newPlaylist, systemImage: "plus")
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(Color.accentColor)
+                                .singleLineButtonLabel()
+                                .padding(.vertical, 6)
+                                .padding(.leading, 8)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -375,11 +629,14 @@ struct CollectionView: View {
                                     let tabTitle = (pair.first as? String) ?? ""
                                     let isSelected = idx == selectedIdx
                                     Button {
-                                        store.selectCollectionPlaylistTab(index: Int32(idx))
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            store.selectCollectionPlaylistTab(index: Int32(idx))
+                                        }
                                     } label: {
                                         Text(tabTitle)
                                             .font(.caption.weight(isSelected ? .semibold : .medium))
                                             .foregroundStyle(isSelected ? .white : .primary)
+                                            .singleLineButtonLabel()
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 7)
                                             .adaptiveGlass(
@@ -387,6 +644,7 @@ struct CollectionView: View {
                                                 interactive: true,
                                                 tint: isSelected ? Color.accentColor : nil
                                             )
+                                            .contentShape(Capsule())
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -434,11 +692,14 @@ struct CollectionView: View {
                                     let tabTitle = (pair.first as? String) ?? ""
                                     let isSelected = idx == selectedIdx
                                     Button {
-                                        store.selectCollectionAlbumTab(index: Int32(idx))
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            store.selectCollectionAlbumTab(index: Int32(idx))
+                                        }
                                     } label: {
                                         Text(tabTitle)
                                             .font(.caption.weight(isSelected ? .semibold : .medium))
                                             .foregroundStyle(isSelected ? .white : .primary)
+                                            .singleLineButtonLabel()
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 7)
                                             .adaptiveGlass(
@@ -446,6 +707,7 @@ struct CollectionView: View {
                                                 interactive: true,
                                                 tint: isSelected ? Color.accentColor : nil
                                             )
+                                            .contentShape(Capsule())
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -482,10 +744,18 @@ struct CollectionView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(strings.retry) {
+            Button {
                 store.loadCollection()
+            } label: {
+                Text(strings.retry)
+                    .font(.footnote.weight(.semibold))
+                    .singleLineButtonLabel()
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+                    .contentShape(Rectangle())
             }
-            .font(.footnote.weight(.semibold))
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
         }
         .padding(14)
         .adaptiveGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))

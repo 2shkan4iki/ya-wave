@@ -303,6 +303,7 @@ struct ListPageView: View {
                 } label: {
                     Label(strings.play, systemImage: "play.fill")
                         .font(.subheadline.weight(.semibold))
+                        .singleLineButtonLabel()
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                 }
@@ -314,6 +315,7 @@ struct ListPageView: View {
                 } label: {
                     Label(strings.shuffle, systemImage: "shuffle")
                         .font(.subheadline.weight(.semibold))
+                        .singleLineButtonLabel()
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                 }
@@ -495,8 +497,11 @@ struct ListPageView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                Button(strings.retry) {
+                Button {
                     store.openTarget(target: effectiveTarget, title: resolvedTitle)
+                } label: {
+                    Text(strings.retry)
+                        .singleLineButtonLabel()
                 }
                 .adaptiveGlassButtonStyle(prominent: true)
             }

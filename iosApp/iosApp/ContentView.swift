@@ -80,6 +80,57 @@ enum AppDestination: Hashable {
     case settings
     case settingsDetail(section: SettingsSection)
     case landing(skeletonId: String, title: String)
+
+    @MainActor
+    func toAppRoute(shell: AppShellObserver) -> AppRoute {
+        switch self {
+        case .listPage(let target, let title):
+            return AppRouteListPage(target: target, title: title)
+        case .artist(let id):
+            return AppRouteArtist(id: id)
+        case .artists:
+            return AppRouteArtists.shared
+        case .collectionSection(let block, let title):
+            return AppRouteCollectionSection(block: block, title: title)
+        case .grid(let title, let target):
+            return AppRouteGrid(title: title, cards: shell.gridCards(title: title, target: target), target: target)
+        case .chart:
+            return AppRouteChart.shared
+        case .history:
+            return AppRouteHistory.shared
+        case .settings:
+            return AppRouteSettings.shared
+        case .settingsDetail(let section):
+            return AppRouteSettingsDetail(section: section)
+        case .landing(let skeletonId, let title):
+            return AppRouteLanding(skeletonId: skeletonId, title: title)
+        }
+    }
+}
+
+/// Mirrors per-tab pushed `AppDestination` items alongside type-erased `NavigationPath`
+/// so intermediate back pops sync `AppStore` to the tab's actual top destination without
+/// popping global `AppRouter` history across tabs.
+@MainActor
+private final class TabDestinationTracker {
+    private var stacks: [AppTab: [AppDestination]] = [:]
+
+    func push(_ destination: AppDestination, in tab: AppTab) {
+        stacks[tab, default: []].append(destination)
+    }
+
+    func clear(tab: AppTab) {
+        stacks[tab] = []
+    }
+
+    func popToCount(_ newCount: Int, in tab: AppTab) -> AppDestination? {
+        var stack = stacks[tab] ?? []
+        if stack.count > newCount {
+            stack.removeLast(stack.count - newCount)
+        }
+        stacks[tab] = stack
+        return stack.last
+    }
 }
 
 struct ContentView: View {
@@ -117,6 +168,7 @@ private struct MainTabShellView: View {
     @ObservedObject var wavePathController: TabPathController
 
     @State private var selectedTab: AppTab = .wave
+    @State private var destinationTracker = TabDestinationTracker()
     @Namespace private var zoomNamespace
 
     init(session: AppSessionViewModel, shell: AppShellObserver) {
@@ -201,6 +253,7 @@ private struct MainTabShellView: View {
             Tab(value: AppTab.search, role: .search) {
                 SearchTabNavigationHost(
                     pathController: shell.pathController(for: .search),
+                    destinationTracker: destinationTracker,
                     session: session,
                     hasTrack: shell.hasCurrentTrack,
                     prompt: strings.searchPlaceholder
@@ -255,6 +308,7 @@ private struct MainTabShellView: View {
 
             SearchTabNavigationHost(
                 pathController: shell.pathController(for: .search),
+                destinationTracker: destinationTracker,
                 session: session,
                 hasTrack: shell.hasCurrentTrack,
                 prompt: strings.searchPlaceholder
@@ -275,6 +329,7 @@ private struct MainTabShellView: View {
         TabNavigationHost(
             tab: tab,
             pathController: shell.pathController(for: tab),
+            destinationTracker: destinationTracker,
             session: session,
             hasTrack: shell.hasCurrentTrack
         )
@@ -342,12 +397,14 @@ private struct MainTabShellView: View {
             selectedTab = tab
         }
         if popToRoot {
+            destinationTracker.clear(tab: tab)
             shell.pathController(for: tab).popToRoot()
         }
     }
 
     private func pushDestination(_ destination: AppDestination) {
         let zoomSource = shell.consumePendingZoomSource()
+        destinationTracker.push(destination, in: selectedTab)
         shell.pathController(for: selectedTab).push(destination, zoomSourceID: zoomSource)
     }
 }
@@ -357,36 +414,46 @@ private struct MainTabShellView: View {
 private struct TabNavigationHost: View {
     let tab: AppTab
     @ObservedObject var pathController: TabPathController
+    let destinationTracker: TabDestinationTracker
     let session: AppSessionViewModel
     let hasTrack: Bool
     @Environment(\.zoomNamespace) private var zoomNamespace
 
     var body: some View {
         NavigationStack(path: $pathController.path) {
-            TabRootHostView(tab: tab, session: session)
-                .miniPlayerSafeAreaPadding(isVisible: tab == .wave ? false : hasTrack)
-                .navigationDestination(for: AppDestination.self) { destination in
-                    let baseView = DestinationHostView(destination: destination, session: session)
-                        .miniPlayerSafeAreaPadding(isVisible: hasTrack)
-                    if let zoomNamespace {
-                        baseView.navigationZoomTransition(
-                            sourceID: pathController.zoomSource(for: destination),
-                            in: zoomNamespace
-                        )
-                    } else {
-                        baseView
-                    }
+            Group {
+                if tab == .wave {
+                    TabRootHostView(tab: tab, session: session)
+                } else {
+                    TabRootHostView(tab: tab, session: session)
+                        .photosTopBarBlur()
                 }
+            }
+            .miniPlayerSafeAreaPadding(isVisible: tab == .wave ? false : hasTrack)
+            .navigationDestination(for: AppDestination.self) { destination in
+                let baseView = DestinationHostView(destination: destination, session: session)
+                    .photosTopBarBlur()
+                    .miniPlayerSafeAreaPadding(isVisible: hasTrack)
+                if let zoomNamespace {
+                    baseView.navigationZoomTransition(
+                        sourceID: pathController.zoomSource(for: destination),
+                        in: zoomNamespace
+                    )
+                } else {
+                    baseView
+                }
+            }
         }
         .onChange(of: pathController.path.count) { newCount in
             let popCount = pathController.consumeUserPopCount(newCount: newCount)
+            let topDestination = destinationTracker.popToCount(newCount, in: tab)
             guard popCount > 0 else { return }
             if newCount == 0 {
                 session.appStore?.syncToTabRoot(route: tab.appRoute)
+            } else if let topDestination {
+                session.appStore?.syncRoute(route: topDestination.toAppRoute(shell: session.shell))
             } else {
-                for _ in 0..<popCount {
-                    session.appStore?.back()
-                }
+                session.appStore?.syncToTabRoot(route: tab.appRoute)
             }
         }
     }
@@ -396,6 +463,7 @@ private struct TabNavigationHost: View {
 /// directly to `NavigationStack` as required by iOS 26 `Tab(..., role: .search)`.
 private struct SearchTabNavigationHost: View {
     @ObservedObject var pathController: TabPathController
+    let destinationTracker: TabDestinationTracker
     let session: AppSessionViewModel
     let hasTrack: Bool
     let prompt: String
@@ -406,9 +474,11 @@ private struct SearchTabNavigationHost: View {
     var body: some View {
         NavigationStack(path: $pathController.path) {
             SearchTabRootHostView(session: session, searchText: $searchText)
+                .photosTopBarBlur()
                 .miniPlayerSafeAreaPadding(isVisible: hasTrack)
                 .navigationDestination(for: AppDestination.self) { destination in
                     let baseView = DestinationHostView(destination: destination, session: session)
+                        .photosTopBarBlur()
                         .miniPlayerSafeAreaPadding(isVisible: hasTrack)
                     if let zoomNamespace {
                         baseView.navigationZoomTransition(
@@ -423,13 +493,14 @@ private struct SearchTabNavigationHost: View {
         .searchable(text: $searchText, prompt: prompt)
         .onChange(of: pathController.path.count) { newCount in
             let popCount = pathController.consumeUserPopCount(newCount: newCount)
+            let topDestination = destinationTracker.popToCount(newCount, in: .search)
             guard popCount > 0 else { return }
             if newCount == 0 {
                 session.appStore?.syncToTabRoot(route: AppRouteSearch.shared)
+            } else if let topDestination {
+                session.appStore?.syncRoute(route: topDestination.toAppRoute(shell: session.shell))
             } else {
-                for _ in 0..<popCount {
-                    session.appStore?.back()
-                }
+                session.appStore?.syncToTabRoot(route: AppRouteSearch.shared)
             }
         }
     }

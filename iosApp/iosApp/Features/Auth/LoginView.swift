@@ -128,6 +128,7 @@ struct LoginView: View {
                         } label: {
                             Label(strings.authButton, systemImage: "person.badge.key.fill")
                                 .font(.headline)
+                                .singleLineButtonLabel()
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
                         }
@@ -219,6 +220,7 @@ struct LoginView: View {
                     } label: {
                         Label(strings.authOpenUrl(url: code.url), systemImage: "safari.fill")
                             .font(.headline)
+                            .singleLineButtonLabel()
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 4)
                     }
@@ -230,6 +232,7 @@ struct LoginView: View {
                     } label: {
                         Text(strings.cancel)
                             .font(.subheadline.weight(.medium))
+                            .singleLineButtonLabel()
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 4)
                     }

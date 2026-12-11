@@ -75,7 +75,12 @@ struct TrackRowView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             rowContentButton
-                .background(Color(uiColor: .systemBackground).opacity(abs(swipeOffset) > 1 ? 0.98 : 0.0))
+                .background {
+                    if abs(swipeOffset) > 1 {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(.ultraThinMaterial)
+                    }
+                }
                 .offset(x: swipeOffset)
                 .highPriorityGesture(
                     DragGesture(minimumDistance: 14, coordinateSpace: .local)

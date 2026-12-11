@@ -7,6 +7,8 @@ struct ArtistView: View {
     let store: AppStore
     let strings: AppStrings
 
+    @Environment(\.prepareZoomSource) private var prepareZoomSource
+
     private var page: ArtistPageUiState {
         uiState.artistPage
     }
@@ -32,8 +34,11 @@ struct ArtistView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    Button(strings.retry) {
+                    Button {
                         store.navigate(route: AppRouteArtist(id: artistId))
+                    } label: {
+                        Text(strings.retry)
+                            .singleLineButtonLabel()
                     }
                     .adaptiveGlassButtonStyle(prominent: true)
                 }
@@ -159,6 +164,7 @@ struct ArtistView: View {
                     } label: {
                         Label(strings.listen, systemImage: "play.fill")
                             .font(.subheadline.weight(.semibold))
+                            .singleLineButtonLabel()
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                     }
@@ -175,6 +181,7 @@ struct ArtistView: View {
                     } label: {
                         Label(strings.navWaveShort, systemImage: "waveform")
                             .font(.subheadline.weight(.semibold))
+                            .singleLineButtonLabel()
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                     }
@@ -267,12 +274,14 @@ struct ArtistView: View {
     // MARK: - New Release
 
     private func newReleaseSection(_ release: Card) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let zoomID = "artist-release-\(artistId)-\(release.target)"
+        return VStack(alignment: .leading, spacing: 10) {
             Text(strings.newRelease)
                 .font(.title3.weight(.bold))
                 .padding(.horizontal, 16)
 
             Button {
+                prepareZoomSource?(zoomID)
                 store.openTarget(target: release.target, title: release.title)
             } label: {
                 HStack(spacing: 14) {
@@ -314,8 +323,10 @@ struct ArtistView: View {
                 }
                 .padding(12)
                 .adaptiveGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             .buttonStyle(.plain)
+            .matchedZoomSource(id: zoomID)
             .padding(.horizontal, 16)
         }
     }
@@ -382,8 +393,10 @@ struct ArtistView: View {
         let subtitle = parts.joined(separator: " · ")
         let target = "artist-familiar:\(artist.id)"
         let title = "\(artist.name) — \(strings.familiarToYou)"
+        let zoomID = "artist-familiar-\(artist.id)"
 
         return Button {
+            prepareZoomSource?(zoomID)
             store.openTarget(target: target, title: title)
         } label: {
             HStack(spacing: 14) {
@@ -408,8 +421,10 @@ struct ArtistView: View {
             }
             .padding(12)
             .adaptiveGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
+        .matchedZoomSource(id: zoomID)
         .padding(.horizontal, 16)
     }
 
@@ -455,10 +470,14 @@ struct ArtistView: View {
                     HStack(spacing: 4) {
                         Text(strings.more)
                             .font(.subheadline.weight(.medium))
+                            .singleLineButtonLabel()
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
                     }
                     .foregroundStyle(Color.accentColor)
+                    .padding(.vertical, 6)
+                    .padding(.leading, 8)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }

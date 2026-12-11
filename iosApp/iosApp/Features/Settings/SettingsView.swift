@@ -223,6 +223,7 @@ struct SettingsView: View {
                         .foregroundStyle(Color.accentColor)
                 }
             }
+            .contentShape(Rectangle())
         }
     }
 }
@@ -567,6 +568,7 @@ struct SettingsDetailView: View {
                         .foregroundStyle(Color.accentColor)
                 }
             }
+            .contentShape(Rectangle())
         }
     }
 
@@ -660,6 +662,7 @@ struct SettingsDetailView: View {
                         .foregroundStyle(Color.accentColor)
                 }
             }
+            .contentShape(Rectangle())
         }
     }
 

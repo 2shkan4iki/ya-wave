@@ -9,10 +9,23 @@ struct MediaCardView: View {
     var isLikes: Bool = false
     var explicit: Bool = false
     var width: CGFloat = 152
+    var zoomID: String? = nil
     let onTap: () -> Void
 
+    @Environment(\.prepareZoomSource) private var prepareZoomSource
+
+    private var resolvedZoomID: String {
+        if let zoomID, !zoomID.isEmpty {
+            return zoomID
+        }
+        return "media:\(isCircle ? "circle" : "rect"):\(title):\(subtitle):\(covers.first ?? "")"
+    }
+
     var body: some View {
-        Button(action: onTap) {
+        Button {
+            prepareZoomSource?(resolvedZoomID)
+            onTap()
+        } label: {
             VStack(alignment: isCircle ? .center : .leading, spacing: 8) {
                 if isCircle {
                     CoverArtView(
@@ -56,6 +69,7 @@ struct MediaCardView: View {
                 }
                 .frame(width: width, alignment: isCircle ? .center : .leading)
             }
+            .matchedZoomSource(id: resolvedZoomID)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -72,6 +86,7 @@ extension MediaCardView {
             isLikes: TargetHelpersKt.isLikesTarget(target: card.target, playlistKind: nil),
             explicit: card.explicit,
             width: width,
+            zoomID: card.target.isEmpty ? nil : "card:\(card.target):\(card.title)",
             onTap: onTap
         )
     }
@@ -88,6 +103,7 @@ extension MediaCardView {
             isLikes: false,
             explicit: album.about?.explicit ?? false,
             width: width,
+            zoomID: album.id.isEmpty ? nil : "album:\(album.id)",
             onTap: onTap
         )
     }
@@ -104,6 +120,7 @@ extension MediaCardView {
             ),
             explicit: false,
             width: width,
+            zoomID: "playlist:\(playlist.uid):\(playlist.kind)",
             onTap: onTap
         )
     }
@@ -117,6 +134,7 @@ extension MediaCardView {
             isLikes: false,
             explicit: false,
             width: width,
+            zoomID: artist.id.isEmpty ? nil : "artist:\(artist.id)",
             onTap: onTap
         )
     }

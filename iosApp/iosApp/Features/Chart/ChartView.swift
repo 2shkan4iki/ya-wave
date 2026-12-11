@@ -29,8 +29,11 @@ struct ChartView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    Button(strings.retry) {
+                    Button {
                         store.navigate(route: AppRouteChart.shared)
+                    } label: {
+                        Text(strings.retry)
+                            .singleLineButtonLabel()
                     }
                     .adaptiveGlassButtonStyle(prominent: true)
                 }
@@ -131,6 +134,7 @@ struct ChartView: View {
                 } label: {
                     Label(strings.listen, systemImage: "play.fill")
                         .font(.subheadline.weight(.semibold))
+                        .singleLineButtonLabel()
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                 }
@@ -154,6 +158,7 @@ struct ChartView: View {
                 } label: {
                     Label(strings.shuffle, systemImage: "shuffle")
                         .font(.subheadline.weight(.semibold))
+                        .singleLineButtonLabel()
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                 }

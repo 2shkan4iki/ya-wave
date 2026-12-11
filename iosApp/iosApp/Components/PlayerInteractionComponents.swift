@@ -64,11 +64,13 @@ struct AnimatedSkipIcon: View {
         .frame(width: size * 1.15, height: size)
         .clipped()
         .onChange(of: trigger) { _ in
+            let capturedTrigger = trigger
             shiftProgress = 0
             withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
                 shiftProgress = 1
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                guard trigger == capturedTrigger else { return }
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
@@ -99,6 +101,7 @@ struct TrackSwipeDeck<Content: View>: View {
 
     @State private var dragX: CGFloat = 0
     @State private var isDraggingHorizontally: Bool = false
+    @State private var isCommitting: Bool = false
 
     init(
         trackKey: String,
@@ -143,9 +146,10 @@ struct TrackSwipeDeck<Content: View>: View {
             .frame(width: width, height: geo.size.height)
             .clipped()
             .contentShape(Rectangle())
-            .highPriorityGesture(
+            .simultaneousGesture(
                 DragGesture(minimumDistance: 12, coordinateSpace: .local)
                     .onChanged { value in
+                        guard !isCommitting else { return }
                         let dx = value.translation.width
                         let dy = value.translation.height
                         if !isDraggingHorizontally {
@@ -163,6 +167,7 @@ struct TrackSwipeDeck<Content: View>: View {
                         }
                     }
                     .onEnded { value in
+                        guard !isCommitting else { return }
                         guard isDraggingHorizontally else {
                             if dragX != 0 {
                                 withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
@@ -175,6 +180,7 @@ struct TrackSwipeDeck<Content: View>: View {
                         let predicted = value.predictedEndTranslation.width
                         let threshold = min(96, width * 0.26)
                         if (dragX < -threshold || predicted < -width * 0.45) && canSwipeNext {
+                            isCommitting = true
                             withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                                 dragX = -step
                             }
@@ -184,9 +190,11 @@ struct TrackSwipeDeck<Content: View>: View {
                                 withTransaction(tx) {
                                     dragX = 0
                                 }
+                                isCommitting = false
                                 onNext()
                             }
                         } else if (dragX > threshold || predicted > width * 0.45) && canSwipePrevious {
+                            isCommitting = true
                             withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                                 dragX = step
                             }
@@ -196,6 +204,7 @@ struct TrackSwipeDeck<Content: View>: View {
                                 withTransaction(tx) {
                                     dragX = 0
                                 }
+                                isCommitting = false
                                 onPrevious()
                             }
                         } else {
@@ -206,6 +215,7 @@ struct TrackSwipeDeck<Content: View>: View {
                     }
             )
             .onChange(of: trackKey) { _ in
+                isCommitting = false
                 if dragX != 0 {
                     var tx = Transaction()
                     tx.disablesAnimations = true

@@ -52,7 +52,7 @@ struct WaveView: View {
     }
 
     private var primaryWaveColor: Color {
-        palette.first ?? YaWaveColors.accentColor
+        palette.first ?? YaWaveColors.accentColor(for: uiState)
     }
 
     private var isUsingDuoStation: Bool {
@@ -78,7 +78,7 @@ struct WaveView: View {
                             isPlaying: isWavePlaying,
                             lang: uiState.lang,
                             burstTick: wheelBurstTick,
-                            cutoutColor: Color(uiColor: .systemBackground),
+                            cutoutColor: .black,
                             onSelect: { index, shouldPlay in
                                 wheelBurstTick += 1
                                 store.selectWheelItem(index: Int32(index))
@@ -139,10 +139,6 @@ struct WaveView: View {
         .task(id: "\(uiState.waveVideoClips)-\(uiState.player.currentTrack?.id ?? "")") {
             guard uiState.waveVideoClips, let track = uiState.player.currentTrack else {
                 resolvedVideoClipURL = nil
-                return
-            }
-            if let direct = track.waveVideoClipUrl, !direct.isEmpty, let url = URL(string: direct) {
-                resolvedVideoClipURL = url
                 return
             }
             let fetched = try? await store.resolveWaveClipUrl(track: track)
@@ -232,7 +228,7 @@ struct WaveView: View {
                         DuoAvatarsView(
                             covers: item.covers,
                             size: 26,
-                            cutoutColor: Color(uiColor: .systemBackground)
+                            cutoutColor: .black
                         )
                     } else {
                         Image(systemName: "waveform")
@@ -271,29 +267,126 @@ struct WaveView: View {
                     canSwipeNext: canSwipeNext,
                     spacing: 24,
                     onPrevious: { store.skipToPrevTrack() },
-                    onNext: { store.next() }
+                    onNext: { store.nextTrack() }
                 ) { relativeOffset in
-                    let displayTrack: Track = {
-                        switch relativeOffset {
-                        case -1: return prevCandidate ?? track
-                        case 1: return nextCandidate ?? track
-                        default: return track
+                    switch relativeOffset {
+                    case -1:
+                        if let prev = prevCandidate {
+                            waveStageSlide(track: prev, isActiveCard: false)
+                        } else {
+                            Color.clear
                         }
-                    }()
-                    let isActiveCard = relativeOffset == 0
-                    waveStageSlide(track: displayTrack, isActiveCard: isActiveCard)
+                    case 1:
+                        if let next = nextCandidate {
+                            waveStageSlide(track: next, isActiveCard: false)
+                        } else if uiState.player.isWaveQueue {
+                            waveNextPlaceholderSlide
+                        } else {
+                            Color.clear
+                        }
+                    default:
+                        waveStageSlide(track: track, isActiveCard: true)
+                    }
                 }
                 .frame(height: 294)
             } else {
                 waveIdleCenterStage
                     .frame(height: 256)
             }
+
+            waveTunePill
+        }
+    }
+
+    private var waveTunePill: some View {
+        let badgeCount = uiState.wave.selectedSettings.count
+        return Button {
+            if uiState.wave.settingGroups.isEmpty {
+                store.loadWaveSettings()
+            }
+            isTuneSheetPresented = true
+        } label: {
+            Group {
+                if badgeCount > 0 {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text(strings.tuneWaveWithCount(count: Int32(badgeCount)))
+                            .font(.caption.weight(.semibold))
+                            .singleLineButtonLabel()
+                    }
+                    .foregroundStyle(.primary.opacity(0.86))
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .adaptiveGlass(in: Capsule(), interactive: true)
+                } else {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.primary.opacity(0.68))
+                        .frame(width: 38, height: 38)
+                        .adaptiveGlass(in: Circle(), interactive: true)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(strings.tuneWave)
+    }
+
+    private var waveNextPlaceholderSlide: some View {
+        VStack(spacing: 20) {
+            ZStack {
+                if uiState.waveAnimationStyle != .original {
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    primaryWaveColor.opacity(0.45),
+                                    (palette.count > 1 ? palette[1] : primaryWaveColor).opacity(0.18),
+                                    .clear,
+                                ],
+                                center: .center,
+                                startRadius: 28,
+                                endRadius: 150
+                            )
+                        )
+                        .frame(width: 260, height: 260)
+                        .blur(radius: 14)
+                }
+
+                if !uiState.waveTrackCover {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(Color.primary.opacity(0.10))
+                        .frame(width: 172, height: 172)
+                        .overlay {
+                            Image(systemName: "waveform")
+                                .font(.system(size: 40, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                }
+            }
+            .frame(height: 192)
+
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(strings.next)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 46)
+            .adaptiveGlass(in: Capsule(), interactive: false)
+            .padding(.horizontal, 20)
         }
     }
 
     @ViewBuilder
     private func waveStageSlide(track: Track, isActiveCard: Bool) -> some View {
-        let showCoverStage = isWavePlaying || !isActiveCard
+        let shouldShowStageCover = !uiState.waveTrackCover
+        let showCoverStage = (isWavePlaying || !isActiveCard) && shouldShowStageCover
+        let showPlayButton = !isWavePlaying && isActiveCard
         let isLiked = uiState.likedTrackIds.contains(track.id)
 
         VStack(spacing: 20) {
@@ -330,7 +423,7 @@ struct WaveView: View {
                     }
                     .buttonStyle(.plain)
                     .transition(.scale(scale: 0.86).combined(with: .opacity))
-                } else {
+                } else if showPlayButton {
                     yellowWavePlayButton
                         .transition(.scale(scale: 0.90).combined(with: .opacity))
                 }
@@ -464,7 +557,7 @@ struct WaveView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    store.toggleLike(trackId: track.id)
+                    store.toggleLike(track: track)
                 } label: {
                     Image(systemName: isLiked ? "heart.fill" : "heart")
                         .font(.system(size: 17, weight: .semibold))
@@ -476,50 +569,49 @@ struct WaveView: View {
                 .accessibilityLabel(strings.like)
             }
         } else {
-            // Screenshot 1 (paused or preview card): single capsule "Artists — Title" w/ progress fill + trailing heart
-            HStack(spacing: 10) {
+            // Screenshot 1 (paused or preview card): single capsule "Artists — Title" w/ progress fill + sibling trailing heart
+            HStack(spacing: 6) {
                 Button {
                     if isActiveCard {
                         onOpenPlayer()
                     }
                 } label: {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(track.artists.isEmpty ? track.title : "\(track.artists) — \(track.title)")
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                        }
+                    Text(track.artists.isEmpty ? track.title : "\(track.artists) — \(track.title)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Button {
-                            if isActiveCard {
-                                store.toggleLike(trackId: track.id)
-                            }
-                        } label: {
-                            Image(systemName: isLiked ? "heart.fill" : "heart")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(isLiked ? Color.pink : .secondary)
-                                .frame(width: 34, height: 34)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(strings.like)
-                    }
-                    .padding(.leading, 18)
-                    .padding(.trailing, 8)
-                    .frame(height: 46)
-                    .background(alignment: .leading) {
-                        GeometryReader { geo in
-                            Capsule()
-                                .fill(Color.primary.opacity(0.12))
-                                .frame(width: max(0, geo.size.width * progress), height: geo.size.height)
-                        }
-                    }
-                    .clipShape(Capsule())
-                    .adaptiveGlass(in: Capsule(), interactive: true)
+                        .padding(.leading, 18)
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+
+                Button {
+                    if isActiveCard {
+                        store.toggleLike(track: track)
+                    }
+                } label: {
+                    Image(systemName: isLiked ? "heart.fill" : "heart")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(isLiked ? Color.pink : .secondary)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 8)
+                .accessibilityLabel(strings.like)
             }
+            .frame(height: 46)
+            .background(alignment: .leading) {
+                GeometryReader { geo in
+                    Capsule()
+                        .fill(Color.primary.opacity(0.12))
+                        .frame(width: max(0, geo.size.width * progress), height: geo.size.height)
+                }
+            }
+            .clipShape(Capsule())
+            .adaptiveGlass(in: Capsule(), interactive: true)
             .frame(maxWidth: 360)
         }
     }
@@ -555,149 +647,251 @@ private struct MobileHorizontalWaveArcWheel: View {
     let items: [WheelItem]
     let selectedIndex: Int
     let isPlaying: Bool
-    let lang: AppLang
+    let lang: String
     let burstTick: Int
     let cutoutColor: Color
     let onSelect: (_ index: Int, _ shouldPlay: Bool) -> Void
 
-    @State private var dragDeltaItems: CGFloat = 0
-    @State private var burstScale: CGFloat = 0.7
+    @State private var scrollOffset: CGFloat = 0
+    @State private var dragStartOffset: CGFloat? = nil
+    @State private var burstScale: CGFloat = 0.72
     @State private var burstOpacity: Double = 0
+    @State private var burstColor: Color = .accentColor
+    @State private var burstOrbIndex: Int? = nil
+    @State private var burstOrbScale: CGFloat = 1.0
 
-    private let itemSpacing: CGFloat = 78
+    private let orbSize: CGFloat = 68
+    private let glowSize: CGFloat = 92
 
-    private func cyclicDelta(_ index: Int, _ center: CGFloat, _ count: Int) -> CGFloat {
+    private func cyclicIndex(_ ordinal: Int, _ count: Int) -> Int {
         guard count > 0 else { return 0 }
-        var d = CGFloat(index) - center
-        let half = CGFloat(count) / 2.0
-        while d > half { d -= CGFloat(count) }
-        while d < -half { d += CGFloat(count) }
-        return d
+        return ((ordinal % count) + count) % count
+    }
+
+    private func shortestTargetOffset(from current: CGFloat, to targetIndex: Int, count: Int) -> CGFloat {
+        guard count > 0 else { return 0 }
+        let base = Int(current.rounded())
+        let currentIdx = cyclicIndex(base, count)
+        var delta = targetIndex - currentIdx
+        let half = count / 2
+        if delta > half { delta -= count }
+        if delta < -half { delta += count }
+        return CGFloat(base + delta)
     }
 
     var body: some View {
         let count = items.count
-        let clampedSelected = count > 0 ? ((selectedIndex % count) + count) % count : 0
-        let virtualCenter = CGFloat(clampedSelected) - dragDeltaItems
+        let clampedSelected = count > 0 ? cyclicIndex(selectedIndex, count) : 0
 
-        VStack(spacing: 10) {
+        GeometryReader { geo in
+            let areaW = max(geo.size.width, 1)
+            let perView = min(5, max(3, Int(areaW / 118.0)))
+            let slideW = areaW / CGFloat(perView)
+            let firstOrdinal = Int(floor(scrollOffset)) - (perView / 2) - 2
+            let slotCount = perView + 5
+
             ZStack {
-                // Soft burst pulse when switching station
+                // Radial apply burst ring when selecting/applying a wave
                 Circle()
-                    .stroke(Color.primary.opacity(0.24), lineWidth: 2.5)
-                    .frame(width: 78, height: 78)
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                burstColor.opacity(0.45),
+                                burstColor.opacity(0.14),
+                                .clear,
+                            ],
+                            center: .center,
+                            startRadius: 12,
+                            endRadius: 84
+                        )
+                    )
+                    .frame(width: 140, height: 140)
                     .scaleEffect(burstScale)
                     .opacity(burstOpacity)
                     .allowsHitTesting(false)
 
-                ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
-                    let delta = cyclicDelta(idx, virtualCenter, count)
-                    let absDelta = abs(delta)
-                    if absDelta <= 2.9 {
-                        let scale = max(0.64, 1.0 - absDelta * 0.17)
-                        let arcY = pow(absDelta, 1.8) * 12.0
-                        let alpha = max(0.0, 1.0 - absDelta * 0.30)
-                        let isCenter = idx == clampedSelected && abs(dragDeltaItems) < 0.25
+                Circle()
+                    .stroke(burstColor.opacity(0.55), lineWidth: 2.5)
+                    .frame(width: 84, height: 84)
+                    .scaleEffect(burstScale)
+                    .opacity(burstOpacity)
+                    .allowsHitTesting(false)
+
+                if count > 0 {
+                    ForEach(0..<slotCount, id: \.self) { k in
+                        let ordinal = firstOrdinal + k
+                        let idx = cyclicIndex(ordinal, count)
+                        let item = items[idx]
+                        let p = CGFloat(ordinal) - scrollOffset
+                        let absP = abs(p)
+                        let xc = areaW / 2.0 + p * slideW
+                        let edgeBand = areaW * 0.12
+                        let edgeAlpha: CGFloat = {
+                            if xc < edgeBand { return max(0, xc / max(edgeBand, 1)) }
+                            if xc > areaW - edgeBand { return max(0, (areaW - xc) / max(edgeBand, 1)) }
+                            return 1
+                        }()
+                        let t = min(absP / 2.2, 2.0)
+                        let arcAngle = t <= 1.0 ? .pi - t * (.pi / 2.0) : (.pi / 2.0) - (t - 1.0) * (.pi / 2.0)
+                        let arcY = 4.0 + 30.0 * (1.0 + cos(arcAngle))
+                        let scale = max(0.68, 1.0 - absP * 0.14)
+                        let distFade: CGFloat = 1.0 - min(absP / 2.8, 0.85)
+                        let rawAlpha: CGFloat = edgeAlpha * distFade
+                        let itemAlpha = Double(max(0.0, min(1.0, rawAlpha)))
+                        let isSelected = idx == clampedSelected
+                        let isBurstingOrb = burstOrbIndex == idx
                         let localizedName = AppStringsKt.localizeWaveText(text: item.name, lang: lang)
-                        let accent = YaWaveColors.color(item.color) ?? YaWaveColors.accentColor
-                        let circleSize: CGFloat = 62
+                        let accent = item.color.map(Color.init(rgb:)) ?? .accentColor
 
-                        Button {
-                            onSelect(idx, true)
-                        } label: {
-                            VStack(spacing: 6) {
-                                ZStack {
-                                    Circle()
-                                        .fill(
-                                            RadialGradient(
-                                                colors: [accent.opacity(isCenter ? 0.50 : 0.22), .clear],
-                                                center: .center,
-                                                startRadius: 8,
-                                                endRadius: 42
-                                            )
-                                        )
-                                        .frame(width: 76, height: 76)
-
-                                    if item.covers.count >= 2 || (item.round && item.seeds.contains { $0.contains("multivibe") }) {
-                                        DuoAvatarsView(
-                                            covers: item.covers,
-                                            size: circleSize,
-                                            cutoutColor: cutoutColor
-                                        )
-                                    } else if let cover = item.cover ?? item.covers.first, !cover.isEmpty {
-                                        CoverArtView(uri: cover, size: circleSize, isCircle: true)
-                                    } else {
-                                        ZStack {
-                                            Circle()
-                                                .fill(
-                                                    LinearGradient(
-                                                        colors: [accent, accent.opacity(0.6)],
-                                                        startPoint: .topLeading,
-                                                        endPoint: .bottomTrailing
-                                                    )
-                                                )
-                                            Image(systemName: isCenter && isPlaying ? "waveform" : "sparkles")
-                                                .font(.system(size: 22, weight: .semibold))
-                                                .foregroundStyle(.white)
-                                        }
-                                        .frame(width: circleSize, height: circleSize)
-                                    }
+                        if itemAlpha > 0.02 {
+                            Button {
+                                triggerBurst(for: idx, color: accent)
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                                    scrollOffset = CGFloat(ordinal)
                                 }
-                                .overlay {
-                                    if isCenter {
+                                onSelect(idx, true)
+                            } label: {
+                                VStack(spacing: 4) {
+                                    ZStack {
                                         Circle()
-                                            .strokeBorder(Color.white.opacity(0.85), lineWidth: 2)
-                                            .frame(width: circleSize + 4, height: circleSize + 4)
-                                    }
-                                }
+                                            .fill(
+                                                RadialGradient(
+                                                    colors: [
+                                                        accent.opacity(isBurstingOrb ? 0.85 : (isSelected ? 0.58 : 0.34)),
+                                                        accent.opacity(isBurstingOrb ? 0.42 : (isSelected ? 0.22 : 0.10)),
+                                                        .clear,
+                                                    ],
+                                                    center: .center,
+                                                    startRadius: 8,
+                                                    endRadius: glowSize * 0.5
+                                                )
+                                            )
+                                            .frame(width: glowSize, height: glowSize)
 
-                                Text(localizedName.isEmpty ? "Волна" : localizedName)
-                                    .font(.caption.weight(isCenter ? .semibold : .regular))
-                                    .foregroundStyle(isCenter ? .primary : .secondary)
-                                    .lineLimit(1)
-                                    .frame(width: 82)
+                                        if item.covers.count >= 2 || (item.round && item.seeds.contains { $0.contains("multivibe") }) {
+                                            DuoAvatarsView(
+                                                covers: item.covers,
+                                                size: orbSize,
+                                                cutoutColor: cutoutColor
+                                            )
+                                        } else if let cover = item.cover ?? item.covers.first, !cover.isEmpty {
+                                            CoverArtView(uri: cover, size: orbSize, isCircle: item.round)
+                                        } else {
+                                            ZStack {
+                                                Circle()
+                                                    .fill(
+                                                        LinearGradient(
+                                                            colors: [accent, accent.opacity(0.6)],
+                                                            startPoint: .topLeading,
+                                                            endPoint: .bottomTrailing
+                                                        )
+                                                    )
+                                                Image(systemName: isSelected && isPlaying ? "waveform" : "sparkles")
+                                                    .font(.system(size: 24, weight: .semibold))
+                                                    .foregroundStyle(.white)
+                                            }
+                                            .frame(width: orbSize, height: orbSize)
+                                        }
+                                    }
+                                    .scaleEffect(isBurstingOrb ? burstOrbScale : 1.0)
+                                    .overlay {
+                                        if isSelected {
+                                            Circle()
+                                                .strokeBorder(Color.white.opacity(0.85), lineWidth: 2)
+                                                .frame(width: orbSize + 4, height: orbSize + 4)
+                                        }
+                                    }
+
+                                    Text(localizedName.isEmpty ? "Волна" : localizedName)
+                                        .font(.caption.weight(isSelected ? .bold : .medium))
+                                        .foregroundStyle(isSelected ? .primary : .secondary)
+                                        .multilineTextAlignment(.center)
+                                        .lineLimit(2)
+                                        .frame(width: 96)
+                                }
+                                .contentShape(Rectangle())
                             }
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .scaleEffect(scale)
+                            .opacity(itemAlpha)
+                            .offset(x: p * slideW, y: arcY)
+                            .zIndex(isSelected ? 10 : Double(5.0 - absP))
                         }
-                        .buttonStyle(.plain)
-                        .scaleEffect(scale)
-                        .opacity(alpha)
-                        .offset(x: delta * itemSpacing, y: arcY)
-                        .zIndex(isCenter ? 10 : Double(5.0 - absDelta))
                     }
                 }
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 128)
+            .frame(width: areaW, height: 156)
             .clipped()
             .contentShape(Rectangle())
-            .highPriorityGesture(
+            .simultaneousGesture(
                 DragGesture(minimumDistance: 10)
                     .onChanged { value in
                         let dx = value.translation.width
                         let dy = value.translation.height
-                        guard abs(dx) > abs(dy) || dragDeltaItems != 0 else { return }
-                        dragDeltaItems = dx / itemSpacing
+                        if dragStartOffset == nil {
+                            guard abs(dx) > abs(dy) * 1.1 else { return }
+                            dragStartOffset = scrollOffset
+                        }
+                        if let start = dragStartOffset {
+                            scrollOffset = start - dx / max(slideW, 48)
+                        }
                     }
                     .onEnded { value in
-                        let projected = value.predictedEndTranslation.width / itemSpacing
-                        let step = Int((-projected).rounded())
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                            dragDeltaItems = 0
+                        guard let start = dragStartOffset else { return }
+                        dragStartOffset = nil
+                        let projected = start - value.predictedEndTranslation.width / max(slideW, 48)
+                        let snapped = projected.rounded()
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                            scrollOffset = snapped
                         }
-                        if count > 0, step != 0 {
-                            let target = ((clampedSelected + step) % count + count) % count
-                            onSelect(target, false)
+                        if count > 0 {
+                            let target = cyclicIndex(Int(snapped), count)
+                            if target != clampedSelected {
+                                onSelect(target, false)
+                            }
                         }
                     }
             )
-            .onChange(of: burstTick) { _ in
-                burstScale = 0.72
-                burstOpacity = 0.68
-                withAnimation(.easeOut(duration: 0.42)) {
-                    burstScale = 1.65
-                    burstOpacity = 0
+            .onAppear {
+                scrollOffset = CGFloat(clampedSelected)
+            }
+            .onChange(of: selectedIndex) { newIdx in
+                guard dragStartOffset == nil, count > 0 else { return }
+                let targetIdx = cyclicIndex(newIdx, count)
+                if cyclicIndex(Int(scrollOffset.rounded()), count) != targetIdx {
+                    let dest = shortestTargetOffset(from: scrollOffset, to: targetIdx, count: count)
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        scrollOffset = dest
+                    }
                 }
+            }
+            .onChange(of: burstTick) { _ in
+                if count > 0 {
+                    let accent = items[clampedSelected].color.map(Color.init(rgb:)) ?? .accentColor
+                    triggerBurst(for: clampedSelected, color: accent)
+                }
+            }
+        }
+        .frame(height: 156)
+    }
+
+    private func triggerBurst(for index: Int, color: Color) {
+        burstColor = color
+        burstOrbIndex = index
+        burstScale = 0.68
+        burstOpacity = 0.85
+        burstOrbScale = 1.14
+
+        withAnimation(.easeOut(duration: 0.46)) {
+            burstScale = 2.05
+            burstOpacity = 0
+        }
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.65)) {
+            burstOrbScale = 1.0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.48) {
+            if burstOrbIndex == index {
+                burstOrbIndex = nil
             }
         }
     }
@@ -769,8 +963,6 @@ private struct WaveAuraBackgroundView: View {
     let auraPulseEnabled: Bool
     let pulseSharpness: Double
 
-    @State private var isAnimating: Bool = false
-
     private var primary: Color {
         palette.first ?? Color.purple
     }
@@ -783,83 +975,85 @@ private struct WaveAuraBackgroundView: View {
         palette.count > 2 ? palette[2] : secondary.opacity(0.65)
     }
 
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            let pulseGain = 0.04 + pulseSharpness * 0.08
-
-            ZStack {
-                Color(.systemBackground)
-
-                if let cover = trackCoverUri, !cover.isEmpty {
-                    let side = max(w, h, 1)
-                    Color.clear
-                        .overlay {
-                            CoverArtView(uri: cover, size: side, cornerRadius: 0)
-                                .scaleEffect(1.25)
-                                .blur(radius: 56)
-                                .opacity(0.32)
-                        }
-                        .clipped()
-                }
-
-                Circle()
-                    .fill(primary.opacity(isPlaying ? 0.56 : 0.40))
-                    .frame(width: w * 1.15, height: w * 1.15)
-                    .blur(radius: 72)
-                    .scaleEffect(isAnimating && auraPulseEnabled && isPlaying ? 1.0 + pulseGain : 0.96)
-                    .offset(
-                        x: isAnimating && motionEnabled ? -w * 0.16 : w * 0.10,
-                        y: isAnimating && motionEnabled ? -h * 0.12 : -h * 0.22
-                    )
-
-                Circle()
-                    .fill(secondary.opacity(isPlaying ? 0.44 : 0.30))
-                    .frame(width: w * 1.0, height: w * 1.0)
-                    .blur(radius: 84)
-                    .offset(
-                        x: isAnimating && motionEnabled ? w * 0.24 : -w * 0.12,
-                        y: isAnimating && motionEnabled ? h * 0.08 : h * 0.22
-                    )
-
-                Circle()
-                    .fill(tertiary.opacity(0.28))
-                    .frame(width: w * 0.85, height: w * 0.85)
-                    .blur(radius: 76)
-                    .offset(
-                        x: isAnimating && motionEnabled ? w * 0.08 : -w * 0.18,
-                        y: isAnimating && motionEnabled ? h * 0.28 : h * 0.14
-                    )
-
-                LinearGradient(
-                    colors: [
-                        Color(.systemBackground).opacity(0.06),
-                        Color(.systemBackground).opacity(0.68),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
-            .onAppear {
-                updateAnimationState()
-            }
-            .onChange(of: motionEnabled) { _ in updateAnimationState() }
-            .onChange(of: isPlaying) { _ in updateAnimationState() }
-        }
+    private var shouldAnimate: Bool {
+        motionEnabled || (auraPulseEnabled && isPlaying)
     }
 
-    private func updateAnimationState() {
-        if motionEnabled {
-            withAnimation(
-                .easeInOut(duration: isPlaying ? 4.4 : 7.5)
-                    .repeatForever(autoreverses: true)
-            ) {
-                isAnimating = true
-            }
-        } else {
-            withAnimation(.easeOut(duration: 0.3)) {
-                isAnimating = false
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldAnimate)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let clampedSharpness = max(0.0, min(1.0, pulseSharpness))
+            let rawEnergy: Double = (auraPulseEnabled && isPlaying)
+                ? max(0.0, min(1.0, Double(BassMeterBus.shared.currentTargetEnergy())))
+                : 0.0
+            // Higher pulseSharpness sharpens beat transients and boosts peak scale/luminance
+            let exponent = 1.55 - clampedSharpness * 0.85
+            let shapedEnergy = pow(rawEnergy, exponent)
+            let beatScale = 1.0 + shapedEnergy * (0.05 + clampedSharpness * 0.16)
+            let beatOpacityBoost = shapedEnergy * (0.10 + clampedSharpness * 0.18)
+
+            let driftSpeed = isPlaying ? 0.55 : 0.28
+            let phase1 = motionEnabled ? sin(t * driftSpeed) : 0.0
+            let phase2 = motionEnabled ? cos(t * driftSpeed * 0.78 + 1.2) : 0.0
+            let phase3 = motionEnabled ? sin(t * driftSpeed * 0.62 + 2.4) : 0.0
+
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+
+                ZStack {
+                    Color(.systemBackground)
+
+                    if let cover = trackCoverUri, !cover.isEmpty {
+                        let side = max(w, h, 1)
+                        Color.clear
+                            .overlay {
+                                CoverArtView(uri: cover, size: side, cornerRadius: 0)
+                                    .scaleEffect(1.25)
+                                    .blur(radius: 56)
+                                    .opacity(0.32)
+                            }
+                            .clipped()
+                    }
+
+                    Circle()
+                        .fill(primary.opacity(min(0.88, (isPlaying ? 0.56 : 0.40) + beatOpacityBoost)))
+                        .frame(width: w * 1.15, height: w * 1.15)
+                        .blur(radius: 72)
+                        .scaleEffect(beatScale)
+                        .offset(
+                            x: w * (-0.03 + 0.13 * phase1),
+                            y: h * (-0.17 + 0.05 * phase2)
+                        )
+
+                    Circle()
+                        .fill(secondary.opacity(min(0.76, (isPlaying ? 0.44 : 0.30) + beatOpacityBoost * 0.7)))
+                        .frame(width: w * 1.0, height: w * 1.0)
+                        .blur(radius: 84)
+                        .scaleEffect(1.0 + (beatScale - 1.0) * 0.65)
+                        .offset(
+                            x: w * (0.06 + 0.18 * phase2),
+                            y: h * (0.15 + 0.07 * phase3)
+                        )
+
+                    Circle()
+                        .fill(tertiary.opacity(min(0.55, 0.28 + beatOpacityBoost * 0.45)))
+                        .frame(width: w * 0.85, height: w * 0.85)
+                        .blur(radius: 76)
+                        .offset(
+                            x: w * (-0.05 + 0.13 * phase3),
+                            y: h * (0.21 + 0.07 * phase1)
+                        )
+
+                    LinearGradient(
+                        colors: [
+                            Color(.systemBackground).opacity(0.06),
+                            Color(.systemBackground).opacity(0.68),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
             }
         }
     }

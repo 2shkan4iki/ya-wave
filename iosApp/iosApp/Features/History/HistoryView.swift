@@ -64,6 +64,7 @@ struct HistoryView: View {
                         Text(day.date)
                             .font(.subheadline.weight(isSelected ? .semibold : .regular))
                             .foregroundStyle(isSelected ? .white : .primary)
+                            .singleLineButtonLabel()
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                             .adaptiveGlass(
@@ -71,6 +72,7 @@ struct HistoryView: View {
                                 interactive: true,
                                 tint: isSelected ? Color.accentColor : nil
                             )
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }

@@ -76,7 +76,15 @@ private struct AppearanceRootView: View {
     @ObservedObject var appearance: AppAppearanceObserver
 
     @State private var showLaunchSplash: Bool = true
+    private let initialSmoothMotion: Bool
     @Environment(\.colorScheme) private var systemColorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(session: AppSessionViewModel, appearance: AppAppearanceObserver) {
+        self.session = session
+        self.appearance = appearance
+        self.initialSmoothMotion = session.container?.loadInitialSettings().smoothMotion ?? true
+    }
 
     private var splashIsDark: Bool {
         switch appearance.preferredColorScheme {
@@ -84,6 +92,11 @@ private struct AppearanceRootView: View {
         case .dark: return true
         default: return systemColorScheme != .light
         }
+    }
+
+    private var splashSmoothMotion: Bool {
+        if reduceMotion { return false }
+        return session.uiState?.smoothMotion ?? initialSmoothMotion
     }
 
     var body: some View {
@@ -94,7 +107,7 @@ private struct AppearanceRootView: View {
                 .preferredColorScheme(appearance.preferredColorScheme)
 
             if showLaunchSplash {
-                LaunchSplashOverlay(dark: splashIsDark) {
+                LaunchSplashOverlay(dark: splashIsDark, smoothMotion: splashSmoothMotion) {
                     showLaunchSplash = false
                 }
                 .zIndex(999)

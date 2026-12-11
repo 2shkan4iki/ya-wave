@@ -88,10 +88,12 @@ struct SearchView: View {
                                 Text(suggestion)
                                     .font(.subheadline)
                                     .foregroundStyle(.primary)
+                                    .singleLineButtonLabel()
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                             .adaptiveGlass(in: Capsule(), interactive: true)
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                     }
@@ -112,10 +114,14 @@ struct SearchView: View {
                         HStack(spacing: 3) {
                             Text(strings.more)
                                 .font(.subheadline.weight(.medium))
+                                .singleLineButtonLabel()
                             Image(systemName: "chevron.right")
                                 .font(.caption.weight(.semibold))
                         }
                         .foregroundStyle(Color.accentColor)
+                        .padding(.vertical, 6)
+                        .padding(.leading, 8)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -273,9 +279,11 @@ struct SearchView: View {
                             Text(suggestion)
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.primary)
+                                .singleLineButtonLabel()
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
                                 .adaptiveGlass(in: Capsule(), interactive: true)
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                     }
@@ -305,8 +313,11 @@ struct SearchView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                Button(strings.retry) {
+                Button {
                     store.updateSearchQuery(query: searchText)
+                } label: {
+                    Text(strings.retry)
+                        .singleLineButtonLabel()
                 }
                 .adaptiveGlassButtonStyle(prominent: true)
             }
@@ -365,6 +376,7 @@ struct SearchView: View {
             Text(title)
                 .font(.subheadline.weight(isSelected ? .semibold : .medium))
                 .foregroundStyle(isSelected ? .white : .primary)
+                .singleLineButtonLabel()
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .adaptiveGlass(
@@ -372,6 +384,7 @@ struct SearchView: View {
                     interactive: true,
                     tint: isSelected ? Color.accentColor : nil
                 )
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }

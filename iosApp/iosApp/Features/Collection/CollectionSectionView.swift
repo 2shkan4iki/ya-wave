@@ -7,6 +7,8 @@ struct CollectionSectionView: View {
     let store: AppStore
     let strings: AppStrings
 
+    @Environment(\.prepareZoomSource) private var prepareZoomSource
+
     private var section: CollectionSectionUiState {
         uiState.collectionSection
     }
@@ -61,8 +63,8 @@ struct CollectionSectionView: View {
             } else {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 18) {
-                        ForEach(Array(currentCards.enumerated()), id: \.offset) { _, card in
-                            cardCell(card)
+                        ForEach(Array(currentCards.enumerated()), id: \.offset) { idx, card in
+                            cardCell(card, idx: idx)
                         }
                     }
                     .padding(16)
@@ -71,18 +73,6 @@ struct CollectionSectionView: View {
         }
         .navigationTitle(resolvedTitle)
         .navigationBarTitleDisplayMode(.large)
-        .toolbar {
-            if isPlaylistsSection {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        store.openModal(modal: ActiveModalCreatePlaylist.shared)
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel(strings.createPlaylist)
-                }
-            }
-        }
     }
 
     private var tabsBar: some View {
@@ -92,11 +82,14 @@ struct CollectionSectionView: View {
                     let tabTitle = (pair.first as? String) ?? ""
                     let isSelected = idx == selectedTabIndex
                     Button {
-                        store.selectCollectionSectionTab(index: Int32(idx))
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            store.selectCollectionSectionTab(index: Int32(idx))
+                        }
                     } label: {
                         Text(tabTitle)
                             .font(.subheadline.weight(isSelected ? .semibold : .regular))
                             .foregroundStyle(isSelected ? .white : .primary)
+                            .singleLineButtonLabel()
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                             .adaptiveGlass(
@@ -104,6 +97,7 @@ struct CollectionSectionView: View {
                                 interactive: true,
                                 tint: isSelected ? Color.accentColor : nil
                             )
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }
@@ -112,11 +106,12 @@ struct CollectionSectionView: View {
         }
     }
 
-    private func cardCell(_ card: Card) -> some View {
+    private func cardCell(_ card: Card, idx: Int) -> some View {
         let isLikes = TargetHelpersKt.isLikesTarget(target: card.target, playlistKind: nil)
         let isPlaylist = card.target.hasPrefix("playlist:") || isLikes
         let isAlbum = card.target.hasPrefix("album:")
         let isPinned = uiState.pins.contains { $0.target == card.target }
+        let zoomID = "collection-section-\(section.block)-\(idx)-\(card.target)"
         let covers: [String] = if isLikes {
             [card.covers.first(where: { !$0.isEmpty }) ?? uiState.resolvedLikesCover].compactMap { $0 }
         } else {
@@ -132,8 +127,10 @@ struct CollectionSectionView: View {
             explicit: card.explicit,
             width: 162
         ) {
+            prepareZoomSource?(zoomID)
             store.openTarget(target: card.target, title: card.title)
         }
+        .matchedZoomSource(id: zoomID)
         .contextMenu {
             if isPlaylist || isAlbum {
                 Button {

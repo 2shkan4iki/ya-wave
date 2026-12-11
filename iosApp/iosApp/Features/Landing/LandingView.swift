@@ -8,6 +8,8 @@ struct LandingView: View {
     let store: AppStore
     let strings: AppStrings
 
+    @Environment(\.prepareZoomSource) private var prepareZoomSource
+
     private var landing: LandingPageUiState? {
         uiState.landings[skeletonId]
     }
@@ -115,11 +117,14 @@ struct LandingView: View {
                     ForEach(Array(tabs.enumerated()), id: \.offset) { idx, tab in
                         let isSelected = idx == selectedTabIndex
                         Button {
-                            store.selectLandingTab(skeletonId: skeletonId, tabIndex: Int32(idx))
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                store.selectLandingTab(skeletonId: skeletonId, tabIndex: Int32(idx))
+                            }
                         } label: {
                             Text(tab.title)
                                 .font(.subheadline.weight(isSelected ? .semibold : .medium))
                                 .foregroundStyle(isSelected ? .white : .primary)
+                                .singleLineButtonLabel()
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8)
                                 .adaptiveGlass(
@@ -127,6 +132,7 @@ struct LandingView: View {
                                     interactive: true,
                                     tint: isSelected ? Color.accentColor : nil
                                 )
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                     }
@@ -140,8 +146,10 @@ struct LandingView: View {
     // MARK: - Fallback Quick Row (Likes & History)
 
     private var fallbackLikesAndHistoryRow: some View {
-        HStack(spacing: 12) {
+        let likesZoomID = "landing-\(skeletonId)-fallback-likes"
+        return HStack(spacing: 12) {
             Button {
+                prepareZoomSource?(likesZoomID)
                 store.openTarget(target: "likes", title: strings.likesTitle)
             } label: {
                 HStack(spacing: 10) {
@@ -167,8 +175,10 @@ struct LandingView: View {
                 }
                 .padding(10)
                 .adaptiveGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             .buttonStyle(.plain)
+            .matchedZoomSource(id: likesZoomID)
 
             Button {
                 store.navigate(route: AppRouteHistory.shared)
@@ -192,6 +202,7 @@ struct LandingView: View {
                 }
                 .padding(10)
                 .adaptiveGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             .buttonStyle(.plain)
         }
@@ -208,8 +219,11 @@ struct LandingView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button(strings.retry) {
+            Button {
                 store.loadLanding(skeletonId: skeletonId)
+            } label: {
+                Text(strings.retry)
+                    .singleLineButtonLabel()
             }
             .adaptiveGlassButtonStyle(prominent: true)
         }
@@ -295,9 +309,11 @@ private struct LandingBlockSectionView: View {
     private func bannerCard(_ banner: Banner) -> some View {
         let bg = banner.buttonBg.map(Color.init(rgb:)) ?? Color.accentColor
         let target = resolveBannerTarget()
+        let zoomID = "landing-\(skeletonId)-banner-\(def.id)"
 
         return Button {
             if let target, !target.isEmpty {
+                prepareZoomSource?(zoomID)
                 store.openTarget(target: target, title: banner.title)
             }
         } label: {
@@ -348,8 +364,10 @@ private struct LandingBlockSectionView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 148, alignment: .bottomLeading)
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
         .buttonStyle(.plain)
+        .matchedZoomSource(id: zoomID)
     }
 
     private func resolveBannerTarget() -> String? {
@@ -431,8 +449,9 @@ private struct LandingBlockSectionView: View {
             )
 
             LazyVGrid(columns: columns, spacing: 14) {
-                ForEach(Array(block.cards.enumerated()), id: \.offset) { _, card in
-                    concertCard(card, width: nil)
+                ForEach(Array(block.cards.enumerated()), id: \.offset) { idx, card in
+                    let zoomID = "landing-\(skeletonId)-\(def.id)-concert-\(idx)-\(card.target)"
+                    concertCard(card, width: nil, zoomID: zoomID)
                 }
             }
             .padding(.horizontal, 16)
@@ -455,11 +474,14 @@ private struct LandingBlockSectionView: View {
                             let tabTitle = (triple.first as? String) ?? ""
                             let isSelected = idx == selectedSubTab
                             Button {
-                                selectedSubTab = idx
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    selectedSubTab = idx
+                                }
                             } label: {
                                 Text(tabTitle)
                                     .font(.caption.weight(isSelected ? .semibold : .medium))
                                     .foregroundStyle(isSelected ? .white : .primary)
+                                    .singleLineButtonLabel()
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 6)
                                     .adaptiveGlass(
@@ -467,6 +489,7 @@ private struct LandingBlockSectionView: View {
                                         interactive: true,
                                         tint: isSelected ? Color.accentColor : nil
                                     )
+                                    .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
                         }
@@ -480,7 +503,7 @@ private struct LandingBlockSectionView: View {
                     ForEach(Array(cards.enumerated()), id: \.offset) { idx, card in
                         let zoomID = "landing-\(skeletonId)-\(def.id)-\(idx)-\(card.target)"
                         if isWaveBlock {
-                            wavePillCard(card)
+                            wavePillCard(card, zoomID: zoomID)
                         } else if isNewReleases {
                             NewReleaseCardView(
                                 card: card,
@@ -498,7 +521,7 @@ private struct LandingBlockSectionView: View {
                                 }
                             )
                         } else if card.date != nil || def.kind.hasPrefix("CONCERTS_") || def.kind == "VIEWED_CONCERTS" {
-                            concertCard(card, width: 168)
+                            concertCard(card, width: 168, zoomID: zoomID)
                         } else {
                             MediaCardView(
                                 title: card.title,
@@ -522,16 +545,20 @@ private struct LandingBlockSectionView: View {
         }
     }
 
-    private func wavePillCard(_ card: LCard) -> some View {
+    private func wavePillCard(_ card: LCard, zoomID: String) -> some View {
         let bgColor = card.bg.map(Color.init(rgb:)) ?? Color.accentColor
+        let nonEmptyCovers = card.covers.filter { !$0.isEmpty }
 
         return Button {
             if !card.target.isEmpty {
+                prepareZoomSource?(zoomID)
                 store.openTarget(target: card.target, title: card.title)
             }
         } label: {
             HStack(spacing: 12) {
-                if let cover = card.covers.first, !cover.isEmpty {
+                if nonEmptyCovers.count >= 2 {
+                    DuoAvatarsView(covers: nonEmptyCovers, size: 44, cutoutColor: bgColor)
+                } else if let cover = nonEmptyCovers.first {
                     CoverArtView(uri: cover, size: 44, cornerRadius: 10, isCircle: card.round)
                 } else {
                     ZStack {
@@ -570,13 +597,16 @@ private struct LandingBlockSectionView: View {
                 ),
                 in: RoundedRectangle(cornerRadius: 16, style: .continuous)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
+        .matchedZoomSource(id: zoomID)
     }
 
-    private func concertCard(_ card: LCard, width: CGFloat?) -> some View {
+    private func concertCard(_ card: LCard, width: CGFloat?, zoomID: String) -> some View {
         Button {
             if !card.target.isEmpty {
+                prepareZoomSource?(zoomID)
                 store.openTarget(target: card.target, title: card.title)
             }
         } label: {
@@ -617,8 +647,10 @@ private struct LandingBlockSectionView: View {
                 }
             }
             .frame(width: width, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .matchedZoomSource(id: zoomID)
     }
 
     private func sectionHeader(title: String, subtitle: String, onMore: (() -> Void)?) -> some View {
@@ -644,10 +676,14 @@ private struct LandingBlockSectionView: View {
                     HStack(spacing: 3) {
                         Text(strings.more)
                             .font(.subheadline.weight(.medium))
+                            .singleLineButtonLabel()
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
                     }
                     .foregroundStyle(Color.accentColor)
+                    .padding(.vertical, 6)
+                    .padding(.leading, 8)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -728,90 +764,99 @@ private struct NewReleaseCardView: View {
         let cardWidth: CGFloat = 248
         let circleSize: CGFloat = 188
 
-        Button(action: onOpen) {
-            ZStack(alignment: .top) {
-                // Large circular artist photo with overlaid artist name
-                ZStack(alignment: .bottom) {
-                    CoverArtView(
-                        uri: artistPhoto,
-                        size: circleSize,
-                        isCircle: true,
-                        placeholderIcon: "person.fill"
-                    )
+        ZStack(alignment: .bottomTrailing) {
+            Button(action: onOpen) {
+                ZStack(alignment: .top) {
+                    // Large circular artist photo with overlaid artist name
+                    ZStack(alignment: .bottom) {
+                        CoverArtView(
+                            uri: artistPhoto,
+                            size: circleSize,
+                            isCircle: true,
+                            placeholderIcon: "person.fill"
+                        )
 
-                    LinearGradient(
-                        colors: [.clear, .black.opacity(0.76)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 92)
+                        LinearGradient(
+                            colors: [.clear, .black.opacity(0.76)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 92)
 
-                    if !card.subtitle.isEmpty {
-                        Text(card.subtitle)
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(1)
-                            .padding(.horizontal, 18)
-                            .padding(.bottom, 22)
-                    }
-                }
-                .frame(width: circleSize, height: circleSize)
-                .clipShape(Circle())
-                .frame(maxWidth: .infinity, alignment: .center)
-
-                // Colored bottom album bar overlapping the bottom edge of the circle
-                HStack(spacing: 12) {
-                    CoverArtView(uri: albumCover, size: 60, cornerRadius: 10)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Text(card.title)
-                                .font(.subheadline.weight(.semibold))
+                        if !card.subtitle.isEmpty {
+                            Text(card.subtitle)
+                                .font(.title3.weight(.bold))
                                 .foregroundStyle(.white)
+                                .multilineTextAlignment(.center)
                                 .lineLimit(1)
+                                .padding(.horizontal, 18)
+                                .padding(.bottom, 22)
+                        }
+                    }
+                    .frame(width: circleSize, height: circleSize)
+                    .clipShape(Circle())
+                    .frame(maxWidth: .infinity, alignment: .center)
 
-                            if card.explicit {
-                                Text("E")
-                                    .font(.system(size: 8, weight: .bold))
-                                    .padding(.horizontal, 3)
-                                    .padding(.vertical, 1)
-                                    .background(Color.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    // Colored bottom album bar overlapping the bottom edge of the circle
+                    HStack(spacing: 12) {
+                        CoverArtView(uri: albumCover, size: 60, cornerRadius: 10)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 4) {
+                                Text(card.title)
+                                    .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.white)
+                                    .lineLimit(1)
+
+                                if card.explicit {
+                                    Text("E")
+                                        .font(.system(size: 8, weight: .bold))
+                                        .padding(.horizontal, 3)
+                                        .padding(.vertical, 1)
+                                        .background(Color.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+
+                            if !card.sub2.isEmpty {
+                                Text(card.sub2)
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.78))
+                                    .lineLimit(1)
                             }
                         }
 
-                        if !card.sub2.isEmpty {
-                            Text(card.sub2)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.78))
-                                .lineLimit(1)
-                        }
-                    }
+                        Spacer(minLength: 4)
 
-                    Spacer(minLength: 4)
-
-                    Button(action: onPlay) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(barColor)
+                        // Reserve trailing space for the sibling play button
+                        Color.clear
                             .frame(width: 38, height: 38)
-                            .background(Color.white, in: Circle())
-                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 11)
+                    .frame(width: cardWidth, height: 82)
+                    .background(barColor, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .frame(maxHeight: .infinity, alignment: .bottom)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 11)
-                .frame(width: cardWidth, height: 82)
-                .background(barColor, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .frame(maxHeight: .infinity, alignment: .bottom)
+                .frame(width: cardWidth, height: circleSize + 64)
+                .contentShape(Rectangle())
             }
-            .frame(width: cardWidth, height: circleSize + 64)
-            .matchedZoomSource(id: zoomID)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            Button(action: onPlay) {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(barColor)
+                    .frame(width: 38, height: 38)
+                    .background(Color.white, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 12)
+            .padding(.bottom, 22)
         }
-        .buttonStyle(.plain)
+        .frame(width: cardWidth, height: circleSize + 64)
+        .matchedZoomSource(id: zoomID)
     }
 }
 

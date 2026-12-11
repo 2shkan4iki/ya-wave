@@ -93,6 +93,8 @@ private struct AdaptiveGlassButtonStyleModifier: ViewModifier {
                 }
             }
         }
+        .buttonBorderShape(.capsule)
+        .contentShape(.interaction, Capsule())
         .contentShape(Capsule())
     }
 }
@@ -149,17 +151,18 @@ private struct PhotosTopBarBlurModifier: ViewModifier {
     var blurRadius: CGFloat
 
     func body(content: Content) -> some View {
-        GeometryReader { geo in
-            content
-                .toolbarBackground(.hidden, for: .navigationBar)
-                .overlay(alignment: .top) {
+        content
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .overlay(alignment: .top) {
+                GeometryReader { geo in
                     PhotosVariableBlurBar(
                         height: geo.safeAreaInsets.top + extraHeight,
                         blurRadius: blurRadius
                     )
                     .ignoresSafeArea(edges: .top)
                 }
-        }
+                .allowsHitTesting(false)
+            }
     }
 }
 

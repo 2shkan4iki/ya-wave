@@ -26,6 +26,8 @@ struct FullscreenPlayerSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedPanel: PlayerPanelTab
+    @State private var prevSkipTrigger: Int = 0
+    @State private var nextSkipTrigger: Int = 0
 
     init() {
         _selectedPanel = State(initialValue: .artwork)
@@ -224,6 +226,69 @@ struct FullscreenPlayerSheet: View {
         track: Track,
         artworkSize: CGFloat
     ) -> some View {
+        let prevCandidate = store.prevTrackCandidate()
+        let nextCandidate = store.nextTrackCandidate()
+        let canSwipePrev = prevCandidate != nil
+        let canSwipeNext = nextCandidate != nil || uiState.player.isWaveQueue
+
+        return TrackSwipeDeck(
+            trackKey: track.id,
+            canSwipePrevious: canSwipePrev,
+            canSwipeNext: canSwipeNext,
+            spacing: 24,
+            onPrevious: {
+                prevSkipTrigger += 1
+                store.prevTrack()
+            },
+            onNext: {
+                nextSkipTrigger += 1
+                store.nextTrack()
+            }
+        ) { relativeOffset in
+            switch relativeOffset {
+            case -1:
+                if let prevCandidate {
+                    artworkSlide(
+                        uiState: uiState,
+                        store: store,
+                        track: prevCandidate,
+                        artworkSize: artworkSize,
+                        isActiveCard: false
+                    )
+                } else {
+                    Color.clear
+                }
+            case 1:
+                if let nextCandidate {
+                    artworkSlide(
+                        uiState: uiState,
+                        store: store,
+                        track: nextCandidate,
+                        artworkSize: artworkSize,
+                        isActiveCard: false
+                    )
+                } else {
+                    nextWaveArtworkPlaceholder(artworkSize: artworkSize)
+                }
+            default:
+                artworkSlide(
+                    uiState: uiState,
+                    store: store,
+                    track: track,
+                    artworkSize: artworkSize,
+                    isActiveCard: true
+                )
+            }
+        }
+    }
+
+    private func artworkSlide(
+        uiState: AppUiState,
+        store: AppStore,
+        track: Track,
+        artworkSize: CGFloat,
+        isActiveCard: Bool
+    ) -> some View {
         let isLiked = uiState.likedTrackIds.contains(track.id)
         let isDisliked = uiState.dislikedTrackIds.contains(track.id)
 
@@ -233,8 +298,8 @@ struct FullscreenPlayerSheet: View {
             PlayerArtworkView(
                 coverUri: track.cover,
                 size: artworkSize,
-                isPlaying: uiState.player.isPlaying,
-                beatPulseEnabled: uiState.playerBeatPulse
+                isPlaying: isActiveCard && uiState.player.isPlaying,
+                beatPulseEnabled: isActiveCard && uiState.playerBeatPulse
             )
 
             Spacer(minLength: 4)
@@ -242,6 +307,7 @@ struct FullscreenPlayerSheet: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Button {
+                        guard isActiveCard else { return }
                         dismiss()
                         store.onTrackTitleClick(track: track)
                     } label: {
@@ -249,21 +315,27 @@ struct FullscreenPlayerSheet: View {
                             .font(.title3.weight(.bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .truncationMode(.tail)
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
                     Text(track.artists)
                         .font(.body)
                         .foregroundStyle(.white.opacity(0.75))
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
 
                 AdaptiveGlassContainer(spacing: 8) {
                     HStack(spacing: 8) {
                         Button {
+                            guard isActiveCard else { return }
                             store.toggleDislike(track: track)
                         } label: {
                             Image(systemName: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
@@ -275,6 +347,7 @@ struct FullscreenPlayerSheet: View {
                         .buttonStyle(.plain)
 
                         Button {
+                            guard isActiveCard else { return }
                             store.toggleLike(track: track)
                         } label: {
                             Image(systemName: isLiked ? "heart.fill" : "heart")
@@ -298,9 +371,45 @@ struct FullscreenPlayerSheet: View {
                     }
                 }
                 .fixedSize()
+                .allowsHitTesting(isActiveCard)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 24)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func nextWaveArtworkPlaceholder(artworkSize: CGFloat) -> some View {
+        VStack(spacing: 18) {
+            Spacer(minLength: 4)
+
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color.white.opacity(0.08))
+                .frame(width: artworkSize, height: artworkSize)
+                .overlay {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 44, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+
+            Spacer(minLength: 4)
+
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(session.strings.myWave)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(1)
+                    Text(session.strings.next)
+                        .font(.body)
+                        .foregroundStyle(.white.opacity(0.55))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 24)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Queue Panel
@@ -346,6 +455,7 @@ struct FullscreenPlayerSheet: View {
                                 isCurrent ? Color.white.opacity(0.12) : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                             )
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .id(idx)
@@ -454,6 +564,7 @@ struct FullscreenPlayerSheet: View {
                         HStack {
                             Text(strings.eqPresetName(index: eq.presetIndex))
                                 .font(.subheadline.weight(.semibold))
+                                .singleLineButtonLabel()
                             Image(systemName: "chevron.up.chevron.down")
                                 .font(.caption)
                         }
@@ -465,8 +576,11 @@ struct FullscreenPlayerSheet: View {
 
                     Spacer()
 
-                    Button(strings.reset) {
+                    Button {
                         store.resetEq()
+                    } label: {
+                        Text(strings.reset)
+                            .singleLineButtonLabel()
                     }
                     .font(.subheadline.weight(.medium))
                     .adaptiveGlassButtonStyle(prominent: false)
@@ -545,35 +659,48 @@ struct FullscreenPlayerSheet: View {
                 .disabled(player.isWaveQueue)
 
                 Button {
+                    prevSkipTrigger += 1
                     store.prevTrack()
                 } label: {
-                    Image(systemName: "backward.fill")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 50, height: 50)
-                        .adaptiveGlass(in: Circle(), interactive: true)
+                    AnimatedSkipIcon(
+                        direction: .previous,
+                        trigger: prevSkipTrigger,
+                        size: 22,
+                        tint: .white
+                    )
+                    .frame(width: 50, height: 50)
+                    .adaptiveGlass(in: Circle(), interactive: true)
                 }
                 .buttonStyle(.plain)
 
                 Button {
                     store.togglePlayPause()
                 } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 68, height: 68)
-                        .adaptiveGlass(in: Circle(), interactive: true, tint: Color.accentColor)
+                    ZStack {
+                        Color.clear
+                            .frame(width: 68, height: 68)
+                            .adaptiveGlass(in: Circle(), interactive: true, tint: Color.accentColor.opacity(0.65))
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .symbolRenderingMode(.monochrome)
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundStyle(Color.white)
+                    }
+                    .frame(width: 68, height: 68)
                 }
                 .buttonStyle(.plain)
 
                 Button {
+                    nextSkipTrigger += 1
                     store.nextTrack()
                 } label: {
-                    Image(systemName: "forward.fill")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 50, height: 50)
-                        .adaptiveGlass(in: Circle(), interactive: true)
+                    AnimatedSkipIcon(
+                        direction: .next,
+                        trigger: nextSkipTrigger,
+                        size: 22,
+                        tint: .white
+                    )
+                    .frame(width: 50, height: 50)
+                    .adaptiveGlass(in: Circle(), interactive: true)
                 }
                 .buttonStyle(.plain)
 
@@ -603,15 +730,20 @@ struct FullscreenPlayerSheet: View {
                             selectedPanel = tab
                         }
                     } label: {
-                        Image(systemName: tab.icon)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(isSelected ? .white : .white.opacity(0.75))
-                            .frame(width: 46, height: 38)
-                            .adaptiveGlass(
-                                in: Capsule(),
-                                interactive: true,
-                                tint: isSelected ? Color.accentColor : nil
-                            )
+                        ZStack {
+                            Color.clear
+                                .frame(width: 46, height: 38)
+                                .adaptiveGlass(
+                                    in: Capsule(),
+                                    interactive: true,
+                                    tint: isSelected ? Color.accentColor.opacity(0.45) : nil
+                                )
+                            Image(systemName: tab.icon)
+                                .symbolRenderingMode(.monochrome)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.78))
+                        }
+                        .frame(width: 46, height: 38)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(panelTitle(tab, strings: strings))
@@ -803,6 +935,7 @@ private struct SyncedLyricsPanel: View {
                                     .foregroundStyle(isActive ? .white : .white.opacity(0.42))
                                     .multilineTextAlignment(.leading)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                                     .animation(.easeOut(duration: 0.18), value: isActive)
                             }
                             .buttonStyle(.plain)
