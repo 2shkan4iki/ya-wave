@@ -6,6 +6,11 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		A9D4E10026B34C7F8E010001 /* Nuke in Frameworks */ = {isa = PBXBuildFile; productRef = A9D4E10026B34C7F8E010003 /* Nuke */; };
+		A9D4E10026B34C7F8E010002 /* NukeUI in Frameworks */ = {isa = PBXBuildFile; productRef = A9D4E10026B34C7F8E010004 /* NukeUI */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		A7EF791655572CD65F4156B5 /* ya-wave.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ya-wave.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -41,6 +46,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A9D4E10026B34C7F8E010001 /* Nuke in Frameworks */,
+				A9D4E10026B34C7F8E010002 /* NukeUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -85,6 +92,8 @@
 			);
 			name = iosApp;
 			packageProductDependencies = (
+				A9D4E10026B34C7F8E010003 /* Nuke */,
+				A9D4E10026B34C7F8E010004 /* NukeUI */,
 			);
 			productName = iosApp;
 			productReference = A7EF791655572CD65F4156B5 /* ya-wave.app */;
@@ -114,6 +123,9 @@
 			);
 			mainGroup = B5C89B5B0315E4C03F0078DA;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				A9D4E10026B34C7F8E010005 /* XCRemoteSwiftPackageReference "Nuke" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = C8D03BAC6AD2D12A125372CC /* Products */;
 			projectDirPath = "";
@@ -370,6 +382,30 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		A9D4E10026B34C7F8E010005 /* XCRemoteSwiftPackageReference "Nuke" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/kean/Nuke.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 12.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A9D4E10026B34C7F8E010003 /* Nuke */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A9D4E10026B34C7F8E010005 /* XCRemoteSwiftPackageReference "Nuke" */;
+			productName = Nuke;
+		};
+		A9D4E10026B34C7F8E010004 /* NukeUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A9D4E10026B34C7F8E010005 /* XCRemoteSwiftPackageReference "Nuke" */;
+			productName = NukeUI;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = CA1399EE08FF292E0CE95575 /* Project object */;
 }
