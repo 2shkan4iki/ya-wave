@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import com.yawave.app.ui.components.YaSpinner
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +70,8 @@ import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.theme.YaWaveTheme
+import com.yawave.app.ui.theme.ColorExtractor
+import com.yawave.app.ui.theme.LocalYaWaveTheme
 
 internal fun isLikesListPage(target: String, playlistKind: String?): Boolean =
     isLikesTarget(target, playlistKind)
@@ -266,6 +269,23 @@ fun ListPage(
     }
     val onDownload = {
         store.showToast(strings.downloadUnavailable)
+    }
+    val entityRgb = if (isLikes) null else page.album?.color ?: page.playlist?.color
+        ?: if (isAlbum) page.tracks.firstNotNullOfOrNull { it.color } else null
+    val entityAccent = remember(entityRgb) { entityRgb?.let(ColorExtractor::accentFromRgb) }
+    val appTheme = YaWaveTheme.state
+    val buttonTheme = remember(appTheme, entityAccent) {
+        entityAccent?.let { accent ->
+            appTheme.copy(
+                colors = appTheme.colors.copy(
+                    controlsColorPrimaryDefaultEnabled = accent.primary,
+                    controlsColorPrimaryDefaultHovered = accent.hover,
+                    controlsColorPrimaryOnDefaultEnabled = accent.onPrimary,
+                    controlsColorSecondaryDefaultEnabled = accent.primary.copy(alpha = 0.18f),
+                    controlsColorSecondaryDefaultHovered = accent.primary.copy(alpha = 0.28f),
+                ),
+            )
+        } ?: appTheme
     }
     val isDark = YaWaveTheme.isDark
     val headerTint = remember(isLikes, page.playlist?.color, isAlbum, isDark, colors.controlsColorSecondaryDefaultEnabled) {
@@ -713,6 +733,7 @@ fun ListPage(
                         MobileHeroActionBar(
                             actions = mobileActions,
                             onDarkHero = hasDarkHero,
+                            accent = entityAccent,
                         )
                     }
                 }
@@ -810,6 +831,7 @@ fun ListPage(
                         )
                     }
                     Spacer(Modifier.height(14.dp))
+                    CompositionLocalProvider(LocalYaWaveTheme provides buttonTheme) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1014,6 +1036,7 @@ fun ListPage(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

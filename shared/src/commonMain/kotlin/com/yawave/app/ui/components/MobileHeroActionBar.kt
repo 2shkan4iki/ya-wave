@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.theme.YaWaveTheme
+import com.yawave.app.ui.theme.YaWaveAccent
 
 data class MobileHeroAction(
     val icon: YaIconId,
@@ -104,6 +105,7 @@ fun MobileHeroActionBar(
     actions: List<MobileHeroAction>,
     onDarkHero: Boolean = true,
     modifier: Modifier = Modifier,
+    accent: YaWaveAccent? = null,
 ) {
     if (actions.isEmpty()) return
     val colors = YaWaveTheme.colors
@@ -128,12 +130,13 @@ fun MobileHeroActionBar(
             )
 
             val circleBg = when {
-                action.primary -> colors.controlsColorPrimaryDefaultEnabled
+                action.primary -> accent?.primary ?: colors.controlsColorPrimaryDefaultEnabled
+                accent != null -> accent.primary.copy(alpha = 0.22f)
                 useLightText -> Color.White.copy(alpha = 0.14f)
                 else -> colors.controlsColorSecondaryDefaultEnabled
             }
             val iconTint = when {
-                action.primary -> colors.controlsColorPrimaryOnDefaultEnabled
+                action.primary -> accent?.onPrimary ?: colors.controlsColorPrimaryOnDefaultEnabled
                 action.active && action.activeTint != null -> action.activeTint
                 action.active -> colors.controlsColorPrimaryDefaultEnabled
                 useLightText -> Color.White

@@ -411,6 +411,7 @@ object JsonParsers {
             artistList = artistList,
             about = about,
             explicit = explicit,
+            color = hexColor(obj.pointer("/derivedColors/average")),
         )
     }
 

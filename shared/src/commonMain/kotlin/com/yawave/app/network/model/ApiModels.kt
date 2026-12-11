@@ -163,6 +163,7 @@ data class Album(
     val artistList: List<Named> = emptyList(),
     val about: AlbumAbout? = null,
     val explicit: Boolean = false,
+    val color: RgbColor? = null,
 )
 
 data class Playlist(
