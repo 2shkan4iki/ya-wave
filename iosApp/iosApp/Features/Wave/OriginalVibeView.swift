@@ -504,7 +504,7 @@ private struct OriginalVibeMetalRepresentable: UIViewRepresentable {
                 motionEnabled: motionEnabled
             )
 
-            let side = Float(min(drawableSize.width, drawableSize.height) * 0.96)
+            let side = Float(min(drawableSize.width, drawableSize.height) * 1.18)
             let center = SIMD2<Float>(
                 Float(drawableSize.width * 0.5),
                 Float(drawableSize.height * centerYFraction)
@@ -630,7 +630,7 @@ struct OriginalVibeView: View {
 
             GeometryReader { geo in
                 if let cgImage = driver.renderCpuImage(opacity: opacity) {
-                    let drawSide = min(geo.size.width, geo.size.height) * 0.96
+                    let drawSide = min(geo.size.width, geo.size.height) * 1.18
                     Image(decorative: cgImage, scale: 1.0)
                         .resizable()
                         .interpolation(.medium)

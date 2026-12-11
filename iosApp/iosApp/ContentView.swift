@@ -114,8 +114,20 @@ struct ContentView: View {
 private struct MainTabShellView: View {
     let session: AppSessionViewModel
     @ObservedObject var shell: AppShellObserver
+    @ObservedObject var wavePathController: TabPathController
 
     @State private var selectedTab: AppTab = .wave
+    @Namespace private var zoomNamespace
+
+    init(session: AppSessionViewModel, shell: AppShellObserver) {
+        self.session = session
+        self.shell = shell
+        self._wavePathController = ObservedObject(wrappedValue: shell.pathController(for: .wave))
+    }
+
+    private var shouldShowMiniPlayer: Bool {
+        shell.hasCurrentTrack && !(selectedTab == .wave && wavePathController.path.isEmpty)
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -123,6 +135,10 @@ private struct MainTabShellView: View {
 
             ToastOverlayHost(session: session)
                 .zIndex(10)
+        }
+        .environment(\.zoomNamespace, zoomNamespace)
+        .environment(\.prepareZoomSource) { sourceID in
+            shell.setPendingZoomSource(sourceID)
         }
         .background {
             PlayerSheetHost(session: session)
@@ -192,7 +208,7 @@ private struct MainTabShellView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory(isEnabled: shell.hasCurrentTrack) {
+        .tabViewBottomAccessory(isEnabled: shouldShowMiniPlayer) {
             MiniPlayerAccessoryHost(session: session)
         }
     }
@@ -249,7 +265,9 @@ private struct MainTabShellView: View {
             .tag(AppTab.search)
         }
         .overlay(alignment: .bottom) {
-            FloatingMiniPlayerHost(session: session)
+            if shouldShowMiniPlayer {
+                FloatingMiniPlayerHost(session: session)
+            }
         }
     }
 
@@ -272,17 +290,29 @@ private struct MainTabShellView: View {
         let primaryTabs = shell.visiblePrimaryTabs
         switch onEnum(of: route) {
         case .wave:
-            selectRootTab(.wave, popToRoot: !isBack)
+            if !isBack || selectedTab == .wave {
+                selectRootTab(.wave, popToRoot: !isBack)
+            }
         case .trends:
-            if primaryTabs.contains(.trends) { selectRootTab(.trends, popToRoot: !isBack) }
+            if primaryTabs.contains(.trends), !isBack || selectedTab == .trends {
+                selectRootTab(.trends, popToRoot: !isBack)
+            }
         case .concerts:
-            if primaryTabs.contains(.concerts) { selectRootTab(.concerts, popToRoot: !isBack) }
+            if primaryTabs.contains(.concerts), !isBack || selectedTab == .concerts {
+                selectRootTab(.concerts, popToRoot: !isBack)
+            }
         case .nonMusic:
-            if primaryTabs.contains(.nonMusic) { selectRootTab(.nonMusic, popToRoot: !isBack) }
+            if primaryTabs.contains(.nonMusic), !isBack || selectedTab == .nonMusic {
+                selectRootTab(.nonMusic, popToRoot: !isBack)
+            }
         case .collection:
-            selectRootTab(.collection, popToRoot: !isBack)
+            if !isBack || selectedTab == .collection {
+                selectRootTab(.collection, popToRoot: !isBack)
+            }
         case .search:
-            selectRootTab(.search, popToRoot: !isBack)
+            if !isBack || selectedTab == .search {
+                selectRootTab(.search, popToRoot: !isBack)
+            }
         case .listPage(let r):
             if !isBack { pushDestination(.listPage(target: r.target, title: r.title)) }
         case .artist(let r):
@@ -317,7 +347,8 @@ private struct MainTabShellView: View {
     }
 
     private func pushDestination(_ destination: AppDestination) {
-        shell.pathController(for: selectedTab).push(destination)
+        let zoomSource = shell.consumePendingZoomSource()
+        shell.pathController(for: selectedTab).push(destination, zoomSourceID: zoomSource)
     }
 }
 
@@ -328,20 +359,34 @@ private struct TabNavigationHost: View {
     @ObservedObject var pathController: TabPathController
     let session: AppSessionViewModel
     let hasTrack: Bool
+    @Environment(\.zoomNamespace) private var zoomNamespace
 
     var body: some View {
         NavigationStack(path: $pathController.path) {
             TabRootHostView(tab: tab, session: session)
-                .miniPlayerSafeAreaPadding(isVisible: hasTrack)
+                .miniPlayerSafeAreaPadding(isVisible: tab == .wave ? false : hasTrack)
                 .navigationDestination(for: AppDestination.self) { destination in
-                    DestinationHostView(destination: destination, session: session)
+                    let baseView = DestinationHostView(destination: destination, session: session)
                         .miniPlayerSafeAreaPadding(isVisible: hasTrack)
+                    if let zoomNamespace {
+                        baseView.navigationZoomTransition(
+                            sourceID: pathController.zoomSource(for: destination),
+                            in: zoomNamespace
+                        )
+                    } else {
+                        baseView
+                    }
                 }
         }
         .onChange(of: pathController.path.count) { newCount in
             let popCount = pathController.consumeUserPopCount(newCount: newCount)
-            for _ in 0..<popCount {
-                session.appStore?.back()
+            guard popCount > 0 else { return }
+            if newCount == 0 {
+                session.appStore?.syncToTabRoot(route: tab.appRoute)
+            } else {
+                for _ in 0..<popCount {
+                    session.appStore?.back()
+                }
             }
         }
     }
@@ -356,21 +401,35 @@ private struct SearchTabNavigationHost: View {
     let prompt: String
 
     @State private var searchText: String = ""
+    @Environment(\.zoomNamespace) private var zoomNamespace
 
     var body: some View {
         NavigationStack(path: $pathController.path) {
             SearchTabRootHostView(session: session, searchText: $searchText)
                 .miniPlayerSafeAreaPadding(isVisible: hasTrack)
                 .navigationDestination(for: AppDestination.self) { destination in
-                    DestinationHostView(destination: destination, session: session)
+                    let baseView = DestinationHostView(destination: destination, session: session)
                         .miniPlayerSafeAreaPadding(isVisible: hasTrack)
+                    if let zoomNamespace {
+                        baseView.navigationZoomTransition(
+                            sourceID: pathController.zoomSource(for: destination),
+                            in: zoomNamespace
+                        )
+                    } else {
+                        baseView
+                    }
                 }
         }
         .searchable(text: $searchText, prompt: prompt)
         .onChange(of: pathController.path.count) { newCount in
             let popCount = pathController.consumeUserPopCount(newCount: newCount)
-            for _ in 0..<popCount {
-                session.appStore?.back()
+            guard popCount > 0 else { return }
+            if newCount == 0 {
+                session.appStore?.syncToTabRoot(route: AppRouteSearch.shared)
+            } else {
+                for _ in 0..<popCount {
+                    session.appStore?.back()
+                }
             }
         }
     }

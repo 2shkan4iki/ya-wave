@@ -156,10 +156,20 @@ final class TabPathController: ObservableObject {
 
     private var lastSyncedCount: Int = 0
     private var suppressNextBackSync: Bool = false
+    private var zoomSources: [AppDestination: String] = [:]
 
-    func push(_ destination: AppDestination) {
+    func push(_ destination: AppDestination, zoomSourceID: String? = nil) {
+        if let zoomSourceID, !zoomSourceID.isEmpty {
+            zoomSources[destination] = zoomSourceID
+        } else {
+            zoomSources.removeValue(forKey: destination)
+        }
         path.append(destination)
         lastSyncedCount = path.count
+    }
+
+    func zoomSource(for destination: AppDestination) -> String {
+        zoomSources[destination] ?? ""
     }
 
     func popToRoot() {
@@ -167,6 +177,7 @@ final class TabPathController: ObservableObject {
         suppressNextBackSync = true
         path = NavigationPath()
         lastSyncedCount = 0
+        zoomSources.removeAll()
     }
 
     /// Returns how many user-initiated back pops occurred (0 for programmatic `popToRoot()`).
@@ -195,9 +206,19 @@ final class AppShellObserver: ObservableObject {
         uniqueKeysWithValues: AppTab.allCases.map { ($0, TabPathController()) }
     )
     private var cachedGridCards: [String: [Card]] = [:]
+    private var pendingZoomSourceID: String? = nil
 
     var strings: AppStrings {
         AppStringsKt.stringsForLang(lang: lang)
+    }
+
+    func setPendingZoomSource(_ id: String?) {
+        pendingZoomSourceID = id
+    }
+
+    func consumePendingZoomSource() -> String? {
+        defer { pendingZoomSourceID = nil }
+        return pendingZoomSourceID
     }
 
     func pathController(for tab: AppTab) -> TabPathController {

@@ -16,9 +16,12 @@ private struct AdaptiveGlassModifier<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.glassEffect(resolvedGlass, in: shape)
+            content
+                .contentShape(shape)
+                .glassEffect(resolvedGlass, in: shape)
         } else {
             content
+                .contentShape(shape)
                 .background {
                     ZStack {
                         shape.fill(.ultraThinMaterial)
@@ -75,18 +78,135 @@ private struct AdaptiveGlassButtonStyleModifier: ViewModifier {
     let prominent: Bool
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            if prominent {
-                content.buttonStyle(.glassProminent)
+        Group {
+            if #available(iOS 26.0, *) {
+                if prominent {
+                    content.buttonStyle(.glassProminent)
+                } else {
+                    content.buttonStyle(.glass)
+                }
             } else {
-                content.buttonStyle(.glass)
+                if prominent {
+                    content.buttonStyle(.borderedProminent)
+                } else {
+                    content.buttonStyle(.bordered)
+                }
             }
+        }
+        .contentShape(Capsule())
+    }
+}
+
+// MARK: - Photos App Variable Blur Top Bar (Item 14)
+
+struct PhotosVariableBlurRepresentable: UIViewRepresentable {
+    var blurRadius: CGFloat = 20
+
+    func makeUIView(context: Context) -> YWVariableBlurView {
+        let view = YWVariableBlurView(frame: .zero)
+        view.blurRadius = blurRadius
+        view.normalizeEdges = true
+        return view
+    }
+
+    func updateUIView(_ uiView: YWVariableBlurView, context: Context) {
+        uiView.blurRadius = blurRadius
+    }
+}
+
+struct PhotosVariableBlurBar: View {
+    var height: CGFloat = 108
+    var blurRadius: CGFloat = 20
+    var tintOpacity: Double = 0.22
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            PhotosVariableBlurRepresentable(blurRadius: blurRadius)
+                .frame(height: height)
+                .frame(maxWidth: .infinity)
+
+            LinearGradient(
+                colors: [
+                    (colorScheme == .dark ? Color.black : Color(uiColor: .systemBackground))
+                        .opacity(tintOpacity),
+                    Color.clear,
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: height * 0.78)
+        }
+        .frame(height: height)
+        .frame(maxWidth: .infinity)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct PhotosTopBarBlurModifier: ViewModifier {
+    var extraHeight: CGFloat
+    var blurRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        GeometryReader { geo in
+            content
+                .toolbarBackground(.hidden, for: .navigationBar)
+                .overlay(alignment: .top) {
+                    PhotosVariableBlurBar(
+                        height: geo.safeAreaInsets.top + extraHeight,
+                        blurRadius: blurRadius
+                    )
+                    .ignoresSafeArea(edges: .top)
+                }
+        }
+    }
+}
+
+// MARK: - Zoom Navigation Transitions (Item 25)
+
+private struct ZoomNamespaceEnvironmentKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+private struct PrepareZoomSourceEnvironmentKey: EnvironmentKey {
+    static let defaultValue: ((String) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var zoomNamespace: Namespace.ID? {
+        get { self[ZoomNamespaceEnvironmentKey.self] }
+        set { self[ZoomNamespaceEnvironmentKey.self] = newValue }
+    }
+
+    var prepareZoomSource: ((String) -> Void)? {
+        get { self[PrepareZoomSourceEnvironmentKey.self] }
+        set { self[PrepareZoomSourceEnvironmentKey.self] = newValue }
+    }
+}
+
+private struct MatchedZoomSourceModifier: ViewModifier {
+    let id: String
+    @Environment(\.zoomNamespace) private var zoomNamespace
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *), let ns = zoomNamespace, !id.isEmpty {
+            content.matchedTransitionSource(id: id, in: ns)
         } else {
-            if prominent {
-                content.buttonStyle(.borderedProminent)
-            } else {
-                content.buttonStyle(.bordered)
-            }
+            content
+        }
+    }
+}
+
+private struct NavigationZoomTransitionModifier: ViewModifier {
+    let sourceID: String
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *), !sourceID.isEmpty {
+            content.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        } else {
+            content
         }
     }
 }
@@ -126,6 +246,24 @@ extension View {
 
     func miniPlayerSafeAreaPadding(isVisible: Bool) -> some View {
         modifier(MiniPlayerSafeAreaModifier(isVisible: isVisible))
+    }
+
+    func photosTopBarBlur(extraHeight: CGFloat = 58, blurRadius: CGFloat = 20) -> some View {
+        modifier(PhotosTopBarBlurModifier(extraHeight: extraHeight, blurRadius: blurRadius))
+    }
+
+    func matchedZoomSource(id: String) -> some View {
+        modifier(MatchedZoomSourceModifier(id: id))
+    }
+
+    func navigationZoomTransition(sourceID: String, in namespace: Namespace.ID) -> some View {
+        modifier(NavigationZoomTransitionModifier(sourceID: sourceID, namespace: namespace))
+    }
+
+    func singleLineButtonLabel() -> some View {
+        self
+            .lineLimit(1)
+            .minimumScaleFactor(0.78)
     }
 }
 

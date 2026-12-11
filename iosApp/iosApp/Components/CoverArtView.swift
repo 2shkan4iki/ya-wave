@@ -143,6 +143,46 @@ struct CollageCoverView: View {
     }
 }
 
+/// Overlapping diagonal duo avatars (top-right behind, bottom-left front with cutout ring), Item 24.
+struct DuoAvatarsView: View {
+    let covers: [String]
+    let size: CGFloat
+    var cutoutColor: Color = Color(uiColor: .systemBackground)
+    var placeholderIcon: String = "person.fill"
+
+    var body: some View {
+        let avatarSize = size * 0.64
+        let borderWidth = max(2, size * 0.045)
+        let firstCover = covers.first
+        let secondCover = covers.count > 1 ? covers[1] : covers.first
+
+        ZStack {
+            // Back avatar (top-right)
+            CoverArtView(
+                uri: secondCover,
+                size: avatarSize,
+                isCircle: true,
+                placeholderIcon: placeholderIcon
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+
+            // Front avatar (bottom-left) with cutout ring
+            CoverArtView(
+                uri: firstCover,
+                size: avatarSize,
+                isCircle: true,
+                placeholderIcon: placeholderIcon
+            )
+            .overlay(
+                Circle()
+                    .stroke(cutoutColor, lineWidth: borderWidth)
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
 #if DEBUG
 #Preview("Cover & Collage Variants") {
     VStack(spacing: 24) {
