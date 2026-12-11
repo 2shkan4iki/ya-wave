@@ -421,19 +421,11 @@ private struct TabNavigationHost: View {
 
     var body: some View {
         NavigationStack(path: $pathController.path) {
-            Group {
-                if tab == .wave {
-                    TabRootHostView(tab: tab, session: session)
-                } else {
-                    TabRootHostView(tab: tab, session: session)
-                        .photosTopBarBlur()
-                }
-            }
-            .miniPlayerSafeAreaPadding(isVisible: tab == .wave ? false : hasTrack)
-            .navigationDestination(for: AppDestination.self) { destination in
-                let baseView = DestinationHostView(destination: destination, session: session)
-                    .photosTopBarBlur()
-                    .miniPlayerSafeAreaPadding(isVisible: hasTrack)
+            TabRootHostView(tab: tab, session: session)
+                .miniPlayerSafeAreaPadding(isVisible: tab == .wave ? false : hasTrack)
+                .navigationDestination(for: AppDestination.self) { destination in
+                    let baseView = DestinationHostView(destination: destination, session: session)
+                        .miniPlayerSafeAreaPadding(isVisible: hasTrack)
                 if let zoomNamespace {
                     baseView.navigationZoomTransition(
                         sourceID: pathController.zoomSource(for: destination),
@@ -474,11 +466,9 @@ private struct SearchTabNavigationHost: View {
     var body: some View {
         NavigationStack(path: $pathController.path) {
             SearchTabRootHostView(session: session, searchText: $searchText)
-                .photosTopBarBlur()
                 .miniPlayerSafeAreaPadding(isVisible: hasTrack)
                 .navigationDestination(for: AppDestination.self) { destination in
                     let baseView = DestinationHostView(destination: destination, session: session)
-                        .photosTopBarBlur()
                         .miniPlayerSafeAreaPadding(isVisible: hasTrack)
                     if let zoomNamespace {
                         baseView.navigationZoomTransition(
@@ -608,6 +598,7 @@ private struct TabRootHostView: View {
                     uiState: uiState,
                     store: store,
                     strings: strings,
+                    isPlayerPresented: session.isPlayerPresented,
                     onOpenPlayer: { session.openFullscreenPlayer() }
                 )
             case .trends:

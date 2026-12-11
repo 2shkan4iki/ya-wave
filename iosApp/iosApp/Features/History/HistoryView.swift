@@ -35,18 +35,26 @@ struct HistoryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 let day = hist.days[selectedDayIndex]
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 20) {
-                        if hist.days.count > 1 {
-                            dayTabsBar
-                        }
-
-                        ForEach(Array(day.groups.enumerated()), id: \.offset) { _, group in
-                            historyGroupSection(group)
-                        }
+                List {
+                    if hist.days.count > 1 {
+                        dayTabsBar
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 8, trailing: 0))
                     }
-                    .padding(.vertical, 12)
+
+                    ForEach(Array(day.groups.enumerated()), id: \.offset) { gIdx, group in
+                        historyGroupSection(group, isFirstGroup: gIdx == 0 && hist.days.count <= 1)
+                    }
+
+                    Color.clear
+                        .frame(height: 12)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets())
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
         .navigationTitle(strings.listeningHistory)
@@ -69,7 +77,6 @@ struct HistoryView: View {
                             .padding(.vertical, 8)
                             .adaptiveGlass(
                                 in: Capsule(),
-                                interactive: true,
                                 tint: isSelected ? Color.accentColor : nil
                             )
                             .contentShape(Capsule())
@@ -81,53 +88,49 @@ struct HistoryView: View {
         }
     }
 
-    private func historyGroupSection(_ group: HistoryGroup) -> some View {
+    @ViewBuilder
+    private func historyGroupSection(_ group: HistoryGroup, isFirstGroup: Bool) -> some View {
         let groupTitle = group.title.isEmpty ? strings.listeningSessionFallback : group.title
-        return VStack(alignment: .leading, spacing: 8) {
-            groupHeader(group: group, title: groupTitle)
-                .padding(.horizontal, 16)
 
-            VStack(spacing: 0) {
-                ForEach(Array(group.tracks.enumerated()), id: \.offset) { tIdx, track in
-                    TrackRowView(
-                        track: track,
-                        isCurrent: uiState.player.currentTrack?.id == track.id,
-                        isPlaying: uiState.player.isPlaying,
-                        isLiked: uiState.likedTrackIds.contains(track.id),
-                        isDisliked: uiState.dislikedTrackIds.contains(track.id),
-                        isAiFlagged: uiState.sloplessAiTrackIds.contains(track.id),
-                        strings: strings,
-                        onTap: {
-                            store.playOrToggleQueueTrack(
-                                tracks: group.tracks,
-                                startIndex: Int32(tIdx),
-                                sourceTitle: groupTitle,
-                                sourceHeader: group.subtitle,
-                                sourceTarget: group.target
-                            )
-                        },
-                        onToggleLike: { store.toggleLike(track: track) },
-                        onToggleDislike: { store.toggleDislike(track: track) },
-                        onPlayNext: { store.playNextInQueue(track: track) },
-                        onAddToQueue: { store.appendToQueue(track: track) },
-                        onStartTrackWave: { store.startTrackWave(track: track) },
-                        onOpenAlbum: track.albumId.map { albumId in
-                            { store.openTarget(target: ApiTarget.shared.album(id: albumId), title: track.albumTitle) }
-                        },
-                        onOpenArtist: { artist in
-                            store.openTarget(target: ApiTarget.shared.artist(id: artist.id), title: artist.name)
-                        },
-                        onTrackInfo: { store.openTrackInfoPanel(track: track) }
+        groupHeader(group: group, title: groupTitle)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: isFirstGroup ? 12 : 16, leading: 16, bottom: 6, trailing: 16))
+
+        ForEach(Array(group.tracks.enumerated()), id: \.offset) { tIdx, track in
+            TrackRowView(
+                track: track,
+                isCurrent: uiState.player.currentTrack?.id == track.id,
+                isPlaying: uiState.player.isPlaying,
+                isLiked: uiState.likedTrackIds.contains(track.id),
+                isDisliked: uiState.dislikedTrackIds.contains(track.id),
+                isAiFlagged: uiState.sloplessAiTrackIds.contains(track.id),
+                strings: strings,
+                onTap: {
+                    store.playOrToggleQueueTrack(
+                        tracks: group.tracks,
+                        startIndex: Int32(tIdx),
+                        sourceTitle: groupTitle,
+                        sourceHeader: group.subtitle,
+                        sourceTarget: group.target
                     )
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-
-                    if tIdx < group.tracks.count - 1 {
-                        Divider()
-                            .padding(.leading, 76)
-                    }
-                }
-            }
+                },
+                onToggleLike: { store.toggleLike(track: track) },
+                onToggleDislike: { store.toggleDislike(track: track) },
+                onPlayNext: { store.playNextInQueue(track: track) },
+                onAddToQueue: { store.appendToQueue(track: track) },
+                onStartTrackWave: { store.startTrackWave(track: track) },
+                onOpenAlbum: track.albumId.map { albumId in
+                    { store.openTarget(target: ApiTarget.shared.album(id: albumId), title: track.albumTitle) }
+                },
+                onOpenArtist: { artist in
+                    store.openTarget(target: ApiTarget.shared.artist(id: artist.id), title: artist.name)
+                },
+                onTrackInfo: { store.openTrackInfoPanel(track: track) }
+            )
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
         }
     }
 

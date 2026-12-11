@@ -94,7 +94,6 @@ struct CollectionSectionView: View {
                             .padding(.vertical, 8)
                             .adaptiveGlass(
                                 in: Capsule(),
-                                interactive: true,
                                 tint: isSelected ? Color.accentColor : nil
                             )
                             .contentShape(Capsule())

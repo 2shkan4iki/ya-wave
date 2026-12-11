@@ -139,11 +139,13 @@ struct FullscreenPlayerSheet: View {
 
             if uiState.playerBlurredBg {
                 GeometryReader { bgGeo in
-                    let coverSize = max(bgGeo.size.width, bgGeo.size.height, 1)
+                    let scale = max(bgGeo.size.width, bgGeo.size.height, 1) / 180.0 * 1.35
                     Color.clear
                         .overlay {
-                            CoverArtView(uri: track.cover, size: coverSize, cornerRadius: 0)
-                                .scaleEffect(1.35)
+                            CoverArtView(uri: track.cover, size: 180, cornerRadius: 0)
+                                .scaledToFill()
+                                .scaleEffect(scale)
+                                .frame(width: bgGeo.size.width, height: bgGeo.size.height)
                                 .blur(radius: 64)
                                 .opacity(0.45)
                         }
@@ -419,50 +421,86 @@ struct FullscreenPlayerSheet: View {
         let currentIndex = Int(uiState.player.index)
 
         return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 6) {
-                    ForEach(Array(queue.enumerated()), id: \.offset) { idx, item in
-                        let isCurrent = idx == currentIndex
-                        Button {
-                            store.selectQueueIndex(index: Int32(idx))
-                        } label: {
-                            HStack(spacing: 12) {
-                                CoverArtView(uri: item.cover, size: 44, cornerRadius: 8)
+            List {
+                ForEach(Array(queue.enumerated()), id: \.offset) { idx, item in
+                    let isCurrent = idx == currentIndex
+                    let isLiked = uiState.likedTrackIds.contains(item.id)
+                    Button {
+                        store.selectQueueIndex(index: Int32(idx))
+                    } label: {
+                        HStack(spacing: 12) {
+                            CoverArtView(uri: item.cover, size: 44, cornerRadius: 8)
 
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title)
-                                        .font(.subheadline.weight(isCurrent ? .bold : .medium))
-                                        .foregroundStyle(isCurrent ? Color.accentColor : .white)
-                                        .lineLimit(1)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title)
+                                    .font(.subheadline.weight(isCurrent ? .bold : .medium))
+                                    .foregroundStyle(isCurrent ? Color.accentColor : .white)
+                                    .lineLimit(1)
 
-                                    Text(item.artists)
-                                        .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.68))
-                                        .lineLimit(1)
-                                }
-
-                                Spacer()
-
-                                if isCurrent {
-                                    Image(systemName: uiState.player.isPlaying ? "waveform" : "pause.fill")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(Color.accentColor)
-                                }
+                                Text(item.artists)
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.68))
+                                    .lineLimit(1)
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(
-                                isCurrent ? Color.white.opacity(0.12) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            )
-                            .contentShape(Rectangle())
+
+                            Spacer()
+
+                            if isCurrent {
+                                Image(systemName: uiState.player.isPlaying ? "waveform" : "pause.fill")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(Color.accentColor)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .id(idx)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(
+                            isCurrent ? Color.white.opacity(0.12) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .id(idx)
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button {
+                            store.playNextInQueue(track: item)
+                        } label: {
+                            Label(session.strings.playNext, systemImage: "text.insert")
+                        }
+                        .tint(.indigo)
+
+                        Button {
+                            store.appendToQueue(track: item)
+                        } label: {
+                            Label(session.strings.addToQueueEnd, systemImage: "text.append")
+                        }
+                        .tint(.blue)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button {
+                            store.toggleLike(track: item)
+                        } label: {
+                            Label(
+                                isLiked ? session.strings.unlike : session.strings.like,
+                                systemImage: isLiked ? "heart.slash.fill" : "heart.fill"
+                            )
+                        }
+                        .tint(.pink)
+
+                        Button {
+                            store.startTrackWave(track: item)
+                        } label: {
+                            Label(session.strings.myWaveByTrack, systemImage: "waveform")
+                        }
+                        .tint(.orange)
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 16))
                 }
-                .padding(.horizontal, 16)
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .onAppear {
                 if currentIndex >= 0 && currentIndex < queue.count {
                     proxy.scrollTo(currentIndex, anchor: .center)
@@ -488,48 +526,49 @@ struct FullscreenPlayerSheet: View {
                         .foregroundStyle(.white.opacity(0.7))
                 }
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        ForEach(Array(similar.enumerated()), id: \.offset) { idx, track in
-                            TrackRowView(
-                                track: track,
-                                isCurrent: uiState.player.currentTrack?.id == track.id,
-                                isPlaying: uiState.player.isPlaying,
-                                isLiked: uiState.likedTrackIds.contains(track.id),
-                                isDisliked: uiState.dislikedTrackIds.contains(track.id),
-                                isAiFlagged: uiState.sloplessAiTrackIds.contains(track.id),
-                                strings: strings,
-                                onTap: {
-                                    store.playQueue(
-                                        tracks: similar,
-                                        startIndex: Int32(idx),
-                                        sourceTitle: strings.similarTracks,
-                                        sourceHeader: strings.similarTracks,
-                                        sourceTarget: ""
-                                    )
-                                },
-                                onToggleLike: { store.toggleLike(track: track) },
-                                onToggleDislike: { store.toggleDislike(track: track) },
-                                onPlayNext: { store.playNextInQueue(track: track) },
-                                onAddToQueue: { store.appendToQueue(track: track) },
-                                onStartTrackWave: { store.startTrackWave(track: track) },
-                                onOpenAlbum: track.albumId.map { albumId in
-                                    {
-                                        dismiss()
-                                        store.openTarget(target: ApiTarget.shared.album(id: albumId), title: track.albumTitle)
-                                    }
-                                },
-                                onOpenArtist: { artist in
+                List {
+                    ForEach(Array(similar.enumerated()), id: \.offset) { idx, track in
+                        TrackRowView(
+                            track: track,
+                            isCurrent: uiState.player.currentTrack?.id == track.id,
+                            isPlaying: uiState.player.isPlaying,
+                            isLiked: uiState.likedTrackIds.contains(track.id),
+                            isDisliked: uiState.dislikedTrackIds.contains(track.id),
+                            isAiFlagged: uiState.sloplessAiTrackIds.contains(track.id),
+                            strings: strings,
+                            onTap: {
+                                store.playQueue(
+                                    tracks: similar,
+                                    startIndex: Int32(idx),
+                                    sourceTitle: strings.similarTracks,
+                                    sourceHeader: strings.similarTracks,
+                                    sourceTarget: ""
+                                )
+                            },
+                            onToggleLike: { store.toggleLike(track: track) },
+                            onToggleDislike: { store.toggleDislike(track: track) },
+                            onPlayNext: { store.playNextInQueue(track: track) },
+                            onAddToQueue: { store.appendToQueue(track: track) },
+                            onStartTrackWave: { store.startTrackWave(track: track) },
+                            onOpenAlbum: track.albumId.map { albumId in
+                                {
                                     dismiss()
-                                    store.openTarget(target: ApiTarget.shared.artist(id: artist.id), title: artist.name)
-                                },
-                                onTrackInfo: { store.openTrackInfoPanel(track: track) }
-                            )
-                            .padding(.horizontal, 20)
-                        }
+                                    store.openTarget(target: ApiTarget.shared.album(id: albumId), title: track.albumTitle)
+                                }
+                            },
+                            onOpenArtist: { artist in
+                                dismiss()
+                                store.openTarget(target: ApiTarget.shared.artist(id: artist.id), title: artist.name)
+                            },
+                            onTrackInfo: { store.openTrackInfoPanel(track: track) }
+                        )
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 20, bottom: 5, trailing: 20))
                     }
-                    .padding(.vertical, 8)
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
     }
@@ -676,16 +715,12 @@ struct FullscreenPlayerSheet: View {
                 Button {
                     store.togglePlayPause()
                 } label: {
-                    ZStack {
-                        Color.clear
-                            .frame(width: 68, height: 68)
-                            .adaptiveGlass(in: Circle(), interactive: true, tint: Color.accentColor.opacity(0.65))
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .symbolRenderingMode(.monochrome)
-                            .font(.system(size: 28, weight: .bold))
-                            .foregroundStyle(Color.white)
-                    }
-                    .frame(width: 68, height: 68)
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .symbolRenderingMode(.monochrome)
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(Color.white)
+                        .frame(width: 68, height: 68)
+                        .adaptiveGlass(in: Circle(), interactive: true, tint: Color.accentColor.opacity(0.65))
                 }
                 .buttonStyle(.plain)
 
@@ -730,20 +765,16 @@ struct FullscreenPlayerSheet: View {
                             selectedPanel = tab
                         }
                     } label: {
-                        ZStack {
-                            Color.clear
-                                .frame(width: 46, height: 38)
-                                .adaptiveGlass(
-                                    in: Capsule(),
-                                    interactive: true,
-                                    tint: isSelected ? Color.accentColor.opacity(0.45) : nil
-                                )
-                            Image(systemName: tab.icon)
-                                .symbolRenderingMode(.monochrome)
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.78))
-                        }
-                        .frame(width: 46, height: 38)
+                        Image(systemName: tab.icon)
+                            .symbolRenderingMode(.monochrome)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.78))
+                            .frame(width: 46, height: 38)
+                            .adaptiveGlass(
+                                in: Capsule(),
+                                interactive: true,
+                                tint: isSelected ? Color.accentColor.opacity(0.45) : nil
+                            )
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(panelTitle(tab, strings: strings))
@@ -867,6 +898,24 @@ private struct SleepTimerBadgeView: View {
     }
 }
 
+private struct BeatPulseScaleWrapper<Content: View>: View {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
+            let raw = CGFloat(BassMeterBus.shared.currentTargetEnergy())
+            let eased = 1.0 - (1.0 - raw) * (1.0 - raw)
+            let scale = 1.0 + eased * 0.045
+            content
+                .scaleEffect(scale)
+        }
+    }
+}
+
 private struct PlayerArtworkView: View {
     let coverUri: String?
     let size: CGFloat
@@ -874,24 +923,18 @@ private struct PlayerArtworkView: View {
     let beatPulseEnabled: Bool
 
     var body: some View {
+        let artwork = CoverArtView(uri: coverUri, size: size, cornerRadius: 22)
+            .shadow(color: .black.opacity(0.45), radius: 24, x: 0, y: 12)
+
         if beatPulseEnabled && isPlaying {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
-                let raw = CGFloat(BassMeterBus.shared.currentTargetEnergy())
-                let eased = 1.0 - (1.0 - raw) * (1.0 - raw)
-                let scale = 1.0 + eased * 0.045
-                coverImage
-                    .scaleEffect(scale)
+            BeatPulseScaleWrapper {
+                artwork
             }
         } else {
-            coverImage
+            artwork
                 .scaleEffect(isPlaying ? 1.0 : 0.90)
                 .animation(.spring(response: 0.42, dampingFraction: 0.78), value: isPlaying)
         }
-    }
-
-    private var coverImage: some View {
-        CoverArtView(uri: coverUri, size: size, cornerRadius: 22)
-            .shadow(color: .black.opacity(0.45), radius: 24, x: 0, y: 12)
     }
 }
 
@@ -927,16 +970,21 @@ private struct SyncedLyricsPanel: View {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(Array(lyrics.synced.enumerated()), id: \.offset) { idx, line in
                             let isActive = idx == activeIdx
+                            let distance = activeIdx.map { abs(idx - $0) } ?? 1
+                            let lineOpacity: Double = isActive ? 1.0 : (distance == 1 ? 0.48 : 0.28)
+                            let blurRadius: CGFloat = (activeIdx != nil && !isActive) ? min(CGFloat(distance) * 0.6, 1.8) : 0
                             Button {
                                 onSeek(line.from)
                             } label: {
                                 Text(line.text.isEmpty ? "•••" : line.text)
-                                    .font(isActive ? .title3.weight(.bold) : .body.weight(.medium))
-                                    .foregroundStyle(isActive ? .white : .white.opacity(0.42))
+                                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white.opacity(lineOpacity))
                                     .multilineTextAlignment(.leading)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                    .scaleEffect(isActive ? 1.0 : 0.88, anchor: .leading)
+                                    .blur(radius: blurRadius)
                                     .contentShape(Rectangle())
-                                    .animation(.easeOut(duration: 0.18), value: isActive)
+                                    .animation(.spring(response: 0.42, dampingFraction: 0.82), value: activeIdx)
                             }
                             .buttonStyle(.plain)
                             .id(idx)

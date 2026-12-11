@@ -31,13 +31,16 @@ struct CollectionView: View {
                     vibeRoomsSection(rooms: rooms)
                 }
 
-                if let topArtists = data?.topArtists, !topArtists.isEmpty {
+                let topArtists = data?.topArtists ?? []
+                if !topArtists.isEmpty || !uiState.likedArtistIds.isEmpty {
                     topArtistsSection(topArtists: topArtists)
                 }
 
                 playlistsSection
 
                 albumsSection
+
+                dislikesSection
 
                 if let error = uiState.collection.error, !error.isEmpty, data == nil {
                     errorBanner(error)
@@ -372,7 +375,7 @@ struct CollectionView: View {
         }
     }
 
-    // MARK: - Quick Links (2x2 Grid)
+    // MARK: - Quick Links (History & Chart)
 
     private var quickLinksGrid: some View {
         let columns = [
@@ -381,14 +384,6 @@ struct CollectionView: View {
         ]
 
         return LazyVGrid(columns: columns, spacing: 10) {
-            quickLinkTile(
-                title: strings.favoriteArtists,
-                icon: "person.2.fill",
-                tint: .purple
-            ) {
-                store.navigate(route: AppRouteArtists.shared)
-            }
-
             quickLinkTile(
                 title: strings.historyShort,
                 icon: "clock.arrow.circlepath",
@@ -403,14 +398,6 @@ struct CollectionView: View {
                 tint: .pink
             ) {
                 store.navigate(route: AppRouteChart.shared)
-            }
-
-            quickLinkTile(
-                title: strings.settings,
-                icon: "gearshape.fill",
-                tint: .gray
-            ) {
-                store.navigate(route: AppRouteSettings.shared)
             }
         }
     }
@@ -483,7 +470,7 @@ struct CollectionView: View {
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .adaptiveGlass(in: Capsule(), interactive: true)
+                            .adaptiveGlass(in: Capsule())
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -525,7 +512,7 @@ struct CollectionView: View {
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
-                            .adaptiveGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
+                            .adaptiveGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -536,54 +523,114 @@ struct CollectionView: View {
         }
     }
 
-    // MARK: - Top Artists
+    // MARK: - Top Artists & Favorite Artists
+
+    private var showRemainingTitle: String {
+        uiState.lang.lowercased() == "en" ? "Show all" : "Показать остальных"
+    }
+
+    private func openMyArtists() {
+        store.openTarget(target: "artists", title: strings.favoriteArtists)
+    }
 
     private func topArtistsSection(topArtists: [TopArtist]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(strings.yourMonthTop)
-                .font(.title3.weight(.bold))
-                .padding(.horizontal, 16)
+            Button {
+                openMyArtists()
+            } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(topArtists.isEmpty ? strings.favoriteArtists : strings.yourMonthTop)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 14) {
-                    ForEach(Array(topArtists.enumerated()), id: \.offset) { _, item in
-                        let zoomID = "collection-top-artist-\(item.artist.id)"
+                        if !topArtists.isEmpty {
+                            Text(strings.favoriteArtists)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if !topArtists.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(Array(topArtists.enumerated()), id: \.offset) { _, item in
+                            let zoomID = "collection-top-artist-\(item.artist.id)"
+                            Button {
+                                prepareZoomSource?(zoomID)
+                                store.openTarget(
+                                    target: ApiTarget.shared.artist(id: item.artist.id),
+                                    title: item.artist.name
+                                )
+                            } label: {
+                                VStack(spacing: 6) {
+                                    ZStack(alignment: .bottomTrailing) {
+                                        CoverArtView(
+                                            uri: item.artist.cover,
+                                            size: 96,
+                                            isCircle: true,
+                                            placeholderIcon: "person.fill"
+                                        )
+                                        Text("#\(item.position)")
+                                            .font(.caption2.weight(.bold).monospacedDigit())
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.accentColor, in: Capsule())
+                                    }
+
+                                    Text(item.artist.name)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                        .frame(width: 96)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .matchedZoomSource(id: zoomID)
+                        }
+
                         Button {
-                            prepareZoomSource?(zoomID)
-                            store.openTarget(
-                                target: ApiTarget.shared.artist(id: item.artist.id),
-                                title: item.artist.name
-                            )
+                            openMyArtists()
                         } label: {
                             VStack(spacing: 6) {
-                                ZStack(alignment: .bottomTrailing) {
-                                    CoverArtView(
-                                        uri: item.artist.cover,
-                                        size: 96,
-                                        isCircle: true,
-                                        placeholderIcon: "person.fill"
-                                    )
-                                    Text("#\(item.position)")
-                                        .font(.caption2.weight(.bold).monospacedDigit())
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.accentColor, in: Capsule())
+                                ZStack {
+                                    Circle()
+                                        .fill(Color.secondary.opacity(0.14))
+                                    Image(systemName: "arrow.right")
+                                        .font(.system(size: 22, weight: .semibold))
+                                        .foregroundStyle(.primary)
                                 }
+                                .frame(width: 96, height: 96)
+                                .adaptiveGlass(in: Circle())
 
-                                Text(item.artist.name)
+                                Text(showRemainingTitle)
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.center)
                                     .frame(width: 96)
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .matchedZoomSource(id: zoomID)
                     }
+                    .padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
             }
         }
     }
@@ -602,10 +649,27 @@ struct CollectionView: View {
         return Group {
             if !playlists.isEmpty || !tabs.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text(strings.myPlaylists)
-                            .font(.title3.weight(.bold))
+                    HStack(spacing: 8) {
+                        Button {
+                            store.openCollectionSection(
+                                block: "playlists-liked-and-playlists-created",
+                                title: strings.myPlaylists
+                            )
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(strings.myPlaylists)
+                                    .font(.title3.weight(.bold))
+                                    .foregroundStyle(.primary)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
                         Spacer()
+
                         Button {
                             newPlaylistTitle = ""
                             isCreatePlaylistPresented = true
@@ -641,7 +705,6 @@ struct CollectionView: View {
                                             .padding(.vertical, 7)
                                             .adaptiveGlass(
                                                 in: Capsule(),
-                                                interactive: true,
                                                 tint: isSelected ? Color.accentColor : nil
                                             )
                                             .contentShape(Capsule())
@@ -663,6 +726,13 @@ struct CollectionView: View {
                                     )
                                 }
                             }
+
+                            showRemainingCard(width: 148) {
+                                store.openCollectionSection(
+                                    block: "playlists-liked-and-playlists-created",
+                                    title: strings.myPlaylists
+                                )
+                            }
                         }
                         .padding(.horizontal, 16)
                     }
@@ -681,9 +751,25 @@ struct CollectionView: View {
         return Group {
             if !albums.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(strings.favoriteAlbums)
-                        .font(.title3.weight(.bold))
+                    Button {
+                        store.openCollectionSection(
+                            block: "albums-liked-and-albums-presaved",
+                            title: strings.favoriteAlbums
+                        )
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(strings.favoriteAlbums)
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
                         .padding(.horizontal, 16)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
 
                     if tabs.count > 1 {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -704,7 +790,6 @@ struct CollectionView: View {
                                             .padding(.vertical, 7)
                                             .adaptiveGlass(
                                                 in: Capsule(),
-                                                interactive: true,
                                                 tint: isSelected ? Color.accentColor : nil
                                             )
                                             .contentShape(Capsule())
@@ -726,12 +811,95 @@ struct CollectionView: View {
                                     )
                                 }
                             }
+
+                            showRemainingCard(width: 148) {
+                                store.openCollectionSection(
+                                    block: "albums-liked-and-albums-presaved",
+                                    title: strings.favoriteAlbums
+                                )
+                            }
                         }
                         .padding(.horizontal, 16)
                     }
                 }
             }
         }
+    }
+
+    private func showRemainingCard(width: CGFloat, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .center, spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.secondary.opacity(0.14))
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(.primary)
+                }
+                .frame(width: width, height: width)
+                .adaptiveGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                Text(showRemainingTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(width: width, alignment: .center)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Dislikes Link
+
+    private var dislikesSection: some View {
+        let trackCount = uiState.dislikedTrackIds.count
+        let artistCount = uiState.dislikedArtistIds.count
+
+        return NavigationLink {
+            DislikesView(uiState: uiState, store: store, strings: strings)
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    LinearGradient(
+                        colors: [
+                            Color.secondary.opacity(0.32),
+                            Color.secondary.opacity(0.16),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    Image(systemName: "hand.thumbsdown.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.primary)
+                }
+                .frame(width: 54, height: 54)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(strings.dislikesTitle)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    if trackCount > 0 || artistCount > 0 {
+                        Text("\(strings.tracks): \(trackCount) · \(strings.artists): \(artistCount)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
     }
 
     // MARK: - Error

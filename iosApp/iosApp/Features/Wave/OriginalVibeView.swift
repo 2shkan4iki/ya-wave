@@ -464,6 +464,7 @@ private struct OriginalVibeMetalRepresentable: UIViewRepresentable {
     let beatReactive: Bool
     let centerYFraction: CGFloat
     let opacity: Float
+    let isPaused: Bool
 
     final class Coordinator: NSObject, MTKViewDelegate {
         let pipeline: OriginalVibeMetalPipeline
@@ -474,6 +475,7 @@ private struct OriginalVibeMetalRepresentable: UIViewRepresentable {
         var beatReactive: Bool = true
         var centerYFraction: CGFloat = 0.36
         var opacity: Float = 0.88
+        var isPaused: Bool = false
 
         init(pipeline: OriginalVibeMetalPipeline, driver: OriginalVibeDriver) {
             self.pipeline = pipeline
@@ -481,7 +483,7 @@ private struct OriginalVibeMetalRepresentable: UIViewRepresentable {
         }
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-            if !motionEnabled && size.width >= 1 && size.height >= 1 {
+            if (!motionEnabled || isPaused) && size.width >= 1 && size.height >= 1 {
                 view.draw()
             }
         }
@@ -501,10 +503,10 @@ private struct OriginalVibeMetalRepresentable: UIViewRepresentable {
                 isPlaying: isPlaying,
                 activeColor: activeColor,
                 beatReactive: beatReactive,
-                motionEnabled: motionEnabled
+                motionEnabled: motionEnabled && !isPaused
             )
 
-            let side = Float(min(drawableSize.width, drawableSize.height) * 1.18)
+            let side = Float(min(drawableSize.width, drawableSize.height) * 1.48)
             let center = SIMD2<Float>(
                 Float(drawableSize.width * 0.5),
                 Float(drawableSize.height * centerYFraction)
@@ -552,12 +554,12 @@ private struct OriginalVibeMetalRepresentable: UIViewRepresentable {
         view.colorPixelFormat = .bgra8Unorm
         view.framebufferOnly = true
         view.preferredFramesPerSecond = 60
-        view.isPaused = !motionEnabled
+        view.isPaused = !motionEnabled || isPaused
         view.enableSetNeedsDisplay = false
         view.isUserInteractionEnabled = false
         view.delegate = context.coordinator
         syncCoordinator(context.coordinator)
-        if !motionEnabled {
+        if !motionEnabled || isPaused {
             view.draw()
         }
         return view
@@ -565,8 +567,8 @@ private struct OriginalVibeMetalRepresentable: UIViewRepresentable {
 
     func updateUIView(_ view: MTKView, context: Context) {
         syncCoordinator(context.coordinator)
-        view.isPaused = !motionEnabled
-        if !motionEnabled {
+        view.isPaused = !motionEnabled || isPaused
+        if !motionEnabled || isPaused {
             view.draw()
         }
     }
@@ -578,6 +580,7 @@ private struct OriginalVibeMetalRepresentable: UIViewRepresentable {
         coordinator.beatReactive = beatReactive
         coordinator.centerYFraction = centerYFraction
         coordinator.opacity = opacity
+        coordinator.isPaused = isPaused
     }
 }
 
@@ -592,6 +595,7 @@ struct OriginalVibeView: View {
     let likeTriggerCount: Int
     var centerYFraction: CGFloat = 0.36
     var opacity: Float = 0.88
+    var isPaused: Bool = false
 
     @State private var driver = OriginalVibeDriver()
 
@@ -606,7 +610,8 @@ struct OriginalVibeView: View {
                     motionEnabled: motionEnabled,
                     beatReactive: beatReactive,
                     centerYFraction: centerYFraction,
-                    opacity: opacity
+                    opacity: opacity,
+                    isPaused: isPaused
                 )
             } else {
                 cpuFallbackView
@@ -619,18 +624,18 @@ struct OriginalVibeView: View {
     }
 
     private var cpuFallbackView: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !motionEnabled)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !motionEnabled || isPaused)) { timeline in
             let _ = driver.step(
                 now: timeline.date.timeIntervalSinceReferenceDate,
                 isPlaying: isPlaying,
                 activeColor: activeColor,
                 beatReactive: beatReactive,
-                motionEnabled: motionEnabled
+                motionEnabled: motionEnabled && !isPaused
             )
 
             GeometryReader { geo in
                 if let cgImage = driver.renderCpuImage(opacity: opacity) {
-                    let drawSide = min(geo.size.width, geo.size.height) * 1.18
+                    let drawSide = min(geo.size.width, geo.size.height) * 1.48
                     Image(decorative: cgImage, scale: 1.0)
                         .resizable()
                         .interpolation(.medium)

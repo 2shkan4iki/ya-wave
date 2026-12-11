@@ -6,11 +6,13 @@ struct WaveView: View {
     let uiState: AppUiState
     let store: AppStore
     let strings: AppStrings
+    var isPlayerPresented: Bool = false
     let onOpenPlayer: () -> Void
 
     @State private var isTuneSheetPresented: Bool = false
     @State private var resolvedVideoClipURL: URL?
     @State private var wheelBurstTick: Int = 0
+    @Namespace private var bubbleMorphNS
     @Environment(\.colorScheme) private var colorScheme
 
     private var selectedItem: WheelItem? {
@@ -61,15 +63,17 @@ struct WaveView: View {
     }
 
     var body: some View {
-        ZStack {
-            waveBackdrop
-                .ignoresSafeArea()
+        GeometryReader { geo in
+            let pillWidth = min(max(geo.size.width * 0.85, 240), 380)
 
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 20) {
-                    Spacer(minLength: 10)
+            ZStack {
+                waveBackdrop
+                    .ignoresSafeArea()
 
-                    waveHeroSection
+                VStack(spacing: 12) {
+                    Spacer(minLength: 4)
+
+                    waveHeroSection(pillWidth: pillWidth)
 
                     if !uiState.wave.wheel.isEmpty {
                         MobileHorizontalWaveArcWheel(
@@ -99,17 +103,13 @@ struct WaveView: View {
                             .padding(.horizontal, 20)
                     }
 
-                    Spacer(minLength: 28)
+                    Spacer(minLength: 8)
                 }
-                .frame(maxWidth: .infinity)
-            }
-            .refreshable {
-                store.loadWave()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .navigationTitle(strings.navWave)
         .navigationBarTitleDisplayMode(.inline)
-        .photosTopBarBlur(extraHeight: 54, blurRadius: 18)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -180,8 +180,9 @@ struct WaveView: View {
                     motionEnabled: uiState.waveMotion,
                     beatReactive: uiState.waveAuraPulse,
                     likeTriggerCount: uiState.likedTrackIds.count,
-                    centerYFraction: 0.38,
-                    opacity: 0.92
+                    centerYFraction: 0.42,
+                    opacity: 0.92,
+                    isPaused: isPlayerPresented
                 )
             } else {
                 WaveAuraBackgroundView(
@@ -190,12 +191,13 @@ struct WaveView: View {
                     isPlaying: uiState.player.isPlaying,
                     motionEnabled: uiState.waveMotion,
                     auraPulseEnabled: uiState.waveAuraPulse,
-                    pulseSharpness: Double(uiState.playerPulseSharpness) / 100.0
+                    pulseSharpness: Double(uiState.playerPulseSharpness) / 100.0,
+                    isPaused: isPlayerPresented
                 )
             }
 
             if uiState.waveVideoClips, let videoURL = resolvedVideoClipURL {
-                LoopingWaveVideoView(url: videoURL)
+                LoopingWaveVideoView(url: videoURL, isPaused: isPlayerPresented)
                     .opacity(0.72)
                     .overlay(
                         LinearGradient(
@@ -215,12 +217,12 @@ struct WaveView: View {
 
     // MARK: - Hero Stage & Under-Wave Player (Items 9, 10, 11, 24)
 
-    private var waveHeroSection: some View {
+    private func waveHeroSection(pillWidth: CGFloat) -> some View {
         let track = currentWaveTrack
         let canSwipePrev = prevCandidate != nil
         let canSwipeNext = nextCandidate != nil || (uiState.player.isWaveQueue && track != nil)
 
-        return VStack(spacing: 16) {
+        return VStack(spacing: 12) {
             // Header & Station Title
             VStack(spacing: 4) {
                 HStack(spacing: 6) {
@@ -242,10 +244,10 @@ struct WaveView: View {
                 }
 
                 Text(activeTitle)
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: 30, weight: .bold))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.75)
                     .padding(.horizontal, 24)
 
                 if !activeSubtitle.isEmpty {
@@ -272,68 +274,32 @@ struct WaveView: View {
                     switch relativeOffset {
                     case -1:
                         if let prev = prevCandidate {
-                            waveStageSlide(track: prev, isActiveCard: false)
+                            waveStageSlide(track: prev, isActiveCard: false, pillWidth: pillWidth)
                         } else {
                             Color.clear
                         }
                     case 1:
                         if let next = nextCandidate {
-                            waveStageSlide(track: next, isActiveCard: false)
+                            waveStageSlide(track: next, isActiveCard: false, pillWidth: pillWidth)
                         } else if uiState.player.isWaveQueue {
-                            waveNextPlaceholderSlide
+                            waveNextPlaceholderSlide(pillWidth: pillWidth)
                         } else {
                             Color.clear
                         }
                     default:
-                        waveStageSlide(track: track, isActiveCard: true)
+                        waveStageSlide(track: track, isActiveCard: true, pillWidth: pillWidth)
                     }
                 }
-                .frame(height: 294)
+                .frame(height: 228)
             } else {
                 waveIdleCenterStage
-                    .frame(height: 256)
+                    .frame(height: 200)
             }
-
-            waveTunePill
         }
     }
 
-    private var waveTunePill: some View {
-        let badgeCount = uiState.wave.selectedSettings.count
-        return Button {
-            if uiState.wave.settingGroups.isEmpty {
-                store.loadWaveSettings()
-            }
-            isTuneSheetPresented = true
-        } label: {
-            Group {
-                if badgeCount > 0 {
-                    HStack(spacing: 6) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 14, weight: .semibold))
-                        Text(strings.tuneWaveWithCount(count: Int32(badgeCount)))
-                            .font(.caption.weight(.semibold))
-                            .singleLineButtonLabel()
-                    }
-                    .foregroundStyle(.primary.opacity(0.86))
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
-                    .adaptiveGlass(in: Capsule(), interactive: true)
-                } else {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.primary.opacity(0.68))
-                        .frame(width: 38, height: 38)
-                        .adaptiveGlass(in: Circle(), interactive: true)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(strings.tuneWave)
-    }
-
-    private var waveNextPlaceholderSlide: some View {
-        VStack(spacing: 20) {
+    private func waveNextPlaceholderSlide(pillWidth: CGFloat) -> some View {
+        VStack(spacing: 16) {
             ZStack {
                 if uiState.waveAnimationStyle != .original {
                     Circle()
@@ -345,26 +311,26 @@ struct WaveView: View {
                                     .clear,
                                 ],
                                 center: .center,
-                                startRadius: 28,
-                                endRadius: 150
+                                startRadius: 34,
+                                endRadius: 170
                             )
                         )
-                        .frame(width: 260, height: 260)
-                        .blur(radius: 14)
+                        .frame(width: 320, height: 320)
+                        .blur(radius: 16)
                 }
 
                 if !uiState.waveTrackCover {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .fill(Color.primary.opacity(0.10))
-                        .frame(width: 172, height: 172)
+                        .frame(width: 132, height: 132)
                         .overlay {
                             Image(systemName: "waveform")
-                                .font(.system(size: 40, weight: .semibold))
+                                .font(.system(size: 34, weight: .semibold))
                                 .foregroundStyle(.secondary)
                         }
                 }
             }
-            .frame(height: 192)
+            .frame(height: 156)
 
             HStack(spacing: 8) {
                 Image(systemName: "sparkles")
@@ -376,20 +342,19 @@ struct WaveView: View {
                     .lineLimit(1)
             }
             .padding(.horizontal, 18)
-            .frame(height: 46)
+            .frame(width: pillWidth, height: 46)
             .adaptiveGlass(in: Capsule(), interactive: false)
-            .padding(.horizontal, 20)
         }
     }
 
     @ViewBuilder
-    private func waveStageSlide(track: Track, isActiveCard: Bool) -> some View {
+    private func waveStageSlide(track: Track, isActiveCard: Bool, pillWidth: CGFloat) -> some View {
         let shouldShowStageCover = !uiState.waveTrackCover
         let showCoverStage = (isWavePlaying || !isActiveCard) && shouldShowStageCover
         let showPlayButton = !isWavePlaying && isActiveCard
         let isLiked = uiState.likedTrackIds.contains(track.id)
 
-        VStack(spacing: 20) {
+        VStack(spacing: 16) {
             ZStack {
                 if uiState.waveAnimationStyle != .original {
                     Circle()
@@ -401,14 +366,14 @@ struct WaveView: View {
                                     .clear,
                                 ],
                                 center: .center,
-                                startRadius: 28,
-                                endRadius: 158
+                                startRadius: 36,
+                                endRadius: 180
                             )
                         )
-                        .frame(width: 286, height: 286)
-                        .blur(radius: 14)
+                        .frame(width: 340, height: 340)
+                        .blur(radius: 16)
                 } else {
-                    Color.clear.frame(width: 210, height: 210)
+                    Color.clear.frame(width: 156, height: 156)
                 }
 
                 if showCoverStage {
@@ -417,32 +382,33 @@ struct WaveView: View {
                             onOpenPlayer()
                         }
                     } label: {
-                        CoverArtView(uri: track.cover, size: 172, cornerRadius: 24)
-                            .shadow(color: .black.opacity(0.32), radius: 20, x: 0, y: 10)
-                            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        CoverArtView(uri: track.cover, size: 132, cornerRadius: 20)
+                            .shadow(color: .black.opacity(0.32), radius: 18, x: 0, y: 8)
+                            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .transition(.scale(scale: 0.86).combined(with: .opacity))
+                    .transition(.scale(scale: 0.80).combined(with: .opacity))
                 } else if showPlayButton {
                     yellowWavePlayButton
-                        .transition(.scale(scale: 0.90).combined(with: .opacity))
+                        .transition(.scale(scale: 0.80).combined(with: .opacity))
                 }
             }
-            .frame(height: 192)
-            .animation(.spring(response: 0.34, dampingFraction: 0.84), value: showCoverStage)
+            .frame(height: 156)
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: isWavePlaying)
 
             underWavePlayerControls(
                 track: track,
                 isLiked: isLiked,
                 isPlayingCard: isActiveCard && isWavePlaying,
-                isActiveCard: isActiveCard
+                isActiveCard: isActiveCard,
+                pillWidth: pillWidth
             )
-            .padding(.horizontal, 20)
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: isWavePlaying)
         }
     }
 
     private var waveIdleCenterStage: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 14) {
             ZStack {
                 if uiState.waveAnimationStyle != .original {
                     Circle()
@@ -454,12 +420,12 @@ struct WaveView: View {
                                     .clear,
                                 ],
                                 center: .center,
-                                startRadius: 24,
-                                endRadius: 154
+                                startRadius: 32,
+                                endRadius: 175
                             )
                         )
-                        .frame(width: 280, height: 280)
-                        .blur(radius: 14)
+                        .frame(width: 330, height: 330)
+                        .blur(radius: 16)
                 }
 
                 yellowWavePlayButton
@@ -504,115 +470,125 @@ struct WaveView: View {
         track: Track,
         isLiked: Bool,
         isPlayingCard: Bool,
-        isActiveCard: Bool
+        isActiveCard: Bool,
+        pillWidth: CGFloat
     ) -> some View {
         let progress: CGFloat = {
             guard isActiveCard, uiState.player.durationSec > 0 else { return 0 }
             return CGFloat(min(1, max(0, uiState.player.positionSec / uiState.player.durationSec)))
         }()
 
-        if isPlayingCard {
-            // Screenshot 2: [Pause Circle] [Title Pill w/ progress fill] [Heart Circle]
-            HStack(spacing: 10) {
-                Button {
-                    store.togglePlayPause()
-                } label: {
-                    Image(systemName: "pause.fill")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 46, height: 46)
-                        .adaptiveGlass(in: Circle(), interactive: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(strings.pause)
+        AdaptiveGlassContainer(spacing: 10) {
+            if isPlayingCard {
+                // Playing: [Pause Circle] [Centered Title Capsule] [Heart Circle]
+                HStack(spacing: 10) {
+                    Button {
+                        store.togglePlayPause()
+                    } label: {
+                        Image(systemName: "pause.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 46, height: 46)
+                    }
+                    .buttonStyle(.plain)
+                    .adaptiveGlass(in: Circle(), interactive: true)
+                    .adaptiveGlassID("wavePillPause-\(track.id)", in: bubbleMorphNS, isEnabled: isActiveCard)
+                    .transition(.scale(scale: 0.72).combined(with: .opacity))
+                    .accessibilityLabel(strings.pause)
 
-                Button {
-                    onOpenPlayer()
-                } label: {
-                    ZStack(alignment: .leading) {
-                        GeometryReader { geo in
-                            Capsule()
-                                .fill(Color.primary.opacity(0.14))
-                                .frame(width: max(0, geo.size.width * progress), height: geo.size.height)
-                        }
+                    Button {
+                        onOpenPlayer()
+                    } label: {
+                        ZStack {
+                            GeometryReader { geo in
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.14))
+                                    .frame(width: max(0, geo.size.width * progress), height: geo.size.height)
+                            }
 
-                        VStack(spacing: 1) {
                             Text(track.title)
                                 .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
-                            if !track.artists.isEmpty {
-                                Text(track.artists)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
+                                .multilineTextAlignment(.center)
+                                .id("playing-\(track.id)")
+                                .transition(.opacity)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.horizontal, 16)
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 16)
+                        .frame(height: 46)
+                        .clipShape(Capsule())
                     }
-                    .frame(height: 46)
-                    .clipShape(Capsule())
+                    .buttonStyle(.plain)
                     .adaptiveGlass(in: Capsule(), interactive: true)
-                }
-                .buttonStyle(.plain)
+                    .adaptiveGlassID("wavePillMain-\(track.id)", in: bubbleMorphNS, isEnabled: isActiveCard)
 
-                Button {
-                    store.toggleLike(track: track)
-                } label: {
-                    Image(systemName: isLiked ? "heart.fill" : "heart")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(isLiked ? Color.pink : .primary)
-                        .frame(width: 46, height: 46)
-                        .adaptiveGlass(in: Circle(), interactive: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(strings.like)
-            }
-        } else {
-            // Screenshot 1 (paused or preview card): single capsule "Artists — Title" w/ progress fill + sibling trailing heart
-            HStack(spacing: 6) {
-                Button {
-                    if isActiveCard {
-                        onOpenPlayer()
-                    }
-                } label: {
-                    Text(track.artists.isEmpty ? track.title : "\(track.artists) — \(track.title)")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, 18)
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    if isActiveCard {
+                    Button {
                         store.toggleLike(track: track)
+                    } label: {
+                        Image(systemName: isLiked ? "heart.fill" : "heart")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(isLiked ? Color.pink : .primary)
+                            .frame(width: 46, height: 46)
                     }
-                } label: {
-                    Image(systemName: isLiked ? "heart.fill" : "heart")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(isLiked ? Color.pink : .secondary)
-                        .frame(width: 34, height: 34)
-                        .contentShape(Circle())
+                    .buttonStyle(.plain)
+                    .adaptiveGlass(in: Circle(), interactive: true)
+                    .adaptiveGlassID("wavePillHeart-\(track.id)", in: bubbleMorphNS, isEnabled: isActiveCard)
+                    .transition(.scale(scale: 0.72).combined(with: .opacity))
+                    .accessibilityLabel(strings.like)
                 }
-                .buttonStyle(.plain)
-                .padding(.trailing, 8)
-                .accessibilityLabel(strings.like)
-            }
-            .frame(height: 46)
-            .background(alignment: .leading) {
-                GeometryReader { geo in
-                    Capsule()
-                        .fill(Color.primary.opacity(0.12))
-                        .frame(width: max(0, geo.size.width * progress), height: geo.size.height)
+                .frame(width: pillWidth, height: 46)
+            } else {
+                // Paused or preview card: 1 unified glass Capsule (~85% width) with centered "artist — title" + trailing heart
+                ZStack {
+                    GeometryReader { geo in
+                        Capsule()
+                            .fill(Color.primary.opacity(0.12))
+                            .frame(width: max(0, geo.size.width * progress), height: geo.size.height)
+                    }
+
+                    Button {
+                        if isActiveCard {
+                            onOpenPlayer()
+                        }
+                    } label: {
+                        Text(track.artists.isEmpty ? track.title : "\(track.artists) — \(track.title)")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .multilineTextAlignment(.center)
+                            .id("paused-\(track.id)")
+                            .transition(.opacity)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.horizontal, 44)
+                            .frame(height: 46)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    HStack {
+                        Spacer()
+                        Button {
+                            if isActiveCard {
+                                store.toggleLike(track: track)
+                            }
+                        } label: {
+                            Image(systemName: isLiked ? "heart.fill" : "heart")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(isLiked ? Color.pink : .secondary)
+                                .frame(width: 34, height: 34)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 8)
+                        .accessibilityLabel(strings.like)
+                    }
                 }
+                .frame(width: pillWidth, height: 46)
+                .clipShape(Capsule())
+                .adaptiveGlass(in: Capsule(), interactive: true)
+                .adaptiveGlassID("wavePillMain-\(track.id)", in: bubbleMorphNS, isEnabled: isActiveCard)
             }
-            .clipShape(Capsule())
-            .adaptiveGlass(in: Capsule(), interactive: true)
-            .frame(maxWidth: 360)
         }
     }
 
@@ -654,9 +630,6 @@ private struct MobileHorizontalWaveArcWheel: View {
 
     @State private var scrollOffset: CGFloat = 0
     @State private var dragStartOffset: CGFloat? = nil
-    @State private var burstScale: CGFloat = 0.72
-    @State private var burstOpacity: Double = 0
-    @State private var burstColor: Color = .accentColor
     @State private var burstOrbIndex: Int? = nil
     @State private var burstOrbScale: CGFloat = 1.0
 
@@ -691,32 +664,6 @@ private struct MobileHorizontalWaveArcWheel: View {
             let slotCount = perView + 5
 
             ZStack {
-                // Radial apply burst ring when selecting/applying a wave
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                burstColor.opacity(0.45),
-                                burstColor.opacity(0.14),
-                                .clear,
-                            ],
-                            center: .center,
-                            startRadius: 12,
-                            endRadius: 84
-                        )
-                    )
-                    .frame(width: 140, height: 140)
-                    .scaleEffect(burstScale)
-                    .opacity(burstOpacity)
-                    .allowsHitTesting(false)
-
-                Circle()
-                    .stroke(burstColor.opacity(0.55), lineWidth: 2.5)
-                    .frame(width: 84, height: 84)
-                    .scaleEffect(burstScale)
-                    .opacity(burstOpacity)
-                    .allowsHitTesting(false)
-
                 if count > 0 {
                     ForEach(0..<slotCount, id: \.self) { k in
                         let ordinal = firstOrdinal + k
@@ -745,7 +692,7 @@ private struct MobileHorizontalWaveArcWheel: View {
 
                         if itemAlpha > 0.02 {
                             Button {
-                                triggerBurst(for: idx, color: accent)
+                                triggerBurst(for: idx)
                                 withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
                                     scrollOffset = CGFloat(ordinal)
                                 }
@@ -844,12 +791,6 @@ private struct MobileHorizontalWaveArcWheel: View {
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
                             scrollOffset = snapped
                         }
-                        if count > 0 {
-                            let target = cyclicIndex(Int(snapped), count)
-                            if target != clampedSelected {
-                                onSelect(target, false)
-                            }
-                        }
                     }
             )
             .onAppear {
@@ -867,29 +808,21 @@ private struct MobileHorizontalWaveArcWheel: View {
             }
             .onChange(of: burstTick) { _ in
                 if count > 0 {
-                    let accent = items[clampedSelected].color.map(Color.init(rgb:)) ?? .accentColor
-                    triggerBurst(for: clampedSelected, color: accent)
+                    triggerBurst(for: clampedSelected)
                 }
             }
         }
         .frame(height: 156)
     }
 
-    private func triggerBurst(for index: Int, color: Color) {
-        burstColor = color
+    private func triggerBurst(for index: Int) {
         burstOrbIndex = index
-        burstScale = 0.68
-        burstOpacity = 0.85
-        burstOrbScale = 1.14
+        burstOrbScale = 1.12
 
-        withAnimation(.easeOut(duration: 0.46)) {
-            burstScale = 2.05
-            burstOpacity = 0
-        }
         withAnimation(.spring(response: 0.32, dampingFraction: 0.65)) {
             burstOrbScale = 1.0
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.48) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) {
             if burstOrbIndex == index {
                 burstOrbIndex = nil
             }
@@ -901,6 +834,7 @@ private struct MobileHorizontalWaveArcWheel: View {
 
 private struct LoopingWaveVideoView: UIViewRepresentable {
     let url: URL
+    var isPaused: Bool = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -918,19 +852,26 @@ private struct LoopingWaveVideoView: UIViewRepresentable {
         context.coordinator.player = queuePlayer
         context.coordinator.looper = looper
         context.coordinator.currentURL = url
-        queuePlayer.play()
+        if !isPaused {
+            queuePlayer.play()
+        }
         return view
     }
 
     func updateUIView(_ uiView: PlayerLayerView, context: Context) {
-        guard context.coordinator.currentURL != url else { return }
-        context.coordinator.currentURL = url
-        context.coordinator.looper?.disableLooping()
-        context.coordinator.player?.removeAllItems()
-        let item = AVPlayerItem(url: url)
-        if let player = context.coordinator.player {
-            context.coordinator.looper = AVPlayerLooper(player: player, templateItem: item)
-            player.play()
+        if context.coordinator.currentURL != url {
+            context.coordinator.currentURL = url
+            context.coordinator.looper?.disableLooping()
+            context.coordinator.player?.removeAllItems()
+            let item = AVPlayerItem(url: url)
+            if let player = context.coordinator.player {
+                context.coordinator.looper = AVPlayerLooper(player: player, templateItem: item)
+            }
+        }
+        if isPaused {
+            context.coordinator.player?.pause()
+        } else {
+            context.coordinator.player?.play()
         }
     }
 
@@ -962,6 +903,7 @@ private struct WaveAuraBackgroundView: View {
     let motionEnabled: Bool
     let auraPulseEnabled: Bool
     let pulseSharpness: Double
+    var isPaused: Bool = false
 
     private var primary: Color {
         palette.first ?? Color.purple
@@ -976,7 +918,7 @@ private struct WaveAuraBackgroundView: View {
     }
 
     private var shouldAnimate: Bool {
-        motionEnabled || (auraPulseEnabled && isPlaying)
+        !isPaused && (motionEnabled || (auraPulseEnabled && isPlaying))
     }
 
     var body: some View {
@@ -1018,31 +960,31 @@ private struct WaveAuraBackgroundView: View {
 
                     Circle()
                         .fill(primary.opacity(min(0.88, (isPlaying ? 0.56 : 0.40) + beatOpacityBoost)))
-                        .frame(width: w * 1.15, height: w * 1.15)
+                        .frame(width: w * 1.32, height: w * 1.32)
                         .blur(radius: 72)
                         .scaleEffect(beatScale)
                         .offset(
                             x: w * (-0.03 + 0.13 * phase1),
-                            y: h * (-0.17 + 0.05 * phase2)
+                            y: h * (-0.13 + 0.05 * phase2)
                         )
 
                     Circle()
                         .fill(secondary.opacity(min(0.76, (isPlaying ? 0.44 : 0.30) + beatOpacityBoost * 0.7)))
-                        .frame(width: w * 1.0, height: w * 1.0)
+                        .frame(width: w * 1.15, height: w * 1.15)
                         .blur(radius: 84)
                         .scaleEffect(1.0 + (beatScale - 1.0) * 0.65)
                         .offset(
                             x: w * (0.06 + 0.18 * phase2),
-                            y: h * (0.15 + 0.07 * phase3)
+                            y: h * (0.14 + 0.07 * phase3)
                         )
 
                     Circle()
                         .fill(tertiary.opacity(min(0.55, 0.28 + beatOpacityBoost * 0.45)))
-                        .frame(width: w * 0.85, height: w * 0.85)
+                        .frame(width: w * 0.95, height: w * 0.95)
                         .blur(radius: 76)
                         .offset(
                             x: w * (-0.05 + 0.13 * phase3),
-                            y: h * (0.21 + 0.07 * phase1)
+                            y: h * (0.20 + 0.07 * phase1)
                         )
 
                     LinearGradient(
@@ -1097,9 +1039,14 @@ struct WaveTuneSheetView: View {
                         VStack(alignment: .leading, spacing: 22) {
                             ForEach(Array(uiState.wave.settingGroups.enumerated()), id: \.offset) { gIdx, group in
                                 VStack(alignment: .leading, spacing: 10) {
-                                    Text(AppStringsKt.localizeWaveText(text: group.name, lang: uiState.lang))
-                                        .font(.headline)
-                                        .padding(.horizontal, 20)
+                                    HStack(spacing: 8) {
+                                        Image(systemName: groupIcon(for: group))
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                        Text(AppStringsKt.localizeWaveText(text: group.name, lang: uiState.lang))
+                                            .font(.headline)
+                                    }
+                                    .padding(.horizontal, 20)
 
                                     ScrollView(.horizontal, showsIndicators: false) {
                                         HStack(spacing: 8) {
@@ -1111,17 +1058,21 @@ struct WaveTuneSheetView: View {
                                                         optionIndex: Int32(oIdx)
                                                     )
                                                 } label: {
-                                                    Text(AppStringsKt.localizeWaveText(text: option.name, lang: uiState.lang))
-                                                        .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                                                        .foregroundStyle(isSelected ? .white : .primary)
-                                                        .singleLineButtonLabel()
-                                                        .padding(.horizontal, 14)
-                                                        .padding(.vertical, 9)
-                                                        .adaptiveGlass(
-                                                            in: Capsule(),
-                                                            interactive: true,
-                                                            tint: isSelected ? Color.accentColor : nil
-                                                        )
+                                                    HStack(spacing: 6) {
+                                                        Image(systemName: optionIcon(for: option, group: group))
+                                                            .font(.caption.weight(.semibold))
+                                                        Text(AppStringsKt.localizeWaveText(text: option.name, lang: uiState.lang))
+                                                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                                                            .singleLineButtonLabel()
+                                                    }
+                                                    .foregroundStyle(isSelected ? .white : .primary)
+                                                    .padding(.horizontal, 14)
+                                                    .padding(.vertical, 9)
+                                                    .adaptiveGlass(
+                                                        in: Capsule(),
+                                                        interactive: true,
+                                                        tint: isSelected ? Color.accentColor : nil
+                                                    )
                                                 }
                                                 .buttonStyle(.plain)
                                             }
@@ -1170,5 +1121,130 @@ struct WaveTuneSheetView: View {
             return uiState.wave.selectedSettings.isDisjoint(with: groupSeeds)
         }
         return uiState.wave.selectedSettings.contains(option.seed)
+    }
+
+    private func groupIcon(for group: WaveSettingGroup) -> String {
+        let name = group.name.lowercased()
+        let seeds = group.options.map { $0.seed.lowercased() }
+
+        if seeds.contains(where: { $0.hasPrefix("diversity:") }) || name.contains("характер") || name.contains("character") || name.contains("diversity") {
+            return "sparkles"
+        }
+        if seeds.contains(where: { $0.hasPrefix("mood:") }) || name.contains("настро") || name.contains("mood") {
+            return "face.smiling"
+        }
+        if seeds.contains(where: { $0.hasPrefix("activity:") }) || name.contains("занят") || name.contains("activity") {
+            return "figure.walk"
+        }
+        if seeds.contains(where: { $0.hasPrefix("language:") || $0.hasPrefix("lang:") }) || name.contains("язык") || name.contains("language") {
+            return "globe"
+        }
+        if seeds.contains(where: { $0.hasPrefix("energy:") }) || name.contains("энерг") || name.contains("energy") {
+            return "bolt.fill"
+        }
+        if seeds.contains(where: { $0.hasPrefix("genre:") }) || name.contains("жанр") || name.contains("genre") {
+            return "music.note.list"
+        }
+        if seeds.contains(where: { $0.hasPrefix("era:") || $0.hasPrefix("decade:") }) || name.contains("эпох") || name.contains("era") {
+            return "clock.arrow.circlepath"
+        }
+        return "slider.horizontal.3"
+    }
+
+    private func optionIcon(for option: WaveSettingOption, group: WaveSettingGroup) -> String {
+        if option.any {
+            return "infinity"
+        }
+        let seed = option.seed.lowercased()
+        let name = option.name.lowercased()
+
+        // Activity
+        if seed.contains("work") || seed.contains("focus") || seed.contains("study") || name.contains("работ") || name.contains("фокус") || name.contains("учеб") || name.contains("учёб") {
+            return "laptopcomputer"
+        }
+        if seed.contains("driving") || seed.contains("commute") || name.contains("дорог") || name.contains("рул") {
+            return "car.fill"
+        }
+        if seed.contains("workout") || seed.contains("run") || seed.contains("sport") || name.contains("тренир") || name.contains("бег") {
+            return "figure.run"
+        }
+        if seed.contains("wake") || name.contains("просыпа") {
+            return "sunrise.fill"
+        }
+        if seed.contains("sleep") || name.contains("засыпа") || name.contains("сон") {
+            return "moon.stars.fill"
+        }
+        if seed.contains("relax") || seed.contains("chill") || name.contains("отдых") {
+            return "cup.and.saucer.fill"
+        }
+        if seed.contains("party") || name.contains("вечерин") {
+            return "party.popper.fill"
+        }
+        if seed.contains("cook") || name.contains("готов") {
+            return "fork.knife"
+        }
+        if seed.contains("walk") || name.contains("гуля") {
+            return "figure.walk"
+        }
+        if seed.contains("danc") || name.contains("танц") {
+            return "figure.dance"
+        }
+
+        // Mood
+        if seed.contains("energetic") || name.contains("бодр") || name.contains("энерг") {
+            return "bolt.fill"
+        }
+        if seed.contains("happy") || seed.contains("fun") || name.contains("вес") {
+            return "sun.max.fill"
+        }
+        if seed.contains("calm") || name.contains("спокой") {
+            return "leaf.fill"
+        }
+        if seed.contains("sad") || seed.contains("melanch") || name.contains("груст") || name.contains("меланх") {
+            return "cloud.rain.fill"
+        }
+        if seed.contains("romantic") || name.contains("романт") {
+            return "heart.fill"
+        }
+        if seed.contains("dark") || name.contains("мрач") {
+            return "moon.fill"
+        }
+        if seed.contains("epic") || name.contains("эпич") {
+            return "flame.fill"
+        }
+
+        // Diversity / Character
+        if seed.contains("favorite") || name.contains("любим") {
+            return "heart.fill"
+        }
+        if seed.contains("discover") || name.contains("незнаком") || name.contains("открыт") {
+            return "safari.fill"
+        }
+        if seed.contains("popular") || name.contains("популяр") {
+            return "flame.fill"
+        }
+        if seed.contains("new") || name.contains("нов") {
+            return "star.fill"
+        }
+        if seed.contains("default") || name.contains("умолчан") {
+            return "wand.and.stars"
+        }
+
+        // Language
+        if seed.contains("instrumental") || name.contains("без слов") || name.contains("инструмент") {
+            return "pianokeys"
+        }
+        if seed.hasPrefix("language:") || seed.hasPrefix("lang:") || name.contains("русск") || name.contains("иностр") {
+            return "globe"
+        }
+
+        // Era / Genre fallback
+        if seed.hasPrefix("era:") || seed.hasPrefix("decade:") {
+            return "clock.fill"
+        }
+        if seed.hasPrefix("genre:") {
+            return "music.note"
+        }
+        return groupIcon(for: group) == "slider.horizontal.3" ? "music.note" : groupIcon(for: group)
     }
 }

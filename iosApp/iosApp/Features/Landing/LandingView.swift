@@ -29,7 +29,7 @@ struct LandingView: View {
         let tabBlocks = skeleton.tabs.indices.contains(selectedTabIndex)
             ? skeleton.tabs[selectedTabIndex].blocks
             : []
-        return skeleton.head + tabBlocks
+        return (skeleton.head + tabBlocks).filter { $0.kind != "LIKES_AND_HISTORY" }
     }
 
     private var resolvedTitle: String {
@@ -44,11 +44,6 @@ struct LandingView: View {
             LazyVStack(alignment: .leading, spacing: 24) {
                 if let tabs = skeleton?.tabs, tabs.count > 1 {
                     landingTabBar(tabs: tabs)
-                }
-
-                if shouldShowFallbackLikesAndHistory {
-                    fallbackLikesAndHistoryRow
-                        .padding(.horizontal, 16)
                 }
 
                 if let landing, landing.loading && skeleton == nil {
@@ -88,12 +83,6 @@ struct LandingView: View {
         }
     }
 
-    private var shouldShowFallbackLikesAndHistory: Bool {
-        skeletonId == "main"
-            && selectedTabIndex == 0
-            && !activeBlocks.contains(where: { $0.kind == "LIKES_AND_HISTORY" })
-    }
-
     private func resolveBlock(def: BlockDef, landing: LandingPageUiState?, skeleton: Skeleton) -> LBlock? {
         landing?.blocks[def.id] ?? skeleton.inline[def.id]
     }
@@ -129,7 +118,6 @@ struct LandingView: View {
                                 .padding(.vertical, 8)
                                 .adaptiveGlass(
                                     in: Capsule(),
-                                    interactive: true,
                                     tint: isSelected ? Color.accentColor : nil
                                 )
                                 .contentShape(Capsule())
@@ -140,71 +128,6 @@ struct LandingView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 2)
             }
-        }
-    }
-
-    // MARK: - Fallback Quick Row (Likes & History)
-
-    private var fallbackLikesAndHistoryRow: some View {
-        let likesZoomID = "landing-\(skeletonId)-fallback-likes"
-        return HStack(spacing: 12) {
-            Button {
-                prepareZoomSource?(likesZoomID)
-                store.openTarget(target: "likes", title: strings.likesTitle)
-            } label: {
-                HStack(spacing: 10) {
-                    CoverArtView(
-                        uri: uiState.resolvedLikesCover,
-                        size: 42,
-                        cornerRadius: 10,
-                        isLikes: true
-                    )
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(strings.likesTitle)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        if let count = uiState.collection.data?.likesCount, count > 0 {
-                            Text(Fmt.shared.tracksWord(n: count))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(10)
-                .adaptiveGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
-                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .matchedZoomSource(id: likesZoomID)
-
-            Button {
-                store.navigate(route: AppRouteHistory.shared)
-            } label: {
-                HStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color.accentColor.opacity(0.22))
-                        Image(systemName: "clock.arrow.circlepath")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                    .frame(width: 42, height: 42)
-
-                    Text(strings.historyShort)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 0)
-                }
-                .padding(10)
-                .adaptiveGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
-                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            }
-            .buttonStyle(.plain)
         }
     }
 
@@ -486,7 +409,6 @@ private struct LandingBlockSectionView: View {
                                     .padding(.vertical, 6)
                                     .adaptiveGlass(
                                         in: Capsule(),
-                                        interactive: true,
                                         tint: isSelected ? Color.accentColor : nil
                                     )
                                     .contentShape(Capsule())

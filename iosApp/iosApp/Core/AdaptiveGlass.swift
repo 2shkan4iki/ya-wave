@@ -99,70 +99,21 @@ private struct AdaptiveGlassButtonStyleModifier: ViewModifier {
     }
 }
 
-// MARK: - Photos App Variable Blur Top Bar (Item 14)
+// MARK: - Adaptive Glass ID (iOS 26+ GlassEffectID / iOS 16–18 MatchedGeometry)
 
-struct PhotosVariableBlurRepresentable: UIViewRepresentable {
-    var blurRadius: CGFloat = 20
-
-    func makeUIView(context: Context) -> YWVariableBlurView {
-        let view = YWVariableBlurView(frame: .zero)
-        view.blurRadius = blurRadius
-        view.normalizeEdges = true
-        return view
-    }
-
-    func updateUIView(_ uiView: YWVariableBlurView, context: Context) {
-        uiView.blurRadius = blurRadius
-    }
-}
-
-struct PhotosVariableBlurBar: View {
-    var height: CGFloat = 108
-    var blurRadius: CGFloat = 20
-    var tintOpacity: Double = 0.22
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            PhotosVariableBlurRepresentable(blurRadius: blurRadius)
-                .frame(height: height)
-                .frame(maxWidth: .infinity)
-
-            LinearGradient(
-                colors: [
-                    (colorScheme == .dark ? Color.black : Color(uiColor: .systemBackground))
-                        .opacity(tintOpacity),
-                    Color.clear,
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: height * 0.78)
-        }
-        .frame(height: height)
-        .frame(maxWidth: .infinity)
-        .allowsHitTesting(false)
-    }
-}
-
-private struct PhotosTopBarBlurModifier: ViewModifier {
-    var extraHeight: CGFloat
-    var blurRadius: CGFloat
+private struct AdaptiveGlassIDModifier<ID: Hashable & Sendable>: ViewModifier {
+    let id: ID
+    let namespace: Namespace.ID
+    let isEnabled: Bool
 
     func body(content: Content) -> some View {
-        content
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .overlay(alignment: .top) {
-                GeometryReader { geo in
-                    PhotosVariableBlurBar(
-                        height: geo.safeAreaInsets.top + extraHeight,
-                        blurRadius: blurRadius
-                    )
-                    .ignoresSafeArea(edges: .top)
-                }
-                .allowsHitTesting(false)
-            }
+        if !isEnabled {
+            content
+        } else if #available(iOS 26.0, *) {
+            content.glassEffectID(id, in: namespace)
+        } else {
+            content.matchedGeometryEffect(id: id, in: namespace)
+        }
     }
 }
 
@@ -251,8 +202,12 @@ extension View {
         modifier(MiniPlayerSafeAreaModifier(isVisible: isVisible))
     }
 
-    func photosTopBarBlur(extraHeight: CGFloat = 58, blurRadius: CGFloat = 20) -> some View {
-        modifier(PhotosTopBarBlurModifier(extraHeight: extraHeight, blurRadius: blurRadius))
+    func adaptiveGlassID<ID: Hashable & Sendable>(
+        _ id: ID,
+        in namespace: Namespace.ID,
+        isEnabled: Bool = true
+    ) -> some View {
+        modifier(AdaptiveGlassIDModifier(id: id, namespace: namespace, isEnabled: isEnabled))
     }
 
     func matchedZoomSource(id: String) -> some View {

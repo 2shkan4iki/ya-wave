@@ -51,67 +51,68 @@ struct ChartView: View {
                 .padding(32)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        actionHeader
-                            .padding(.horizontal, 16)
-                            .padding(.top, 8)
-                            .padding(.bottom, 14)
+                List {
+                    actionHeader
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 14, trailing: 16))
 
-                        let tracks = allTracks
-                        ForEach(Array(chart.tracks.enumerated()), id: \.offset) { idx, item in
-                            HStack(spacing: 10) {
-                                VStack(spacing: 2) {
-                                    Text("\(item.position)")
-                                        .font(.subheadline.weight(.bold).monospacedDigit())
-                                        .foregroundStyle(item.position <= 3 ? Color.accentColor : Color.secondary)
+                    let tracks = allTracks
+                    ForEach(Array(chart.tracks.enumerated()), id: \.offset) { idx, item in
+                        HStack(spacing: 10) {
+                            VStack(spacing: 2) {
+                                Text("\(item.position)")
+                                    .font(.subheadline.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(item.position <= 3 ? Color.accentColor : Color.secondary)
 
-                                    trendBadge(item.progress)
-                                }
-                                .frame(width: 28)
-
-                                TrackRowView(
-                                    track: item.track,
-                                    isCurrent: uiState.player.currentTrack?.id == item.track.id,
-                                    isPlaying: uiState.player.isPlaying,
-                                    isLiked: uiState.likedTrackIds.contains(item.track.id),
-                                    isDisliked: uiState.dislikedTrackIds.contains(item.track.id),
-                                    isAiFlagged: uiState.sloplessAiTrackIds.contains(item.track.id),
-                                    strings: strings,
-                                    onTap: {
-                                        store.playOrToggleQueueTrack(
-                                            tracks: tracks,
-                                            startIndex: Int32(idx),
-                                            sourceTitle: strings.chart,
-                                            sourceHeader: strings.chart,
-                                            sourceTarget: "chart"
-                                        )
-                                    },
-                                    onToggleLike: { store.toggleLike(track: item.track) },
-                                    onToggleDislike: { store.toggleDislike(track: item.track) },
-                                    onPlayNext: { store.playNextInQueue(track: item.track) },
-                                    onAddToQueue: { store.appendToQueue(track: item.track) },
-                                    onStartTrackWave: { store.startTrackWave(track: item.track) },
-                                    onOpenAlbum: item.track.albumId.map { albumId in
-                                        { store.openTarget(target: ApiTarget.shared.album(id: albumId), title: item.track.albumTitle) }
-                                    },
-                                    onOpenArtist: { artist in
-                                        store.openTarget(target: ApiTarget.shared.artist(id: artist.id), title: artist.name)
-                                    },
-                                    onTrackInfo: { store.openTrackInfoPanel(track: item.track) }
-                                )
+                                trendBadge(item.progress)
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 6)
+                            .frame(width: 28)
 
-                            if idx < chart.tracks.count - 1 {
-                                Divider()
-                                    .padding(.leading, 102)
-                            }
+                            TrackRowView(
+                                track: item.track,
+                                isCurrent: uiState.player.currentTrack?.id == item.track.id,
+                                isPlaying: uiState.player.isPlaying,
+                                isLiked: uiState.likedTrackIds.contains(item.track.id),
+                                isDisliked: uiState.dislikedTrackIds.contains(item.track.id),
+                                isAiFlagged: uiState.sloplessAiTrackIds.contains(item.track.id),
+                                strings: strings,
+                                onTap: {
+                                    store.playOrToggleQueueTrack(
+                                        tracks: tracks,
+                                        startIndex: Int32(idx),
+                                        sourceTitle: strings.chart,
+                                        sourceHeader: strings.chart,
+                                        sourceTarget: "chart"
+                                    )
+                                },
+                                onToggleLike: { store.toggleLike(track: item.track) },
+                                onToggleDislike: { store.toggleDislike(track: item.track) },
+                                onPlayNext: { store.playNextInQueue(track: item.track) },
+                                onAddToQueue: { store.appendToQueue(track: item.track) },
+                                onStartTrackWave: { store.startTrackWave(track: item.track) },
+                                onOpenAlbum: item.track.albumId.map { albumId in
+                                    { store.openTarget(target: ApiTarget.shared.album(id: albumId), title: item.track.albumTitle) }
+                                },
+                                onOpenArtist: { artist in
+                                    store.openTarget(target: ApiTarget.shared.artist(id: artist.id), title: artist.name)
+                                },
+                                onTrackInfo: { store.openTrackInfoPanel(track: item.track) }
+                            )
                         }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                     }
-                    .padding(.bottom, 20)
+
+                    Color.clear
+                        .frame(height: 16)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets())
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
         .navigationTitle(strings.chart)

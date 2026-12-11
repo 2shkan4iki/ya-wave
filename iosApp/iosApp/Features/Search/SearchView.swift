@@ -92,7 +92,7 @@ struct SearchView: View {
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .adaptiveGlass(in: Capsule(), interactive: true)
+                            .adaptiveGlass(in: Capsule())
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -282,7 +282,7 @@ struct SearchView: View {
                                 .singleLineButtonLabel()
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
-                                .adaptiveGlass(in: Capsule(), interactive: true)
+                                .adaptiveGlass(in: Capsule())
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -381,7 +381,6 @@ struct SearchView: View {
                 .padding(.vertical, 8)
                 .adaptiveGlass(
                     in: Capsule(),
-                    interactive: true,
                     tint: isSelected ? Color.accentColor : nil
                 )
                 .contentShape(Capsule())

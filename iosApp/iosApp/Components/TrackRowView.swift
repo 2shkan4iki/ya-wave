@@ -19,144 +19,37 @@ struct TrackRowView: View {
     let onOpenArtist: ((Named) -> Void)?
     let onTrackInfo: () -> Void
 
-    @State private var swipeOffset: CGFloat = 0
-    @State private var isSwipingHorizontally: Bool = false
-
-    private let actionRevealWidth: CGFloat = 112
-
     var body: some View {
-        ZStack {
-            // Revealed background actions for right & left swipes (Item 19)
-            HStack(spacing: 0) {
-                if swipeOffset > 4 {
-                    HStack(spacing: 6) {
-                        swipeActionButton(
-                            icon: "text.insert",
-                            tint: Color.indigo,
-                            label: strings.playNext
-                        ) {
-                            closeSwipeAndRun(onPlayNext)
-                        }
-                        swipeActionButton(
-                            icon: "text.append",
-                            tint: Color.blue,
-                            label: strings.addToQueueEnd
-                        ) {
-                            closeSwipeAndRun(onAddToQueue)
-                        }
-                    }
-                    .padding(.leading, 4)
-                    .transition(.opacity)
+        rowContentButton
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                Button(action: onPlayNext) {
+                    Label(strings.playNext, systemImage: "text.insert")
                 }
+                .tint(.indigo)
 
-                Spacer(minLength: 0)
-
-                if swipeOffset < -4 {
-                    HStack(spacing: 6) {
-                        swipeActionButton(
-                            icon: isLiked ? "heart.slash.fill" : "heart.fill",
-                            tint: Color.pink,
-                            label: isLiked ? strings.unlike : strings.like
-                        ) {
-                            closeSwipeAndRun(onToggleLike)
-                        }
-                        swipeActionButton(
-                            icon: "waveform",
-                            tint: Color.orange,
-                            label: strings.myWaveByTrack
-                        ) {
-                            closeSwipeAndRun(onStartTrackWave)
-                        }
-                    }
-                    .padding(.trailing, 4)
-                    .transition(.opacity)
+                Button(action: onAddToQueue) {
+                    Label(strings.addToQueueEnd, systemImage: "text.append")
                 }
+                .tint(.blue)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            rowContentButton
-                .background {
-                    if abs(swipeOffset) > 1 {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(.ultraThinMaterial)
-                    }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                Button(action: onToggleLike) {
+                    Label(
+                        isLiked ? strings.unlike : strings.like,
+                        systemImage: isLiked ? "heart.slash.fill" : "heart.fill"
+                    )
                 }
-                .offset(x: swipeOffset)
-                .highPriorityGesture(
-                    DragGesture(minimumDistance: 14, coordinateSpace: .local)
-                        .onChanged { value in
-                            let dx = value.translation.width
-                            let dy = value.translation.height
-                            if !isSwipingHorizontally {
-                                guard abs(dx) > abs(dy) * 1.35 && abs(dx) > 12 else { return }
-                                isSwipingHorizontally = true
-                            }
-                            let clamped = min(max(dx, -(actionRevealWidth + 32)), actionRevealWidth + 32)
-                            swipeOffset = clamped
-                        }
-                        .onEnded { value in
-                            guard isSwipingHorizontally else { return }
-                            isSwipingHorizontally = false
-                            let dx = value.translation.width
-                            let predicted = value.predictedEndTranslation.width
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
-                                if dx > actionRevealWidth * 0.95 || predicted > 180 {
-                                    // Full quick-swipe right: trigger Play Next and spring closed
-                                    swipeOffset = 0
-                                    onPlayNext()
-                                } else if dx > 42 {
-                                    swipeOffset = actionRevealWidth
-                                } else if dx < -(actionRevealWidth * 0.95) || predicted < -180 {
-                                    // Full quick-swipe left: trigger Like and spring closed
-                                    swipeOffset = 0
-                                    onToggleLike()
-                                } else if dx < -42 {
-                                    swipeOffset = -actionRevealWidth
-                                } else {
-                                    swipeOffset = 0
-                                }
-                            }
-                        }
-                )
-        }
-        .clipped()
-    }
+                .tint(.pink)
 
-    private func closeSwipeAndRun(_ action: @escaping () -> Void) {
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-            swipeOffset = 0
-        }
-        action()
-    }
-
-    private func swipeActionButton(
-        icon: String,
-        tint: Color,
-        label: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 48, height: 48)
-                .background(tint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
+                Button(action: onStartTrackWave) {
+                    Label(strings.myWaveByTrack, systemImage: "waveform")
+                }
+                .tint(.orange)
+            }
     }
 
     private var rowContentButton: some View {
-        Button {
-            if abs(swipeOffset) > 4 {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                    swipeOffset = 0
-                }
-            } else {
-                onTap()
-            }
-        } label: {
+        Button(action: onTap) {
             HStack(spacing: 12) {
                 ZStack {
                     CoverArtView(uri: track.cover, size: 48, cornerRadius: 8)

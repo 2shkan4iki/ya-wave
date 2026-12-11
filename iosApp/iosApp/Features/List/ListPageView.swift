@@ -179,21 +179,29 @@ struct ListPageView: View {
     }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                heroHeader
+        List {
+            heroHeader
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets())
 
-                if page.tracks.count > 5 || !page.filterQuery.isEmpty {
-                    filterBar
-                        .padding(.horizontal, 16)
-                        .padding(.top, 14)
-                        .padding(.bottom, 6)
-                }
-
-                contentBody
+            if page.tracks.count > 5 || !page.filterQuery.isEmpty {
+                filterBar
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 6, trailing: 16))
             }
-            .padding(.bottom, 20)
+
+            contentBody
+
+            Color.clear
+                .frame(height: 16)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets())
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .navigationTitle(resolvedTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -488,6 +496,9 @@ struct ListPageView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 56)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets())
         } else if let error = page.error, !error.isEmpty, page.tracks.isEmpty {
             VStack(spacing: 12) {
                 Image(systemName: "exclamationmark.triangle")
@@ -507,6 +518,9 @@ struct ListPageView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(32)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets())
         } else if filteredTracks.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "music.note.list")
@@ -518,6 +532,9 @@ struct ListPageView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 56)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets())
         } else {
             let tracks = filteredTracks
             ForEach(Array(tracks.enumerated()), id: \.offset) { idx, track in
@@ -528,9 +545,9 @@ struct ListPageView: View {
                         Text(strings.diskHeader(disk: currentDisk))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 16)
-                            .padding(.top, idx == 0 ? 12 : 18)
-                            .padding(.bottom, 4)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: idx == 0 ? 12 : 18, leading: 16, bottom: 4, trailing: 16))
                     }
                 }
 
@@ -564,13 +581,9 @@ struct ListPageView: View {
                     },
                     onTrackInfo: { store.openTrackInfoPanel(track: track) }
                 )
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-
-                if idx < tracks.count - 1 {
-                    Divider()
-                        .padding(.leading, 76)
-                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
             }
         }
     }
