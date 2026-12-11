@@ -318,11 +318,6 @@ fun ModalOverlay(
                             store.appendToQueue(t)
                             store.closeModal()
                         }
-                        if (!t.albumId.isNullOrBlank()) {
-                            MenuItemRow(strings.goToAlbum, YaIconId.Album) {
-                                store.openTarget(ApiTarget.album(t.albumId), t.albumTitle)
-                            }
-                        }
                         val firstArtist = t.artistList.firstOrNull()?.id?.takeIf { it.isNotEmpty() }
                         if (firstArtist != null) {
                             MenuItemRow(strings.goToArtist, YaIconId.Artist) {

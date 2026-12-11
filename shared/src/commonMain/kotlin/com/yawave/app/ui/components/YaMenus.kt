@@ -314,17 +314,6 @@ fun TrackDropdownMenu(
             }
         }
 
-        if (!track.albumId.isNullOrBlank()) {
-            YaDropdownMenuItem(
-                text = strings.goToAlbum,
-                icon = YaIconId.Album,
-                onClick = {
-                    callbacks.onOpenAlbum(ApiTarget.album(track.albumId), track.albumTitle)
-                    onDismiss()
-                },
-            )
-        }
-
         if (artists.size > 1) {
             MenuSubmenuItem(
                 text = strings.goToArtists,
@@ -560,17 +549,6 @@ fun WaveVibeDropdownMenu(
                     },
                 )
             }
-        }
-
-        if (!track.albumId.isNullOrBlank()) {
-            YaDropdownMenuItem(
-                text = strings.goToAlbum,
-                icon = YaIconId.Album,
-                onClick = {
-                    callbacks.onOpenAlbum(ApiTarget.album(track.albumId), track.albumTitle)
-                    onDismiss()
-                },
-            )
         }
 
         if (artists.size > 1) {
@@ -2641,17 +2619,6 @@ fun MobileTrackMenuSheetContent(
                     icon = YaIconId.BucketSmall,
                     onClick = {
                         onRemoveFromPlaylist()
-                        onDismiss()
-                    },
-                )
-            }
-
-            if (onOpenAlbum != null && !track.albumId.isNullOrBlank()) {
-                YaDropdownMenuItem(
-                    text = strings.goToAlbum,
-                    icon = YaIconId.Album,
-                    onClick = {
-                        onOpenAlbum()
                         onDismiss()
                     },
                 )
