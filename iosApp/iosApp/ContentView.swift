@@ -126,6 +126,7 @@ private struct MainTabShellView: View {
         }
         .background {
             PlayerSheetHost(session: session)
+            ModalHostView(session: session)
         }
         .onChange(of: selectedTab) { newTab in
             session.handleUserTabSelection(newTab)
@@ -291,6 +292,7 @@ private struct MainTabShellView: View {
         case .collectionSection(let r):
             if !isBack { pushDestination(.collectionSection(block: r.block, title: r.title)) }
         case .grid(let r):
+            shell.cacheGridCards(r.cards, title: r.title, target: r.target)
             if !isBack { pushDestination(.grid(title: r.title, target: r.target)) }
         case .chart:
             if !isBack { pushDestination(.chart) }
@@ -519,20 +521,60 @@ private struct DestinationHostView: View {
         if let uiState = session.uiState, let store = session.appStore {
             let strings = session.strings
             switch destination {
-            case .listPage(_, let title):
-                RoutePlaceholderView(title: title.isEmpty ? strings.trackListFallback : title, subtitle: uiState.listPage.subtitle)
-            case .artist:
-                RoutePlaceholderView(title: uiState.artistPage.data?.name ?? strings.artist, subtitle: "")
+            case .listPage(let target, let title):
+                ListPageView(
+                    target: target,
+                    fallbackTitle: title,
+                    uiState: uiState,
+                    store: store,
+                    strings: strings
+                )
+            case .artist(let id):
+                ArtistView(
+                    artistId: id,
+                    uiState: uiState,
+                    store: store,
+                    strings: strings
+                )
             case .artists:
-                RoutePlaceholderView(title: strings.favoriteArtists, subtitle: "")
+                MyArtistsView(
+                    uiState: uiState,
+                    store: store,
+                    strings: strings
+                )
             case .collectionSection(_, let title):
-                RoutePlaceholderView(title: title, subtitle: "")
-            case .grid(let title, _):
-                RoutePlaceholderView(title: title, subtitle: "")
+                CollectionSectionView(
+                    fallbackTitle: title,
+                    uiState: uiState,
+                    store: store,
+                    strings: strings
+                )
+            case .grid(let title, let target):
+                let routeCards: [Card] = {
+                    if case .grid(let r) = onEnum(of: uiState.route), r.title == title, r.target == target, !r.cards.isEmpty {
+                        return r.cards
+                    }
+                    return session.shell.gridCards(title: title, target: target)
+                }()
+                GridView(
+                    title: title,
+                    cards: routeCards,
+                    uiState: uiState,
+                    store: store,
+                    strings: strings
+                )
             case .chart:
-                RoutePlaceholderView(title: strings.chart, subtitle: "")
+                ChartView(
+                    uiState: uiState,
+                    store: store,
+                    strings: strings
+                )
             case .history:
-                RoutePlaceholderView(title: strings.listeningHistory, subtitle: "")
+                HistoryView(
+                    uiState: uiState,
+                    store: store,
+                    strings: strings
+                )
             case .settings:
                 SettingsView(
                     uiState: uiState,
@@ -557,25 +599,6 @@ private struct DestinationHostView: View {
                 )
             }
         }
-    }
-}
-
-private struct RoutePlaceholderView: View {
-    let title: String
-    let subtitle: String
-
-    var body: some View {
-        VStack(spacing: 10) {
-            Text(title)
-                .font(.title3.weight(.semibold))
-            if !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle(title)
     }
 }
 

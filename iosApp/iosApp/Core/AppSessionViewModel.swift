@@ -193,6 +193,7 @@ final class AppShellObserver: ObservableObject {
     private let pathControllers: [AppTab: TabPathController] = Dictionary(
         uniqueKeysWithValues: AppTab.allCases.map { ($0, TabPathController()) }
     )
+    private var cachedGridCards: [String: [Card]] = [:]
 
     var strings: AppStrings {
         AppStringsKt.stringsForLang(lang: lang)
@@ -200,6 +201,14 @@ final class AppShellObserver: ObservableObject {
 
     func pathController(for tab: AppTab) -> TabPathController {
         pathControllers[tab] ?? TabPathController()
+    }
+
+    func cacheGridCards(_ cards: [Card], title: String, target: String) {
+        cachedGridCards["\(title)|\(target)"] = cards
+    }
+
+    func gridCards(title: String, target: String) -> [Card] {
+        cachedGridCards["\(title)|\(target)"] ?? []
     }
 
     func update(visiblePrimaryTabs: [AppTab], hasCurrentTrack: Bool, lang: String) {
@@ -221,6 +230,7 @@ final class AppShellObserver: ObservableObject {
     func reset() {
         hasCurrentTrack = false
         externalRouteEvent = nil
+        cachedGridCards.removeAll()
         for controller in pathControllers.values {
             controller.popToRoot()
         }
