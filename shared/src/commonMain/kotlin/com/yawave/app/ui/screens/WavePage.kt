@@ -69,6 +69,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -153,6 +154,7 @@ import com.yawave.app.ui.wave.OriginalVibeRenderer
 import com.yawave.app.ui.wave.VibePalette
 import com.yawave.app.ui.wave.VibeUniforms
 import com.yawave.app.ui.wave.VibeWorkerState
+import com.yawave.app.ui.wave.createOriginalVibeGpuShader
 import com.yawave.app.ui.wave.createPremulRgbaBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -2089,46 +2091,102 @@ private fun OriginalWaveVibeCanvas(
     val currentLikePulse by rememberUpdatedState(likePulseCount)
     val currentBeatLevel by rememberUpdatedState(beatLevel)
     val currentBeatReactive by rememberUpdatedState(beatReactive)
+
+    val gpuShader = remember { createOriginalVibeGpuShader() }
+    val workerState = remember { VibeWorkerState() }
+    val uniforms = remember { VibeUniforms() }
+    var gpuFrameTick by remember { mutableIntStateOf(0) }
     var frameBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
-    LaunchedEffect(Unit) {
-        val renderer = OriginalVibeRenderer(res = OriginalVibeRenderer.DEFAULT_RES, grid = 4)
-        val workerState = VibeWorkerState()
-        val uniforms = VibeUniforms()
-        var handledLikePulse = currentLikePulse
-        while (isActive) {
-            workerState.setPlaying(currentPlaying)
-            workerState.setPalette(currentPalette)
-            if (currentLikePulse != handledLikePulse) {
-                handledLikePulse = currentLikePulse
-                workerState.triggerLike()
+    if (gpuShader != null) {
+        LaunchedEffect(gpuShader) {
+            var handledLikePulse = currentLikePulse
+            var lastNanos = 0L
+            while (isActive) {
+                withFrameNanos { frameNanos ->
+                    val dtMs = if (lastNanos == 0L) {
+                        16.6667
+                    } else {
+                        ((frameNanos - lastNanos) / 1_000_000.0).coerceIn(4.0, 50.0)
+                    }
+                    lastNanos = frameNanos
+                    workerState.setPlaying(currentPlaying)
+                    workerState.setPalette(currentPalette)
+                    if (currentLikePulse != handledLikePulse) {
+                        handledLikePulse = currentLikePulse
+                        workerState.triggerLike()
+                    }
+                    workerState.step(
+                        dtMs = dtMs,
+                        out = uniforms,
+                        beatLevel = currentBeatLevel,
+                        beatReactive = currentBeatReactive,
+                    )
+                    gpuFrameTick++
+                }
             }
-            val beatNow = currentBeatLevel
-            val beatActive = currentBeatReactive
-            val bmp = withContext(Dispatchers.Default) {
-                workerState.step(40.0, uniforms, beatLevel = beatNow, beatReactive = beatActive)
-                renderer.renderFrame(uniforms)
-                createPremulRgbaBitmap(renderer.res, renderer.res, renderer.rgbaBuffer)
-            }
-            frameBitmap = bmp
-            delay(40L)
         }
-    }
 
-    Canvas(modifier = modifier) {
-        val bmp = frameBitmap ?: return@Canvas
-        val cx = size.width * centerXFraction
-        val cy = size.height * centerYFraction
-        val beatScale = if (beatReactive && isPlaying) 1f + easeBeat(beatLevel) * 0.14f else 1f
-        val side = (maxOf(size.width * 0.6f * 2.35f, size.height * 1.45f) * beatScale).roundToInt().coerceAtLeast(1)
-        val dstLeft = (cx - side / 2f).roundToInt()
-        val dstTop = (cy - side / 2f).roundToInt()
-        drawImage(
-            image = bmp,
-            dstOffset = IntOffset(dstLeft, dstTop),
-            dstSize = IntSize(side, side),
-            filterQuality = FilterQuality.Medium,
-        )
+        Canvas(modifier = modifier) {
+            // Read frame tick inside draw scope so only the draw phase invalidates each vsync.
+            if (gpuFrameTick == 0) return@Canvas
+            val cx = size.width * centerXFraction
+            val cy = size.height * centerYFraction
+            val beatScale = if (beatReactive && isPlaying) 1f + easeBeat(beatLevel) * 0.14f else 1f
+            val side = (maxOf(size.width * 0.6f * 2.35f, size.height * 1.45f) * beatScale).coerceAtLeast(1f)
+            gpuShader.draw(
+                scope = this,
+                uniforms = uniforms,
+                centerX = cx,
+                centerY = cy,
+                side = side,
+            )
+        }
+    } else {
+        LaunchedEffect(Unit) {
+            val renderer = OriginalVibeRenderer(res = 320, grid = 2)
+            var handledLikePulse = currentLikePulse
+            var lastFrameAtNanos = 0L
+            while (isActive) {
+                workerState.setPlaying(currentPlaying)
+                workerState.setPalette(currentPalette)
+                if (currentLikePulse != handledLikePulse) {
+                    handledLikePulse = currentLikePulse
+                    workerState.triggerLike()
+                }
+                val beatNow = currentBeatLevel
+                val beatActive = currentBeatReactive
+                val nowNanos = withFrameNanos { it }
+                val dtMs = if (lastFrameAtNanos == 0L) {
+                    33.3333
+                } else {
+                    ((nowNanos - lastFrameAtNanos) / 1_000_000.0).coerceIn(8.0, 60.0)
+                }
+                lastFrameAtNanos = nowNanos
+                val bmp = withContext(Dispatchers.Default) {
+                    workerState.step(dtMs, uniforms, beatLevel = beatNow, beatReactive = beatActive)
+                    renderer.renderFrame(uniforms)
+                    createPremulRgbaBitmap(renderer.res, renderer.res, renderer.rgbaBuffer)
+                }
+                frameBitmap = bmp
+            }
+        }
+
+        Canvas(modifier = modifier) {
+            val bmp = frameBitmap ?: return@Canvas
+            val cx = size.width * centerXFraction
+            val cy = size.height * centerYFraction
+            val beatScale = if (beatReactive && isPlaying) 1f + easeBeat(beatLevel) * 0.14f else 1f
+            val side = (maxOf(size.width * 0.6f * 2.35f, size.height * 1.45f) * beatScale).roundToInt().coerceAtLeast(1)
+            val dstLeft = (cx - side / 2f).roundToInt()
+            val dstTop = (cy - side / 2f).roundToInt()
+            drawImage(
+                image = bmp,
+                dstOffset = IntOffset(dstLeft, dstTop),
+                dstSize = IntSize(side, side),
+                filterQuality = FilterQuality.High,
+            )
+        }
     }
 }
 

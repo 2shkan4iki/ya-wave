@@ -109,13 +109,17 @@ class BeatEnvelopeSmoother {
         val s = sharpness.coerceIn(0.15f, 1.0f)
         val target = rawTarget.coerceIn(0f, 1f)
 
-        val tauAttack = 0.016f + (1.0f - s) * 0.036f
+        val tauAttack = 0.008f + (1.0f - s) * 0.016f
         val tauRelease = 0.105f + (1.0f - s) * 0.220f
         val tau = if (target > targetBeat) tauAttack else tauRelease
         val k1 = 1.0f - exp(-dt / tau.toDouble()).toFloat()
         targetBeat += (target - targetBeat) * k1
 
-        val tauSmooth = 0.022f + (1.0f - s) * 0.042f
+        val tauSmooth = if (targetBeat > visualBeat) {
+            0.010f + (1.0f - s) * 0.018f
+        } else {
+            0.022f + (1.0f - s) * 0.042f
+        }
         val k2 = 1.0f - exp(-dt / tauSmooth.toDouble()).toFloat()
         visualBeat += (targetBeat - visualBeat) * k2
         if (visualBeat < 0.003f) {

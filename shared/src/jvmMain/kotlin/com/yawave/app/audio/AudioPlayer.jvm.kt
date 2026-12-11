@@ -85,7 +85,7 @@ internal class MpvAudioPlayer : AudioPlayer {
     }
     private val released = AtomicBoolean(false)
     private val beatResetPending = AtomicBoolean(false)
-    private val beatTimeline = MpvBeatTimeline()
+    private val beatTimeline = MpvBeatTimeline(leadSec = VISUAL_SYNC_LEAD_SEC)
     private val beatPacerLock = Object()
     private val requestId = AtomicInteger(1)
     private val ipcSessionId = AtomicLong(0L)
@@ -163,12 +163,14 @@ internal class MpvAudioPlayer : AudioPlayer {
                     }
                     continue
                 }
-                val dueTarget = beatTimeline.pollDueTarget(System.nanoTime())
+                val nowNanos = System.nanoTime()
+                val dueTarget = beatTimeline.pollDueTarget(nowNanos)
                 if (dueTarget != null) {
                     BassMeterBus.publishTargetEnergy(dueTarget)
                 }
+                val waitMs = beatTimeline.millisUntilNext(nowNanos).coerceIn(1L, 12L)
                 synchronized(beatPacerLock) {
-                    runCatching { beatPacerLock.wait(10L) }
+                    runCatching { beatPacerLock.wait(waitMs) }
                 }
             }
         }, "yawave-mpv-beat-pacer").apply {
@@ -915,6 +917,9 @@ internal class MpvAudioPlayer : AudioPlayer {
         private const val ASTATS_LOW_PREFIX = "lavfi.astats.1.RMS_level="
         private const val ASTATS_MID_PREFIX = "lavfi.astats.2.RMS_level="
         private const val DEFAULT_MPV_BLOCK_DT = 1024f / 48_000f
+        // Pre-fire beat targets ahead of audible time-pos to compensate for BeatEnvelopeSmoother
+        // attack rise (~35ms), display vsync sampling (~8ms), and GPU frame presentation (~16ms).
+        internal const val VISUAL_SYNC_LEAD_SEC = 0.065
         private const val MPV_BEAT_TAP_FILTER =
             "asplit=3[out][l1][m1];" +
             "[l1]aformat=channel_layouts=mono,lowpass=f=160:p=1[lo];" +
@@ -1305,7 +1310,10 @@ private class UnavailableAudioPlayer : AudioPlayer {
  * Aligns burst-decoded `mpv` lavfi beat samples (`pts_time`) with actual audible speaker playback
  * (`time-pos`) so beats neither fire 200-400 ms early nor get overwritten within 1 ms bursts.
  */
-internal class MpvBeatTimeline(private val maxEntries: Int = 300) {
+internal class MpvBeatTimeline(
+    private val maxEntries: Int = 300,
+    private val leadSec: Double = 0.0,
+) {
     private data class TimedSample(val ptsSec: Double, val targetEnergy: Float)
 
     private val queue = ArrayDeque<TimedSample>()
@@ -1348,18 +1356,27 @@ internal class MpvBeatTimeline(private val maxEntries: Int = 300) {
     fun pollDueTarget(nowNanos: Long): Float? {
         if (!hasAnchor || queue.isEmpty()) return null
         val elapsedSec = ((nowNanos - anchorWallNanos) / 1_000_000_000.0).coerceIn(0.0, 0.5)
-        val audiblePts = anchorPtsSec + elapsedSec
+        val effectivePts = anchorPtsSec + elapsedSec + leadSec
 
-        // Drop any severely stale frames (> 0.35s behind audible playback)
-        while (queue.isNotEmpty() && queue.first().ptsSec < audiblePts - 0.35) {
+        // Drop any severely stale frames (> 0.35s behind effective target clock)
+        while (queue.isNotEmpty() && queue.first().ptsSec < effectivePts - 0.35) {
             queue.removeFirst()
         }
 
         var peakDue: Float? = null
-        while (queue.isNotEmpty() && queue.first().ptsSec <= audiblePts + 0.005) {
+        while (queue.isNotEmpty() && queue.first().ptsSec <= effectivePts + 0.005) {
             val sample = queue.removeFirst()
             peakDue = if (peakDue == null) sample.targetEnergy else maxOf(peakDue, sample.targetEnergy)
         }
         return peakDue
+    }
+
+    @Synchronized
+    fun millisUntilNext(nowNanos: Long): Long {
+        if (!hasAnchor || queue.isEmpty()) return 10L
+        val elapsedSec = ((nowNanos - anchorWallNanos) / 1_000_000_000.0).coerceIn(0.0, 0.5)
+        val effectivePts = anchorPtsSec + elapsedSec + leadSec
+        val deltaMs = ((queue.first().ptsSec - effectivePts) * 1000.0).toLong()
+        return deltaMs.coerceIn(1L, 12L)
     }
 }

@@ -310,6 +310,25 @@ class MpvAudioPlayerRuntimeTest {
     }
 
     @Test
+    fun mpvBeatTimelineLeadCompensatesVisualLatencyWithoutEarlyBursting() {
+        val lead = MpvAudioPlayer.VISUAL_SYNC_LEAD_SEC
+        val timeline = MpvBeatTimeline(leadSec = lead)
+        timeline.enqueue(ptsSec = 1.00, targetEnergy = 0.90f)
+        timeline.enqueue(ptsSec = 1.04, targetEnergy = 0.05f)
+
+        val t0 = 20_000_000_000L
+        // 300ms before kick: must NOT fire early even with visual lead
+        timeline.updatePlaybackClock(timePosSec = 0.70, nowNanos = t0)
+        assertEquals(null, timeline.pollDueTarget(t0))
+        assertTrue(timeline.millisUntilNext(t0) in 1L..12L)
+
+        // At 1.00 - lead (e.g. 0.935s): kick fires right on time to compensate for smoother/vsync latency
+        val leadTimePos = 1.00 - lead
+        timeline.updatePlaybackClock(timePosSec = leadTimePos, nowNanos = t0 + 235_000_000L)
+        assertEquals(0.90f, timeline.pollDueTarget(t0 + 235_000_000L))
+    }
+
+    @Test
     fun mpvPlayerDelaysEarlyDecodedKickUntilAudiblePlaybackTime() {
         val player = createAudioPlayer()
         if (player !is MpvAudioPlayer) {

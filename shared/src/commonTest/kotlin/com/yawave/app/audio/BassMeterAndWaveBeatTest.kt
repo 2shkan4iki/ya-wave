@@ -122,6 +122,15 @@ class BassMeterAndWaveBeatTest {
     }
 
     @Test
+    fun beatEnvelopeSmootherReachesStrongResponseWithinTwoFramesOnKick() {
+        val smoother = BeatEnvelopeSmoother()
+        val f1 = smoother.step(rawTarget = 1.0f, dtSec = 1.0 / 60.0, sharpness = 0.35f)
+        val f2 = smoother.step(rawTarget = 1.0f, dtSec = 1.0 / 60.0, sharpness = 0.35f)
+        assertTrue(f1 >= 0.25f, "First frame after kick should already respond noticeably (got $f1)")
+        assertTrue(f2 >= 0.55f, "Second frame (33ms) should reach strong beat response without lag (got $f2)")
+    }
+
+    @Test
     fun waveVibeWorkerStateReactsToBeatWhenEnabled() {
         val uniformsCalm = VibeUniforms()
         val uniformsBeat = VibeUniforms()
