@@ -63,12 +63,134 @@ final class PlaybackProgressObserver: ObservableObject {
     #endif
 }
 
+/// Isolated appearance observer so `iOSApp` / root container only re-evaluates
+/// when accent color or color scheme actually changes.
+@MainActor
+final class AppAppearanceObserver: ObservableObject {
+    @Published private(set) var accentColor: Color
+    @Published private(set) var preferredColorScheme: ColorScheme?
+
+    private var lastAccentKey: String = ""
+
+    init(accentColor: Color = .yaWaveDefaultAccent, preferredColorScheme: ColorScheme? = .dark) {
+        self.accentColor = accentColor
+        self.preferredColorScheme = preferredColorScheme
+    }
+
+    func update(from uiState: AppUiState?, initialSettings: PersistedSettings?) {
+        let nextKey: String
+        let nextColor: Color
+        if let uiState,
+           let rgb = AccentColorMath.shared.resolveEffectiveAccentRgb(
+               trackColorAccent: uiState.trackColorAccent,
+               accentColorHex: uiState.accentColorHex,
+               trackColor: uiState.player.currentTrack?.color
+           ) {
+            nextKey = "\(rgb.r),\(rgb.g),\(rgb.b)"
+            nextColor = Color(rgb: rgb)
+        } else {
+            nextKey = "default"
+            nextColor = .yaWaveDefaultAccent
+        }
+
+        if nextKey != lastAccentKey {
+            lastAccentKey = nextKey
+            accentColor = nextColor
+        }
+
+        let nextScheme: ColorScheme?
+        if let mode = uiState?.themeMode {
+            nextScheme = YaWaveColors.preferredColorScheme(for: mode)
+        } else if let mode = initialSettings?.parsedThemeMode() {
+            nextScheme = YaWaveColors.preferredColorScheme(for: mode)
+        } else {
+            nextScheme = .dark
+        }
+
+        if preferredColorScheme != nextScheme {
+            preferredColorScheme = nextScheme
+        }
+    }
+}
+
+/// Isolated auth/session-readiness observer so `ContentView` never re-evaluates on `uiState` updates.
+@MainActor
+final class AppAuthObserver: ObservableObject {
+    @Published private(set) var authState: AuthUiState
+    @Published private(set) var isStoreReady: Bool
+
+    init(authState: AuthUiState, isStoreReady: Bool) {
+        self.authState = authState
+        self.isStoreReady = isStoreReady
+    }
+
+    func update(authState: AuthUiState) {
+        if !self.authState.isEqual(authState) {
+            self.authState = authState
+        }
+    }
+
+    func update(isStoreReady: Bool) {
+        if self.isStoreReady != isStoreReady {
+            self.isStoreReady = isStoreReady
+        }
+    }
+}
+
+struct ExternalRouteEvent: Equatable {
+    let id = UUID()
+    let route: AppRoute
+    let direction: NavDirection
+
+    static func == (lhs: ExternalRouteEvent, rhs: ExternalRouteEvent) -> Bool {
+        lhs.id == rhs.id
+    }
+}
+
+/// Isolated TabView shell observer so `TabView` never re-renders on tab switches, loading states,
+/// track changes, likes, or search typing.
+@MainActor
+final class AppShellObserver: ObservableObject {
+    @Published private(set) var visiblePrimaryTabs: [AppTab] = [.wave, .trends, .concerts, .collection]
+    @Published private(set) var hasCurrentTrack: Bool = false
+    @Published private(set) var lang: String = "ru"
+    @Published private(set) var externalRouteEvent: ExternalRouteEvent? = nil
+
+    var strings: AppStrings {
+        AppStringsKt.stringsForLang(lang: lang)
+    }
+
+    func update(visiblePrimaryTabs: [AppTab], hasCurrentTrack: Bool, lang: String) {
+        if self.visiblePrimaryTabs != visiblePrimaryTabs {
+            self.visiblePrimaryTabs = visiblePrimaryTabs
+        }
+        if self.hasCurrentTrack != hasCurrentTrack {
+            self.hasCurrentTrack = hasCurrentTrack
+        }
+        if self.lang != lang {
+            self.lang = lang
+        }
+    }
+
+    func emitExternalRoute(_ route: AppRoute, direction: NavDirection) {
+        externalRouteEvent = ExternalRouteEvent(route: route, direction: direction)
+    }
+
+    func reset() {
+        hasCurrentTrack = false
+        externalRouteEvent = nil
+    }
+}
+
 /// Root SwiftUI session ViewModel owning [IosAppContainer] and bridging KMP StateFlows
 /// into structural UI state ([uiState]) and isolated high-frequency progress ([playbackProgress]).
 @MainActor
 final class AppSessionViewModel: ObservableObject {
     let container: IosAppContainer?
     let playbackProgress = PlaybackProgressObserver()
+    let appearance = AppAppearanceObserver()
+    let auth: AppAuthObserver
+    let shell = AppShellObserver()
 
     @Published private(set) var authState: AuthUiState
     @Published private(set) var appStore: AppStore?
@@ -77,16 +199,30 @@ final class AppSessionViewModel: ObservableObject {
 
     private let initialSettings: PersistedSettings?
     private var lastStructuralState: AppUiState?
+    private var lastSyncedRouteToken: String?
+    private var lastUserTabSelection: AppTab?
     private var authTask: Task<Void, Never>?
     private var storeTask: Task<Void, Never>?
     private var stateTask: Task<Void, Never>?
 
     init() {
         let container = IosAppContainer()
+        let initialSettings = container.loadInitialSettings()
+        let initialAuth = container.authState.value
+        let initialStore = container.appStore.value
+
         self.container = container
-        self.initialSettings = container.loadInitialSettings()
-        self.authState = container.authState.value
-        self.appStore = container.appStore.value
+        self.initialSettings = initialSettings
+        self.authState = initialAuth
+        self.appStore = initialStore
+        self.auth = AppAuthObserver(authState: initialAuth, isStoreReady: false)
+
+        self.appearance.update(from: nil, initialSettings: initialSettings)
+        self.shell.update(
+            visiblePrimaryTabs: [.wave, .trends, .concerts, .collection],
+            hasCurrentTrack: false,
+            lang: initialSettings.lang
+        )
 
         startObserving(container: container)
     }
@@ -101,13 +237,25 @@ final class AppSessionViewModel: ObservableObject {
         self.initialSettings = nil
         self.authState = previewAuthState
         self.appStore = previewStore
+        self.auth = AppAuthObserver(
+            authState: previewAuthState,
+            isStoreReady: previewStore != nil && previewUiState != nil
+        )
         if let previewUiState {
             self.playbackProgress.update(from: previewUiState.player)
             let structural = previewUiState.withoutPlaybackTickFields()
             self.lastStructuralState = structural
+            self.lastSyncedRouteToken = Self.routeToken(for: structural.route)
             self.uiState = structural
+            self.appearance.update(from: structural, initialSettings: nil)
+            self.shell.update(
+                visiblePrimaryTabs: AppTab.visiblePrimaryTabs(for: structural),
+                hasCurrentTrack: structural.player.currentTrack != nil,
+                lang: structural.lang
+            )
         } else {
             self.uiState = nil
+            self.appearance.update(from: nil, initialSettings: nil)
         }
     }
 
@@ -182,6 +330,14 @@ final class AppSessionViewModel: ObservableObject {
         uiState?.player.currentTrack != nil
     }
 
+    func handleUserTabSelection(_ tab: AppTab) {
+        guard let store = appStore else { return }
+        if AppTab.from(route: store.state.value.route) != tab {
+            lastUserTabSelection = tab
+            store.navigate(route: tab.appRoute)
+        }
+    }
+
     func openFullscreenPlayer() {
         guard hasCurrentTrack else { return }
         isPlayerPresented = true
@@ -203,6 +359,7 @@ final class AppSessionViewModel: ObservableObject {
             for await nextAuth in container.authState {
                 guard !Task.isCancelled, let self else { break }
                 self.authState = nextAuth
+                self.auth.update(authState: nextAuth)
             }
         }
 
@@ -221,13 +378,19 @@ final class AppSessionViewModel: ObservableObject {
 
         guard let store else {
             lastStructuralState = nil
+            lastSyncedRouteToken = nil
+            lastUserTabSelection = nil
             uiState = nil
             isPlayerPresented = false
             playbackProgress.reset()
+            shell.reset()
+            auth.update(isStoreReady: false)
+            appearance.update(from: nil, initialSettings: initialSettings)
             return
         }
 
         applyAppUiState(store.state.value)
+        auth.update(isStoreReady: true)
 
         stateTask = Task { [weak self, store] in
             for await nextState in store.state {
@@ -248,9 +411,50 @@ final class AppSessionViewModel: ObservableObject {
         lastStructuralState = nextStructural
         uiState = nextStructural
 
+        appearance.update(from: nextStructural, initialSettings: initialSettings)
+        shell.update(
+            visiblePrimaryTabs: AppTab.visiblePrimaryTabs(for: nextStructural),
+            hasCurrentTrack: nextStructural.player.currentTrack != nil,
+            lang: nextStructural.lang
+        )
+
+        let nextToken = Self.routeToken(for: nextStructural.route)
+        if nextToken != lastSyncedRouteToken {
+            let isInitialRoute = (lastSyncedRouteToken == nil)
+            lastSyncedRouteToken = nextToken
+
+            if let userTab = lastUserTabSelection, AppTab.from(route: nextStructural.route) == userTab {
+                lastUserTabSelection = nil
+            } else if !isInitialRoute {
+                lastUserTabSelection = nil
+                shell.emitExternalRoute(nextStructural.route, direction: nextStructural.navDirection)
+            }
+        }
+
         let shouldPresent = nextStructural.player.fullscreenOpen && nextStructural.player.currentTrack != nil
         if shouldPresent != isPlayerPresented {
             isPlayerPresented = shouldPresent
+        }
+    }
+
+    static func routeToken(for route: AppRoute) -> String {
+        switch onEnum(of: route) {
+        case .wave: return "wave"
+        case .search: return "search"
+        case .trends: return "trends"
+        case .concerts: return "concerts"
+        case .nonMusic: return "nonMusic"
+        case .collection: return "collection"
+        case .collectionSection(let r): return "collectionSection:\(r.block):\(r.title)"
+        case .listPage(let r): return "listPage:\(r.target):\(r.title)"
+        case .artist(let r): return "artist:\(r.id)"
+        case .artists: return "artists"
+        case .settings: return "settings"
+        case .settingsDetail(let r): return "settingsDetail:\(r.section)"
+        case .grid(let r): return "grid:\(r.title):\(r.target)"
+        case .chart: return "chart"
+        case .history: return "history"
+        case .landing(let r): return "landing:\(r.skeletonId):\(r.title)"
         }
     }
 }

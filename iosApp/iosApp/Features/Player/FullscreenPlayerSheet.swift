@@ -63,46 +63,61 @@ struct FullscreenPlayerSheet: View {
         let player = uiState.player
         let strings = session.strings
 
-        VStack(spacing: 16) {
-            topBar(player: player, strings: strings, store: store)
-
-            Group {
-                switch selectedPanel {
-                case .artwork:
-                    artworkPanel(uiState: uiState, store: store, track: track)
-                case .lyrics:
-                    SyncedLyricsPanel(
-                        lyrics: player.lyrics,
-                        isLoading: player.lyricsLoading,
-                        strings: strings,
-                        progress: session.playbackProgress,
-                        onSeek: { sec in store.seekToPosition(sec: sec) }
-                    )
-                case .queue:
-                    queuePanel(uiState: uiState, store: store)
-                case .similar:
-                    similarPanel(uiState: uiState, store: store)
-                case .equalizer:
-                    equalizerPanel(uiState: uiState, store: store, strings: strings)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            PlayerScrubberView(
-                progress: session.playbackProgress,
-                onSeek: { sec in store.seekToPosition(sec: sec) }
+        GeometryReader { geo in
+            let isCompact = geo.size.height < 720
+            let artworkSize = min(
+                max(geo.size.width - 72, 160),
+                max(geo.size.height * (isCompact ? 0.30 : 0.35), 160),
+                300
             )
-            .padding(.horizontal, 24)
 
-            transportControls(player: player, store: store)
+            VStack(spacing: isCompact ? 12 : 16) {
+                topBar(player: player, strings: strings, store: store)
 
-            panelSwitcher(strings: strings)
-                .padding(.bottom, 8)
-        }
-        .padding(.top, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            playerBackground(uiState: uiState, track: track)
+                Group {
+                    switch selectedPanel {
+                    case .artwork:
+                        artworkPanel(
+                            uiState: uiState,
+                            store: store,
+                            track: track,
+                            artworkSize: artworkSize
+                        )
+                    case .lyrics:
+                        SyncedLyricsPanel(
+                            lyrics: player.lyrics,
+                            isLoading: player.lyricsLoading,
+                            strings: strings,
+                            progress: session.playbackProgress,
+                            onSeek: { sec in store.seekToPosition(sec: sec) }
+                        )
+                    case .queue:
+                        queuePanel(uiState: uiState, store: store)
+                    case .similar:
+                        similarPanel(uiState: uiState, store: store)
+                    case .equalizer:
+                        equalizerPanel(uiState: uiState, store: store, strings: strings)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                PlayerScrubberView(
+                    progress: session.playbackProgress,
+                    onSeek: { sec in store.seekToPosition(sec: sec) }
+                )
+                .padding(.horizontal, 24)
+
+                transportControls(player: player, store: store)
+
+                panelSwitcher(strings: strings)
+                    .padding(.bottom, 8)
+            }
+            .padding(.top, 16)
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+            .background {
+                playerBackground(uiState: uiState, track: track, size: geo.size)
+            }
         }
         .preferredColorScheme(.dark)
     }
@@ -110,42 +125,41 @@ struct FullscreenPlayerSheet: View {
     // MARK: - Background
 
     @ViewBuilder
-    private func playerBackground(uiState: AppUiState, track: Track) -> some View {
+    private func playerBackground(uiState: AppUiState, track: Track, size: CGSize) -> some View {
         let palette = YaWaveColors.auraPalette(for: track.color)
-        GeometryReader { geo in
-            ZStack {
-                Color(red: 0.06, green: 0.06, blue: 0.09)
+        let coverSize = max(size.width, size.height, 1)
 
-                if uiState.playerBlurredBg {
-                    let coverSize = max(geo.size.width, geo.size.height, 1)
-                    CoverArtView(uri: track.cover, size: coverSize, cornerRadius: 0)
-                        .scaleEffect(1.35)
-                        .blur(radius: 64)
-                        .opacity(0.45)
+        ZStack {
+            Color(red: 0.06, green: 0.06, blue: 0.09)
 
-                    LinearGradient(
-                        colors: [
-                            palette[0].opacity(0.42),
-                            palette[min(1, palette.count - 1)].opacity(0.24),
-                            Color.black.opacity(0.78),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                } else {
-                    LinearGradient(
-                        colors: [
-                            palette[0].opacity(0.20),
-                            Color.black.opacity(0.88),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
+            if uiState.playerBlurredBg {
+                CoverArtView(uri: track.cover, size: coverSize, cornerRadius: 0)
+                    .scaleEffect(1.35)
+                    .blur(radius: 64)
+                    .opacity(0.45)
+
+                LinearGradient(
+                    colors: [
+                        palette[0].opacity(0.42),
+                        palette[min(1, palette.count - 1)].opacity(0.24),
+                        Color.black.opacity(0.78),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            } else {
+                LinearGradient(
+                    colors: [
+                        palette[0].opacity(0.20),
+                        Color.black.opacity(0.88),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
         }
+        .frame(width: size.width, height: size.height)
+        .clipped()
         .ignoresSafeArea()
     }
 
@@ -197,15 +211,21 @@ struct FullscreenPlayerSheet: View {
 
     // MARK: - Artwork Panel
 
-    private func artworkPanel(uiState: AppUiState, store: AppStore, track: Track) -> some View {
+    private func artworkPanel(
+        uiState: AppUiState,
+        store: AppStore,
+        track: Track,
+        artworkSize: CGFloat
+    ) -> some View {
         let isLiked = uiState.likedTrackIds.contains(track.id)
         let isDisliked = uiState.dislikedTrackIds.contains(track.id)
 
-        return VStack(spacing: 22) {
+        return VStack(spacing: 18) {
             Spacer(minLength: 4)
 
             PlayerArtworkView(
                 coverUri: track.cover,
+                size: artworkSize,
                 isPlaying: uiState.player.isPlaying,
                 beatPulseEnabled: uiState.playerBeatPulse
             )
@@ -242,8 +262,7 @@ struct FullscreenPlayerSheet: View {
                         .foregroundStyle(.white.opacity(0.75))
                         .lineLimit(1)
                 }
-
-                Spacer(minLength: 8)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
                 AdaptiveGlassContainer(spacing: 8) {
                     HStack(spacing: 8) {
@@ -281,6 +300,7 @@ struct FullscreenPlayerSheet: View {
                         }
                     }
                 }
+                .fixedSize()
             }
             .padding(.horizontal, 24)
         }
@@ -588,7 +608,7 @@ struct FullscreenPlayerSheet: View {
                     } label: {
                         Image(systemName: tab.icon)
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(isSelected ? Color.accentColor : .white.opacity(0.75))
+                            .foregroundStyle(isSelected ? .white : .white.opacity(0.75))
                             .frame(width: 46, height: 38)
                             .adaptiveGlass(
                                 in: Capsule(),
@@ -720,6 +740,7 @@ private struct SleepTimerBadgeView: View {
 
 private struct PlayerArtworkView: View {
     let coverUri: String?
+    let size: CGFloat
     let isPlaying: Bool
     let beatPulseEnabled: Bool
 
@@ -740,7 +761,7 @@ private struct PlayerArtworkView: View {
     }
 
     private var coverImage: some View {
-        CoverArtView(uri: coverUri, size: 300, cornerRadius: 22)
+        CoverArtView(uri: coverUri, size: size, cornerRadius: 22)
             .shadow(color: .black.opacity(0.45), radius: 24, x: 0, y: 12)
     }
 }

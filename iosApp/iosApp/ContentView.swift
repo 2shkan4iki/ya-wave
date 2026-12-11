@@ -83,26 +83,27 @@ enum AppDestination: Hashable {
 }
 
 struct ContentView: View {
-    @EnvironmentObject private var session: AppSessionViewModel
+    let session: AppSessionViewModel
+    @ObservedObject var auth: AppAuthObserver
 
     var body: some View {
-        switch onEnum(of: session.authState) {
+        switch onEnum(of: auth.authState) {
         case .checkingSession:
-            SplashView(accentColor: session.accentColor)
+            SplashView(accentColor: session.appearance.accentColor)
         case .loggedOut(let loggedOut):
             LoginView(
                 loggedOut: loggedOut,
-                strings: session.strings,
-                accentColor: session.accentColor,
+                strings: session.shell.strings,
+                accentColor: session.appearance.accentColor,
                 onStartDeviceFlow: { session.container?.authController.startDeviceFlow() },
                 onCancelDeviceFlow: { session.container?.authController.cancelDeviceFlow() },
                 onOpenVerificationPage: { url in session.container?.authController.openVerificationPage(url: url) }
             )
         case .authenticated:
-            if let uiState = session.uiState, let store = session.appStore {
-                MainTabShellView(uiState: uiState, store: store)
+            if auth.isStoreReady {
+                MainTabShellView(session: session, shell: session.shell)
             } else {
-                SplashView(accentColor: session.accentColor)
+                SplashView(accentColor: session.appearance.accentColor)
             }
         }
     }
@@ -111,74 +112,33 @@ struct ContentView: View {
 // MARK: - Root TabView Shell (iOS 26.1+ Liquid Glass & iOS 16–18 Fallback)
 
 private struct MainTabShellView: View {
-    @EnvironmentObject private var session: AppSessionViewModel
-
-    let uiState: AppUiState
-    let store: AppStore
+    let session: AppSessionViewModel
+    @ObservedObject var shell: AppShellObserver
 
     @State private var selectedTab: AppTab = .wave
     @State private var navPaths: [AppTab: NavigationPath] = [:]
-
-    private var primaryTabs: [AppTab] {
-        AppTab.visiblePrimaryTabs(for: uiState)
-    }
-
-    private var hasTrack: Bool {
-        uiState.player.currentTrack != nil
-    }
-
-    private var routeChangeToken: String {
-        Self.routeToken(for: uiState.route)
-    }
-
-    private static func routeToken(for route: AppRoute) -> String {
-        switch onEnum(of: route) {
-        case .wave: return "wave"
-        case .search: return "search"
-        case .trends: return "trends"
-        case .concerts: return "concerts"
-        case .nonMusic: return "nonMusic"
-        case .collection: return "collection"
-        case .collectionSection(let r): return "collectionSection:\(r.block):\(r.title)"
-        case .listPage(let r): return "listPage:\(r.target):\(r.title)"
-        case .artist(let r): return "artist:\(r.id)"
-        case .artists: return "artists"
-        case .settings: return "settings"
-        case .settingsDetail(let r): return "settingsDetail:\(r.section)"
-        case .grid(let r): return "grid:\(r.title):\(r.target)"
-        case .chart: return "chart"
-        case .history: return "history"
-        case .landing(let r): return "landing:\(r.skeletonId):\(r.title)"
-        }
-    }
 
     var body: some View {
         ZStack(alignment: .top) {
             tabShell
 
-            if let toast = uiState.toast, !toast.isEmpty {
-                toastBanner(toast)
-                    .padding(.top, 10)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .zIndex(10)
-            }
+            ToastOverlayHost(session: session)
+                .zIndex(10)
         }
-        .sheet(isPresented: $session.isPlayerPresented) {
-            FullscreenPlayerSheet()
-                .environmentObject(session)
+        .background {
+            PlayerSheetHost(session: session)
         }
         .onChange(of: selectedTab) { newTab in
-            if AppTab.from(route: store.state.value.route) != newTab {
-                store.navigate(route: newTab.appRoute)
-            }
+            session.handleUserTabSelection(newTab)
         }
-        .onChange(of: primaryTabs) { tabs in
+        .onChange(of: shell.visiblePrimaryTabs) { tabs in
             if selectedTab != .search && !tabs.contains(selectedTab) {
                 selectedTab = .wave
             }
         }
-        .onChange(of: routeChangeToken) { _ in
-            syncFromKotlinRoute(uiState.route, direction: uiState.navDirection)
+        .onChange(of: shell.externalRouteEvent) { event in
+            guard let event else { return }
+            syncFromKotlinRoute(event.route, direction: event.direction)
         }
     }
 
@@ -193,8 +153,8 @@ private struct MainTabShellView: View {
 
     @available(iOS 26.1, *)
     private var liquidGlassTabView: some View {
-        let strings = session.strings
-        let visiblePrimary = primaryTabs
+        let strings = shell.strings
+        let visiblePrimary = shell.visiblePrimaryTabs
         return TabView(selection: $selectedTab) {
             Tab(AppTab.wave.title(strings: strings), systemImage: AppTab.wave.systemImage, value: AppTab.wave) {
                 tabNavigationStack(for: .wave)
@@ -227,23 +187,14 @@ private struct MainTabShellView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory(isEnabled: hasTrack) {
-            if let track = uiState.player.currentTrack {
-                MiniPlayerAccessoryView(
-                    track: track,
-                    isPlaying: uiState.player.isPlaying,
-                    progress: session.playbackProgress,
-                    onTap: { session.openFullscreenPlayer() },
-                    onTogglePlayPause: { store.togglePlayPause() },
-                    onNext: { store.nextTrack() }
-                )
-            }
+        .tabViewBottomAccessory(isEnabled: shell.hasCurrentTrack) {
+            MiniPlayerAccessoryHost(session: session)
         }
     }
 
     private var legacyTabView: some View {
-        let strings = session.strings
-        let visiblePrimary = primaryTabs
+        let strings = shell.strings
+        let visiblePrimary = shell.visiblePrimaryTabs
         return TabView(selection: $selectedTab) {
             tabNavigationStack(for: .wave)
                 .tabItem {
@@ -288,19 +239,7 @@ private struct MainTabShellView: View {
                 .tag(AppTab.search)
         }
         .overlay(alignment: .bottom) {
-            if let track = uiState.player.currentTrack {
-                MiniPlayerView(
-                    track: track,
-                    isPlaying: uiState.player.isPlaying,
-                    progress: session.playbackProgress,
-                    onTap: { session.openFullscreenPlayer() },
-                    onTogglePlayPause: { store.togglePlayPause() },
-                    onNext: { store.nextTrack() }
-                )
-                .padding(.horizontal, MiniPlayerMetrics.floatingHorizontalPadding)
-                .padding(.bottom, MiniPlayerMetrics.floatingBottomPadding)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+            FloatingMiniPlayerHost(session: session)
         }
     }
 
@@ -313,93 +252,30 @@ private struct MainTabShellView: View {
                 if newPath.count < oldCount {
                     let popCount = oldCount - newPath.count
                     for _ in 0..<popCount {
-                        store.back()
+                        session.appStore?.back()
                     }
                 }
             }
         )
 
         return NavigationStack(path: pathBinding) {
-            tabRootView(for: tab)
-                .miniPlayerSafeAreaPadding(isVisible: hasTrack)
+            TabRootHostView(tab: tab, session: session)
+                .miniPlayerSafeAreaPadding(isVisible: shell.hasCurrentTrack)
                 .navigationDestination(for: AppDestination.self) { destination in
-                    destinationView(for: destination)
-                        .miniPlayerSafeAreaPadding(isVisible: hasTrack)
+                    DestinationHostView(destination: destination, session: session)
+                        .miniPlayerSafeAreaPadding(isVisible: shell.hasCurrentTrack)
                 }
         }
     }
 
-    @ViewBuilder
-    private func tabRootView(for tab: AppTab) -> some View {
-        switch tab {
-        case .wave:
-            WaveTabStarterView(uiState: uiState, store: store, strings: session.strings)
-        case .trends:
-            LandingTabStarterView(
-                title: session.strings.navTrends,
-                skeletonId: "main",
-                uiState: uiState,
-                store: store,
-                strings: session.strings
-            )
-        case .concerts:
-            LandingTabStarterView(
-                title: session.strings.navConcerts,
-                skeletonId: "concerts",
-                uiState: uiState,
-                store: store,
-                strings: session.strings
-            )
-        case .nonMusic:
-            LandingTabStarterView(
-                title: session.strings.navNonMusic,
-                skeletonId: "non_music",
-                uiState: uiState,
-                store: store,
-                strings: session.strings
-            )
-        case .collection:
-            CollectionTabStarterView(uiState: uiState, store: store, strings: session.strings)
-        case .search:
-            SearchTabStarterView(uiState: uiState, store: store, strings: session.strings)
-        }
-    }
-
-    @ViewBuilder
-    private func destinationView(for destination: AppDestination) -> some View {
-        let strings = session.strings
-        switch destination {
-        case .listPage(_, let title):
-            RoutePlaceholderView(title: title.isEmpty ? strings.trackListFallback : title, subtitle: uiState.listPage.subtitle)
-        case .artist:
-            RoutePlaceholderView(title: uiState.artistPage.data?.name ?? strings.artist, subtitle: "")
-        case .artists:
-            RoutePlaceholderView(title: strings.favoriteArtists, subtitle: "")
-        case .collectionSection(_, let title):
-            RoutePlaceholderView(title: title, subtitle: "")
-        case .grid(let title, _):
-            RoutePlaceholderView(title: title, subtitle: "")
-        case .chart:
-            RoutePlaceholderView(title: strings.chart, subtitle: "")
-        case .history:
-            RoutePlaceholderView(title: strings.listeningHistory, subtitle: "")
-        case .settings:
-            RoutePlaceholderView(title: strings.settings, subtitle: "")
-        case .settingsDetail(let section):
-            RoutePlaceholderView(title: "\(section)", subtitle: strings.settings)
-        case .landing(_, let title):
-            RoutePlaceholderView(title: title.isEmpty ? strings.navSectionFallback : title, subtitle: "")
-        }
-    }
-
     private func syncFromKotlinRoute(_ route: AppRoute, direction: NavDirection) {
-        // Ignore stale async emissions when Kotlin has already moved to a newer route
-        // (e.g. rapid tab switching).
-        guard Self.routeToken(for: route) == Self.routeToken(for: store.state.value.route) else {
+        if let currentRoute = session.appStore?.state.value.route,
+           AppSessionViewModel.routeToken(for: route) != AppSessionViewModel.routeToken(for: currentRoute) {
             return
         }
 
         let isBack = direction == .back
+        let primaryTabs = shell.visiblePrimaryTabs
         switch onEnum(of: route) {
         case .wave:
             selectRootTab(.wave, popToRoot: !isBack)
@@ -450,14 +326,154 @@ private struct MainTabShellView: View {
         path.append(destination)
         navPaths[selectedTab] = path
     }
+}
 
-    private func toastBanner(_ message: String) -> some View {
-        Text(message)
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .adaptiveGlass(in: Capsule())
+// MARK: - Isolated Session Hosts (observe `AppSessionViewModel` inside leaves, never at TabView root)
+
+private struct PlayerSheetHost: View {
+    @ObservedObject var session: AppSessionViewModel
+
+    var body: some View {
+        Color.clear
+            .sheet(isPresented: $session.isPlayerPresented) {
+                FullscreenPlayerSheet()
+                    .environmentObject(session)
+            }
+    }
+}
+
+private struct ToastOverlayHost: View {
+    @ObservedObject var session: AppSessionViewModel
+
+    var body: some View {
+        if let toast = session.uiState?.toast, !toast.isEmpty {
+            Text(toast)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .adaptiveGlass(in: Capsule())
+                .padding(.top, 10)
+                .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+}
+
+@available(iOS 26.1, *)
+private struct MiniPlayerAccessoryHost: View {
+    @ObservedObject var session: AppSessionViewModel
+
+    var body: some View {
+        if let uiState = session.uiState,
+           let store = session.appStore,
+           let track = uiState.player.currentTrack {
+            MiniPlayerAccessoryView(
+                track: track,
+                isPlaying: uiState.player.isPlaying,
+                progress: session.playbackProgress,
+                onTap: { session.openFullscreenPlayer() },
+                onTogglePlayPause: { store.togglePlayPause() },
+                onNext: { store.nextTrack() }
+            )
+        }
+    }
+}
+
+private struct FloatingMiniPlayerHost: View {
+    @ObservedObject var session: AppSessionViewModel
+
+    var body: some View {
+        if let uiState = session.uiState,
+           let store = session.appStore,
+           let track = uiState.player.currentTrack {
+            MiniPlayerView(
+                track: track,
+                isPlaying: uiState.player.isPlaying,
+                progress: session.playbackProgress,
+                onTap: { session.openFullscreenPlayer() },
+                onTogglePlayPause: { store.togglePlayPause() },
+                onNext: { store.nextTrack() }
+            )
+            .padding(.horizontal, MiniPlayerMetrics.floatingHorizontalPadding)
+            .padding(.bottom, MiniPlayerMetrics.floatingBottomPadding)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+private struct TabRootHostView: View {
+    let tab: AppTab
+    @ObservedObject var session: AppSessionViewModel
+
+    var body: some View {
+        if let uiState = session.uiState, let store = session.appStore {
+            let strings = session.strings
+            switch tab {
+            case .wave:
+                WaveTabStarterView(uiState: uiState, store: store, strings: strings)
+            case .trends:
+                LandingTabStarterView(
+                    title: strings.navTrends,
+                    skeletonId: "main",
+                    uiState: uiState,
+                    store: store,
+                    strings: strings
+                )
+            case .concerts:
+                LandingTabStarterView(
+                    title: strings.navConcerts,
+                    skeletonId: "concerts",
+                    uiState: uiState,
+                    store: store,
+                    strings: strings
+                )
+            case .nonMusic:
+                LandingTabStarterView(
+                    title: strings.navNonMusic,
+                    skeletonId: "non_music",
+                    uiState: uiState,
+                    store: store,
+                    strings: strings
+                )
+            case .collection:
+                CollectionTabStarterView(uiState: uiState, store: store, strings: strings)
+            case .search:
+                SearchTabStarterView(uiState: uiState, store: store, strings: strings)
+            }
+        }
+    }
+}
+
+private struct DestinationHostView: View {
+    let destination: AppDestination
+    @ObservedObject var session: AppSessionViewModel
+
+    var body: some View {
+        if let uiState = session.uiState {
+            let strings = session.strings
+            switch destination {
+            case .listPage(_, let title):
+                RoutePlaceholderView(title: title.isEmpty ? strings.trackListFallback : title, subtitle: uiState.listPage.subtitle)
+            case .artist:
+                RoutePlaceholderView(title: uiState.artistPage.data?.name ?? strings.artist, subtitle: "")
+            case .artists:
+                RoutePlaceholderView(title: strings.favoriteArtists, subtitle: "")
+            case .collectionSection(_, let title):
+                RoutePlaceholderView(title: title, subtitle: "")
+            case .grid(let title, _):
+                RoutePlaceholderView(title: title, subtitle: "")
+            case .chart:
+                RoutePlaceholderView(title: strings.chart, subtitle: "")
+            case .history:
+                RoutePlaceholderView(title: strings.listeningHistory, subtitle: "")
+            case .settings:
+                RoutePlaceholderView(title: strings.settings, subtitle: "")
+            case .settingsDetail(let section):
+                RoutePlaceholderView(title: "\(section)", subtitle: strings.settings)
+            case .landing(_, let title):
+                RoutePlaceholderView(title: title.isEmpty ? strings.navSectionFallback : title, subtitle: "")
+            }
+        }
     }
 }
 
@@ -746,7 +762,7 @@ private struct RoutePlaceholderView: View {
 #if DEBUG
 #Preview("Main Shell (Authenticated)") {
     let session = AppSessionViewModel.preview()
-    return ContentView()
+    return ContentView(session: session, auth: session.auth)
         .environmentObject(session)
         .tint(session.accentColor)
         .preferredColorScheme(session.preferredColorScheme)
@@ -754,7 +770,7 @@ private struct RoutePlaceholderView: View {
 
 #Preview("Auth Flow (Logged Out)") {
     let session = AppSessionViewModel.previewLoggedOut()
-    return ContentView()
+    return ContentView(session: session, auth: session.auth)
         .environmentObject(session)
         .tint(session.accentColor)
         .preferredColorScheme(session.preferredColorScheme)

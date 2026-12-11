@@ -40,8 +40,53 @@ private final class AnimatedArtworkBridgeAdapter: NSObject, IosAnimatedArtworkHa
     }
 }
 
+private final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+        .portrait
+    }
+}
+
+/// Non-publishing lifecycle holder so `iOSApp.body` never re-evaluates on high-frequency state updates.
+@MainActor
+private final class AppSessionHolder: ObservableObject {
+    let session: AppSessionViewModel
+    let animatedArtworkAdapter: AnimatedArtworkBridgeAdapter?
+
+    init(isPreview: Bool) {
+        #if DEBUG
+        if isPreview {
+            self.animatedArtworkAdapter = nil
+            self.session = AppSessionViewModel.previewLoggedOut()
+            return
+        }
+        #endif
+
+        let adapter = AnimatedArtworkBridgeAdapter()
+        self.animatedArtworkAdapter = adapter
+        self.session = AppSessionViewModel()
+        IosAnimatedArtworkBridge.shared.register(handler: adapter)
+    }
+}
+
+private struct AppearanceRootView: View {
+    let session: AppSessionViewModel
+    @ObservedObject var appearance: AppAppearanceObserver
+
+    var body: some View {
+        ContentView(session: session, auth: session.auth)
+            .environmentObject(session)
+            .tint(appearance.accentColor)
+            .preferredColorScheme(appearance.preferredColorScheme)
+    }
+}
+
 @main
 struct iOSApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     private static var isRunningForPreviews: Bool {
         #if DEBUG
         ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
@@ -50,22 +95,11 @@ struct iOSApp: App {
         #endif
     }
 
-    private let animatedArtworkAdapter: AnimatedArtworkBridgeAdapter?
-    @StateObject private var session: AppSessionViewModel
+    @StateObject private var holder: AppSessionHolder
 
     init() {
-        #if DEBUG
-        if Self.isRunningForPreviews {
-            self.animatedArtworkAdapter = nil
-            _session = StateObject(wrappedValue: AppSessionViewModel.previewLoggedOut())
-            return
-        }
-        #endif
-
-        let adapter = AnimatedArtworkBridgeAdapter()
-        self.animatedArtworkAdapter = adapter
-        _session = StateObject(wrappedValue: AppSessionViewModel())
-        IosAnimatedArtworkBridge.shared.register(handler: adapter)
+        let preview = Self.isRunningForPreviews
+        _holder = StateObject(wrappedValue: AppSessionHolder(isPreview: preview))
     }
 
     var body: some Scene {
@@ -73,10 +107,10 @@ struct iOSApp: App {
             if Self.isRunningForPreviews {
                 EmptyView()
             } else {
-                ContentView()
-                    .environmentObject(session)
-                    .tint(session.accentColor)
-                    .preferredColorScheme(session.preferredColorScheme)
+                AppearanceRootView(
+                    session: holder.session,
+                    appearance: holder.session.appearance
+                )
             }
         }
     }
