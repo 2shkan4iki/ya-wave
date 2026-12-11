@@ -99,4 +99,69 @@ interface AudioPlayer {
     fun release()
 }
 
+internal data class DetectedAudioFormat(
+    val mimeType: String,
+    val extension: String,
+)
+
+private val RECOGNIZED_AUDIO_EXTENSIONS = setOf(
+    "mp3", "m4a", "aac", "mp4", "flac", "wav", "aiff", "aif", "caf", "ogg", "opus",
+)
+
+internal fun hasRecognizedAudioExtension(url: String): Boolean {
+    val path = url.substringBefore('?').substringBefore('#')
+    val lastSeg = path.substringAfterLast('/')
+    val ext = lastSeg.substringAfterLast('.', missingDelimiterValue = "").lowercase()
+    return ext in RECOGNIZED_AUDIO_EXTENSIONS
+}
+
+internal fun isGenericBinaryContentType(contentType: String?): Boolean {
+    val ct = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+    if (ct.isEmpty()) return true
+    return ct == "application/octet-stream" ||
+        ct == "binary/octet-stream" ||
+        ct == "text/plain" ||
+        !ct.startsWith("audio/")
+}
+
+internal fun detectAudioFormatFromMagic(bytes: ByteArray): DetectedAudioFormat? {
+    if (bytes.size >= 4) {
+        if (bytes[0] == 0x66.toByte() && bytes[1] == 0x4C.toByte() &&
+            bytes[2] == 0x61.toByte() && bytes[3] == 0x43.toByte()
+        ) {
+            return DetectedAudioFormat("audio/flac", "flac")
+        }
+        if (bytes[0] == 0x52.toByte() && bytes[1] == 0x49.toByte() &&
+            bytes[2] == 0x46.toByte() && bytes[3] == 0x46.toByte()
+        ) {
+            return DetectedAudioFormat("audio/wav", "wav")
+        }
+        if (bytes[0] == 0x4F.toByte() && bytes[1] == 0x67.toByte() &&
+            bytes[2] == 0x67.toByte() && bytes[3] == 0x53.toByte()
+        ) {
+            return DetectedAudioFormat("audio/ogg", "ogg")
+        }
+    }
+    if (bytes.size >= 8) {
+        if (bytes[4] == 0x66.toByte() && bytes[5] == 0x74.toByte() &&
+            bytes[6] == 0x79.toByte() && bytes[7] == 0x70.toByte()
+        ) {
+            return DetectedAudioFormat("audio/mp4", "m4a")
+        }
+    }
+    if (bytes.size >= 3) {
+        if (bytes[0] == 0x49.toByte() && bytes[1] == 0x44.toByte() && bytes[2] == 0x33.toByte()) {
+            return DetectedAudioFormat("audio/mpeg", "mp3")
+        }
+    }
+    if (bytes.size >= 2) {
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        if (b0 == 0xFF && (b1 and 0xE0) == 0xE0) {
+            return DetectedAudioFormat("audio/mpeg", "mp3")
+        }
+    }
+    return null
+}
+
 expect fun createAudioPlayer(): AudioPlayer

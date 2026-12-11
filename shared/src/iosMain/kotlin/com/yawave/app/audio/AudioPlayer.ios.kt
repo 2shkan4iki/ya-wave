@@ -1,10 +1,19 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
+
 package com.yawave.app.audio
 
-import kotlinx.cinterop.ExperimentalForeignApi
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.statement.readRawBytes
+import io.ktor.http.HttpHeaders
+import io.ktor.http.isSuccess
 import kotlinx.cinterop.ObjCObjectVar
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionCategoryPlayback
 import platform.AVFAudio.AVAudioSessionInterruptionNotification
@@ -53,32 +63,63 @@ import platform.AVFoundation.seekToTime
 import platform.AVFoundation.volume
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMakeWithSeconds
+import platform.Foundation.NSCachesDirectory
+import platform.Foundation.NSData
 import platform.Foundation.NSError
+import platform.Foundation.NSFileManager
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSURL
+import platform.Foundation.NSUserDomainMask
+import platform.Foundation.create
+import platform.Foundation.writeToFile
 import platform.darwin.NSObjectProtocol
 
 actual fun createAudioPlayer(): AudioPlayer = IosAudioPlayer()
 
-@OptIn(ExperimentalForeignApi::class)
 internal class IosAudioPlayer : AudioPlayer {
     private val _state = MutableStateFlow(AudioPlaybackState())
     override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val httpClient by lazy { HttpClient() }
     private var player: AVPlayer? = null
     private var endObserver: NSObjectProtocol? = null
     private var failedObserver: NSObjectProtocol? = null
     private var interruptionObserver: NSObjectProtocol? = null
     private var routeChangeObserver: NSObjectProtocol? = null
     private var positionJob: Job? = null
+    private var prepareJob: Job? = null
+    private var loadGeneration: Long = 0L
+    private var currentLoadUrl: String? = null
+    private var currentUserAgent: String = ""
+    private var currentExpectFlac: Boolean = false
+    private var currentDetectedFormat: DetectedAudioFormat? = null
+    private var fallbackDownloadAttempted: Boolean = false
+    private var lastTempFilePath: String? = null
     private var desiredPlaying: Boolean = false
     private var wasPlayingBeforeInterruption: Boolean = false
     private var volume: Float = 0.8f
     private var loudness: AudioLoudness = AudioLoudness.Square
     private var muted: Boolean = false
+
+    private val streamCacheDir: String? by lazy {
+        val caches = NSSearchPathForDirectoriesInDomains(
+            NSCachesDirectory,
+            NSUserDomainMask,
+            true,
+        ).firstOrNull() as? String ?: return@lazy null
+        val dir = "$caches/ya-wave-stream-cache"
+        NSFileManager.defaultManager.createDirectoryAtPath(
+            path = dir,
+            withIntermediateDirectories = true,
+            attributes = null,
+            error = null,
+        )
+        dir
+    }
 
     init {
         configureAudioSession()
@@ -86,22 +127,82 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
+        val gen = ++loadGeneration
+        prepareJob?.cancel()
+        prepareJob = null
         clearItemObservers()
         wasPlayingBeforeInterruption = false
         desiredPlaying = autoPlay
+        currentLoadUrl = url
+        currentUserAgent = userAgent
+        currentExpectFlac = expectFlac
+        currentDetectedFormat = null
+        fallbackDownloadAttempted = false
 
-        val nsUrl = NSURL.URLWithString(url)
+        val isLocalPath = url.startsWith("/") || url.startsWith("file://", ignoreCase = true)
+        val nsUrl = if (url.startsWith("/")) {
+            NSURL.fileURLWithPath(url)
+        } else {
+            NSURL.URLWithString(url)
+        }
         if (nsUrl == null) {
             _state.value = AudioPlaybackState(status = PlaybackStatus.Error, error = "Некорректная ссылка на аудио")
             return
         }
 
         configureAudioSession()
+        _state.value = AudioPlaybackState(status = PlaybackStatus.Loading, positionSec = 0f, durationSec = 0f)
 
-        val item = if (userAgent.isNotBlank()) {
-            val options = mapOf<Any?, Any?>(
-                "AVURLAssetHTTPHeaderFieldsKey" to mapOf("User-Agent" to userAgent),
+        val isRemote = !isLocalPath && (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
+        if (!isRemote || hasRecognizedAudioExtension(url)) {
+            attachAndStartItem(
+                gen = gen,
+                nsUrl = nsUrl,
+                userAgent = if (isRemote) userAgent else "",
+                overrideMimeType = null,
+                autoPlay = autoPlay,
             )
+            return
+        }
+
+        // Extensionless remote URL (e.g. FckCensorData raw.githubusercontent.com/tracks/<id>
+        // served with Content-Type: application/octet-stream). Probe headers & magic bytes so
+        // AVURLAsset receives an explicit audio MIME type instead of failing with "Cannot Open".
+        player?.pause()
+        prepareJob = scope.launch {
+            val probed = probeRemoteFormat(url, userAgent, expectFlac)
+            if (gen != loadGeneration) return@launch
+            currentDetectedFormat = probed
+            attachAndStartItem(
+                gen = gen,
+                nsUrl = nsUrl,
+                userAgent = userAgent,
+                overrideMimeType = probed?.mimeType,
+                autoPlay = desiredPlaying,
+            )
+        }
+    }
+
+    private fun attachAndStartItem(
+        gen: Long,
+        nsUrl: NSURL,
+        userAgent: String,
+        overrideMimeType: String?,
+        autoPlay: Boolean,
+    ) {
+        if (gen != loadGeneration) return
+        clearItemObservers()
+        configureAudioSession()
+
+        val options = buildMap<Any?, Any?> {
+            if (userAgent.isNotBlank()) {
+                put("AVURLAssetHTTPHeaderFieldsKey", mapOf("User-Agent" to userAgent))
+            }
+            if (!overrideMimeType.isNullOrBlank()) {
+                put("AVURLAssetOverrideMIMETypeKey", overrideMimeType)
+            }
+        }
+        val item = if (options.isNotEmpty()) {
             val asset = AVURLAsset.URLAssetWithURL(nsUrl, options = options)
             AVPlayerItem.playerItemWithAsset(asset)
         } else {
@@ -121,6 +222,7 @@ internal class IosAudioPlayer : AudioPlayer {
             `object` = item,
             queue = NSOperationQueue.mainQueue,
         ) { _ ->
+            if (gen != loadGeneration) return@addObserverForName
             desiredPlaying = false
             positionJob?.cancel()
             _state.update { cur ->
@@ -136,22 +238,135 @@ internal class IosAudioPlayer : AudioPlayer {
             `object` = item,
             queue = NSOperationQueue.mainQueue,
         ) { notification ->
+            if (gen != loadGeneration) return@addObserverForName
             val nsError = notification?.userInfo?.get(AVPlayerItemFailedToPlayToEndTimeErrorKey) as? NSError
-            reportError(nsError?.localizedDescription ?: "Ошибка воспроизведения аудио")
+            val errMsg = nsError?.localizedDescription ?: "Ошибка воспроизведения аудио"
+            if (!tryFallbackDownload(gen, errMsg)) {
+                reportError(errMsg)
+            }
         }
 
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Loading, positionSec = 0f, durationSec = 0f)
         if (autoPlay) {
             avPlayer.play()
         } else {
             avPlayer.pause()
         }
-        startPolling()
+        startPolling(gen)
+    }
+
+    private suspend fun probeRemoteFormat(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+    ): DetectedAudioFormat? = withContext(Dispatchers.Default) {
+        val fallback = if (expectFlac) {
+            DetectedAudioFormat("audio/flac", "flac")
+        } else {
+            DetectedAudioFormat("audio/mpeg", "mp3")
+        }
+        runCatching {
+            val resp = httpClient.get(url) {
+                header(HttpHeaders.Range, "bytes=0-15")
+                if (userAgent.isNotBlank()) {
+                    header(HttpHeaders.UserAgent, userAgent)
+                }
+            }
+            if (!resp.status.isSuccess()) return@runCatching fallback
+            val ct = resp.headers[HttpHeaders.ContentType]
+            if (!isGenericBinaryContentType(ct)) {
+                return@runCatching null
+            }
+            val bytes = resp.readRawBytes()
+            detectAudioFormatFromMagic(bytes) ?: fallback
+        }.getOrDefault(fallback)
+    }
+
+    private fun tryFallbackDownload(gen: Long, originalError: String): Boolean {
+        if (gen != loadGeneration || fallbackDownloadAttempted) return false
+        val remoteUrl = currentLoadUrl ?: return false
+        if (!remoteUrl.startsWith("http://", ignoreCase = true) && !remoteUrl.startsWith("https://", ignoreCase = true)) {
+            return false
+        }
+        // Only fall back to local cached file when the URL has no audio extension or format override was needed.
+        if (hasRecognizedAudioExtension(remoteUrl) && currentDetectedFormat == null) return false
+
+        fallbackDownloadAttempted = true
+        clearItemObservers()
+        player?.pause()
+        _state.update { it.copy(status = PlaybackStatus.Loading, error = null) }
+
+        val ua = currentUserAgent
+        val expectFlac = currentExpectFlac
+        val prevFormat = currentDetectedFormat
+        prepareJob?.cancel()
+        prepareJob = scope.launch {
+            val localPath = withContext(Dispatchers.Default) {
+                downloadToTempAudioFile(remoteUrl, ua, expectFlac, prevFormat)
+            }
+            if (gen != loadGeneration) return@launch
+            if (localPath != null) {
+                attachAndStartItem(
+                    gen = gen,
+                    nsUrl = NSURL.fileURLWithPath(localPath),
+                    userAgent = "",
+                    overrideMimeType = null,
+                    autoPlay = desiredPlaying,
+                )
+            } else {
+                reportError(originalError)
+            }
+        }
+        return true
+    }
+
+    private suspend fun downloadToTempAudioFile(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        hintedFormat: DetectedAudioFormat?,
+    ): String? {
+        val dir = streamCacheDir ?: return null
+        val bytes = runCatching {
+            val resp = httpClient.get(url) {
+                if (userAgent.isNotBlank()) {
+                    header(HttpHeaders.UserAgent, userAgent)
+                }
+            }
+            if (!resp.status.isSuccess()) return@runCatching null
+            resp.readRawBytes()
+        }.getOrNull() ?: return null
+        if (bytes.isEmpty()) return null
+
+        val fmt = detectAudioFormatFromMagic(bytes)
+            ?: hintedFormat
+            ?: if (expectFlac) DetectedAudioFormat("audio/flac", "flac") else DetectedAudioFormat("audio/mpeg", "mp3")
+        val fileName = "stream_${url.hashCode().toUInt().toString(16)}.${fmt.extension}"
+        val targetPath = "$dir/$fileName"
+
+        val nsData = bytes.usePinned { pinned ->
+            NSData.create(bytes = pinned.addressOf(0), length = bytes.size.toULong())
+        }
+        if (!nsData.writeToFile(targetPath, atomically = true)) return null
+
+        val prevPath = lastTempFilePath
+        if (prevPath != null && prevPath != targetPath) {
+            runCatching { NSFileManager.defaultManager.removeItemAtPath(prevPath, error = null) }
+        }
+        lastTempFilePath = targetPath
+        return targetPath
     }
 
     override fun play() {
-        val avPlayer = player ?: return
-        val item = avPlayer.currentItem ?: return
+        val avPlayer = player
+        val item = avPlayer?.currentItem
+        if (avPlayer == null || item == null) {
+            if (prepareJob?.isActive == true) {
+                wasPlayingBeforeInterruption = false
+                desiredPlaying = true
+                _state.update { it.copy(status = PlaybackStatus.Loading, error = null) }
+            }
+            return
+        }
         if (item.status == AVPlayerItemStatusFailed || avPlayer.status == AVPlayerStatusFailed) {
             reportError(item.error?.localizedDescription ?: avPlayer.error?.localizedDescription ?: "Ошибка воспроизведения аудио")
             return
@@ -169,7 +384,7 @@ internal class IosAudioPlayer : AudioPlayer {
             PlaybackStatus.Loading
         }
         _state.update { it.copy(status = nextStatus, error = null) }
-        startPolling()
+        startPolling(loadGeneration)
     }
 
     override fun pause() {
@@ -183,6 +398,9 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun stop() {
+        loadGeneration++
+        prepareJob?.cancel()
+        prepareJob = null
         wasPlayingBeforeInterruption = false
         desiredPlaying = false
         clearItemObservers()
@@ -221,11 +439,19 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun release() {
+        loadGeneration++
+        prepareJob?.cancel()
+        prepareJob = null
         clearItemObservers()
         clearSessionObservers()
         player?.pause()
         player?.replaceCurrentItemWithPlayerItem(null)
         player = null
+        lastTempFilePath?.let { path ->
+            runCatching { NSFileManager.defaultManager.removeItemAtPath(path, error = null) }
+        }
+        lastTempFilePath = null
+        runCatching { httpClient.close() }
         deactivateAudioSession()
         scope.cancel()
     }
@@ -322,11 +548,12 @@ internal class IosAudioPlayer : AudioPlayer {
         }
     }
 
-    private fun startPolling() {
+    private fun startPolling(gen: Long) {
         positionJob?.cancel()
         positionJob = scope.launch {
-            while (isActive) {
+            while (isActive && gen == loadGeneration) {
                 delay(250L)
+                if (gen != loadGeneration) break
                 val avPlayer = player ?: break
                 val item = avPlayer.currentItem ?: break
 
@@ -334,7 +561,9 @@ internal class IosAudioPlayer : AudioPlayer {
                     val errMsg = item.error?.localizedDescription
                         ?: avPlayer.error?.localizedDescription
                         ?: "Не удалось загрузить аудио"
-                    reportError(errMsg)
+                    if (!tryFallbackDownload(gen, errMsg)) {
+                        reportError(errMsg)
+                    }
                     break
                 }
 
