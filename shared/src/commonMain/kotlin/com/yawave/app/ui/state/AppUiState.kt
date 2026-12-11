@@ -114,6 +114,7 @@ data class ListPageUiState(
     val subtitle: String = "",
     val covers: List<String> = emptyList(),
     val tracks: List<Track> = emptyList(),
+    val dislikedArtists: List<Artist> = emptyList(),
     val filterQuery: String = "",
     val album: Album? = null,
     val playlist: Playlist? = null,
@@ -127,6 +128,16 @@ data class ArtistPageUiState(
     val data: ArtistFull? = null,
     val loading: Boolean = false,
     val error: String? = null,
+)
+
+data class ArtistFamiliarUiState(
+    val artistId: String = "",
+    val artistName: String = "",
+    val loading: Boolean = false,
+    val error: String? = null,
+    val collectionTracks: List<Track> = emptyList(),
+    val collectionAlbums: List<Album> = emptyList(),
+    val waveTracks: List<Track> = emptyList(),
 )
 
 data class MyArtistsUiState(
@@ -194,7 +205,9 @@ enum class NavDirection {
 
 data class AppUiState(
     val route: AppRoute = AppRoute.Wave,
+    val previousRoute: AppRoute? = null,
     val navDirection: NavDirection = NavDirection.Tab,
+    val skipNextRouteAnimation: Boolean = false,
     val canBack: Boolean = false,
     val canForward: Boolean = false,
     val darkTheme: Boolean = true,
@@ -260,8 +273,13 @@ data class AppUiState(
     val search: SearchUiState = SearchUiState(),
     val listPage: ListPageUiState = ListPageUiState(),
     val artistPage: ArtistPageUiState = ArtistPageUiState(),
+    val artistFamiliar: ArtistFamiliarUiState = ArtistFamiliarUiState(),
     val myArtists: MyArtistsUiState = MyArtistsUiState(),
     val landings: Map<String, LandingPageUiState> = emptyMap(),
+    val cachedListPages: Map<String, ListPageUiState> = emptyMap(),
+    val cachedArtistPages: Map<String, ArtistPageUiState> = emptyMap(),
+    val cachedCollectionSections: Map<String, CollectionSectionUiState> = emptyMap(),
+    val cachedArtistFamiliar: Map<String, ArtistFamiliarUiState> = emptyMap(),
     val history: HistoryUiState = HistoryUiState(),
     val chart: ChartUiState = ChartUiState(),
     val activeModal: ActiveModal? = null,
@@ -277,4 +295,28 @@ data class AppUiState(
         get() = pins.firstOrNull { isLikesTarget(it.target) && !it.cover.isNullOrBlank() }?.cover
             ?: likesCover?.takeIf { it.isNotBlank() }
             ?: collection.data?.likesCover?.takeIf { it.isNotBlank() }
+
+    /**
+     * Returns a snapshot of this state configured for [targetRoute], substituting
+     * cached page state if available (used for swipe-back previous-route rendering).
+     */
+    fun stateForRoute(targetRoute: AppRoute): AppUiState = when (targetRoute) {
+        is AppRoute.ListPage -> copy(
+            route = targetRoute,
+            listPage = cachedListPages[targetRoute.target] ?: listPage,
+        )
+        is AppRoute.Artist -> copy(
+            route = targetRoute,
+            artistPage = cachedArtistPages[targetRoute.id] ?: artistPage,
+        )
+        is AppRoute.CollectionSection -> copy(
+            route = targetRoute,
+            collectionSection = cachedCollectionSections[targetRoute.block] ?: collectionSection,
+        )
+        is AppRoute.ArtistFamiliar -> copy(
+            route = targetRoute,
+            artistFamiliar = cachedArtistFamiliar[targetRoute.artistId] ?: artistFamiliar,
+        )
+        else -> copy(route = targetRoute)
+    }
 }

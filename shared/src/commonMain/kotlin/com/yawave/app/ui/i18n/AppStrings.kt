@@ -132,6 +132,8 @@ interface AppStrings {
     val myWaveByArtist: String
     val myWaveByCollection: String
     val familiarToYou: String
+    val familiarInCollection: String
+    val familiarInMyWave: String
     val filterAll: String
     val tuneWave: String
     val tuneWaveShort: String
@@ -313,6 +315,12 @@ interface AppStrings {
     val youLiked: String
     val noFavoriteArtists: String
     val podcastsAndBooks: String
+    val moreInCollection: String
+    val clipsTitle: String
+    val booksTitle: String
+    val podcastsTitle: String
+    val kidsTitle: String
+    val yourDislikes: String
     val collectionLoadFailed: String
     val pinnedToSidebar: String
     val unpinnedFromSidebar: String
@@ -351,6 +359,12 @@ interface AppStrings {
     val albums: String
     val artists: String
     val playlists: String
+    val tracksTitle: String
+    val albumsTitle: String
+    val artistsTitle: String
+    val sortByRating: String
+    val sortByTitle: String
+    val sortByAlbum: String
     val chart: String
     val chartEmpty: String
 

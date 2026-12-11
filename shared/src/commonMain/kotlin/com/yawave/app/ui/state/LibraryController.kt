@@ -260,6 +260,8 @@ internal class LibraryController(
         val uid = store._state.value.uid
         val currentlyDisliked = artistId in store._state.value.dislikedArtistIds
         val wasLiked = artistId in store._state.value.likedArtistIds
+        val previousCachedDislikes = store._state.value.cachedListPages["dislikes"]
+        val previousListDislikedArtists = store._state.value.listPage.dislikedArtists
         store._state.update { st ->
             val nextDisliked = st.dislikedArtistIds.toMutableSet()
             val nextLiked = st.likedArtistIds.toMutableSet()
@@ -269,7 +271,33 @@ internal class LibraryController(
                 nextDisliked.add(artistId)
                 nextLiked.remove(artistId)
             }
-            st.copy(dislikedArtistIds = nextDisliked, likedArtistIds = nextLiked)
+            val nextListPage = if (currentlyDisliked && st.listPage.target == "dislikes") {
+                st.listPage.copy(
+                    dislikedArtists = st.listPage.dislikedArtists.filterNot { it.id == artistId },
+                )
+            } else {
+                st.listPage
+            }
+            val nextCachedListPages = if (currentlyDisliked) {
+                val cachedDislikes = st.cachedListPages["dislikes"]
+                if (cachedDislikes != null) {
+                    st.cachedListPages + (
+                        "dislikes" to cachedDislikes.copy(
+                            dislikedArtists = cachedDislikes.dislikedArtists.filterNot { it.id == artistId },
+                        )
+                    )
+                } else {
+                    st.cachedListPages
+                }
+            } else {
+                st.cachedListPages
+            }
+            st.copy(
+                dislikedArtistIds = nextDisliked,
+                likedArtistIds = nextLiked,
+                listPage = nextListPage,
+                cachedListPages = nextCachedListPages,
+            )
         }
         if (uid.isNotEmpty()) {
             store.scope.launch {
@@ -282,7 +310,22 @@ internal class LibraryController(
                         val revertLiked = st.likedArtistIds.toMutableSet()
                         if (currentlyDisliked) revertDisliked.add(artistId) else revertDisliked.remove(artistId)
                         if (wasLiked) revertLiked.add(artistId)
-                        st.copy(dislikedArtistIds = revertDisliked, likedArtistIds = revertLiked)
+                        val revertedListPage = if (currentlyDisliked && st.listPage.target == "dislikes") {
+                            st.listPage.copy(dislikedArtists = previousListDislikedArtists)
+                        } else {
+                            st.listPage
+                        }
+                        val revertedCached = if (currentlyDisliked && previousCachedDislikes != null) {
+                            st.cachedListPages + ("dislikes" to previousCachedDislikes)
+                        } else {
+                            st.cachedListPages
+                        }
+                        st.copy(
+                            dislikedArtistIds = revertDisliked,
+                            likedArtistIds = revertLiked,
+                            listPage = revertedListPage,
+                            cachedListPages = revertedCached,
+                        )
                     }
                     store.showToast(err.message ?: store.strings.artistDislikeUpdateFailed)
                 }

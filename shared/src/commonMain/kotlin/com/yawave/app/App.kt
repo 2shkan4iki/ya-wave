@@ -257,6 +257,8 @@ fun App() {
                                         is AppRoute.Grid -> GridPage(route.title, route.cards, uiState, appStore, narrow)
                                         AppRoute.Chart -> ChartPage(uiState, appStore, narrow)
                                         AppRoute.History -> HistoryPage(uiState, appStore, narrow)
+                                        AppRoute.Profile -> Unit
+                                        is AppRoute.ArtistFamiliar -> Unit
                                         is AppRoute.Landing -> LandingPage(route.skeletonId, route.title.ifEmpty { strings.navSectionFallback }, uiState, appStore, narrow)
                                     }
                                 }

@@ -26,6 +26,7 @@ import com.yawave.app.network.JsonParsers.s
 import com.yawave.app.network.JsonParsers.strOf
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Artist
+import com.yawave.app.network.model.ArtistFamiliarData
 import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.ChartTrack
@@ -429,6 +430,25 @@ suspend fun YaMusicApi.artistFamiliar(id: String): Result<List<Track>> = runCatc
         }
     }
     out
+}
+
+/** Detailed familiar-you data for an artist: collection tracks, collection albums, and My Vibe tracks. */
+suspend fun YaMusicApi.artistFamiliarDetailed(id: String): Result<ArtistFamiliarData> = runCatching {
+    val v = getRaw("/artists/$id/familiar-you?waveTracksLimit=100&collectionTracksLimit=100&collectionAlbumsLimit=20")
+    val collectionTracks = v.pointer("/collection/tracks").asArr().orEmpty()
+        .mapNotNull { x -> parseTrack(x.asObj()?.get("track") ?: x) }
+        .distinctBy { it.id }
+    val collectionAlbums = v.pointer("/collection/albums").asArr().orEmpty()
+        .mapNotNull { x -> parseAlbum(x.asObj()?.get("album") ?: x) }
+        .distinctBy { it.id }
+    val waveTracks = v.pointer("/wave/tracks").asArr().orEmpty()
+        .mapNotNull { x -> parseTrack(x.asObj()?.get("track") ?: x) }
+        .distinctBy { it.id }
+    ArtistFamiliarData(
+        collectionTracks = collectionTracks,
+        collectionAlbums = collectionAlbums,
+        waveTracks = waveTracks,
+    )
 }
 
 suspend fun YaMusicApi.artistTracks(id: String): Result<List<Track>> = runCatching {

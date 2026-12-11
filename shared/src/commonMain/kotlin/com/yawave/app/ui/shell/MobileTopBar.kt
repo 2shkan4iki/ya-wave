@@ -100,6 +100,8 @@ private fun defaultMobileRouteTitle(
     is AppRoute.Grid -> route.title
     AppRoute.Chart -> strings.chart
     AppRoute.History -> strings.listeningHistory
+    AppRoute.Profile -> strings.navProfile
+    is AppRoute.ArtistFamiliar -> route.artistName.ifBlank { strings.familiarToYou }
     is AppRoute.Landing -> route.title.ifBlank { strings.navSectionFallback }
 }
 

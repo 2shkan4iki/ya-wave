@@ -792,7 +792,15 @@ class AppStore(
     }
 
     fun selectCollectionSectionTab(index: Int) {
-        _state.update { it.copy(collectionSection = it.collectionSection.copy(selectedTab = index)) }
+        _state.update { st ->
+            val updated = st.collectionSection.copy(selectedTab = index)
+            val nextCached = if (updated.block.isNotBlank()) {
+                st.cachedCollectionSections.putBounded(updated.block, updated)
+            } else {
+                st.cachedCollectionSections
+            }
+            st.copy(collectionSection = updated, cachedCollectionSections = nextCached)
+        }
     }
 
     fun back() {
@@ -809,15 +817,30 @@ class AppStore(
         }
     }
 
+    fun backInstant() {
+        router.back()?.let { next ->
+            if (next == AppRoute.Search && _state.value.search.query.isNotEmpty()) {
+                pagesController.updateSearchQuery("")
+            }
+            applyRoute(next, NavDirection.Back, skipAnimation = true)
+        }
+    }
+
     fun forward() {
         router.forward()?.let { applyRoute(it, NavDirection.Forward) }
     }
 
-    private fun applyRoute(route: AppRoute, direction: NavDirection = NavDirection.Tab) {
+    private fun applyRoute(
+        route: AppRoute,
+        direction: NavDirection = NavDirection.Tab,
+        skipAnimation: Boolean = false,
+    ) {
         _state.update {
             it.copy(
                 route = route,
+                previousRoute = router.previousRoute,
                 navDirection = direction,
+                skipNextRouteAnimation = skipAnimation,
                 canBack = router.canBack,
                 canForward = router.canForward,
                 activeModal = null,
@@ -838,6 +861,7 @@ class AppStore(
             is AppRoute.CollectionSection -> loadCollectionSection(route.block, route.title)
             is AppRoute.ListPage -> loadListPage(route.target, route.title)
             is AppRoute.Artist -> loadArtist(route.id)
+            is AppRoute.ArtistFamiliar -> loadArtistFamiliar(route.artistId, route.artistName)
             AppRoute.Artists -> {
                 if (_state.value.collection.data == null && !_state.value.collection.loading) {
                     loadCollection()
@@ -847,7 +871,7 @@ class AppStore(
             AppRoute.Chart -> loadChart()
             AppRoute.History -> loadHistory()
             is AppRoute.Landing -> loadLanding(route.skeletonId)
-            AppRoute.Settings, is AppRoute.SettingsDetail, is AppRoute.Grid -> Unit
+            AppRoute.Profile, AppRoute.Settings, is AppRoute.SettingsDetail, is AppRoute.Grid -> Unit
         }
     }
 
@@ -2045,6 +2069,8 @@ class AppStore(
     internal fun loadListPage(target: String, fallbackTitle: String) = pagesController.loadListPage(target, fallbackTitle)
     fun playArtist(artistId: String, artistName: String = "") = pagesController.playArtist(artistId, artistName)
     internal fun loadArtist(id: String) = pagesController.loadArtist(id)
+    fun loadArtistFamiliar(artistId: String, artistName: String = "") =
+        pagesController.loadArtistFamiliar(artistId, artistName)
     internal fun loadMyArtists() = pagesController.loadMyArtists()
     fun loadLanding(skeletonId: String) = pagesController.loadLanding(skeletonId)
     fun selectLandingTab(skeletonId: String, tabIndex: Int) = pagesController.selectLandingTab(skeletonId, tabIndex)

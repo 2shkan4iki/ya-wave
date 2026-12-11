@@ -349,6 +349,12 @@ data class ArtistFull(
     val release: Card? = null,
 )
 
+data class ArtistFamiliarData(
+    val collectionTracks: List<Track> = emptyList(),
+    val collectionAlbums: List<Album> = emptyList(),
+    val waveTracks: List<Track> = emptyList(),
+)
+
 // ---------- Landing models ----------
 
 data class BlockDef(
