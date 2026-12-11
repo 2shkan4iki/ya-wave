@@ -10,8 +10,10 @@ import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readAvailable
+import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.FloatVar
+import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.ObjCObjectVar
 import kotlinx.cinterop.ShortVar
 import kotlinx.cinterop.StableRef
@@ -27,6 +29,7 @@ import kotlinx.cinterop.set
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,6 +43,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionCategoryPlayback
 import platform.AVFAudio.AVAudioSessionInterruptionNotification
@@ -85,6 +89,7 @@ import platform.AVFoundation.tracks
 import platform.AVFoundation.tracksWithMediaType
 import platform.AVFoundation.volume
 import platform.CoreAudioTypes.AudioBufferList
+import platform.CoreAudioTypes.kAudioFormatFlagIsAlignedHigh
 import platform.CoreAudioTypes.kAudioFormatFlagIsFloat
 import platform.CoreAudioTypes.kAudioFormatFlagIsNonInterleaved
 import platform.CoreAudioTypes.kAudioFormatFlagIsSignedInteger
@@ -208,7 +213,7 @@ internal class IosAudioPlayer : AudioPlayer {
 
         val fadeSec = durationSec.coerceIn(0.5f, 12f)
         incomingDjMode = djMode
-        incomingFadeFactor = if (djMode) 1f else 0.01f
+        incomingFadeFactor = 0f
         if (djMode) {
             prevTap?.setCrossoverGains(1f, 1f, 1f)
         }
@@ -218,6 +223,7 @@ internal class IosAudioPlayer : AudioPlayer {
             userAgent = userAgent,
             autoPlay = true,
             expectFlac = expectFlac,
+            probeTimeoutMs = 800L,
         )
         startCrossfadeRamp(gen = gen, fadeSec = fadeSec, djMode = djMode)
     }
@@ -227,6 +233,7 @@ internal class IosAudioPlayer : AudioPlayer {
         userAgent: String,
         autoPlay: Boolean,
         expectFlac: Boolean,
+        probeTimeoutMs: Long = 1_500L,
     ): Long {
         val gen = ++loadGeneration
         prepareJob?.cancel()
@@ -274,7 +281,7 @@ internal class IosAudioPlayer : AudioPlayer {
         // AVURLAsset receives an explicit audio MIME type instead of failing with "Cannot Open".
         player?.pause()
         prepareJob = scope.launch {
-            val probed = probeRemoteFormat(url, userAgent, expectFlac)
+            val probed = probeRemoteFormat(url, userAgent, expectFlac, probeTimeoutMs)
             if (gen != loadGeneration) return@launch
             currentDetectedFormat = probed
             attachAndStartItem(
@@ -335,12 +342,12 @@ internal class IosAudioPlayer : AudioPlayer {
                         inTap.setCrossoverGains(inLo, inMid, inHi)
                         incomingFadeFactor = 1f
                     } else {
-                        incomingFadeFactor = (0.35f * inLo + 0.35f * inMid + 0.30f * inHi).coerceIn(0.01f, 1f)
+                        incomingFadeFactor = (0.35f * inLo + 0.35f * inMid + 0.30f * inHi).coerceIn(0f, 1f)
                     }
                     player?.volume = baseVol * incomingFadeFactor
                 } else {
                     val outGain = kotlin.math.cos(p.toDouble() * kotlin.math.PI * 0.5).toFloat().coerceIn(0f, 1f)
-                    val inGain = kotlin.math.sin(p.toDouble() * kotlin.math.PI * 0.5).toFloat().coerceIn(0.01f, 1f)
+                    val inGain = kotlin.math.sin(p.toDouble() * kotlin.math.PI * 0.5).toFloat().coerceIn(0f, 1f)
                     outgoingPlayer?.volume = baseVol * outGain
                     incomingFadeFactor = inGain
                     player?.volume = baseVol * incomingFadeFactor
@@ -351,7 +358,7 @@ internal class IosAudioPlayer : AudioPlayer {
                 activeTapState?.clearCrossover()
                 incomingFadeFactor = 1f
                 incomingDjMode = false
-                player?.volume = loudness.gainFor(volume)
+                player?.volume = if (muted) 0f else loudness.gainFor(volume)
                 releaseOutgoingPlayer()
             }
         }
@@ -364,7 +371,7 @@ internal class IosAudioPlayer : AudioPlayer {
         incomingDjMode = false
         activeTapState?.clearCrossover()
         releaseOutgoingPlayer()
-        player?.volume = loudness.gainFor(volume)
+        player?.volume = if (muted) 0f else loudness.gainFor(volume)
     }
 
     private fun releaseOutgoingPlayer() {
@@ -407,8 +414,22 @@ internal class IosAudioPlayer : AudioPlayer {
             player = it
         }
         avPlayer.replaceCurrentItemWithPlayerItem(item)
-        avPlayer.volume = loudness.gainFor(volume) * incomingFadeFactor
+        avPlayer.volume = if (muted) 0f else loudness.gainFor(volume) * incomingFadeFactor
         avPlayer.muted = muted
+
+        if (attachBeatAudioTap(item)) {
+            audioTapAttachedGen = gen
+        } else {
+            item.asset.loadValuesAsynchronouslyForKeys(listOf("tracks")) {
+                scope.launch {
+                    if (gen != loadGeneration || audioTapAttachedGen == gen) return@launch
+                    if (player?.currentItem !== item) return@launch
+                    if (attachBeatAudioTap(item)) {
+                        audioTapAttachedGen = gen
+                    }
+                }
+            }
+        }
 
         endObserver = NSNotificationCenter.defaultCenter.addObserverForName(
             name = AVPlayerItemDidPlayToEndTimeNotification,
@@ -453,36 +474,43 @@ internal class IosAudioPlayer : AudioPlayer {
         url: String,
         userAgent: String,
         expectFlac: Boolean,
+        timeoutMs: Long = 1_500L,
     ): DetectedAudioFormat? = withContext(Dispatchers.Default) {
         val fallback = if (expectFlac) {
             DetectedAudioFormat("audio/flac", "flac")
         } else {
             DetectedAudioFormat("audio/mpeg", "mp3")
         }
-        runCatching {
-            val resp = httpClient.get(url) {
-                header(HttpHeaders.Range, "bytes=0-15")
-                if (userAgent.isNotBlank()) {
-                    header(HttpHeaders.UserAgent, userAgent)
+        val result = withTimeoutOrNull(timeoutMs) {
+            runCatching {
+                val resp = httpClient.get(url) {
+                    header(HttpHeaders.Range, "bytes=0-15")
+                    if (userAgent.isNotBlank()) {
+                        header(HttpHeaders.UserAgent, userAgent)
+                    }
                 }
+                if (!resp.status.isSuccess()) return@runCatching fallback
+                val ct = resp.headers[HttpHeaders.ContentType]
+                if (!isGenericBinaryContentType(ct)) {
+                    return@runCatching null
+                }
+                val channel = resp.bodyAsChannel()
+                val buf = ByteArray(16)
+                var total = 0
+                while (total < buf.size) {
+                    val n = channel.readAvailable(buf, total, buf.size - total)
+                    if (n <= 0) break
+                    total += n
+                }
+                channel.cancel(null)
+                val bytes = if (total == buf.size) buf else buf.copyOf(total)
+                detectAudioFormatFromMagic(bytes) ?: fallback
+            }.getOrElse { err ->
+                if (err is CancellationException) throw err
+                fallback
             }
-            if (!resp.status.isSuccess()) return@runCatching fallback
-            val ct = resp.headers[HttpHeaders.ContentType]
-            if (!isGenericBinaryContentType(ct)) {
-                return@runCatching null
-            }
-            val channel = resp.bodyAsChannel()
-            val buf = ByteArray(16)
-            var total = 0
-            while (total < buf.size) {
-                val n = channel.readAvailable(buf, total, buf.size - total)
-                if (n <= 0) break
-                total += n
-            }
-            channel.cancel(null)
-            val bytes = if (total == buf.size) buf else buf.copyOf(total)
-            detectAudioFormatFromMagic(bytes) ?: fallback
-        }.getOrDefault(fallback)
+        }
+        result ?: fallback
     }
 
     private fun tryFallbackDownload(gen: Long, originalError: String): Boolean {
@@ -641,12 +669,12 @@ internal class IosAudioPlayer : AudioPlayer {
 
     override fun setVolume(volume: Float) {
         this.volume = volume.coerceIn(0f, 1f)
-        player?.volume = loudness.gainFor(this.volume) * incomingFadeFactor
+        player?.volume = if (muted) 0f else loudness.gainFor(this.volume) * incomingFadeFactor
     }
 
     override fun setLoudness(loudness: AudioLoudness) {
         this.loudness = loudness
-        player?.volume = loudness.gainFor(this.volume) * incomingFadeFactor
+        player?.volume = if (muted) 0f else loudness.gainFor(this.volume) * incomingFadeFactor
     }
 
     override fun setEqualizer(settings: AudioEqSettings) {
@@ -660,6 +688,7 @@ internal class IosAudioPlayer : AudioPlayer {
         this.muted = muted
         player?.muted = muted
         outgoingPlayer?.muted = muted
+        player?.volume = if (muted) 0f else loudness.gainFor(this.volume) * incomingFadeFactor
     }
 
     override fun release() {
@@ -881,6 +910,7 @@ internal class IosAudioPlayer : AudioPlayer {
                         channels = desc.mChannelsPerFrame.toInt(),
                         formatFlags = desc.mFormatFlags,
                         bitsPerChannel = desc.mBitsPerChannel.toInt(),
+                        bytesPerFrame = desc.mBytesPerFrame.toInt(),
                     )
                 }
                 unprepare = staticCFunction { tap ->
@@ -966,8 +996,10 @@ private class IosAudioTapState(
     @kotlin.concurrent.Volatile
     var isPrepared: Boolean = false
         private set
+    private val initialNormalizedEq: AudioEqSettings = initialEq.normalized()
     @kotlin.concurrent.Volatile
-    private var pendingEqSettings: AudioEqSettings = initialEq.normalized()
+    private var pendingEqSettings: AudioEqSettings = initialNormalizedEq
+    private var appliedEqSettings: AudioEqSettings = initialNormalizedEq
     @kotlin.concurrent.Volatile
     private var crossoverActive: Boolean = false
     @kotlin.concurrent.Volatile
@@ -982,9 +1014,14 @@ private class IosAudioTapState(
     private var isFloat: Boolean = true
     private var isNonInterleaved: Boolean = true
     private var isSignedInt16: Boolean = false
+    private var isSignedInt24Packed: Boolean = false
+    private var isSignedInt32: Boolean = false
+    private var int32MaxScale: Double = 2_147_483_648.0
+    private var int32MaxClip: Long = Int.MAX_VALUE.toLong()
+    private var int32MinClip: Long = Int.MIN_VALUE.toLong()
     private var bassMeter: BassMeter = BassMeter(sampleRate = 44_100f, channels = 2)
     private var eqProcessor: AudioEqProcessor = AudioEqProcessor(sampleRate = 44_100f, channels = 2).apply {
-        update(initialEq)
+        update(initialNormalizedEq)
     }
     private var crossover: ThreeBandCrossover = ThreeBandCrossover(sampleRate = 44_100.0, channels = 2)
     private var ch0Scratch: FloatArray = FloatArray(2048)
@@ -1009,18 +1046,35 @@ private class IosAudioTapState(
         crossHighGain = 1f
     }
 
-    fun onPrepare(sampleRate: Double, channels: Int, formatFlags: UInt, bitsPerChannel: Int) {
+    fun onPrepare(
+        sampleRate: Double,
+        channels: Int,
+        formatFlags: UInt,
+        bitsPerChannel: Int,
+        bytesPerFrame: Int,
+    ) {
         val sr = if (sampleRate < 8_000.0) 44_100.0 else sampleRate
         val ch = channels.coerceAtLeast(1)
         this.sampleRate = sr
         this.channels = ch
         this.isFloat = (formatFlags and kAudioFormatFlagIsFloat) != 0u
         this.isNonInterleaved = (formatFlags and kAudioFormatFlagIsNonInterleaved) != 0u
-        this.isSignedInt16 = (formatFlags and kAudioFormatFlagIsSignedInteger) != 0u && bitsPerChannel == 16
+        val isSignedInt = (formatFlags and kAudioFormatFlagIsSignedInteger) != 0u
+        val rawBytesPerSample = if (isNonInterleaved) bytesPerFrame else (bytesPerFrame / ch)
+        val bytesPerSample = if (rawBytesPerSample > 0) rawBytesPerSample else (bitsPerChannel + 7) / 8
+        this.isSignedInt16 = isSignedInt && bitsPerChannel == 16
+        this.isSignedInt24Packed = isSignedInt && bitsPerChannel == 24 && bytesPerSample == 3
+        this.isSignedInt32 = isSignedInt && (bitsPerChannel == 32 || (bitsPerChannel == 24 && bytesPerSample == 4))
+        val isLowAligned24In32 = bitsPerChannel == 24 && (formatFlags and kAudioFormatFlagIsAlignedHigh) == 0u
+        this.int32MaxScale = if (isLowAligned24In32) 8_388_608.0 else 2_147_483_648.0
+        this.int32MaxClip = if (isLowAligned24In32) 8_388_607L else Int.MAX_VALUE.toLong()
+        this.int32MinClip = if (isLowAligned24In32) -8_388_608L else Int.MIN_VALUE.toLong()
         this.bassMeter = BassMeter(sampleRate = sr.toFloat(), channels = ch)
+        val currentEq = pendingEqSettings
         this.eqProcessor = AudioEqProcessor(sampleRate = sr.toFloat(), channels = ch).apply {
-            update(pendingEqSettings)
+            update(currentEq)
         }
+        this.appliedEqSettings = currentEq
         this.crossover = ThreeBandCrossover(sampleRate = sr, channels = ch)
         this.isPrepared = true
     }
@@ -1039,7 +1093,10 @@ private class IosAudioTapState(
         if (numBuffers <= 0 || frames <= 0) return
 
         val eq = pendingEqSettings
-        eqProcessor.update(eq)
+        if (eq !== appliedEqSettings && eq != appliedEqSettings) {
+            eqProcessor.update(eq)
+            appliedEqSettings = eq
+        }
         val applyEq = eq.enabled
         val applyCross = crossoverActive
         val loG = crossLowGain
@@ -1162,6 +1219,144 @@ private class IosAudioTapState(
                 }
                 bassMeter.processFloatBuffer(ch0Scratch, null, frames)
             }
+        } else if (isSignedInt32) {
+            val chCount = if (isNonInterleaved) 1 else list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels)
+            val scale = int32MaxScale
+            val maxClip = int32MaxClip
+            val minClip = int32MinClip
+            val clipScale = maxClip.toDouble()
+            if (modifySamples) {
+                if (isNonInterleaved) {
+                    for (b in 0 until numBuffers) {
+                        val ptr = list.mBuffers[b].mData?.reinterpret<IntVar>() ?: continue
+                        val ch = b.coerceAtMost(channels - 1)
+                        for (i in 0 until frames) {
+                            var s = (ptr[i].toDouble() / scale).toFloat()
+                            if (applyEq) s = eqProcessor.processSample(s, ch)
+                            if (applyCross) s = crossover.process(ch, s, loG, midG, hiG)
+                            val q = (s.coerceIn(-1f, 1f).toDouble() * clipScale).toLong()
+                                .coerceIn(minClip, maxClip).toInt()
+                            ptr[i] = q
+                        }
+                    }
+                } else {
+                    val ptr = list.mBuffers[0].mData?.reinterpret<IntVar>() ?: return
+                    var idx = 0
+                    for (f in 0 until frames) {
+                        for (c in 0 until chCount) {
+                            var s = (ptr[idx].toDouble() / scale).toFloat()
+                            if (applyEq) s = eqProcessor.processSample(s, c)
+                            if (applyCross) s = crossover.process(c, s, loG, midG, hiG)
+                            val q = (s.coerceIn(-1f, 1f).toDouble() * clipScale).toLong()
+                                .coerceIn(minClip, maxClip).toInt()
+                            ptr[idx] = q
+                            idx++
+                        }
+                    }
+                }
+            }
+            if (publishBeat) {
+                val ptr0 = list.mBuffers[0].mData?.reinterpret<IntVar>() ?: return
+                if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
+                if (isNonInterleaved) {
+                    val ptr1 = if (numBuffers >= 2) list.mBuffers[1].mData?.reinterpret<IntVar>() else null
+                    for (i in 0 until frames) {
+                        val s0 = (ptr0[i].toDouble() / scale).toFloat()
+                        ch0Scratch[i] = if (ptr1 != null) {
+                            0.5f * (s0 + (ptr1[i].toDouble() / scale).toFloat())
+                        } else {
+                            s0
+                        }
+                    }
+                } else {
+                    var idx = 0
+                    for (i in 0 until frames) {
+                        val s0 = (ptr0[idx].toDouble() / scale).toFloat()
+                        ch0Scratch[i] = if (chCount >= 2) {
+                            0.5f * (s0 + (ptr0[idx + 1].toDouble() / scale).toFloat())
+                        } else {
+                            s0
+                        }
+                        idx += chCount
+                    }
+                }
+                bassMeter.processFloatBuffer(ch0Scratch, null, frames)
+            }
+        } else if (isSignedInt24Packed) {
+            val chCount = if (isNonInterleaved) 1 else list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels)
+            if (modifySamples) {
+                if (isNonInterleaved) {
+                    for (b in 0 until numBuffers) {
+                        val ptr = list.mBuffers[b].mData?.reinterpret<ByteVar>() ?: continue
+                        val ch = b.coerceAtMost(channels - 1)
+                        var byteIdx = 0
+                        for (i in 0 until frames) {
+                            var s = readInt24Le(ptr, byteIdx) / 8_388_608f
+                            if (applyEq) s = eqProcessor.processSample(s, ch)
+                            if (applyCross) s = crossover.process(ch, s, loG, midG, hiG)
+                            val q = (s.coerceIn(-1f, 1f) * 8_388_607f).toInt().coerceIn(-8_388_608, 8_388_607)
+                            writeInt24Le(ptr, byteIdx, q)
+                            byteIdx += 3
+                        }
+                    }
+                } else {
+                    val ptr = list.mBuffers[0].mData?.reinterpret<ByteVar>() ?: return
+                    var byteIdx = 0
+                    for (f in 0 until frames) {
+                        for (c in 0 until chCount) {
+                            var s = readInt24Le(ptr, byteIdx) / 8_388_608f
+                            if (applyEq) s = eqProcessor.processSample(s, c)
+                            if (applyCross) s = crossover.process(c, s, loG, midG, hiG)
+                            val q = (s.coerceIn(-1f, 1f) * 8_388_607f).toInt().coerceIn(-8_388_608, 8_388_607)
+                            writeInt24Le(ptr, byteIdx, q)
+                            byteIdx += 3
+                        }
+                    }
+                }
+            }
+            if (publishBeat) {
+                val ptr0 = list.mBuffers[0].mData?.reinterpret<ByteVar>() ?: return
+                if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
+                if (isNonInterleaved) {
+                    val ptr1 = if (numBuffers >= 2) list.mBuffers[1].mData?.reinterpret<ByteVar>() else null
+                    var byteIdx = 0
+                    for (i in 0 until frames) {
+                        val s0 = readInt24Le(ptr0, byteIdx) / 8_388_608f
+                        ch0Scratch[i] = if (ptr1 != null) {
+                            0.5f * (s0 + readInt24Le(ptr1, byteIdx) / 8_388_608f)
+                        } else {
+                            s0
+                        }
+                        byteIdx += 3
+                    }
+                } else {
+                    val frameStride = chCount * 3
+                    var byteIdx = 0
+                    for (i in 0 until frames) {
+                        val s0 = readInt24Le(ptr0, byteIdx) / 8_388_608f
+                        ch0Scratch[i] = if (chCount >= 2) {
+                            0.5f * (s0 + readInt24Le(ptr0, byteIdx + 3) / 8_388_608f)
+                        } else {
+                            s0
+                        }
+                        byteIdx += frameStride
+                    }
+                }
+                bassMeter.processFloatBuffer(ch0Scratch, null, frames)
+            }
         }
+    }
+
+    private fun readInt24Le(ptr: CPointer<ByteVar>, byteIdx: Int): Int {
+        val b0 = ptr[byteIdx].toInt() and 0xFF
+        val b1 = ptr[byteIdx + 1].toInt() and 0xFF
+        val b2 = ptr[byteIdx + 2].toInt()
+        return (b2 shl 16) or (b1 shl 8) or b0
+    }
+
+    private fun writeInt24Le(ptr: CPointer<ByteVar>, byteIdx: Int, value: Int) {
+        ptr[byteIdx] = (value and 0xFF).toByte()
+        ptr[byteIdx + 1] = ((value ushr 8) and 0xFF).toByte()
+        ptr[byteIdx + 2] = ((value ushr 16) and 0xFF).toByte()
     }
 }

@@ -107,6 +107,45 @@ class IosAuditFixesTest {
     }
 
     @Test
+    fun syncRouteUpdatesStateAndRouterAfterIntermediatePop() = runTest {
+        val api = mockSlowSearchApi(0L)
+        val store = AppStore(api = api, scope = backgroundScope)
+        store.navigate(AppRoute.Wave)
+        store.navigate(AppRoute.Collection)
+        store.navigate(AppRoute.Artist("123"))
+        store.navigate(AppRoute.ListPage("album:456", "Album"))
+        // Switch tab and return so global history has another tab between entries
+        store.navigate(AppRoute.Search)
+        store.navigate(AppRoute.ListPage("album:456", "Album"))
+
+        // SwiftUI pops intermediate route back to Artist("123") inside Collection tab
+        store.syncRoute(AppRoute.Artist("123"))
+        assertEquals(AppRoute.Artist("123"), store.state.value.route)
+        assertEquals(NavDirection.Back, store.state.value.navDirection)
+
+        // Calling syncRoute again with the already-active route is a safe no-op
+        store.syncRoute(AppRoute.Artist("123"))
+        assertEquals(AppRoute.Artist("123"), store.state.value.route)
+
+        api.close()
+    }
+
+    @Test
+    fun effectiveCrossfadeDurationPrefersActualPlayerDurationWhenPositive() {
+        // Actual stream shorter than metadata duration
+        assertEquals(150f, effectiveCrossfadeDurationSec(reportedDurationSec = 150f, metadataDurationSec = 180f))
+        // Actual stream longer than metadata duration
+        assertEquals(205f, effectiveCrossfadeDurationSec(reportedDurationSec = 205f, metadataDurationSec = 180f))
+        // Fallback to metadata when player hasn't reported duration yet or value is invalid
+        assertEquals(180f, effectiveCrossfadeDurationSec(reportedDurationSec = 0f, metadataDurationSec = 180f))
+        assertEquals(180f, effectiveCrossfadeDurationSec(reportedDurationSec = -5f, metadataDurationSec = 180f))
+        assertEquals(180f, effectiveCrossfadeDurationSec(reportedDurationSec = Float.NaN, metadataDurationSec = 180f))
+        assertEquals(180f, effectiveCrossfadeDurationSec(reportedDurationSec = Float.POSITIVE_INFINITY, metadataDurationSec = 180f))
+        // Negative metadata clamps to 0f
+        assertEquals(0f, effectiveCrossfadeDurationSec(reportedDurationSec = 0f, metadataDurationSec = -10f))
+    }
+
+    @Test
     fun audioEqProcessorModifiesSamplesWhenEnabled() {
         val processor = AudioEqProcessor(sampleRate = 48_000f, channels = 2)
         val boostPreset = AudioEqSettings(

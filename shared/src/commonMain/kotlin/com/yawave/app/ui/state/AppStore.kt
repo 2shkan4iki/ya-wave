@@ -594,6 +594,11 @@ class AppStore(
 
     fun syncToTabRoot(route: AppRoute) {
         if (!isTopLevelNavRoute(route)) return
+        syncRoute(route)
+    }
+
+    fun syncRoute(route: AppRoute) {
+        if (router.current == route && _state.value.route == route) return
         router.navigate(route)
         _state.update {
             it.copy(
@@ -1741,7 +1746,7 @@ class AppStore(
                         } else {
                             st.crossfadeSecs.toFloat()
                         }
-                        val dur = p.durationSec
+                        val dur = effectiveCrossfadeDurationSec(audio.durationSec, p.durationSec)
                         if (dur > 3f * fadeSec && dur - audio.positionSec <= fadeSec) {
                             val nextIdx = computeNextIndex(p, reshuffleOnWrap = true)
                             if (nextIdx != null) {
@@ -2094,3 +2099,10 @@ class AppStore(
     internal fun loadHistory() = pagesController.loadHistory()
     fun selectHistoryDay(index: Int) = pagesController.selectHistoryDay(index)
 }
+
+internal fun effectiveCrossfadeDurationSec(reportedDurationSec: Float, metadataDurationSec: Float): Float =
+    if (reportedDurationSec.isFinite() && reportedDurationSec > 0f) {
+        reportedDurationSec
+    } else {
+        metadataDurationSec.coerceAtLeast(0f)
+    }
