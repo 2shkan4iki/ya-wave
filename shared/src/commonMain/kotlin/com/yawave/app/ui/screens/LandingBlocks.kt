@@ -690,7 +690,7 @@ internal fun BigConcertCard(
                 .clip(RoundedCornerShape(14.dp)),
         ) {
             CoverImage(
-                url = card.covers.firstOrNull(),
+                url = card.covers.firstOrNull { it.isNotBlank() },
                 cornerRadius = 14.dp,
                 requestPx = 600,
                 modifier = Modifier.fillMaxSize(),
@@ -800,7 +800,7 @@ internal fun ConcertPosterCard(
                 .clip(RoundedCornerShape(14.dp)),
         ) {
             CoverImage(
-                url = card.covers.firstOrNull(),
+                url = card.covers.firstOrNull { it.isNotBlank() },
                 cornerRadius = 14.dp,
                 requestPx = 400,
                 modifier = Modifier.fillMaxSize(),

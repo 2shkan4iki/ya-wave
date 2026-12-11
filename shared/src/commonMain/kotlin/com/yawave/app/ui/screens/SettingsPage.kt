@@ -65,6 +65,7 @@ import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.state.ActiveModal
@@ -74,6 +75,7 @@ import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.Bypass451Mode
 import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.state.SloplessMode
+import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
@@ -294,6 +296,34 @@ private fun AppearanceSettingsContent(
     store: AppStore,
 ) {
     val strings = LocalStrings.current
+    val isMobile = LocalIsMobileLayout.current
+
+    if (isMobile) {
+        SettingSectionGroup(title = strings.appearance) {
+            SettingRadioGroup(
+                title = strings.themeWithMode(state.themeMode),
+                options = listOf(
+                    RadioOption(
+                        value = ThemeMode.System,
+                        title = strings.themeSystem,
+                        description = "",
+                    ),
+                    RadioOption(
+                        value = ThemeMode.Light,
+                        title = strings.themeLight,
+                        description = "",
+                    ),
+                    RadioOption(
+                        value = ThemeMode.Dark,
+                        title = strings.themeDark,
+                        description = "",
+                    ),
+                ),
+                selected = state.themeMode,
+                onSelect = store::setThemeMode,
+            )
+        }
+    }
 
     SettingSectionGroup(title = strings.settingsColorsGroup) {
         SettingItemRow(

@@ -17,7 +17,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +39,10 @@ import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileTopBarController
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+
+val LocalArtistCoverLoader = compositionLocalOf<(suspend (String) -> String?)?> { null }
 
 /**
  * Returns the deduplicated list of navigable artists (with non-blank ids) for [track],
@@ -84,6 +91,25 @@ fun ArtistPickerMenu(
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
+    val coverLoader = LocalArtistCoverLoader.current
+    val resolvedCovers = remember(artists) { mutableStateMapOf<String, String>() }
+
+    LaunchedEffect(expanded, artists, coverLoader) {
+        if (!expanded || coverLoader == null) return@LaunchedEffect
+        val missing = artists
+            .filter { it.cover.isNullOrBlank() && it.id.isNotBlank() && it.id !in resolvedCovers }
+            .distinctBy { it.id }
+        if (missing.isEmpty()) return@LaunchedEffect
+        coroutineScope {
+            missing.forEach { artist ->
+                launch {
+                    coverLoader(artist.id)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { resolvedCovers[artist.id] = it }
+                }
+            }
+        }
+    }
 
     if (isMobile) {
         YaMobileBottomSheetOverlay(
@@ -122,7 +148,7 @@ fun ArtistPickerMenu(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CoverImage(
-                            url = artist.cover,
+                            url = artist.cover?.takeIf { it.isNotBlank() } ?: resolvedCovers[artist.id],
                             size = 40.dp,
                             round = true,
                             requestPx = 120,
@@ -185,7 +211,7 @@ fun ArtistPickerMenu(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CoverImage(
-                    url = artist.cover,
+                    url = artist.cover?.takeIf { it.isNotBlank() } ?: resolvedCovers[artist.id],
                     size = 28.dp,
                     round = true,
                     requestPx = 100,

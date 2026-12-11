@@ -80,6 +80,7 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
                 t == "nonmusic" -> AppRoute.NonMusic
                 t == "collection" -> AppRoute.Collection
                 t == "liked-clips" -> AppRoute.CollectionSection(block = "liked-clips", title = title)
+                t == "new-releases" -> AppRoute.CollectionSection(block = "new-releases", title = title)
                 t == "artists" -> AppRoute.Artists
                 t == "chart" -> AppRoute.Chart
                 t == "history" -> AppRoute.History

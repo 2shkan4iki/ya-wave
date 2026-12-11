@@ -69,6 +69,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import com.yawave.app.ui.components.LocalArtistCoverLoader
 import com.yawave.app.ui.components.LocalTextInputFocusTracker
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TextInputFocusTracker
@@ -243,9 +244,16 @@ fun AppShell(
 
     val isDark = YaWaveTheme.isDark
     val waveBaseBg = if (isDark) Color.Black else colors.backgroundColorPrimaryEnabledBasic
+    val artistCoverLoader: suspend (String) -> String? = remember(store) {
+        { artistId ->
+            store.cachedArtistBrief(artistId)?.cover?.takeIf { it.isNotBlank() }
+                ?: store.fetchArtistBrief(artistId)?.cover?.takeIf { it.isNotBlank() }
+        }
+    }
     CompositionLocalProvider(
         LocalTextInputFocusTracker provides textInputFocusTracker,
         LocalTrackMenuCallbacks provides trackMenuCallbacks,
+        LocalArtistCoverLoader provides artistCoverLoader,
     ) {
         BoxWithConstraints(
             modifier = Modifier

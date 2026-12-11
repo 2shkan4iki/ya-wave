@@ -2,8 +2,10 @@ package com.yawave.app.ui.state
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.yawave.app.network.LandingParser
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.likedClips
+import com.yawave.app.network.newReleases
 import com.yawave.app.network.model.Banner
 import com.yawave.app.network.model.BlockDef
 import com.yawave.app.network.model.LBlock
@@ -35,6 +37,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -688,5 +691,164 @@ class AppStoreAndLandingTest {
         assertEquals("Трейлер недоступен", store.state.value.toast)
 
         api.close()
+    }
+
+    @Test
+    fun webTargetAndRouterMapNewReleasesInApp() {
+        assertEquals("new-releases", LandingParser.webTarget("/new-releases"))
+        assertEquals("new-releases", LandingParser.webTarget("/editorial-new-releases"))
+        assertEquals("new-releases", LandingParser.webTarget("/landing/new-releases"))
+        assertEquals("new-releases", LandingParser.webTarget("https://music.yandex.ru/new-releases"))
+        assertEquals("new-releases", LandingParser.webTarget("https://music.yandex.ru/new-releases?from=home"))
+        assertEquals(
+            AppRoute.CollectionSection(block = "new-releases", title = "Новые релизы"),
+            AppRouter.routeForTarget("new-releases", "Новые релизы"),
+        )
+    }
+
+    @Test
+    fun concertsBigExtractsCoverAndArtistAvatarFromFallbackFields() {
+        val json = Json.parseToJsonElement(
+            """
+            {
+              "items": [
+                {
+                  "data": {
+                    "concert": {
+                      "id": "c1",
+                      "concertTitle": "Artist Afisha",
+                      "city": "Москва",
+                      "images": [{"uri": "avatars.mds.yandex.net/get-afisha-images/1/2/%%"}],
+                      "artist": {"cover": {"uri": "avatars.yandex.net/get-music-content/1/2/%%"}}
+                    }
+                  }
+                },
+                {
+                  "type": "concert_item",
+                  "data": {
+                    "concert": {
+                      "id": "c2",
+                      "concertTitle": "Artist Avatar Only",
+                      "city": "Казань",
+                      "artists": [{"ogImage": "avatars.yandex.net/get-music-content/3/4/{size}"}]
+                    }
+                  }
+                },
+                {
+                  "type": "concert_item",
+                  "data": {
+                    "concert": {
+                      "id": "c3",
+                      "concertTitle": "CoverUri Field",
+                      "city": "Сочи",
+                      "coverUri": "//avatars.yandex.net/get-music-content/5/6/%%"
+                    }
+                  }
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val block = LandingParser.parseBlock("CONCERTS_BIG", json)
+        assertEquals(3, block.cards.size)
+        assertEquals(
+            listOf(
+                "https://avatars.mds.yandex.net/get-afisha-images/1/2/960x690_noncrop",
+                "avatars.yandex.net/get-music-content/1/2/%%",
+            ),
+            block.cards[0].covers,
+        )
+        assertEquals(
+            listOf("avatars.yandex.net/get-music-content/3/4/%%"),
+            block.cards[1].covers,
+        )
+        assertEquals(
+            listOf("https://avatars.yandex.net/get-music-content/5/6/%%"),
+            block.cards[2].covers,
+        )
+    }
+
+    @Test
+    fun newReleasesHydratesFromLanding3AndFallsBackToLandingBlock() = runTest {
+        val engine = MockEngine.create {
+            addHandler { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/landing3/new-releases") -> respond(
+                        content = """{"result":{"newReleases":[101,102]}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/albums") -> respond(
+                        content = """
+                            {
+                              "result": [
+                                {"id": 101, "title": "Release One", "artists": [{"id": 1, "name": "Artist 1"}]},
+                                {"id": 102, "title": "Release Two", "artists": [{"id": 2, "name": "Artist 2"}]}
+                              ]
+                            }
+                        """.trimIndent(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    else -> respond(
+                        content = """{"result":{}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine))
+        val store = AppStore(api = api, scope = backgroundScope)
+
+        store.openTarget("new-releases", "Новые релизы")
+        val settled = store.state.first { !it.collectionSection.loading && it.collectionSection.tabs.isNotEmpty() }
+        assertEquals(AppRoute.CollectionSection("new-releases", "Новые релизы"), settled.route)
+        assertEquals("Новые релизы", settled.collectionSection.title)
+        assertEquals(listOf("Release One", "Release Two"), settled.collectionSection.tabs.single().second.map { it.title })
+
+        // Verify fallback when /landing3/new-releases fails
+        val fallbackEngine = MockEngine.create {
+            addHandler { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/landing3/new-releases") -> respond(
+                        content = """{"error":{"name":"not-found"}}""",
+                        status = HttpStatusCode.NotFound,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/landing/block/new-releases") -> respond(
+                        content = """
+                            {
+                              "newReleases": [
+                                {
+                                  "album": {"id": 201, "title": "Fallback Release"},
+                                  "artists": [{"name": "Fallback Artist"}],
+                                  "releaseDate": "2026-12-01T00:00:00+03:00"
+                                }
+                              ]
+                            }
+                        """.trimIndent(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    else -> respond(
+                        content = """{"result":{}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+        }
+        val fallbackApi = YaMusicApi(HttpClient(fallbackEngine))
+        val fallbackCards = fallbackApi.newReleases().getOrThrow()
+        assertEquals(1, fallbackCards.size)
+        assertEquals("Fallback Release", fallbackCards.single().title)
+        assertEquals("Fallback Artist", fallbackCards.single().subtitle)
+        assertEquals("album:201", fallbackCards.single().target)
+
+        api.close()
+        fallbackApi.close()
     }
 }

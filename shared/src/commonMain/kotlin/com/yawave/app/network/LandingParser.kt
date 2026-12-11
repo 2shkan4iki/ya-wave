@@ -133,6 +133,19 @@ object LandingParser {
         )
     }
 
+    private fun normalizeConcertImage(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val withPlaceholder = trimmed.replace("{size}", "%%")
+        if (withPlaceholder.contains("get-afisha")) {
+            val clean = withPlaceholder
+                .removePrefix("https://")
+                .removePrefix("http://")
+                .removePrefix("//")
+            return "https://${clean.replace("%%", "960x690_noncrop")}"
+        }
+        return if (withPlaceholder.startsWith("//")) "https:$withPlaceholder" else withPlaceholder
+    }
+
     private fun concertCard(c: JsonElement): LCard {
         val inner = c.asObj()?.get("concert") ?: c
         val rating = strOf(inner, "contentRating")
@@ -143,11 +156,35 @@ object LandingParser {
         } else {
             ""
         }
+        val concertCover = listOfNotNull(
+            uri(inner, "/cover/uri"),
+            uri(c, "/cover/uri"),
+            strOf(inner, "coverUri").takeIf { it.isNotEmpty() },
+            uri(c, "/coverUri"),
+            uri(inner, "/image/uri"),
+            strOf(inner, "image").takeIf { it.isNotEmpty() },
+            strOf(inner, "imageUrl").takeIf { it.isNotEmpty() },
+            uri(inner, "/images/0/uri"),
+            inner.pointer("/images/0").asStr(),
+            uri(c, "/images/0/uri"),
+            c.pointer("/images/0").asStr(),
+        ).firstNotNullOfOrNull(::normalizeConcertImage)
+        val artistAvatar = listOfNotNull(
+            uri(inner, "/artist/cover/uri"),
+            uri(c, "/artist/cover/uri"),
+            inner.pointer("/artists/0/cover/uri").asStr(),
+            c.pointer("/artists/0/cover/uri").asStr(),
+            uri(inner, "/artist/ogImage"),
+            uri(c, "/artist/ogImage"),
+            inner.pointer("/artists/0/ogImage").asStr(),
+            c.pointer("/artists/0/ogImage").asStr(),
+        ).firstNotNullOfOrNull(::normalizeConcertImage)
+        val covers = listOfNotNull(concertCover, artistAvatar).distinct()
         return LCard(
-            title = strOf(inner, "concertTitle"),
+            title = strOf(inner, "concertTitle").ifEmpty { strOf(inner, "title") },
             subtitle = listOf("Концерт", rating).filter { it.isNotEmpty() }.joinToString(" • "),
             sub2 = strOf(inner, "city"),
-            covers = listOfNotNull(uri(inner, "/cover/uri")),
+            covers = covers,
             date = concertDate(strOf(inner, "datetime")),
             target = "concert:${strOf(inner, "id")}",
             extra = extra,
@@ -191,8 +228,8 @@ object LandingParser {
                 val link = d.pointer("/viewAllAction/weblink").asStr() ?: return null
                 LCard(title = strOf(d, "title"), target = webTarget(link))
             }
-            "concert_item" -> {
-                if (d.asObj()?.get("concert") == null) return null
+            "concert_item", "concert" -> {
+                if (d.asObj()?.get("concert") == null && d.asObj()?.get("concertTitle") == null) return null
                 concertCard(d)
             }
             "track_item" -> {
@@ -205,7 +242,7 @@ object LandingParser {
                     target = t.albumId?.let(ApiTarget::album) ?: "",
                 )
             }
-            else -> customItemCard(d)
+            else -> if (d.asObj()?.get("concert") != null) concertCard(d) else customItemCard(d)
         }
     }
 
@@ -579,6 +616,10 @@ object LandingParser {
             "/chart", "/chart/tracks" -> return "chart"
             "/non-music/bookshelf" -> return "shelf"
             "/non-music/bookshelf/new-episodes" -> return "new-episodes"
+            "/new-releases",
+            "/editorial-new-releases",
+            "/landing/new-releases",
+            "/landing/editorial-new-releases", -> return "new-releases"
             else -> {
                 if (cleanPath.startsWith("/chart/")) {
                     return "chart"

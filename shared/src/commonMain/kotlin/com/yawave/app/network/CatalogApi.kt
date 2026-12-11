@@ -239,6 +239,48 @@ suspend fun YaMusicApi.blockEntities(id: String): Result<List<Card>> = runCatchi
     cards(getRaw("/landing/block/$id/entities?page=0&pageSize=100"))
 }
 
+/** New album releases hydrated into catalog cards. */
+suspend fun YaMusicApi.newReleases(): Result<List<Card>> = runCatching {
+    val landing3Res = runCatching { get("/landing3/new-releases") }
+    val landing3Json = landing3Res.getOrNull()
+    val rawList = landing3Json?.asObj()?.get("newReleases").asArr()
+        ?: landing3Json?.pointer("/result/newReleases").asArr()
+        ?: emptyList()
+    val ids = rawList.mapNotNull { el ->
+        s(el) ?: s(el.asObj()?.get("id")) ?: s(el.pointer("/album/id"))
+    }
+    if (ids.isNotEmpty()) {
+        val resultCards = mutableListOf<Card>()
+        for (chunk in ids.chunked(100)) {
+            val batch = get("/albums", listOf("album-ids" to chunk.joinToString(",")))
+            resultCards.addAll(batch.asArr().orEmpty().mapNotNull(::parseAlbum).map(::albumCard))
+        }
+        if (resultCards.isNotEmpty()) return@runCatching resultCards
+    }
+
+    val fallbackRes = runCatching { getRaw("/landing/block/new-releases") }
+    val fallbackJson = fallbackRes.getOrNull()
+    if (fallbackJson != null) {
+        val fromBlock = LandingParser.parseBlock("NEW_RELEASES", fallbackJson).cards.map { c ->
+            Card(
+                title = c.title,
+                subtitle = c.subtitle,
+                year = c.sub2,
+                covers = c.covers.filter { it.isNotBlank() },
+                round = c.round,
+                explicit = c.explicit,
+                target = c.target,
+                kind = c.kind,
+            )
+        }
+        if (fromBlock.isNotEmpty()) return@runCatching fromBlock
+    }
+
+    landing3Res.exceptionOrNull()?.let { if (fallbackRes.isFailure) throw it }
+    fallbackRes.exceptionOrNull()?.let { throw it }
+    emptyList()
+}
+
 /** Podcast subcategory title and albums. */
 suspend fun YaMusicApi.nonmusicCategory(id: String): Result<Pair<String, List<Card>>> = runCatching {
     val v = getRaw("/non-music/category/$id/albums")

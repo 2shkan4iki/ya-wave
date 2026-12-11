@@ -46,6 +46,7 @@ import com.yawave.app.network.likedIds
 import com.yawave.app.network.likedTracks
 import com.yawave.app.network.likesCover
 import com.yawave.app.network.lyricsFor
+import com.yawave.app.network.newReleases
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Card
@@ -801,10 +802,12 @@ internal class PagesController(
     fun loadCollectionSection(block: String, title: String) {
         val existing = store._state.value.collectionSection
         if (existing.block == block && existing.loading) return
+        val resolvedTitle = if (block == "new-releases") title.ifBlank { "Новые релизы" } else title
+        val isCustomSection = block == "liked-clips" || block == "new-releases"
         val cached = store._state.value.cachedCollectionSections[block]?.takeIf {
-            it.tabs.isNotEmpty() || block == "liked-clips"
+            it.tabs.isNotEmpty() || isCustomSection
         }
-        val fallbackTabs: List<Pair<String, List<Card>>> = if (block == "liked-clips") {
+        val fallbackTabs: List<Pair<String, List<Card>>> = if (isCustomSection) {
             emptyList()
         } else {
             store._state.value.collection.data?.let { col ->
@@ -839,7 +842,7 @@ internal class PagesController(
         store._state.update {
             if (cached != null) {
                 val hydrated = cached.copy(
-                    title = title.ifBlank { cached.title },
+                    title = resolvedTitle.ifBlank { cached.title },
                     loading = false,
                     error = null,
                 )
@@ -851,7 +854,7 @@ internal class PagesController(
                 it.copy(
                     collectionSection = CollectionSectionUiState(
                         block = block,
-                        title = title,
+                        title = resolvedTitle,
                         tabs = fallbackTabs,
                         selectedTab = 0,
                         loading = true,
@@ -861,27 +864,33 @@ internal class PagesController(
             }
         }
         store.scope.launch {
-            val result = if (block == "liked-clips") {
-                val uid = store._state.value.uid
-                if (uid.isEmpty()) {
-                    Result.success(emptyList())
-                } else {
-                    store.api.likedClips(uid).map { clips ->
-                        if (clips.isEmpty()) emptyList() else listOf(title.ifBlank { store.strings.clipsTitle } to clips)
+            val result = when (block) {
+                "liked-clips" -> {
+                    val uid = store._state.value.uid
+                    if (uid.isEmpty()) {
+                        Result.success(emptyList())
+                    } else {
+                        store.api.likedClips(uid).map { clips ->
+                            if (clips.isEmpty()) emptyList() else listOf(title.ifBlank { store.strings.clipsTitle } to clips)
+                        }
                     }
                 }
-            } else {
-                store.api.collectionTabs(block)
+                "new-releases" -> {
+                    store.api.newReleases().map { cards ->
+                        if (cards.isEmpty()) emptyList() else listOf(resolvedTitle to cards)
+                    }
+                }
+                else -> store.api.collectionTabs(block)
             }
             result.onSuccess { loadedTabs ->
                 store._state.update { st ->
                     val currentOrCached = if (st.collectionSection.block == block) {
                         st.collectionSection
                     } else {
-                        st.cachedCollectionSections[block] ?: CollectionSectionUiState(block = block, title = title)
+                        st.cachedCollectionSections[block] ?: CollectionSectionUiState(block = block, title = resolvedTitle)
                     }
                     val updated = currentOrCached.copy(
-                        tabs = if (loadedTabs.isNotEmpty() || block == "liked-clips") loadedTabs else currentOrCached.tabs,
+                        tabs = if (loadedTabs.isNotEmpty() || isCustomSection) loadedTabs else currentOrCached.tabs,
                         loading = false,
                         error = null,
                     )
