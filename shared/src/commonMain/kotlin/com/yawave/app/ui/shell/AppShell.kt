@@ -67,6 +67,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import com.yawave.app.network.OfflineArtwork
+import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.ui.components.AppUpdateNotificationBanner
 import com.yawave.app.ui.components.LocalArtistCoverLoader
 import com.yawave.app.ui.components.LocalTextInputFocusTracker
@@ -257,7 +259,8 @@ fun AppShell(
     val waveBaseBg = if (isDark) Color.Black else colors.backgroundColorPrimaryEnabledBasic
     val artistCoverLoader: suspend (String) -> String? = remember(store) {
         { artistId ->
-            store.cachedArtistBrief(artistId)?.cover?.takeIf { it.isNotBlank() }
+            OfflineMusicStore.artworkUri(OfflineArtwork.artistKey(artistId))
+                ?: store.cachedArtistBrief(artistId)?.cover?.takeIf { it.isNotBlank() }
                 ?: store.fetchArtistBrief(artistId)?.cover?.takeIf { it.isNotBlank() }
         }
     }

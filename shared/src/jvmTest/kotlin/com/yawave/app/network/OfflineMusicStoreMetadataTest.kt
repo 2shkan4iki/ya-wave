@@ -57,6 +57,10 @@ class OfflineMusicStoreMetadataTest {
             val localAvatar = assertNotNull(localTrack.artistList.single().cover)
             assertTrue(localAvatar.startsWith("file:"))
 
+            val offlineArtists = buildDownloadedArtists(listOf(saved))
+            assertEquals(1, offlineArtists.size)
+            assertEquals(localAvatar, offlineArtists.single().fallbackCover)
+
             val client = HttpClientFactory.create()
             try {
                 val loader = createYaWaveImageLoader(PlatformContext.INSTANCE, client)

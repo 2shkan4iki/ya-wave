@@ -2837,11 +2837,19 @@ class AppStore(
             val coverDeferred = async { coverUrl?.let { api.fetchBytes(it).getOrNull() } }
             val artistArtwork = track.artistList
                 .asSequence()
-                .filter { it.id.isNotBlank() && !it.cover.isNullOrBlank() }
+                .filter { it.id.isNotBlank() }
                 .take(4)
                 .map { artist ->
                     async {
-                        artist.id to api.fetchBytes(pic(artist.cover!!, 200)).getOrNull()
+                        val bytes: ByteArray? = if (OfflineMusicStore.artworkUri(OfflineArtwork.artistKey(artist.id)) != null) {
+                            null
+                        } else {
+                            val coverUri = artist.cover?.takeIf { it.isNotBlank() }
+                                ?: cachedArtistBrief(artist.id)?.cover?.takeIf { it.isNotBlank() }
+                                ?: fetchArtistBrief(artist.id)?.cover?.takeIf { it.isNotBlank() }
+                            coverUri?.let { api.fetchBytes(pic(it, 200)).getOrNull() }
+                        }
+                        artist.id to bytes
                     }
                 }
                 .toList()

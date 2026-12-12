@@ -52,7 +52,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yawave.app.network.OfflineAlbumMeta
+import com.yawave.app.network.OfflineArtwork
 import com.yawave.app.network.OfflineArtistSummary
+import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.model.Track
@@ -1777,11 +1779,15 @@ private fun OfflineSortIcon(
 @Composable
 private fun rememberResolvedArtistCover(artist: OfflineArtistSummary): String? {
     val coverLoader = LocalArtistCoverLoader.current
-    var resolved by remember(artist.id, artist.fallbackCover) {
-        mutableStateOf(artist.fallbackCover.takeIf { it.isNotBlank() })
+    val localCover = remember(artist.id) {
+        artist.id.takeIf { it.isNotBlank() }
+            ?.let { OfflineMusicStore.artworkUri(OfflineArtwork.artistKey(it)) }
     }
-    LaunchedEffect(artist.id, artist.fallbackCover, coverLoader) {
-        if (artist.id.isBlank() || coverLoader == null) return@LaunchedEffect
+    var resolved by remember(artist.id, artist.fallbackCover, localCover) {
+        mutableStateOf(localCover ?: artist.fallbackCover.takeIf { it.isNotBlank() })
+    }
+    LaunchedEffect(artist.id, artist.fallbackCover, localCover, coverLoader) {
+        if (localCover != null || artist.id.isBlank() || coverLoader == null) return@LaunchedEffect
         val loaded = runCatching { coverLoader(artist.id) }.getOrNull()?.takeIf { it.isNotBlank() }
         if (loaded != null) {
             resolved = loaded

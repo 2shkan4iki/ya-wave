@@ -327,18 +327,29 @@ fun buildDownloadedArtists(metas: List<OfflineTrackMeta>): List<OfflineArtistSum
             meta.artists.split(',')
                 .mapNotNull { part -> part.trim().takeIf { it.isNotEmpty() }?.let { "" to it } }
         }
-        val cover = meta.cover?.takeIf { it.isNotBlank() }.orEmpty()
-        for ((rawId, rawName) in pairs) {
+        val localTrackCover = OfflineMusicStore.artworkUri(OfflineArtwork.trackKey(meta.id))
+        val trackCover = localTrackCover ?: meta.cover?.takeIf { it.isNotBlank() }.orEmpty()
+        for ((idx, pair) in pairs.withIndex()) {
+            val (rawId, rawName) = pair
             val key = if (rawId.isNotEmpty()) "id:$rawId" else "name:${rawName.lowercase()}"
+            val localArtistCover = rawId.takeIf { it.isNotEmpty() }
+                ?.let { OfflineMusicStore.artworkUri(OfflineArtwork.artistKey(it)) }
+            val resolvedCover = localArtistCover
+                ?: meta.artistCovers.getOrNull(idx)?.takeIf { it.isNotBlank() }
+                ?: trackCover
             val acc = byKey.getOrPut(key) {
                 ArtistAcc(
                     id = rawId,
                     name = rawName.ifBlank { rawId },
-                    fallbackCover = cover,
+                    fallbackCover = resolvedCover,
                 )
             }
             if (acc.name.isBlank() && rawName.isNotBlank()) acc.name = rawName
-            if (acc.fallbackCover.isBlank() && cover.isNotBlank()) acc.fallbackCover = cover
+            if (localArtistCover != null && !acc.fallbackCover.startsWith("file:", ignoreCase = true)) {
+                acc.fallbackCover = localArtistCover
+            } else if (acc.fallbackCover.isBlank() && resolvedCover.isNotBlank()) {
+                acc.fallbackCover = resolvedCover
+            }
             if (acc.seenTrackIds.add(meta.id)) {
                 acc.trackIds.add(meta.id)
                 acc.totalDurationMs += meta.durationMs.coerceAtLeast(0L)

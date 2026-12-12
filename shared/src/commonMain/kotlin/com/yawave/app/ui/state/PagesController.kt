@@ -831,8 +831,14 @@ internal class PagesController(
             }
         if (current.offlineMode) {
             val downloadedIds = current.downloadedTracks.mapTo(HashSet()) { it.id }
+            val localArtistCover = com.yawave.app.network.OfflineMusicStore.artworkUri(
+                com.yawave.app.network.OfflineArtwork.artistKey(id),
+            )
             val page = cached?.copy(
-                data = cached.data?.copy(popular = cached.data.popular.filter { it.id in downloadedIds }),
+                data = cached.data?.copy(
+                    cover = localArtistCover ?: cached.data.cover ?: downloadedArtist?.fallbackCover?.takeIf { it.isNotBlank() },
+                    popular = cached.data.popular.filter { it.id in downloadedIds },
+                ),
                 loading = false,
                 error = null,
             )
@@ -974,10 +980,15 @@ internal class PagesController(
         if (store._state.value.offlineMode) {
             store._state.update { st ->
                 val artists = st.downloadedArtists.map { summary ->
+                    val localCover = summary.id.takeIf { it.isNotBlank() }?.let {
+                        com.yawave.app.network.OfflineMusicStore.artworkUri(
+                            com.yawave.app.network.OfflineArtwork.artistKey(it),
+                        )
+                    }
                     com.yawave.app.network.model.Artist(
                         id = summary.id,
                         name = summary.name,
-                        cover = summary.fallbackCover.takeIf { it.isNotBlank() },
+                        cover = localCover ?: summary.fallbackCover.takeIf { it.isNotBlank() },
                     )
                 }
                 st.copy(myArtists = st.myArtists.copy(artists = artists, loading = false, error = null))
