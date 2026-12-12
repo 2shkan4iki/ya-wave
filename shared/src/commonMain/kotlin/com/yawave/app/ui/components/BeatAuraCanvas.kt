@@ -74,11 +74,12 @@ fun rememberAuraClock(active: Boolean): Float {
     var timeSec by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
+        val baseTimeSec = timeSec
         var startNanos = 0L
         while (true) {
             withFrameNanos { frameNanos ->
                 if (startNanos == 0L) startNanos = frameNanos
-                timeSec = ((frameNanos - startNanos) / 1_000_000_000.0).toFloat()
+                timeSec = baseTimeSec + ((frameNanos - startNanos) / 1_000_000_000.0).toFloat()
             }
         }
     }

@@ -7,7 +7,7 @@
 #endif
 
 #ifndef SourceDir
-  #define SourceDir "..\..\desktopApp\build\compose\binaries\main\app\YaWave"
+  #define SourceDir "..\..\desktopApp\build\compose\binaries\main-release\app\YaWave"
 #endif
 
 #ifndef OutputDir

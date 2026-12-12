@@ -12,6 +12,7 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.ui.components.isTargetPinned
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -22,12 +23,14 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
@@ -42,15 +45,19 @@ class UiAndPlaybackFixesTest {
     }
 
     private fun mockApi(
+        dispatcher: CoroutineDispatcher? = null,
         onRequest: (String) -> String = { """{"result":{}}""" },
     ): YaMusicApi {
-        val engine = MockEngine { req ->
-            respond(
-                content = onRequest(req.url.encodedPath),
-                status = HttpStatusCode.OK,
-                headers = headersOf(HttpHeaders.ContentType, "application/json"),
-            )
-        }
+        val engine = MockEngine(MockEngineConfig().apply {
+            if (dispatcher != null) this.dispatcher = dispatcher
+            addHandler { req ->
+                respond(
+                    content = onRequest(req.url.encodedPath),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            }
+        })
         return YaMusicApi(HttpClient(engine))
     }
 
@@ -172,7 +179,7 @@ class UiAndPlaybackFixesTest {
 
     @Test
     fun bootstrapFallsBackToHistoryWhenNoLocalLastTrackExists() = runTest {
-        val api = mockApi { path ->
+        val api = mockApi(StandardTestDispatcher(testScheduler)) { path ->
             when {
                 path.contains("/music-history") -> """
                     {
@@ -315,7 +322,7 @@ class UiAndPlaybackFixesTest {
             lastPlayedAtMs = 5000L,
             lastSourceTitle = "Локальный плейлист",
         )
-        val api1 = mockApi { path -> if (path.contains("/tracks")) tracksResponse else """{"result":{}}""" }
+        val api1 = mockApi(StandardTestDispatcher(testScheduler)) { path -> if (path.contains("/tracks")) tracksResponse else """{"result":{}}""" }
         val store1 = AppStore(
             api = api1,
             scope = backgroundScope,
@@ -331,7 +338,7 @@ class UiAndPlaybackFixesTest {
 
         // Case 2: Ynison track is NEWER (timestampMs = 9000 > local 5000) -> adopt Ynison track & clear stale sourceTitle!
         val newerYnison = parsed.copy(timestampMs = 9000L)
-        val api2 = mockApi { path -> if (path.contains("/tracks")) tracksResponse else """{"result":{}}""" }
+        val api2 = mockApi(StandardTestDispatcher(testScheduler)) { path -> if (path.contains("/tracks")) tracksResponse else """{"result":{}}""" }
         val store2 = AppStore(
             api = api2,
             scope = backgroundScope,

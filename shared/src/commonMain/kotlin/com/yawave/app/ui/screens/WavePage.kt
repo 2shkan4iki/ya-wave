@@ -566,7 +566,7 @@ fun WavePage(
     val activeClipUrl = if (state.waveVideoClips) resolvedClipUrl else null
     val clipFrame = rememberWaveClipFrame(
         videoUrl = activeClipUrl,
-        playing = state.player.isPlaying,
+        playing = state.player.isPlaying && !state.player.fullscreenOpen,
     )
     val isDark = YaWaveTheme.isDark
     val resolvedCoverUrl = resolveCoverUrl(currentTrack?.cover, 800)
@@ -2326,6 +2326,7 @@ private fun WaveBackgroundLayers(
                     beatReactive = state.waveAuraPulse,
                     centerXFraction = centerXFraction,
                     centerYFraction = centerYFraction,
+                    active = !state.player.fullscreenOpen,
                     modifier = Modifier.fillMaxSize().alpha(auraAlpha),
                 )
             }
@@ -2339,7 +2340,7 @@ private fun WaveBackgroundLayers(
             ) {
                 val renderedNatively = WaveClipVideoSurface(
                     videoUrl = clipVideoUrl,
-                    playing = state.player.isPlaying,
+                    playing = state.player.isPlaying && !state.player.fullscreenOpen,
                     modifier = Modifier.fillMaxSize(),
                     onReadyChanged = onNativeClipReadyChanged,
                 )
@@ -2399,6 +2400,7 @@ internal fun OriginalWaveVibeCanvas(
     beatReactive: Boolean,
     centerXFraction: Float,
     centerYFraction: Float,
+    active: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val palette = remember(accentRgb) {
@@ -2422,7 +2424,8 @@ internal fun OriginalWaveVibeCanvas(
     var frameBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
     if (gpuShader != null) {
-        LaunchedEffect(gpuShader) {
+        LaunchedEffect(gpuShader, active) {
+            if (!active) return@LaunchedEffect
             var handledLikePulse = currentLikePulse
             var lastNanos = 0L
             while (isActive) {
@@ -2483,7 +2486,8 @@ internal fun OriginalWaveVibeCanvas(
             )
         }
     } else {
-        LaunchedEffect(Unit) {
+        LaunchedEffect(active) {
+            if (!active) return@LaunchedEffect
             val renderer = OriginalVibeRenderer(res = 224, grid = 2)
             var handledLikePulse = currentLikePulse
             var lastFrameAtNanos = 0L

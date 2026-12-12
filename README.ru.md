@@ -56,14 +56,21 @@ iOS: откройте `iosApp/iosApp.xcodeproj` в Xcode и запустите �
 ### Пакеты для десктопа
 
 ```bash
-./gradlew :desktopApp:packageDeb      # Debian/Ubuntu
-./gradlew :desktopApp:packageRpm      # Fedora/openSUSE
-./gradlew :desktopApp:packageDmg      # macOS
-./packaging/linux/build-appimage.sh   # AppImage
-./packaging/linux/build-arch-pkg.sh   # Arch Linux
+./gradlew :desktopApp:packageReleaseDeb  # Debian/Ubuntu
+./gradlew :desktopApp:packageReleaseRpm  # Fedora/openSUSE
+./gradlew :desktopApp:packageReleaseDmg  # macOS
+
+# AppImage и пакеты Arch Linux
+./gradlew :desktopApp:createReleaseDistributable
+DIST_DIR="desktopApp/build/compose/binaries/main-release/app/YaWave"
+VERSION="$(sed -n 's/^app\.version=//p' gradle.properties)"
+./packaging/linux/build-appimage.sh "$DIST_DIR" "$VERSION" dist/linux
+./packaging/linux/build-arch-pkg.sh "$DIST_DIR" "$VERSION" dist/linux
 ```
 
-Установщик для Windows собирается через Inno Setup из `packaging/windows/yawave.iss`.
+Из release-пакетов удаляется неиспользуемый JVM-код. В Linux установите `binutils`, чтобы также удалить неиспользуемые нативные символы. Результаты находятся в `desktopApp/build/compose/binaries/main-release/`.
+
+Для Windows выполните `:desktopApp:createReleaseDistributable`, затем соберите `packaging/windows/yawave.iss` через Inno Setup: по умолчанию он использует release-образ приложения.
 
 ## Дисклеймер
 

@@ -69,7 +69,7 @@ actual object PlatformAssetStorage {
         val path = "$root/$name"
         val data = NSData.dataWithContentsOfFile(path) ?: return null
         val length = data.length.toInt()
-        if (length <= 0) return ByteArray(0)
+        if (length <= 0) return null
         val out = ByteArray(length)
         out.usePinned { pinned ->
             memcpy(pinned.addressOf(0), data.bytes, data.length)

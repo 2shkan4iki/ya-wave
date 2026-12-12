@@ -150,6 +150,14 @@ private object AndroidProcessRuntime {
         connectivityJob = scope.launch {
             connectivityMonitor.networkAvailable.collect { available ->
                 currentStore?.updateNetworkAvailability(available)
+                val offline = settingsStorage.load().offlineMode || !available
+                if (currentStore == null) {
+                    api.offlineMode = offline
+                }
+                if (!offline) {
+                    launch { assetStore.loadSprite() }
+                    launch { assetStore.loadFonts() }
+                }
             }
         }
         assetStore = AssetStore(api.client)
@@ -283,16 +291,22 @@ fun App() {
     val audioPlayer = if (isAndroid) AndroidProcessRuntime.audioPlayer else remember { createAudioPlayer() }
     val storage = if (isAndroid) AndroidProcessRuntime.storage else remember { createTokenStorage() }
     val settingsStorage = if (isAndroid) AndroidProcessRuntime.settingsStorage else remember { createAppSettingsStorage() }
-    if (!isAndroid) {
-        LaunchedEffect(api, settingsStorage, connectivityMonitor) {
-            connectivityMonitor?.networkAvailable?.collect { available ->
-                api.offlineMode = settingsStorage.load().offlineMode || !available
-            }
-        }
-    }
     val assetStore = if (isAndroid) AndroidProcessRuntime.assetStore else remember(api) { AssetStore(api.client) }
     val sprite by assetStore.sprite.collectAsState()
     val fonts by assetStore.fonts.collectAsState()
+
+    if (!isAndroid) {
+        LaunchedEffect(api, settingsStorage, connectivityMonitor, assetStore) {
+            connectivityMonitor?.networkAvailable?.collect { available ->
+                val offline = settingsStorage.load().offlineMode || !available
+                api.offlineMode = offline
+                if (!offline) {
+                    launch { assetStore.loadSprite() }
+                    launch { assetStore.loadFonts() }
+                }
+            }
+        }
+    }
 
     setSingletonImageLoaderFactory { context ->
         createYaWaveImageLoader(context, api.client)
@@ -432,6 +446,12 @@ fun App() {
                         }
                     }
                     val uiState by appStore.state.collectAsState()
+                    LaunchedEffect(assetStore, uiState.offlineMode) {
+                        if (!uiState.offlineMode) {
+                            launch { assetStore.loadSprite() }
+                            launch { assetStore.loadFonts() }
+                        }
+                    }
                     val pendingDeepLink by DeepLinkBus.pendingUrl.collectAsState()
                     LaunchedEffect(appStore, pendingDeepLink) {
                         val url = pendingDeepLink ?: return@LaunchedEffect

@@ -83,10 +83,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Windows distributable app image
+      - name: Build Windows release app image
         shell: bash
         run: |
-          ./gradlew :desktopApp:createDistributable \
+          ./gradlew :desktopApp:createReleaseDistributable \
             -PappVersion="${{ needs.prepare.outputs.version_name }}" \
             -PappVersionCode="${{ needs.prepare.outputs.version_code }}" \
             --no-daemon
@@ -95,7 +95,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/windows | Out-Null
-          $distDir = Get-ChildItem -Path "desktopApp/build/compose/binaries/main/app" -Directory | Select-Object -First 1
+          $distDir = Get-ChildItem -Path "desktopApp/build/compose/binaries/main-release/app" -Directory | Select-Object -First 1
           if (-not $distDir) {
             throw "Distributable directory not found"
           }
@@ -151,7 +151,7 @@ jobs:
       - name: Install Linux packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y rpm fakeroot zstd
+          sudo apt-get install -y binutils rpm fakeroot zstd
 
       - name: Set up JDK 21 (Zulu)
         uses: actions/setup-java@v4
@@ -162,10 +162,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build DEB, RPM and distributable app image
+      - name: Build release DEB, RPM and app image
         run: |
           chmod +x gradlew packaging/linux/build-appimage.sh packaging/linux/build-arch-pkg.sh
-          ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:createDistributable \
+          ./gradlew :desktopApp:packageReleaseDeb :desktopApp:packageReleaseRpm :desktopApp:createReleaseDistributable \
             -PappVersion="${{ needs.prepare.outputs.version_name }}" \
             -PappVersionCode="${{ needs.prepare.outputs.version_code }}" \
             --no-daemon
@@ -173,14 +173,14 @@ jobs:
       - name: Build AppImage and Arch pkg.tar.zst
         run: |
           mkdir -p dist/linux
-          DIST_DIR="$(find desktopApp/build/compose/binaries/main/app -mindepth 1 -maxdepth 1 -type d | head -n1)"
+          DIST_DIR="$(find desktopApp/build/compose/binaries/main-release/app -mindepth 1 -maxdepth 1 -type d | head -n1)"
           test -d "$DIST_DIR"
 
           ./packaging/linux/build-appimage.sh "$DIST_DIR" "${{ needs.prepare.outputs.safe_version }}" dist/linux
           ./packaging/linux/build-arch-pkg.sh "$DIST_DIR" "${{ needs.prepare.outputs.safe_version }}" dist/linux
 
-          DEB_FILE="$(find desktopApp/build/compose/binaries -type f -name '*.deb' | head -n1)"
-          RPM_FILE="$(find desktopApp/build/compose/binaries -type f -name '*.rpm' | head -n1)"
+          DEB_FILE="$(find desktopApp/build/compose/binaries/main-release/deb -type f -name '*.deb' | head -n1)"
+          RPM_FILE="$(find desktopApp/build/compose/binaries/main-release/rpm -type f -name '*.rpm' | head -n1)"
           test -f "$DEB_FILE"
           test -f "$RPM_FILE"
           cp "$DEB_FILE" "dist/linux/ya-wave-${{ needs.prepare.outputs.safe_version }}-linux-x86_64.deb"

@@ -21,6 +21,8 @@ import android.os.Looper
 import android.os.PowerManager
 import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.audio.MediaPlaybackSnapshot
+import com.yawave.app.audio.needsMediaMetadataUpdate
+import com.yawave.app.audio.needsMediaNotificationUpdate
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -35,6 +37,10 @@ class MediaPlaybackService : Service() {
     private var mediaSession: MediaSession? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var isInForeground: Boolean = false
+    private var lastMetadataSnapshot: MediaPlaybackSnapshot? = null
+    private var lastMetadataArtwork: Bitmap? = null
+    private var lastNotificationSnapshot: MediaPlaybackSnapshot? = null
+    private var lastNotificationArtwork: Bitmap? = null
 
     private val coverExecutor = Executors.newSingleThreadExecutor()
 
@@ -128,6 +134,10 @@ class MediaPlaybackService : Service() {
         }
         mediaSession = null
         isInForeground = false
+        lastMetadataSnapshot = null
+        lastMetadataArtwork = null
+        lastNotificationSnapshot = null
+        lastNotificationArtwork = null
         super.onDestroy()
     }
 
@@ -146,9 +156,14 @@ class MediaPlaybackService : Service() {
 
         updateWakeLock(snapshot.isPlaying)
         updateMediaSession(snapshot, coverBitmap)
+        val notificationChanged = snapshot.needsMediaNotificationUpdate(
+            lastNotificationSnapshot,
+            artworkChanged = coverBitmap !== lastNotificationArtwork,
+        )
+        if (!notificationChanged && (!snapshot.isPlaying || isInForeground)) return
         val notification = buildNotification(snapshot, coverBitmap)
 
-        if (snapshot.isPlaying) {
+        val published = if (snapshot.isPlaying) {
             startForegroundCompat(notification)
         } else {
             if (isInForeground) {
@@ -161,7 +176,11 @@ class MediaPlaybackService : Service() {
                 isInForeground = false
             }
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            runCatching { nm?.notify(NOTIFICATION_ID, notification) }
+            nm?.let { runCatching { it.notify(NOTIFICATION_ID, notification) }.isSuccess } ?: false
+        }
+        if (published) {
+            lastNotificationSnapshot = snapshot
+            lastNotificationArtwork = coverBitmap
         }
     }
 
@@ -204,7 +223,7 @@ class MediaPlaybackService : Service() {
         }
     }.getOrNull()
 
-    private fun startForegroundCompat(notification: Notification) {
+    private fun startForegroundCompat(notification: Notification): Boolean =
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -216,8 +235,7 @@ class MediaPlaybackService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             isInForeground = true
-        }
-    }
+        }.isSuccess
 
     private fun stopForegroundAndSelf() {
         releaseWakeLock()
@@ -256,20 +274,28 @@ class MediaPlaybackService : Service() {
 
     private fun updateMediaSession(snapshot: MediaPlaybackSnapshot, coverBitmap: Bitmap?) {
         val session = mediaSession ?: return
-        val metadataBuilder = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, snapshot.title)
-            .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, snapshot.title)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, snapshot.artist)
-            .putString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST, snapshot.artist)
-            .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, snapshot.artist)
-            .putString(MediaMetadata.METADATA_KEY_ALBUM, snapshot.album)
-            .putLong(MediaMetadata.METADATA_KEY_DURATION, snapshot.durationMs)
-        if (coverBitmap != null) {
-            metadataBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, coverBitmap)
-            metadataBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, coverBitmap)
-            metadataBuilder.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, coverBitmap)
+        if (snapshot.needsMediaMetadataUpdate(
+                lastMetadataSnapshot,
+                artworkChanged = coverBitmap !== lastMetadataArtwork,
+            )
+        ) {
+            val metadataBuilder = MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, snapshot.title)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, snapshot.title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, snapshot.artist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST, snapshot.artist)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, snapshot.artist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, snapshot.album)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, snapshot.durationMs)
+            if (coverBitmap != null) {
+                metadataBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, coverBitmap)
+                metadataBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, coverBitmap)
+                metadataBuilder.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, coverBitmap)
+            }
+            session.setMetadata(metadataBuilder.build())
+            lastMetadataSnapshot = snapshot
+            lastMetadataArtwork = coverBitmap
         }
-        session.setMetadata(metadataBuilder.build())
 
         val actions = PlaybackState.ACTION_PLAY or
             PlaybackState.ACTION_PAUSE or

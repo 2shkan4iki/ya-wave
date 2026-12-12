@@ -1,0 +1,35 @@
+# Maintainer: Kajitsy <kajitsy@icloud.com>
+
+pkgname=ya-wave-bin
+_pkgname=ya-wave
+pkgver=1.0.0beta1
+_pkgver=1.0.0-beta.1
+pkgrel=1
+pkgdesc="Cross-platform Yandex Music client"
+arch=('x86_64')
+url="https://github.com/2shkan4iki/ya-wave"
+license=('MIT')
+depends=(
+    'alsa-lib'
+    'fontconfig'
+    'freetype2'
+    'glibc'
+    'hicolor-icon-theme'
+    'libx11'
+    'libxext'
+    'libxi'
+    'libxrender'
+    'libxtst'
+    'zlib'
+)
+provides=("${_pkgname}")
+conflicts=("${_pkgname}")
+options=('!strip' '!debug')
+source=("${_pkgname}-${_pkgver}-linux-x86_64.pkg.tar.zst::${url}/releases/download/v${_pkgver}/${_pkgname}-${_pkgver}-linux-x86_64.pkg.tar.zst")
+sha256sums=('5a9dc9c4525725558affcd7bb45d5e856cde5480f00a059f9c3a4047b7de38fa')
+
+package() {
+    cp -a "${srcdir}/opt" "${pkgdir}/"
+    cp -a "${srcdir}/usr" "${pkgdir}/"
+    chmod 755 "${pkgdir}/opt/${_pkgname}/bin/"*
+}

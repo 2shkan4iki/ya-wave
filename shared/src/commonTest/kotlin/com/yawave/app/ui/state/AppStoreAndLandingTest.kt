@@ -40,6 +40,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -139,7 +140,7 @@ class AppStoreAndLandingTest {
     @Test
     fun openTargetWithWaveSeedStartsWaveSessionWithThatSeed() = runTest {
         val requestedPaths = mutableListOf<String>()
-        val api = mockApi { path ->
+        val api = mockApi(dispatcher = StandardTestDispatcher(testScheduler)) { path ->
             requestedPaths += path
             """{"result":{"radioSessionId":"sess-1","sequence":[]}}"""
         }

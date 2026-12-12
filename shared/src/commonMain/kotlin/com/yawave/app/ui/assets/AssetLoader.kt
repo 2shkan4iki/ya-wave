@@ -289,7 +289,9 @@ class AssetStore(
         if (_sprite.value != null) return
         val bytes = withContext(Dispatchers.Default) {
             PlatformAssetStorage.readFromLocalBundle("app/icons/sprite.svg")
+                ?.takeIf { it.isNotEmpty() && it.decodeToString().take(512).contains("<svg") }
                 ?: PlatformAssetStorage.readCached("sprite.svg")
+                    ?.takeIf { it.isNotEmpty() && it.decodeToString().take(512).contains("<svg") }
                 ?: downloadSprite()
         } ?: return
 
@@ -397,8 +399,12 @@ fun createYaWaveImageLoader(
     httpClient: HttpClient,
 ): ImageLoader = ImageLoader.Builder(context)
     .memoryCache {
+        val heapBudget = MemoryCache.Builder()
+            .maxSizePercent(context, 0.08)
+            .build()
+            .maxSize
         MemoryCache.Builder()
-            .maxSizePercent(context, 0.25)
+            .maxSizeBytes(minOf(heapBudget, 24L * 1024 * 1024))
             .build()
     }
     .components {

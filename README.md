@@ -56,14 +56,21 @@ iOS: open `iosApp/iosApp.xcodeproj` in Xcode and run.
 ### Desktop packages
 
 ```bash
-./gradlew :desktopApp:packageDeb      # Debian/Ubuntu
-./gradlew :desktopApp:packageRpm      # Fedora/openSUSE
-./gradlew :desktopApp:packageDmg      # macOS
-./packaging/linux/build-appimage.sh   # AppImage
-./packaging/linux/build-arch-pkg.sh   # Arch Linux
+./gradlew :desktopApp:packageReleaseDeb  # Debian/Ubuntu
+./gradlew :desktopApp:packageReleaseRpm  # Fedora/openSUSE
+./gradlew :desktopApp:packageReleaseDmg  # macOS
+
+# Linux AppImage and Arch Linux packages
+./gradlew :desktopApp:createReleaseDistributable
+DIST_DIR="desktopApp/build/compose/binaries/main-release/app/YaWave"
+VERSION="$(sed -n 's/^app\.version=//p' gradle.properties)"
+./packaging/linux/build-appimage.sh "$DIST_DIR" "$VERSION" dist/linux
+./packaging/linux/build-arch-pkg.sh "$DIST_DIR" "$VERSION" dist/linux
 ```
 
-The Windows installer is built with Inno Setup from `packaging/windows/yawave.iss`.
+Release packages remove unused JVM code. On Linux, install `binutils` to also strip unused native symbols. Outputs are under `desktopApp/build/compose/binaries/main-release/`.
+
+For Windows, run `:desktopApp:createReleaseDistributable`, then build `packaging/windows/yawave.iss` with Inno Setup; its default source is the release app image.
 
 ## Disclaimer
 

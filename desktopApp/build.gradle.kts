@@ -1,4 +1,7 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 plugins {
     alias(libs.plugins.kotlinJvm)
@@ -32,6 +35,13 @@ val desktopPackageVersion: String = run {
 compose.desktop {
     application {
         mainClass = "com.yawave.app.MainKt"
+        buildTypes.release.proguard {
+            // The optimizer emits unverifiable Okio bytecode; retain shrinking only.
+            optimize.set(false)
+            // Keep launcher arguments short even when the app is installed in a long path.
+            joinOutputJars.set(true)
+            configurationFiles.from(project.file("proguard-rules.pro"))
+        }
 
         nativeDistributions {
             targetFormats(
@@ -61,6 +71,42 @@ compose.desktop {
                 dirChooser = true
                 shortcut = true
                 menu = true
+            }
+        }
+    }
+}
+
+// Installers consume this app image, so remove unused ELF symbols once before packaging.
+tasks.withType<AbstractJPackageTask>().configureEach {
+    if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+        targetFormat == TargetFormat.AppImage
+    ) {
+        doLast {
+            val strip = System.getenv("PATH").orEmpty().split(File.pathSeparatorChar)
+                .map { File(it, "strip") }
+                .firstOrNull { it.isFile && it.canExecute() }
+            if (strip == null) {
+                logger.lifecycle("Skipping Linux native symbol stripping: install binutils to provide strip.")
+                return@doLast
+            }
+            val image = (this as AbstractJPackageTask).destinationDir.get().asFile
+            val nativeFiles = Files.walk(image.toPath()).use { paths ->
+                paths.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+                    .map { it.toFile() }
+                    .filter { file ->
+                        file.inputStream().use { input ->
+                            input.read() == 0x7f && input.read() == 0x45 &&
+                                input.read() == 0x4c && input.read() == 0x46
+                        }
+                    }.toList()
+            }
+            if (nativeFiles.isNotEmpty()) {
+                val process = ProcessBuilder(
+                    listOf(strip.absolutePath, "--strip-unneeded") + nativeFiles.map { it.absolutePath }
+                ).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().use { it.readText() }
+                check(process.waitFor() == 0) { "Linux native symbol stripping failed: $output" }
+                logger.lifecycle("Stripped unused symbols from ${nativeFiles.size} Linux native files.")
             }
         }
     }
