@@ -43,6 +43,9 @@ data class AudioPlaybackState(
     val durationSec: Float = 0f,
     val audioCodec: String = "",
     val error: String? = null,
+    val buffering: Boolean = false,
+    val playbackInstanceId: Long = 0L,
+    val bufferedPositionSec: Float = 0f,
 )
 
 /**

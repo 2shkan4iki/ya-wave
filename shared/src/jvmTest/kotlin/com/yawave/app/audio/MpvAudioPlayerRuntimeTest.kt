@@ -94,6 +94,8 @@ class MpvAudioPlayerRuntimeTest {
             player.setMuted(true)
             player.setVolume(0.5f)
             player.load(wav.toAbsolutePath().toString(), autoPlay = true)
+            val instanceId = player.state.value.playbackInstanceId
+            assertTrue(instanceId > 0L)
 
             assertTrue(
                 waitUntil(6_000L) { player.state.value.status == PlaybackStatus.Playing },
@@ -105,6 +107,8 @@ class MpvAudioPlayerRuntimeTest {
                 waitUntil(3_000L) { player.state.value.status == PlaybackStatus.Paused },
                 "Expected Paused state, got ${player.state.value}",
             )
+            assertEquals(instanceId, player.state.value.playbackInstanceId)
+            assertTrue(!player.state.value.buffering)
 
             player.seekTo(1.2f)
             assertTrue(

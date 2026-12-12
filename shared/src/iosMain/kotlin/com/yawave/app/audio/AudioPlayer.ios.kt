@@ -70,6 +70,7 @@ import platform.AVFoundation.AVPlayerItemStatusFailed
 import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
 import platform.AVFoundation.AVPlayerItemTrack
 import platform.AVFoundation.AVPlayerStatusFailed
+import platform.AVFoundation.AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
 import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.allowsExternalPlayback
 import platform.AVFoundation.asset
@@ -85,6 +86,7 @@ import platform.AVFoundation.replaceCurrentItemWithPlayerItem
 import platform.AVFoundation.seekToTime
 import platform.AVFoundation.tracks
 import platform.AVFoundation.tracksWithMediaType
+import platform.AVFoundation.timeControlStatus
 import platform.AVFoundation.volume
 import platform.CoreAudioTypes.AudioBufferList
 import platform.CoreAudioTypes.kAudioFormatFlagIsFloat
@@ -145,11 +147,6 @@ internal class IosAudioPlayer : AudioPlayer {
     private var activeTapState: IosBeatTapState? = null
     private var incomingTapState: IosBeatTapState? = null
     private var outgoingTapState: IosBeatTapState? = null
-    private var outgoingLoadUrl: String? = null
-    private var outgoingUserAgent: String = ""
-    private var outgoingExpectFlac: Boolean = false
-    private var outgoingDetectedFormat: DetectedAudioFormat? = null
-    private var outgoingFallbackDownloadAttempted: Boolean = false
     private var currentLoadUrl: String? = null
     private var currentUserAgent: String = ""
     private var currentExpectFlac: Boolean = false
@@ -208,11 +205,6 @@ internal class IosAudioPlayer : AudioPlayer {
             current.currentItem?.let(::attachBeatAudioTap)
         }
         incomingTapState = null
-        outgoingLoadUrl = currentLoadUrl
-        outgoingUserAgent = currentUserAgent
-        outgoingExpectFlac = currentExpectFlac
-        outgoingDetectedFormat = currentDetectedFormat
-        outgoingFallbackDownloadAttempted = fallbackDownloadAttempted
         fadeDurationMs = (durationSec.coerceIn(0.5f, 12f) * 1000f).toLong()
         fadeElapsedMs = 0L
         fadeDjMode = djMode
@@ -262,7 +254,11 @@ internal class IosAudioPlayer : AudioPlayer {
         }
 
         configureAudioSession()
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Loading, positionSec = 0f, durationSec = 0f)
+        _state.value = AudioPlaybackState(
+            status = PlaybackStatus.Loading,
+            buffering = autoPlay,
+            playbackInstanceId = gen,
+        )
 
         val isRemote = !isLocalPath && (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
         if (!isRemote || hasRecognizedAudioExtension(url)) {
@@ -518,8 +514,6 @@ internal class IosAudioPlayer : AudioPlayer {
         }
         incomingTapState = null
         outgoingTapState = null
-        outgoingLoadUrl = null
-        outgoingDetectedFormat = null
         val outgoing = outgoingPlayer
         outgoingPlayer = null
         outgoing?.pause()
@@ -536,7 +530,7 @@ internal class IosAudioPlayer : AudioPlayer {
             if (prepareJob?.isActive == true) {
                 wasPlayingBeforeInterruption = false
                 desiredPlaying = true
-                _state.update { it.copy(status = PlaybackStatus.Loading, error = null) }
+                _state.update { it.copy(status = PlaybackStatus.Loading, error = null, buffering = true) }
             }
             return
         }
@@ -564,7 +558,13 @@ internal class IosAudioPlayer : AudioPlayer {
         } else {
             PlaybackStatus.Loading
         }
-        _state.update { it.copy(status = nextStatus, error = null) }
+        _state.update {
+            it.copy(
+                status = nextStatus,
+                error = null,
+                buffering = avPlayer.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate,
+            )
+        }
         startPolling(loadGeneration)
     }
 
@@ -579,7 +579,7 @@ internal class IosAudioPlayer : AudioPlayer {
         activeTapState?.isActive = false
         BassMeterBus.reset()
         if (_state.value.status != PlaybackStatus.Idle && _state.value.status != PlaybackStatus.Error) {
-            _state.update { it.copy(status = PlaybackStatus.Paused) }
+            _state.update { it.copy(status = PlaybackStatus.Paused, buffering = false) }
         }
     }
 
@@ -596,7 +596,7 @@ internal class IosAudioPlayer : AudioPlayer {
         BassMeterBus.reset()
         player?.pause()
         player?.replaceCurrentItemWithPlayerItem(null)
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle)
+        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = loadGeneration)
     }
 
     override fun seekTo(positionSec: Float) {
@@ -745,68 +745,21 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     private fun reportError(message: String) {
-        if (restoreOutgoingAfterIncomingFailure(message)) return
         finishCrossfade()
         desiredPlaying = false
         wasPlayingBeforeInterruption = false
         positionJob?.cancel()
+        clearItemObservers()
+        player?.pause()
+        activeTapState?.isActive = false
         _state.update {
             it.copy(
                 status = PlaybackStatus.Error,
                 error = message,
+                buffering = false,
+                playbackInstanceId = loadGeneration,
             )
         }
-    }
-
-    private fun restoreOutgoingAfterIncomingFailure(message: String): Boolean {
-        val outgoing = outgoingPlayer ?: return false
-        val outgoingItem = outgoing.currentItem ?: return false
-        val failedIncoming = player
-
-        fadeJob?.cancel()
-        fadeJob = null
-        clearItemObservers()
-        failedIncoming?.pause()
-        failedIncoming?.replaceCurrentItemWithPlayerItem(null)
-        player = outgoing
-        outgoingPlayer = null
-        incomingTapState?.let {
-            it.disableDjBands()
-            it.isActive = false
-        }
-        activeTapState = outgoingTapState?.also { it.isActive = desiredPlaying }
-        outgoingTapState?.disableDjBands()
-        incomingTapState = null
-        outgoingTapState = null
-        fadeDjMode = false
-        fadeDurationMs = 0L
-        fadeElapsedMs = 0L
-        incomingGain = 1f
-        outgoingGain = 1f
-        currentLoadUrl = outgoingLoadUrl
-        currentUserAgent = outgoingUserAgent
-        currentExpectFlac = outgoingExpectFlac
-        currentDetectedFormat = outgoingDetectedFormat
-        fallbackDownloadAttempted = outgoingFallbackDownloadAttempted
-        outgoingLoadUrl = null
-        outgoingDetectedFormat = null
-        outgoing.volume = loudness.gainFor(volume)
-        outgoing.muted = muted
-        if (desiredPlaying) outgoing.play() else outgoing.pause()
-        audioTapAttachedGen = loadGeneration
-        audioTapAttemptedGen = loadGeneration
-        observePlayerItem(outgoingItem, loadGeneration)
-        startPolling(loadGeneration)
-        BassMeterBus.reset()
-        val position = CMTimeGetSeconds(outgoing.currentTime())
-        val duration = CMTimeGetSeconds(outgoingItem.duration)
-        _state.value = AudioPlaybackState(
-            status = if (desiredPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused,
-            positionSec = if (position.isFinite() && position >= 0.0) position.toFloat() else 0f,
-            durationSec = if (duration.isFinite() && duration > 0.0) duration.toFloat() else 0f,
-            error = message,
-        )
-        return true
     }
 
     private fun observePlayerItem(item: AVPlayerItem, gen: Long) {
@@ -824,6 +777,7 @@ internal class IosAudioPlayer : AudioPlayer {
             _state.update { cur ->
                 cur.copy(
                     status = PlaybackStatus.Ended,
+                    buffering = false,
                     positionSec = if (cur.durationSec > 0f) cur.durationSec else cur.positionSec,
                 )
             }
@@ -885,13 +839,18 @@ internal class IosAudioPlayer : AudioPlayer {
                             positionSec = safePos,
                             durationSec = safeDur,
                             error = null,
+                            buffering = desiredPlaying && avPlayer.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate,
+                            playbackInstanceId = gen,
+                            bufferedPositionSec = maxOf(it.bufferedPositionSec, safePos),
                         )
                     }
                     if (!desiredPlaying) {
                         break
                     }
                 } else {
-                    _state.update { it.copy(positionSec = safePos, durationSec = safeDur) }
+                    _state.update {
+                        it.copy(positionSec = safePos, durationSec = safeDur, buffering = desiredPlaying, playbackInstanceId = gen)
+                    }
                 }
             }
         }

@@ -50,6 +50,7 @@ internal class AndroidAudioPlayer(
     private var waveformScratch: FloatArray = FloatArray(1024)
     private var prepared = false
     private var desiredPlaying = false
+    private var playbackInstanceId = 0L
     private var volume = 0.8f
     private var loudness = AudioLoudness.Square
     private var muted = false
@@ -94,9 +95,14 @@ internal class AndroidAudioPlayer(
     }
 
     private fun preparePlayer(url: String, autoPlay: Boolean) {
+        val instanceId = ++playbackInstanceId
         prepared = false
         desiredPlaying = autoPlay
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Loading, positionSec = 0f, durationSec = 0f)
+        _state.value = AudioPlaybackState(
+            status = PlaybackStatus.Loading,
+            buffering = autoPlay,
+            playbackInstanceId = instanceId,
+        )
 
         val mp = mediaPlayerFactory()
         mediaPlayer = mp
@@ -131,6 +137,7 @@ internal class AndroidAudioPlayer(
                         status = PlaybackStatus.Playing,
                         positionSec = 0f,
                         durationSec = dur,
+                        playbackInstanceId = instanceId,
                     )
                     startPositionPolling()
                 } else {
@@ -141,6 +148,7 @@ internal class AndroidAudioPlayer(
                         status = PlaybackStatus.Paused,
                         positionSec = 0f,
                         durationSec = dur,
+                        playbackInstanceId = instanceId,
                     )
                 }
             }
@@ -152,6 +160,29 @@ internal class AndroidAudioPlayer(
     }
 
     private fun installPlayerListeners(mp: MediaPlayer) {
+        mp.setOnInfoListener { player, what, _ ->
+            if (mediaPlayer !== player) return@setOnInfoListener false
+            when (what) {
+                MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                    _state.update { it.copy(buffering = desiredPlaying) }
+                    true
+                }
+                MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                    _state.update {
+                        it.copy(
+                            buffering = false,
+                            status = if (prepared && desiredPlaying) PlaybackStatus.Playing else it.status,
+                        )
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        mp.setOnBufferingUpdateListener { player, percent ->
+            if (mediaPlayer !== player) return@setOnBufferingUpdateListener
+            _state.update { it.copy(bufferedPositionSec = it.durationSec * percent.coerceIn(0, 100) / 100f) }
+        }
         mp.setOnCompletionListener { player ->
             if (mediaPlayer !== player) return@setOnCompletionListener
             positionJob?.cancel()
@@ -164,6 +195,7 @@ internal class AndroidAudioPlayer(
                     status = PlaybackStatus.Ended,
                     positionSec = if (dur > 0f) dur else it.positionSec,
                     durationSec = if (dur > 0f) dur else it.durationSec,
+                    buffering = false,
                 )
             }
         }
@@ -176,57 +208,19 @@ internal class AndroidAudioPlayer(
 
     private fun handleCurrentPlayerFailure(failed: MediaPlayer, message: String) {
         if (mediaPlayer !== failed) return
-        if (restoreOutgoingAfterIncomingFailure(failed, message)) return
+        desiredPlaying = false
         releasePlayerOnly()
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Error, error = message)
-    }
-
-    private fun restoreOutgoingAfterIncomingFailure(failed: MediaPlayer, message: String): Boolean {
-        val outgoing = outgoingPlayer ?: return false
-        if (mediaPlayer !== failed) return false
-
-        positionJob?.cancel()
-        positionJob = null
-        fadeJob?.cancel()
-        fadeJob = null
-        releaseVisualizer()
-        BassMeterBus.reset()
-        incomingEqualizer?.let { runCatching { it.release() } }
-        outgoingEqualizer?.let { runCatching { it.release() } }
-        incomingEqualizer = null
-        outgoingEqualizer = null
-        mediaPlayer = outgoing
-        outgoingPlayer = null
-        prepared = true
-        fadeDjMode = false
-        incomingGain = 1f
-        outgoingGain = 1f
-        releaseMediaPlayer(failed)
-        installPlayerListeners(outgoing)
-        applyVolume(outgoing)
-        val playing = runCatching { outgoing.isPlaying }.getOrDefault(false)
-        if (desiredPlaying && !playing) runCatching { outgoing.start() }
-        if (!desiredPlaying && playing) runCatching { outgoing.pause() }
-        if (BassMeterBus.captureEnabled) {
-            attachVisualizer(outgoing, enabled = desiredPlaying)
-        }
-        val durationSec = runCatching { outgoing.duration.coerceAtLeast(0) / 1000f }.getOrDefault(0f)
-        val positionSec = runCatching { outgoing.currentPosition.coerceAtLeast(0) / 1000f }.getOrDefault(0f)
-        _state.value = AudioPlaybackState(
-            status = if (desiredPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused,
-            positionSec = positionSec,
-            durationSec = durationSec,
-            error = message,
-        )
-        startPositionPolling()
-        return true
+        _state.value = AudioPlaybackState(status = PlaybackStatus.Error, error = message, playbackInstanceId = playbackInstanceId)
     }
 
     override fun play() {
         desiredPlaying = true
         outgoingPlayer?.let { runCatching { it.start() } }
         val mp = mediaPlayer ?: return
-        if (!prepared) return
+        if (!prepared) {
+            _state.update { it.copy(status = PlaybackStatus.Loading, buffering = true) }
+            return
+        }
         runCatching {
             if (_state.value.status == PlaybackStatus.Ended) {
                 mp.seekTo(0)
@@ -253,7 +247,10 @@ internal class AndroidAudioPlayer(
         fadeJob = null
         outgoingPlayer?.let { player -> runCatching { if (player.isPlaying) player.pause() } }
         val mp = mediaPlayer ?: return
-        if (!prepared) return
+        if (!prepared) {
+            _state.update { it.copy(status = PlaybackStatus.Paused, buffering = false) }
+            return
+        }
         runCatching {
             if (mp.isPlaying) {
                 mp.pause()
@@ -261,14 +258,14 @@ internal class AndroidAudioPlayer(
             positionJob?.cancel()
             setVisualizerEnabled(false)
             BassMeterBus.reset()
-            _state.update { it.copy(status = PlaybackStatus.Paused) }
+            _state.update { it.copy(status = PlaybackStatus.Paused, buffering = false) }
         }
     }
 
     override fun stop() {
         desiredPlaying = false
         releasePlayerOnly()
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle)
+        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = playbackInstanceId)
     }
 
     override fun seekTo(positionSec: Float) {
@@ -525,6 +522,8 @@ internal class AndroidAudioPlayer(
         runCatching { player.setOnPreparedListener(null) }
         runCatching { player.setOnCompletionListener(null) }
         runCatching { player.setOnErrorListener(null) }
+        runCatching { player.setOnInfoListener(null) }
+        runCatching { player.setOnBufferingUpdateListener(null) }
         runCatching { player.reset() }
         runCatching { player.release() }
     }
