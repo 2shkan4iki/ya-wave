@@ -162,6 +162,8 @@ class AppStore(
             logVolume = initialSettings.logVolume,
             eq = initialSettings.eq,
             sidebarCollapsed = initialSettings.sidebarCollapsed,
+            showOnboarding = OnboardingLaunchConfig.forceShowOnboarding ||
+                (settingsStorage != null && !initialSettings.onboardingCompleted),
             hotkeys = resolveHotkeyBindings(initialSettings.hotkeys),
             uid = initialAccount?.account?.uid?.toString().orEmpty(),
             accountName = initialAccount?.account?.displayName?.takeIf { it.isNotBlank() }
@@ -330,6 +332,7 @@ class AppStore(
             bypass451CustomUrl = st.bypass451CustomUrl,
             lang = st.lang,
             sidebarCollapsed = st.sidebarCollapsed,
+            onboardingCompleted = !st.showOnboarding,
             lastTrack = p.currentTrack?.let(PersistedTrack::fromTrack),
             lastPositionSec = p.positionSec,
             lastPlayedAtMs = lastPlayedAtMs,
@@ -346,6 +349,12 @@ class AppStore(
 
     internal fun persistSettingsNow() {
         settingsStorage?.save(currentPersistedSettings())
+    }
+
+    fun completeOnboarding() {
+        if (!_state.value.showOnboarding) return
+        _state.update { it.copy(showOnboarding = false) }
+        persistSettingsNow()
     }
 
     internal fun persistSettingsDebounced() {
@@ -1705,10 +1714,8 @@ class AppStore(
         checkTrackSlopless(track, gen)
         streamLoadJob = scope.launch {
             val localPath = com.yawave.app.network.LocalAudioReplacements.localAudioPath(track.id)
-            val offlinePath = if (localPath == null) OfflineMusicStore.localFilePath(track.id) else null
             val uncensoredUrl = when {
                 localPath != null -> localPath
-                offlinePath != null -> offlinePath
                 _state.value.uncensoredTracks -> {
                     runCatching { com.yawave.app.network.FckCensorService.ensureLoaded() }
                     com.yawave.app.network.FckCensorService.replacementUrl(track.id)
@@ -1719,11 +1726,7 @@ class AppStore(
 
             if (uncensoredUrl != null) {
                 if (_state.value.player.currentTrack?.id == track.id) {
-                    val label = when {
-                        localPath != null -> "LOCAL"
-                        offlinePath != null -> "OFFLINE"
-                        else -> "UNCENSORED"
-                    }
+                    val label = if (localPath != null) "LOCAL" else "UNCENSORED"
                     _state.update { it.copy(player = it.player.copy(formatLabel = label)) }
                 }
                 if (audioPlayer != null) {
@@ -1778,6 +1781,33 @@ class AppStore(
                 }
             }.onFailure { err ->
                 if (gen != playbackGeneration) return@onFailure
+                val offlinePath = OfflineMusicStore.localFilePath(track.id)
+                if (offlinePath != null) {
+                    if (_state.value.player.currentTrack?.id == track.id) {
+                        _state.update { it.copy(player = it.player.copy(formatLabel = "OFFLINE")) }
+                    }
+                    if (audioPlayer != null) {
+                        activeAudioGen = gen
+                        val shouldPlay = _state.value.player.isPlaying
+                        if (crossfadeSec > 0f && shouldPlay) {
+                            audioPlayer.crossfadeTo(
+                                url = offlinePath,
+                                userAgent = api.userAgent(),
+                                expectFlac = false,
+                                durationSec = crossfadeSec,
+                                djMode = djMode,
+                            )
+                        } else {
+                            audioPlayer.load(
+                                url = offlinePath,
+                                userAgent = api.userAgent(),
+                                autoPlay = shouldPlay,
+                                expectFlac = false,
+                            )
+                        }
+                    }
+                    return@onFailure
+                }
                 if (audioPlayer != null) {
                     _state.update { it.copy(player = it.player.copy(isPlaying = false)) }
                     showToast(err.message ?: strings.audioLoadFailed)
@@ -2320,60 +2350,84 @@ class AppStore(
         return "$countText • $mbText"
     }
 
+    private val offlineDownloadQueue = ArrayDeque<Track>()
+    private var offlineDownloadJob: Job? = null
+    private var offlineBatchTotal: Int = 0
+    private var offlineBatchSaved: Int = 0
+
     fun downloadTrack(track: Track) {
         val trackId = track.id
         if (trackId.isBlank()) return
-        if (trackId in _state.value.downloadingTrackIds) return
         if (OfflineMusicStore.isDownloaded(trackId)) {
             refreshOfflineDownloads()
             showToast(strings.offlineSavedToast)
             return
         }
-        _state.update { it.copy(downloadingTrackIds = it.downloadingTrackIds + trackId) }
-        scope.launch {
-            val result = downloadSingleTrackInternal(track)
-            _state.update { it.copy(downloadingTrackIds = it.downloadingTrackIds - trackId) }
-            if (result.isSuccess) {
-                refreshOfflineDownloads()
-                showToast(strings.offlineSavedToast)
-            } else {
-                showToast(result.exceptionOrNull()?.message ?: strings.offlineDownloadFailed)
-            }
+        if (trackId in _state.value.downloadingTrackIds || offlineDownloadQueue.any { it.id == trackId }) {
+            return
         }
+        offlineDownloadQueue.addLast(track)
+        offlineBatchTotal++
+        ensureOfflineDownloadWorkerRunning()
     }
 
     fun downloadTracks(tracks: List<Track>) {
+        val alreadyQueued = offlineDownloadQueue.mapTo(HashSet()) { it.id }
         val pending = tracks.filter { t ->
             t.id.isNotBlank() &&
                 t.id !in _state.value.downloadedTrackIds &&
-                t.id !in _state.value.downloadingTrackIds
+                t.id !in _state.value.downloadingTrackIds &&
+                t.id !in alreadyQueued
         }.distinctBy { it.id }
         if (pending.isEmpty()) {
             showToast(strings.offlineSavedToast)
             return
         }
+        pending.forEach(offlineDownloadQueue::addLast)
+        offlineBatchTotal += pending.size
         showToast(strings.offlineBatchStarted(pending.size))
-        _state.update { it.copy(downloadingTrackIds = it.downloadingTrackIds + pending.map { t -> t.id }) }
-        scope.launch {
-            var saved = 0
-            for (track in pending) {
-                val res = downloadSingleTrackInternal(track)
-                _state.update { it.copy(downloadingTrackIds = it.downloadingTrackIds - track.id) }
-                if (res.isSuccess) {
-                    saved++
-                    refreshOfflineDownloads()
+        ensureOfflineDownloadWorkerRunning()
+    }
+
+    private fun ensureOfflineDownloadWorkerRunning() {
+        if (offlineDownloadJob?.isActive == true) return
+        offlineDownloadJob = scope.launch {
+            try {
+                while (offlineDownloadQueue.isNotEmpty()) {
+                    val track = offlineDownloadQueue.removeFirst()
+                    if (OfflineMusicStore.isDownloaded(track.id)) {
+                        refreshOfflineDownloads()
+                        continue
+                    }
+                    // Show spinner strictly on the single track currently being downloaded
+                    _state.update { it.copy(downloadingTrackIds = setOf(track.id)) }
+                    val res = downloadSingleTrackInternal(track)
+                    _state.update { it.copy(downloadingTrackIds = emptySet()) }
+                    if (res.isSuccess) {
+                        offlineBatchSaved++
+                        refreshOfflineDownloads()
+                    } else if (offlineBatchTotal == 1) {
+                        showToast(res.exceptionOrNull()?.message ?: strings.offlineDownloadFailed)
+                    }
                 }
-            }
-            if (saved > 0) {
-                showToast(strings.offlineBatchDone(saved))
-            } else {
-                showToast(strings.offlineDownloadFailed)
+                val saved = offlineBatchSaved
+                val total = offlineBatchTotal
+                offlineBatchSaved = 0
+                offlineBatchTotal = 0
+                if (saved > 0) {
+                    showToast(if (total <= 1) strings.offlineSavedToast else strings.offlineBatchDone(saved))
+                } else if (total > 1) {
+                    showToast(strings.offlineDownloadFailed)
+                }
+            } finally {
+                _state.update { it.copy(downloadingTrackIds = emptySet()) }
             }
         }
     }
 
     fun removeDownloadedTrack(trackId: String) {
         if (trackId.isBlank()) return
+        offlineDownloadQueue.removeAll { it.id == trackId }
         val removed = OfflineMusicStore.removeTrack(trackId)
         refreshOfflineDownloads()
         if (removed) {
@@ -2382,6 +2436,12 @@ class AppStore(
     }
 
     fun clearOfflineDownloads() {
+        offlineDownloadJob?.cancel()
+        offlineDownloadJob = null
+        offlineDownloadQueue.clear()
+        offlineBatchSaved = 0
+        offlineBatchTotal = 0
+        _state.update { it.copy(downloadingTrackIds = emptySet()) }
         val cleared = OfflineMusicStore.clearAll()
         refreshOfflineDownloads()
         if (cleared) {

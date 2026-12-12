@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -313,6 +314,44 @@ fun TrackRow(
                             onSelectArtist = onArtistClick,
                         )
                     }
+                }
+            }
+        }
+
+        val offlineCallbacks = LocalTrackMenuCallbacks.current
+        val isTrackDownloading = track.id in (offlineCallbacks?.downloadingTrackIds ?: emptySet())
+        val isTrackDownloaded = track.id in (offlineCallbacks?.downloadedTrackIds ?: emptySet())
+
+        if (isTrackDownloading) {
+            Box(
+                modifier = Modifier.size(28.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                YaSpinner(
+                    size = 15.dp,
+                    strokeWidth = 1.8.dp,
+                    color = colors.controlsColorPrimaryDefaultEnabled,
+                )
+            }
+        } else if (isTrackDownloaded) {
+            Box(
+                modifier = Modifier.size(28.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YaIcon(
+                        icon = YaIconId.DownloadSmall,
+                        size = 14.dp,
+                        tint = colors.controlsColorPrimaryDefaultEnabled,
+                        contentDescription = strings.offlineDownloaded,
+                        modifier = Modifier.offset(y = (-0.5).dp),
+                    )
                 }
             }
         }

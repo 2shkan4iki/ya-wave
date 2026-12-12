@@ -118,6 +118,7 @@ data class PersistedSettings(
     val bypass451CustomUrl: String = "",
     val lang: String = "ru",
     val sidebarCollapsed: Boolean = false,
+    val onboardingCompleted: Boolean = false,
     val lastTrack: PersistedTrack? = null,
     val lastPositionSec: Float = 0f,
     val lastPlayedAtMs: Long = 0L,

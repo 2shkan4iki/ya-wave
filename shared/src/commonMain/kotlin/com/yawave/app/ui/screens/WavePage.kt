@@ -444,8 +444,9 @@ internal fun resolveWaveSourceLabel(
     selectedName: String?,
     myWaveLabel: String,
     langCode: String,
+    hasNonWaveSource: Boolean = false,
 ): String {
-    if (!canPinWave) return myWaveLabel
+    if (!canPinWave && !hasNonWaveSource) return myWaveLabel
     return sourceTitle.takeIf { it.isNotEmpty() }?.let { localizeWaveText(it, langCode) }
         ?: selectedName
         ?: myWaveLabel
@@ -457,8 +458,9 @@ internal fun resolveWaveTopHeaderLabel(
     sourceLabel: String,
     myWaveLabel: String,
     langCode: String,
+    hasNonWaveSource: Boolean = false,
 ): String {
-    if (!canPinWave) return myWaveLabel
+    if (!canPinWave && !hasNonWaveSource) return myWaveLabel
     val raw = localizeWaveText(sourceTitle, langCode).trim()
     val stripped = raw
         .removePrefix("Моя волна по ")
@@ -497,6 +499,10 @@ fun WavePage(
     val selectedName = selected?.name?.takeIf { it.isNotEmpty() }?.let { localizeWaveText(it, strings.langCode) }
     val activeStation = wave.activeStation
     val canPinWave = activeStation.isNotBlank() && activeStation != com.yawave.app.network.model.WAVE
+    val hasNonWaveSource = !state.player.isWaveQueue &&
+        currentTrack != null &&
+        state.player.sourceTitle.isNotBlank()
+    val showContextPill = canPinWave || hasNonWaveSource
     val isWavePinned = canPinWave && state.pins.any { it.target == "station:$activeStation" }
     val sourceLabel = resolveWaveSourceLabel(
         canPinWave = canPinWave,
@@ -504,14 +510,16 @@ fun WavePage(
         selectedName = selectedName,
         myWaveLabel = strings.myWave,
         langCode = strings.langCode,
+        hasNonWaveSource = hasNonWaveSource,
     )
-    val topHeaderLabel = remember(canPinWave, state.player.sourceTitle, sourceLabel, strings.myWave, strings.langCode) {
+    val topHeaderLabel = remember(canPinWave, hasNonWaveSource, state.player.sourceTitle, sourceLabel, strings.myWave, strings.langCode) {
         resolveWaveTopHeaderLabel(
             canPinWave = canPinWave,
             sourceTitle = state.player.sourceTitle,
             sourceLabel = sourceLabel,
             myWaveLabel = strings.myWave,
             langCode = strings.langCode,
+            hasNonWaveSource = hasNonWaveSource,
         )
     }
     val stageArtistAction = remember(isPlayingWave, currentTrack?.id, currentTrack?.artistList) {
@@ -593,7 +601,7 @@ fun WavePage(
                 title = "",
                 transparentBackground = true,
                 lightIconsOnTransparent = !stagePalette.useDarkContent,
-                waveContextPill = if (canPinWave) {
+                waveContextPill = if (showContextPill) {
                     {
                         WaveContextPill(
                             text = topHeaderLabel,
@@ -1263,7 +1271,7 @@ fun WavePage(
                 }
 
                 // Top source label / ContextPill (matches yamusic-rs wave.slint ContextPill)
-                if (canPinWave) {
+                if (showContextPill) {
                     WaveContextPill(
                         text = topHeaderLabel,
                         onReset = {

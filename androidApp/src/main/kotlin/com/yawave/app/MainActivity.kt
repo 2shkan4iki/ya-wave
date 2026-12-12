@@ -18,6 +18,7 @@ import com.yawave.app.audio.AndroidAudioVisualizerPermission
 import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import com.yawave.app.ui.state.DeepLinkBus
+import com.yawave.app.ui.state.OnboardingLaunchConfig
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
 
@@ -96,6 +97,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra("force_onboarding", false) == true) {
+            OnboardingLaunchConfig.forceShowOnboarding = true
+        }
         if (intent?.action == Intent.ACTION_VIEW) {
             intent.dataString?.let { DeepLinkBus.emit(it) }
         }

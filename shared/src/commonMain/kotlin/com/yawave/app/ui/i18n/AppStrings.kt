@@ -439,6 +439,17 @@ interface AppStrings {
     fun offlineBatchStarted(count: Int): String
     fun offlineBatchDone(count: Int): String
     val wavePreviewLabel: String
+
+    // First-login onboarding
+    fun onboardingWelcome(name: String): String
+    val onboardingWelcomeDefault: String
+    val onboardingSubtitle: String
+    val onboardingSkip: String
+    val onboardingFinish: String
+    val onboardingLanguage: String
+    val onboardingTheme: String
+    val onboardingQuality: String
+    val onboardingExtras: String
 }
 
 fun stringsForLang(lang: String): AppStrings =

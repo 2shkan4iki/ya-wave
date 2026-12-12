@@ -308,7 +308,7 @@ object RuStrings : AppStrings {
     override val settingsNetworkBypass451Desc: String = "Проксирует запросы к api.music.yandex.net. Включается автоматически при ответе 451 от серверов Яндекса"
     override val settingsNetworkProxySource: String = "Прокси-сервер"
     override val settingsNetworkProxyBuiltIn: String = "Встроенный прокси"
-    override val settingsNetworkProxyBuiltInDesc: String = "Использовать стандартный прокси-сервер (https://censor.kajitsy.xyz/ym-api)"
+    override val settingsNetworkProxyBuiltInDesc: String = "Использовать стандартный прокси-сервер"
     override val settingsNetworkProxyCustom: String = "Свой HTTPS-прокси"
     override val settingsNetworkProxyCustomDesc: String = "Указать собственный HTTPS-адрес прокси для API Яндекс Музыки"
     override val settingsNetworkProxyPlaceholder: String = "https://proxy.example.com/ym-api"
@@ -469,4 +469,14 @@ object RuStrings : AppStrings {
     override fun offlineBatchStarted(count: Int): String = "Скачивание $count треков..."
     override fun offlineBatchDone(count: Int): String = "Сохранено для офлайна: $count"
     override val wavePreviewLabel: String = "Предпросмотр волны"
+
+    override fun onboardingWelcome(name: String): String = "Добро пожаловать, $name!"
+    override val onboardingWelcomeDefault: String = "Добро пожаловать в YaWave!"
+    override val onboardingSubtitle: String = "Выберите базовые настройки — всё это можно изменить позже в настройках"
+    override val onboardingSkip: String = "Пропустить"
+    override val onboardingFinish: String = "Начать слушать"
+    override val onboardingLanguage: String = "Язык интерфейса"
+    override val onboardingTheme: String = "Тема оформления"
+    override val onboardingQuality: String = "Качество звука"
+    override val onboardingExtras: String = "Дополнительно"
 }

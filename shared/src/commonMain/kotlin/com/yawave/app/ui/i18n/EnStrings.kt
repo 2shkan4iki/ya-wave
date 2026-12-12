@@ -308,7 +308,7 @@ object EnStrings : AppStrings {
     override val settingsNetworkBypass451Desc: String = "Proxies requests to api.music.yandex.net. Enables automatically on HTTP 451 responses from Yandex"
     override val settingsNetworkProxySource: String = "Proxy server"
     override val settingsNetworkProxyBuiltIn: String = "Built-in proxy"
-    override val settingsNetworkProxyBuiltInDesc: String = "Use the default proxy server (https://censor.kajitsy.xyz/ym-api)"
+    override val settingsNetworkProxyBuiltInDesc: String = "Use the default proxy server"
     override val settingsNetworkProxyCustom: String = "Custom HTTPS proxy"
     override val settingsNetworkProxyCustomDesc: String = "Specify your own HTTPS proxy URL for the Yandex Music API"
     override val settingsNetworkProxyPlaceholder: String = "https://proxy.example.com/ym-api"
@@ -469,4 +469,14 @@ object EnStrings : AppStrings {
     override fun offlineBatchStarted(count: Int): String = "Downloading $count tracks..."
     override fun offlineBatchDone(count: Int): String = "Saved for offline: $count"
     override val wavePreviewLabel: String = "Wave preview"
+
+    override fun onboardingWelcome(name: String): String = "Welcome, $name!"
+    override val onboardingWelcomeDefault: String = "Welcome to YaWave!"
+    override val onboardingSubtitle: String = "Set up your preferences — you can change any of these later in Settings"
+    override val onboardingSkip: String = "Skip"
+    override val onboardingFinish: String = "Start listening"
+    override val onboardingLanguage: String = "Language"
+    override val onboardingTheme: String = "Theme"
+    override val onboardingQuality: String = "Audio quality"
+    override val onboardingExtras: String = "Extras"
 }

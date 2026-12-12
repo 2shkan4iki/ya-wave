@@ -11,6 +11,7 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.yawave.app.ui.state.DeepLinkBus
+import com.yawave.app.ui.state.OnboardingLaunchConfig
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
 import java.awt.Color as AwtColor
@@ -18,6 +19,20 @@ import java.awt.Desktop
 import javax.imageio.ImageIO
 
 fun main(args: Array<String>) {
+    val forceOnboardingEnv = System.getenv("YAWAVE_FORCE_ONBOARDING")
+        ?.trim()
+        ?.lowercase() in setOf("1", "true", "yes")
+    val forceOnboardingProp = System.getProperty("yawave.forceOnboarding")
+        ?.trim()
+        ?.lowercase() in setOf("1", "true", "yes")
+    val forceOnboardingArg = args.any {
+        it.equals("--onboarding", ignoreCase = true) ||
+            it.equals("--force-onboarding", ignoreCase = true)
+    }
+    if (forceOnboardingEnv || forceOnboardingProp || forceOnboardingArg) {
+        OnboardingLaunchConfig.forceShowOnboarding = true
+    }
+
     args.firstOrNull { arg ->
         arg.startsWith("https://", ignoreCase = true) ||
             arg.startsWith("http://", ignoreCase = true) ||

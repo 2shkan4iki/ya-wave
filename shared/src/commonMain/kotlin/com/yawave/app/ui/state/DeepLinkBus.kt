@@ -25,3 +25,11 @@ object DeepLinkBus {
         return current
     }
 }
+
+/**
+ * Runtime launch flags (e.g. `--onboarding` or `YAWAVE_FORCE_ONBOARDING=1`) for testing
+ * the first-login onboarding menu without resetting saved settings.
+ */
+object OnboardingLaunchConfig {
+    var forceShowOnboarding: Boolean = false
+}

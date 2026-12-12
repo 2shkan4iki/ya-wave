@@ -283,6 +283,7 @@ data class AppUiState(
     val logVolume: Boolean = false,
     val eq: AudioEqSettings = AudioEqSettings(),
     val sidebarCollapsed: Boolean = false,
+    val showOnboarding: Boolean = false,
     val uid: String = "",
     val accountName: String = "",
     val accountLogin: String = "",

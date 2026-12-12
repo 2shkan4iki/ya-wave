@@ -107,7 +107,29 @@ class YaMusicApi(
             return trimmed
         }
 
-        internal fun shortText(s: String): String = s.take(200)
+        internal fun isTransientGatewayStatus(code: Int): Boolean =
+            code == 502 || code == 503 || code == 504 || code in 520..524
+
+        internal fun shortText(s: String): String {
+            val trimmed = s.trim()
+            if (trimmed.startsWith("<", ignoreCase = true) &&
+                (trimmed.contains("<html", ignoreCase = true) || trimmed.contains("<!doctype", ignoreCase = true))
+            ) {
+                val titleStart = trimmed.indexOf("<title>", ignoreCase = true)
+                val titleEnd = if (titleStart >= 0) trimmed.indexOf("</title>", startIndex = titleStart + 7, ignoreCase = true) else -1
+                if (titleStart >= 0 && titleEnd > titleStart + 7) {
+                    val title = trimmed.substring(titleStart + 7, titleEnd).trim()
+                    if (title.isNotEmpty()) return title.take(200)
+                }
+                val plain = trimmed
+                    .replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), " ")
+                    .replace(Regex("<[^>]+>"), " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                if (plain.isNotEmpty()) return plain.take(200)
+            }
+            return trimmed.take(200)
+        }
     }
 
     @Volatile
@@ -307,6 +329,13 @@ class YaMusicApi(
         val parsed = runCatching { Url(targetUrl) }.getOrNull()
         val host = parsed?.host?.lowercase() ?: ""
         val isYandexApi = host == "api.music.yandex.net" || host == "api.music.yandex.ru"
+        val activeProxy = _apiProxy
+        val isProxiedRequest = activeProxy != null && targetUrl.startsWith(activeProxy)
+        val proxiedRest: String? = if (isProxiedRequest && activeProxy != null) {
+            targetUrl.removePrefix(activeProxy).takeIf { it.startsWith("/") }
+        } else {
+            null
+        }
 
         fun yandexApiRest(url: String): String? = when {
             url.startsWith("https://api.music.yandex.net") -> url.removePrefix("https://api.music.yandex.net")
@@ -314,16 +343,48 @@ class YaMusicApi(
             else -> null
         }
 
+        suspend fun sendWithRetry(url: String, allowRetry: Boolean): Pair<HttpStatusCode, String> {
+            val retryDelaysMs = if (allowRetry) longArrayOf(250L, 600L) else longArrayOf()
+            var lastError: Throwable? = null
+            var lastResponse: Pair<HttpStatusCode, String>? = null
+            for (attempt in 0..retryDelaysMs.size) {
+                if (attempt > 0) {
+                    delay(retryDelaysMs[attempt - 1])
+                }
+                try {
+                    val res = sendOnce(url)
+                    lastResponse = res
+                    if (!isTransientGatewayStatus(res.first.value) || attempt == retryDelaysMs.size) {
+                        return res
+                    }
+                } catch (err: Throwable) {
+                    if (err is CancellationException) throw err
+                    lastError = err
+                    val canRetryException = allowRetry && httpMethod == HttpMethod.Get && attempt < retryDelaysMs.size
+                    if (!canRetryException) throw err
+                }
+            }
+            if (lastResponse != null) return lastResponse
+            throw lastError ?: error("Request failed")
+        }
+
         val (status, text) = try {
-            sendOnce(targetUrl)
+            sendWithRetry(targetUrl, allowRetry = isProxiedRequest || httpMethod == HttpMethod.Get)
         } catch (err: Throwable) {
             if (err is CancellationException) throw err
+            // If proxy failed with a network error, try a direct fallback once
+            if (proxiedRest != null) {
+                val direct = runCatching { sendOnce("$API_BASE$proxiedRest") }.getOrNull()
+                if (direct != null && direct.first.isSuccess()) {
+                    return direct
+                }
+            }
             val rest = if (isYandexApi && !bypass451) yandexApiRest(targetUrl) else null
             if (rest != null) {
                 val fallbackResult = runCatching {
                     // Enable proxy temporarily so tokenAllowed() permits the Authorization header.
                     setBypass451(true)
-                    sendOnce("$BYPASS_451_PROXY_URL$rest")
+                    sendWithRetry("$BYPASS_451_PROXY_URL$rest", allowRetry = true)
                 }
                 fallbackResult.onSuccess {
                     onAutoBypass451?.invoke()
@@ -334,12 +395,21 @@ class YaMusicApi(
             }
             throw err
         }
+
+        // If proxy still returned 502/503/504 after retries, try direct Yandex API once
+        if (isTransientGatewayStatus(status.value) && proxiedRest != null) {
+            val direct = runCatching { sendOnce("$API_BASE$proxiedRest") }.getOrNull()
+            if (direct != null && direct.first.isSuccess()) {
+                return direct
+            }
+        }
+
         if (status.value == 451 && isYandexApi) {
             triggerAutoBypass451()
 
             val rest = yandexApiRest(targetUrl)
             if (rest != null) {
-                return sendOnce("$BYPASS_451_PROXY_URL$rest")
+                return sendWithRetry("$BYPASS_451_PROXY_URL$rest", allowRetry = true)
             }
         }
         return status to text

@@ -82,7 +82,7 @@ import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
 
-private val AccentColorPresets: List<Pair<String, Color>> = listOf(
+internal val AccentColorPresets: List<Pair<String, Color>> = listOf(
     ColorExtractor.DEFAULT_ACCENT_HEX to Color(0xFF9B6BFF),
     ColorExtractor.LEGACY_DEFAULT_ACCENT_HEX to Color(0xFFFFDB4D),
     "#1C8EFF" to Color(0xFF1C8EFF),
@@ -231,7 +231,7 @@ fun SettingsDetailPage(
 }
 
 @Composable
-private fun GeneralPlaybackSettingsContent(
+internal fun GeneralPlaybackSettingsContent(
     state: AppUiState,
     store: AppStore,
 ) {
@@ -293,7 +293,7 @@ private fun GeneralPlaybackSettingsContent(
 }
 
 @Composable
-private fun AppearanceSettingsContent(
+internal fun AppearanceSettingsContent(
     state: AppUiState,
     store: AppStore,
 ) {
@@ -550,7 +550,7 @@ private fun WaveAppearancePreview(
 }
 
 @Composable
-private fun SloplessSettingsContent(
+internal fun SloplessSettingsContent(
     state: AppUiState,
     store: AppStore,
 ) {
@@ -624,7 +624,7 @@ private fun SloplessSettingsContent(
 }
 
 @Composable
-private fun CensorshipSettingsContent(
+internal fun CensorshipSettingsContent(
     state: AppUiState,
     store: AppStore,
 ) {
@@ -691,7 +691,7 @@ private fun SidebarSectionsSettingsContent(
 }
 
 @Composable
-private fun NetworkSettingsContent(
+internal fun NetworkSettingsContent(
     state: AppUiState,
     store: AppStore,
 ) {

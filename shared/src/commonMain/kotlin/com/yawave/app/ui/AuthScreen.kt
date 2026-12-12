@@ -31,7 +31,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -43,10 +46,12 @@ import androidx.compose.ui.unit.sp
 import com.yawave.app.auth.AuthUiState
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.DeviceCodeResponse
+import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaWaveLogoMark
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.screens.OriginalWaveVibeCanvas
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.delay
 
@@ -61,24 +66,94 @@ fun LoginScreen(
     val colors = YaWaveTheme.colors
     val sizes = YaWaveTheme.sizes
     val typo = YaWaveTheme.typography
+    val isDark = YaWaveTheme.isDark
     val cardShape = RoundedCornerShape(sizes.radiusSizeXl)
     val pillShape = RoundedCornerShape(sizes.radiusSizeXxxl)
+    val accentColor = colors.controlsColorPrimaryDefaultEnabled
+    val waveAccentRgb = remember(accentColor) {
+        RgbColor(
+            r = (accentColor.red * 255f).toInt().coerceIn(0, 255),
+            g = (accentColor.green * 255f).toInt().coerceIn(0, 255),
+            b = (accentColor.blue * 255f).toInt().coerceIn(0, 255),
+        )
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.backgroundColorPrimaryEnabledBasic)
-            .safeDrawingPadding()
-            .padding(sizes.spacerSizeXxl),
-        contentAlignment = Alignment.Center,
+            .background(if (isDark) Color(0xFF07070B) else colors.backgroundColorPrimaryEnabledBasic),
     ) {
+        // Edge-to-edge ambient wave background (Desktop + Mobile)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = if (isDark) {
+                            listOf(
+                                accentColor.copy(alpha = 0.24f),
+                                Color(0xFF0A0912),
+                                Color(0xFF050508),
+                            )
+                        } else {
+                            listOf(
+                                accentColor.copy(alpha = 0.18f),
+                                colors.backgroundColorPrimaryEnabledBasic,
+                                accentColor.copy(alpha = 0.10f),
+                            )
+                        },
+                    ),
+                ),
+        )
+        OriginalWaveVibeCanvas(
+            accentRgb = waveAccentRgb,
+            isPlaying = true,
+            likePulseCount = 0,
+            beatSharpnessPercent = 25,
+            beatReactive = false,
+            centerXFraction = 0.5f,
+            centerYFraction = 0.48f,
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(if (isDark) 0.72f else 0.42f),
+        )
+        // Soft vignette overlay for legibility on both desktop and mobile
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = if (isDark) {
+                            listOf(
+                                Color.Black.copy(alpha = 0.22f),
+                                Color.Black.copy(alpha = 0.36f),
+                                Color.Black.copy(alpha = 0.58f),
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = 0.18f),
+                                Color.White.copy(alpha = 0.28f),
+                                Color.White.copy(alpha = 0.45f),
+                            )
+                        },
+                    ),
+                ),
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(sizes.spacerSizeXxl),
+            contentAlignment = Alignment.Center,
+        ) {
         Column(
             modifier = Modifier
                 .widthIn(max = 440.dp)
                 .fillMaxWidth()
                 .clip(cardShape)
-                .background(colors.backgroundColorPrimaryEnabledContent)
-                .border(1.dp, colors.outlineColorPrimaryDisabled, cardShape)
+                .background(colors.backgroundColorPrimaryEnabledContent.copy(alpha = if (isDark) 0.86f else 0.92f))
+                .border(1.dp, colors.outlineColorPrimaryDisabled.copy(alpha = 0.85f), cardShape)
                 .padding(sizes.spacerSizeXxxl),
             verticalArrangement = Arrangement.spacedBy(sizes.spacerSizeL),
         ) {
@@ -154,6 +229,7 @@ fun LoginScreen(
                     color = colors.messageColorErrorTextEnabled,
                 )
             }
+        }
         }
     }
 }

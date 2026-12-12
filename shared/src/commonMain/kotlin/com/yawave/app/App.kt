@@ -49,6 +49,7 @@ import com.yawave.app.ui.screens.ListPage
 import com.yawave.app.ui.screens.MobileArtistFamiliarScreen
 import com.yawave.app.ui.screens.ModalOverlay
 import com.yawave.app.ui.screens.MyArtistsPage
+import com.yawave.app.ui.screens.OnboardingOverlay
 import com.yawave.app.ui.screens.SearchPage
 import com.yawave.app.ui.screens.SettingsDetailPage
 import com.yawave.app.ui.screens.SettingsPage
@@ -418,40 +419,48 @@ fun App() {
                         bodyFontFamily = fonts.body,
                         headlineFontFamily = fonts.headline,
                     ) {
-                        AppShell(
-                            state = uiState,
-                            store = appStore,
-                            onLogout = handleLogout,
-                            pageContent = { narrow ->
-                                AppRouteTransition(
-                                    targetRoute = uiState.route,
-                                    direction = uiState.navDirection,
-                                    skipAnimation = uiState.skipNextRouteAnimation,
-                                ) { route ->
-                                    RenderRoute(
-                                        route = route,
-                                        uiState = uiState,
-                                        appStore = appStore,
-                                        onLogout = handleLogout,
-                                        narrow = narrow,
-                                    )
-                                }
-                            },
-                            previousPageContent = uiState.previousRoute?.let { prev ->
-                                {
-                                    RenderRoute(
-                                        route = prev,
-                                        uiState = uiState.stateForRoute(prev),
-                                        appStore = appStore,
-                                        onLogout = handleLogout,
-                                        narrow = true,
-                                    )
-                                }
-                            },
-                            modalOverlay = { modal, logout ->
-                                ModalOverlay(modal = modal, state = uiState, store = appStore, onLogout = logout)
-                            },
-                        )
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            AppShell(
+                                state = uiState,
+                                store = appStore,
+                                onLogout = handleLogout,
+                                pageContent = { narrow ->
+                                    AppRouteTransition(
+                                        targetRoute = uiState.route,
+                                        direction = uiState.navDirection,
+                                        skipAnimation = uiState.skipNextRouteAnimation,
+                                    ) { route ->
+                                        RenderRoute(
+                                            route = route,
+                                            uiState = uiState,
+                                            appStore = appStore,
+                                            onLogout = handleLogout,
+                                            narrow = narrow,
+                                        )
+                                    }
+                                },
+                                previousPageContent = uiState.previousRoute?.let { prev ->
+                                    {
+                                        RenderRoute(
+                                            route = prev,
+                                            uiState = uiState.stateForRoute(prev),
+                                            appStore = appStore,
+                                            onLogout = handleLogout,
+                                            narrow = true,
+                                        )
+                                    }
+                                },
+                                modalOverlay = { modal, logout ->
+                                    ModalOverlay(modal = modal, state = uiState, store = appStore, onLogout = logout)
+                                },
+                            )
+                            if (uiState.showOnboarding) {
+                                OnboardingOverlay(
+                                    state = uiState,
+                                    store = appStore,
+                                )
+                            }
+                        }
                     }
                     }
                     }

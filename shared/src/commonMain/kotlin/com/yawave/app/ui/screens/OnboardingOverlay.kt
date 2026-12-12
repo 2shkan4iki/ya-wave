@@ -1,0 +1,328 @@
+package com.yawave.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.yawave.app.ui.components.YaDivider
+import com.yawave.app.ui.components.YaWaveLogoMark
+import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.SettingsSection
+import com.yawave.app.ui.theme.YaWaveTheme
+
+private val OnboardingSteps: List<SettingsSection> = listOf(
+    SettingsSection.GeneralPlayback,
+    SettingsSection.Appearance,
+    SettingsSection.Slopless,
+    SettingsSection.Censorship,
+    SettingsSection.Network,
+)
+
+/**
+ * First-login initial setup wizard shown once after authenticating for the first time
+ * (or when launched with `--onboarding` / `YAWAVE_FORCE_ONBOARDING=1`).
+ * Covers the 5 core settings sections: General & Playback, Appearance, Slopless, Censorship, Network.
+ * Adapts to a centered modal card on Desktop and a full-screen setup view on Mobile.
+ */
+@Composable
+fun OnboardingOverlay(
+    state: AppUiState,
+    store: AppStore,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val isDark = YaWaveTheme.isDark
+
+    var currentStep by remember { mutableIntStateOf(0) }
+    val safeStep = currentStep.coerceIn(0, OnboardingSteps.lastIndex)
+    val activeSection = OnboardingSteps[safeStep]
+    val isFirstStep = safeStep == 0
+    val isLastStep = safeStep == OnboardingSteps.lastIndex
+    val contentScroll = rememberScrollState()
+
+    LaunchedEffect(safeStep) {
+        contentScroll.scrollTo(0)
+    }
+
+    fun sectionTitle(section: SettingsSection): String = when (section) {
+        SettingsSection.GeneralPlayback -> strings.settingsGeneralPlayback
+        SettingsSection.Appearance -> strings.settingsAppearance
+        SettingsSection.Slopless -> strings.settingsSlopless
+        SettingsSection.Censorship -> strings.settingsCensorship
+        SettingsSection.Network -> strings.settingsNetwork
+        SettingsSection.SidebarSections -> strings.settingsSidebarSections
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                if (isDark) Color.Black.copy(alpha = 0.78f) else Color.Black.copy(alpha = 0.56f),
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        val compact = maxWidth < 680.dp
+        val cardShape = if (compact) RoundedCornerShape(0.dp) else RoundedCornerShape(24.dp)
+        val containerModifier = if (compact) {
+            Modifier
+                .fillMaxSize()
+                .background(colors.backgroundColorPrimaryEnabledBasic)
+                .safeDrawingPadding()
+        } else {
+            Modifier
+                .padding(24.dp)
+                .widthIn(max = 720.dp)
+                .heightIn(max = 760.dp)
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(colors.backgroundColorPrimaryEnabledContent)
+                .border(1.dp, colors.outlineColorPrimaryDisabled, cardShape)
+        }
+
+        Column(modifier = containerModifier) {
+            // Header + step selector
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = if (compact) 20.dp else 28.dp,
+                        end = if (compact) 20.dp else 28.dp,
+                        top = if (compact) 18.dp else 24.dp,
+                        bottom = 14.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        YaWaveLogoMark(size = 28.dp)
+                        Text(
+                            text = if (state.accountName.isNotBlank()) {
+                                strings.onboardingWelcome(state.accountName)
+                            } else {
+                                strings.onboardingWelcomeDefault
+                            },
+                            fontFamily = typo.bodyFontFamily,
+                            fontSize = if (compact) 20.sp else 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.2.sp,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "${safeStep + 1} / ${OnboardingSteps.size}",
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelS,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                Text(
+                    text = strings.onboardingSubtitle,
+                    fontSize = typo.fontSizeLabelS,
+                    lineHeight = typo.fontLineHeightLabelS,
+                    color = colors.controlsColorPrimaryTextEnabled,
+                )
+
+                // Horizontal scrollable step pills
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OnboardingSteps.forEachIndexed { idx, section ->
+                        val selected = idx == safeStep
+                        Box(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(
+                                    if (selected) colors.controlsColorPrimaryDefaultEnabled
+                                    else colors.controlsColorSecondaryDefaultEnabled,
+                                )
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { currentStep = idx }
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "${idx + 1}. ${sectionTitle(section)}",
+                                color = if (selected) {
+                                    colors.controlsColorPrimaryOnDefaultEnabled
+                                } else {
+                                    colors.controlsColorPrimaryTextEnabledVariant
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            YaDivider(color = colors.outlineColorPrimaryDisabled)
+
+            // Active settings section content
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(contentScroll)
+                    .padding(horizontal = if (compact) 20.dp else 28.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                Text(
+                    text = sectionTitle(activeSection),
+                    fontFamily = typo.bodyFontFamily,
+                    fontSize = if (compact) 19.sp else 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.2.sp,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                )
+
+                when (activeSection) {
+                    SettingsSection.GeneralPlayback -> GeneralPlaybackSettingsContent(state, store)
+                    SettingsSection.Appearance -> AppearanceSettingsContent(state, store)
+                    SettingsSection.Slopless -> SloplessSettingsContent(state, store)
+                    SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
+                    SettingsSection.Network -> NetworkSettingsContent(state, store)
+                    SettingsSection.SidebarSections -> GeneralPlaybackSettingsContent(state, store)
+                }
+            }
+
+            // Pinned footer navigation bar
+            YaDivider(color = colors.outlineColorPrimaryDisabled)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (compact) 20.dp else 28.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(100.dp))
+                        .background(colors.controlsColorSecondaryDefaultEnabled)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(onClick = store::completeOnboarding)
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.onboardingSkip,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelM,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                if (!isFirstStep) {
+                    Box(
+                        modifier = Modifier
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(colors.controlsColorSecondaryDefaultEnabled)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable { currentStep = (safeStep - 1).coerceAtLeast(0) }
+                            .padding(horizontal = 18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = strings.back,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                            fontSize = typo.fontSizeLabelM,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(100.dp))
+                        .background(colors.controlsColorPrimaryDefaultEnabled)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable {
+                            if (isLastStep) {
+                                store.completeOnboarding()
+                            } else {
+                                currentStep = (safeStep + 1).coerceAtMost(OnboardingSteps.lastIndex)
+                            }
+                        }
+                        .padding(horizontal = 22.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (isLastStep) strings.onboardingFinish else strings.next,
+                        color = colors.controlsColorPrimaryOnDefaultEnabled,
+                        fontSize = typo.fontSizeLabelM,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
