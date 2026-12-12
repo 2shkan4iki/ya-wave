@@ -4,6 +4,8 @@ package com.yawave.app.auth
 
 import com.yawave.app.network.HttpClientFactory
 import kotlin.random.Random
+import kotlinx.cinterop.BetaInteropApi
+import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr

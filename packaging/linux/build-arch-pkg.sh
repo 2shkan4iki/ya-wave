@@ -84,6 +84,7 @@ license = MIT
 EOF
 
 mkdir -p "$OUTPUT_DIR"
+OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
 OUT_FILE="$OUTPUT_DIR/ya-wave-${VERSION}-linux-x86_64.pkg.tar.zst"
 
 # Pack with GNU tar + zstd, placing .PKGINFO first as pacman expects

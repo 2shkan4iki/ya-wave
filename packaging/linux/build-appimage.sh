@@ -76,6 +76,7 @@ if [ -z "$APPIMAGETOOL_BIN" ]; then
 fi
 
 mkdir -p "$OUTPUT_DIR"
+OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
 OUT_FILE="$OUTPUT_DIR/ya-wave-${VERSION}-linux-x86_64.AppImage"
 
 export ARCH="x86_64"
