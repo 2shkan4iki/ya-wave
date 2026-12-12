@@ -289,7 +289,9 @@ class AssetStore(
         if (_sprite.value != null) return
         val bytes = withContext(Dispatchers.Default) {
             PlatformAssetStorage.readFromLocalBundle("app/icons/sprite.svg")
+                ?.takeIf { it.isNotEmpty() && it.decodeToString().take(512).contains("<svg") }
                 ?: PlatformAssetStorage.readCached("sprite.svg")
+                    ?.takeIf { it.isNotEmpty() && it.decodeToString().take(512).contains("<svg") }
                 ?: downloadSprite()
         } ?: return
 
