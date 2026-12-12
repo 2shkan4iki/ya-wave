@@ -315,6 +315,50 @@ fun ListPage(
             albumMeta = albumMeta,
         )
     }
+    val pageTrackIds = remember(page.tracks) { page.tracks.mapTo(HashSet()) { it.id } }
+    val isCollectionDownloading = remember(pageTrackIds, state.downloadingTrackIds, state.queuedDownloadTrackIds) {
+        pageTrackIds.any { it in state.downloadingTrackIds || it in state.queuedDownloadTrackIds }
+    }
+    val isCollectionDownloaded = remember(pageTrackIds, state.downloadedTrackIds) {
+        pageTrackIds.isNotEmpty() && pageTrackIds.all { it in state.downloadedTrackIds }
+    }
+    val collectionDownloadProgress = remember(pageTrackIds, state.downloadedTrackIds, state.downloadProgressByTrackId) {
+        if (pageTrackIds.isEmpty()) {
+            0f
+        } else {
+            var doneCount = 0
+            var inFlightProgressSum = 0f
+            for (id in pageTrackIds) {
+                if (id in state.downloadedTrackIds) {
+                    doneCount++
+                } else {
+                    inFlightProgressSum += (state.downloadProgressByTrackId[id] ?: 0f).coerceIn(0f, 1f)
+                }
+            }
+            ((doneCount + inFlightProgressSum) / pageTrackIds.size.toFloat()).coerceIn(0f, 1f)
+        }
+    }
+    val mobileDownloadAction = when {
+        isCollectionDownloading -> MobileHeroAction(
+            icon = YaIconId.DownloadSmall,
+            label = "${(collectionDownloadProgress * 100).toInt()}%",
+            progress = collectionDownloadProgress,
+            isStopAction = true,
+            onClick = { store.cancelDownloadsForTracks(pageTrackIds) },
+        )
+        isCollectionDownloaded -> MobileHeroAction(
+            icon = YaIconId.DownloadSmall,
+            label = strings.offlineDownloaded,
+            active = true,
+            activeTint = colors.messageColorSuccessfulTextEnabled,
+            onClick = onDownload,
+        )
+        else -> MobileHeroAction(
+            icon = YaIconId.DownloadSmall,
+            label = strings.download,
+            onClick = onDownload,
+        )
+    }
     val entityRgb = if (isLikes) null else page.album?.color ?: page.playlist?.color
         ?: if (isAlbum) page.tracks.firstNotNullOfOrNull { it.color } else null
     val entityAccent = remember(entityRgb) { entityRgb?.let(ColorExtractor::accentFromRgb) }
@@ -585,11 +629,7 @@ fun ListPage(
                         MobileHeroActionBar(
                             onDarkHero = true,
                             actions = listOf(
-                                MobileHeroAction(
-                                    icon = YaIconId.DownloadSmall,
-                                    label = strings.download,
-                                    onClick = onDownload,
-                                ),
+                                mobileDownloadAction,
                                 MobileHeroAction(
                                     icon = YaIconId.Vibe,
                                     label = strings.navWaveShort,
@@ -635,11 +675,7 @@ fun ListPage(
                                 enabled = album != null,
                                 onClick = { album?.let(store::toggleLikeAlbum) },
                             ),
-                            MobileHeroAction(
-                                icon = YaIconId.DownloadSmall,
-                                label = strings.download,
-                                onClick = onDownload,
-                            ),
+                            mobileDownloadAction,
                             MobileHeroAction(
                                 icon = YaIconId.Trailer,
                                 label = strings.trailer,
@@ -662,11 +698,7 @@ fun ListPage(
                                 enabled = page.playlist != null,
                                 onClick = { page.playlist?.let(store::toggleLikePlaylist) },
                             ),
-                            MobileHeroAction(
-                                icon = YaIconId.DownloadSmall,
-                                label = strings.download,
-                                onClick = onDownload,
-                            ),
+                            mobileDownloadAction,
                             MobileHeroAction(
                                 icon = YaIconId.Trailer,
                                 label = strings.trailer,
