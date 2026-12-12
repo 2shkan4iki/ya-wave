@@ -2,10 +2,15 @@ package com.yawave.app.network
 
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.network.JsonParsers.asArr
+import com.yawave.app.network.JsonParsers.asBool
 import com.yawave.app.network.JsonParsers.asLong
 import com.yawave.app.network.JsonParsers.asObj
 import com.yawave.app.network.JsonParsers.asStr
+import com.yawave.app.network.JsonParsers.pointer
+import com.yawave.app.network.JsonParsers.s
+import com.yawave.app.network.model.Named
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
@@ -21,29 +26,57 @@ import kotlin.concurrent.Volatile
  * Ported from FckYMusic `yamusic-rs/crates/core/src/censor.rs`.
  */
 object FckCensorService {
+    internal const val KAJITSY_MIRROR_ORIGIN = "https://censor.kajitsy.xyz"
+    internal const val KAJITSY_URL = "$KAJITSY_MIRROR_ORIGIN/list_v2.json"
     private const val GITHUB_URL =
         "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/list_v2.json"
     private const val JSDELIVR_URL =
         "https://cdn.jsdelivr.net/gh/Kajitsy/FckCensorData@main/list_v2.json"
+    private val MIRRORABLE_PREFIXES = listOf(
+        "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/",
+        "https://raw.githubusercontent.com/Kajitsy/FckCensorData/main/",
+        "https://cdn.jsdelivr.net/gh/Kajitsy/FckCensorData@main/",
+    )
     private const val REFRESH_INTERVAL_MS = 30L * 60L * 1000L
     private const val ERROR_COOLDOWN_MS = 60_000L
 
     private val COMPAT_VERSION = Triple(2, 1, 2)
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
-    private val plainClient by lazy { HttpClient() }
+    private val plainClient by lazy {
+        HttpClient {
+            install(HttpTimeout) {
+                connectTimeoutMillis = 5_000L
+                requestTimeoutMillis = 8_000L
+            }
+        }
+    }
 
     data class TrackOverride(
         val title: String? = null,
         val durationMs: Long? = null,
         val cover: String? = null,
+        val artists: List<Named> = emptyList(),
         val audioSourceId: String? = null,
+        val virtual: Boolean = false,
         val hasAudio: Boolean = false,
+    )
+
+    data class AlbumOverride(
+        val title: String? = null,
+        val cover: String? = null,
+        val year: Int? = null,
+        val kind: String? = null,
+        val artists: List<Named> = emptyList(),
+        val volumes: List<List<String>> = emptyList(),
+        val virtual: Boolean = false,
+        val replaceArtistsInAlbumVolumes: Boolean = false,
     )
 
     internal data class Catalog(
         val remoteAudio: Map<String, String> = emptyMap(),
         val tracks: Map<String, TrackOverride> = emptyMap(),
+        val albums: Map<String, AlbumOverride> = emptyMap(),
     )
 
     @Volatile
@@ -58,6 +91,9 @@ object FckCensorService {
     @Volatile
     private var lastErrorAtMs: Long = 0L
 
+    @Volatile
+    private var mirrorAvailable: Boolean = true
+
     suspend fun ensureLoaded(client: HttpClient = plainClient) {
         if (!enabled) return
         val now = currentEpochMillis()
@@ -69,11 +105,13 @@ object FckCensorService {
             if (lastLoadedAtMs > 0L && now2 - lastLoadedAtMs < REFRESH_INTERVAL_MS) return
             if (lastErrorAtMs > 0L && now2 - lastErrorAtMs < ERROR_COOLDOWN_MS) return
 
-            val body = fetchFirstAvailable(client, listOf(GITHUB_URL, JSDELIVR_URL))
-            if (body != null) {
+            val fetched = fetchFirstAvailable(client, listOf(KAJITSY_URL, GITHUB_URL, JSDELIVR_URL))
+            if (fetched != null) {
+                val (loadedUrl, body) = fetched
                 val parsed = runCatching { parseListV2(body) }.getOrNull()
                 if (parsed != null) {
                     catalog = parsed
+                    mirrorAvailable = loadedUrl == KAJITSY_URL
                     lastLoadedAtMs = currentEpochMillis()
                     lastErrorAtMs = 0L
                     return
@@ -83,17 +121,29 @@ object FckCensorService {
         }
     }
 
+    internal fun rewriteToMirror(url: String): String {
+        for (prefix in MIRRORABLE_PREFIXES) {
+            if (url.startsWith(prefix, ignoreCase = true)) {
+                return "$KAJITSY_MIRROR_ORIGIN/${url.substring(prefix.length)}"
+            }
+        }
+        return url
+    }
+
     fun replacementUrl(trackId: String): String? {
         LocalAudioReplacements.localAudioPath(trackId)?.let { return it }
         if (!enabled) return null
         val cat = catalog
-        cat.remoteAudio[trackId]?.let { return it }
-        val srcId = cat.tracks[trackId]?.audioSourceId
-        if (!srcId.isNullOrBlank() && srcId != trackId) {
-            LocalAudioReplacements.localAudioPath(srcId)?.let { return it }
-            cat.remoteAudio[srcId]?.let { return it }
+        val remote = cat.remoteAudio[trackId] ?: run {
+            val srcId = cat.tracks[trackId]?.audioSourceId
+            if (!srcId.isNullOrBlank() && srcId != trackId) {
+                LocalAudioReplacements.localAudioPath(srcId)?.let { return it }
+                cat.remoteAudio[srcId]
+            } else {
+                null
+            }
         }
-        return null
+        return remote?.let { if (mirrorAvailable) rewriteToMirror(it) else it }
     }
 
     fun hasAudio(trackId: String): Boolean =
@@ -108,13 +158,32 @@ object FckCensorService {
         return (ov ?: TrackOverride()).copy(hasAudio = hasAudio)
     }
 
-    private suspend fun fetchFirstAvailable(client: HttpClient, urls: List<String>): String? {
+    fun albumOverride(albumId: String): AlbumOverride? {
+        if (!enabled) return null
+        return catalog.albums[albumId]
+    }
+
+    internal fun setCatalogForTest(newCatalog: Catalog, useMirror: Boolean = true) {
+        catalog = newCatalog
+        mirrorAvailable = useMirror
+        lastLoadedAtMs = currentEpochMillis()
+        lastErrorAtMs = 0L
+    }
+
+    internal fun resetCacheForTest() {
+        catalog = Catalog()
+        mirrorAvailable = true
+        lastLoadedAtMs = 0L
+        lastErrorAtMs = 0L
+    }
+
+    private suspend fun fetchFirstAvailable(client: HttpClient, urls: List<String>): Pair<String, String>? {
         for (url in urls) {
             val text = runCatching {
                 val resp = client.get(url)
                 if (resp.status.isSuccess()) resp.bodyAsText() else null
             }.getOrNull()
-            if (!text.isNullOrBlank()) return text
+            if (!text.isNullOrBlank()) return url to text
         }
         return null
     }
@@ -123,6 +192,7 @@ object FckCensorService {
         val root = json.parseToJsonElement(rawJson).asObj() ?: return Catalog()
         val remoteAudio = HashMap<String, String>()
         val tracks = HashMap<String, TrackOverride>()
+        val albums = HashMap<String, AlbumOverride>()
 
         val sources = root["sources"].asArr()
         if (sources != null) {
@@ -130,10 +200,41 @@ object FckCensorService {
                 val src = srcElem.asObj() ?: continue
                 if (!matchesSupportedVersions(src["supportedVersions"])) continue
 
-                // Metadata: first matching source wins
+                // Metadata: first matching source wins, later sources fill missing fields
                 src["tracks"].asObj()?.forEach { (id, elem) ->
-                    if (id !in tracks) {
-                        parseTrackOverride(elem)?.let { tracks[id] = it }
+                    val parsed = parseTrackOverride(elem) ?: return@forEach
+                    val existing = tracks[id]
+                    tracks[id] = if (existing == null) {
+                        parsed
+                    } else {
+                        existing.copy(
+                            title = existing.title ?: parsed.title,
+                            durationMs = existing.durationMs ?: parsed.durationMs,
+                            cover = existing.cover ?: parsed.cover,
+                            artists = existing.artists.ifEmpty { parsed.artists },
+                            audioSourceId = existing.audioSourceId ?: parsed.audioSourceId,
+                            virtual = existing.virtual || parsed.virtual,
+                        )
+                    }
+                }
+
+                // Album metadata & missing track volumes
+                src["albums"].asObj()?.forEach { (id, elem) ->
+                    val parsed = parseAlbumOverride(elem) ?: return@forEach
+                    val existing = albums[id]
+                    albums[id] = if (existing == null) {
+                        parsed
+                    } else {
+                        existing.copy(
+                            title = existing.title ?: parsed.title,
+                            cover = existing.cover ?: parsed.cover,
+                            year = existing.year ?: parsed.year,
+                            kind = existing.kind ?: parsed.kind,
+                            artists = existing.artists.ifEmpty { parsed.artists },
+                            volumes = existing.volumes.ifEmpty { parsed.volumes },
+                            virtual = existing.virtual || parsed.virtual,
+                            replaceArtistsInAlbumVolumes = existing.replaceArtistsInAlbumVolumes || parsed.replaceArtistsInAlbumVolumes,
+                        )
                     }
                 }
 
@@ -144,12 +245,17 @@ object FckCensorService {
                     val template = storage["urlTemplate"].asStr()
 
                     storage["trackIds"].asArr().orEmpty().forEach { item ->
+                        val itemObj = item.asObj()
                         val idStr = when (item) {
                             is JsonPrimitive -> item.content
-                            else -> item.asObj()?.get("id").asStr()
+                            else -> itemObj?.get("id")?.let(::s)
                         }
                         if (!idStr.isNullOrBlank()) {
                             resolveAudioUrl(idStr, template)?.let { remoteAudio[idStr] = it }
+                            val itemDuration = itemObj?.get("durationMs").asLong()
+                            if (itemDuration != null && tracks[idStr]?.durationMs == null) {
+                                tracks[idStr] = (tracks[idStr] ?: TrackOverride()).copy(durationMs = itemDuration)
+                            }
                         }
                     }
 
@@ -177,8 +283,21 @@ object FckCensorService {
             }
         }
 
-        return Catalog(remoteAudio = remoteAudio, tracks = tracks)
+        return Catalog(remoteAudio = remoteAudio, tracks = tracks, albums = albums)
     }
+
+    private fun parseNamedArtists(elem: JsonElement?): List<Named> =
+        elem.asArr().orEmpty().mapNotNull { a ->
+            val obj = a.asObj() ?: return@mapNotNull null
+            val name = obj["name"].asStr()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            Named(
+                id = s(obj["id"]) ?: "",
+                name = name,
+                cover = obj.pointer("/cover/uri").asStr(),
+                cutout = obj.pointer("/cutoutCover/uri").asStr(),
+                various = obj["various"].asBool() ?: false,
+            )
+        }
 
     private fun parseTrackOverride(elem: JsonElement): TrackOverride? {
         val obj = elem.asObj() ?: return null
@@ -187,7 +306,35 @@ object FckCensorService {
             title = obj["title"].asStr()?.takeIf { it.isNotBlank() },
             durationMs = obj["durationMs"].asLong(),
             cover = (obj["coverUri"] ?: obj["ogImage"]).asStr()?.takeIf { it.isNotBlank() },
+            artists = parseNamedArtists(obj["artists"]),
             audioSourceId = fc?.get("audioSourceId").asStr()?.takeIf { it.isNotBlank() },
+            virtual = fc?.get("virtual").asBool() ?: false,
+        )
+    }
+
+    private fun parseAlbumOverride(elem: JsonElement): AlbumOverride? {
+        val obj = elem.asObj() ?: return null
+        val fc = obj["__fckCensor"].asObj()
+        val volumes = obj["volumes"].asArr().orEmpty().mapNotNull { volElem ->
+            val ids = volElem.asArr().orEmpty().mapNotNull { item ->
+                when (item) {
+                    is JsonPrimitive -> item.content.takeIf { it.isNotBlank() }
+                    else -> item.asObj()?.get("id")?.let(::s)?.takeIf { it.isNotBlank() }
+                }
+            }
+            ids.takeIf { it.isNotEmpty() }
+        }
+        val year = obj["year"].asLong()?.toInt()
+            ?: obj["releaseDate"].asStr()?.take(4)?.toIntOrNull()
+        return AlbumOverride(
+            title = obj["title"].asStr()?.takeIf { it.isNotBlank() },
+            cover = (obj["coverUri"] ?: obj["ogImage"]).asStr()?.takeIf { it.isNotBlank() },
+            year = year,
+            kind = (s(obj["type"]) ?: s(obj["albumType"]))?.takeIf { it.isNotBlank() },
+            artists = parseNamedArtists(obj["artists"]),
+            volumes = volumes,
+            virtual = fc?.get("virtual").asBool() ?: false,
+            replaceArtistsInAlbumVolumes = fc?.get("replaceArtistsInAlbumVolumes").asBool() ?: false,
         )
     }
 

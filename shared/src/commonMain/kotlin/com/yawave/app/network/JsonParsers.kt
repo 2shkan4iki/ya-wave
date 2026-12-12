@@ -231,7 +231,7 @@ object JsonParsers {
         val title = censorOv?.title ?: obj["title"].asStr() ?: return null
         val album = obj["albums"].asArr()?.firstOrNull()
         val albumId = album?.let { s(it.asObj()?.get("id")) }
-        val artistList = artistsOf(obj)
+        val artistList = artistsOf(obj).ifEmpty { censorOv?.artists.orEmpty() }
         val li = obj["lyricsInfo"].asObj()
         val hasSyncLyrics = li?.get("hasAvailableSyncLyrics").asBool() ?: false
         val best = album?.asObj()?.get("bests").asArr()?.any { s(it) == id } ?: false
@@ -367,12 +367,15 @@ object JsonParsers {
     fun parseAlbum(v: JsonElement): Album? {
         val obj = v.asObj() ?: return null
         val id = s(obj["id"]) ?: return null
-        val title = obj["title"].asStr() ?: return null
-        val artistList = artistsOf(obj)
+        val albumOv = FckCensorService.albumOverride(id)
+        val title = albumOv?.title ?: obj["title"].asStr() ?: return null
+        val artistList = artistsOf(obj).ifEmpty { albumOv?.artists.orEmpty() }
         val year = obj["year"].asLong()?.toInt()
             ?: obj["releaseDate"].asStr()?.take(4)?.toIntOrNull()
-        val kind = s(obj["type"]) ?: s(obj["albumType"]) ?: ""
-        val cover = obj["coverUri"].asStr() ?: obj.pointer("/cover/uri").asStr()
+            ?: albumOv?.year
+        val kind = s(obj["type"]) ?: s(obj["albumType"]) ?: albumOv?.kind ?: ""
+        val cover = albumOv?.cover ?: obj["coverUri"].asStr() ?: obj.pointer("/cover/uri").asStr()
+        val explicit = obj["contentWarning"].asStr() == "explicit" || (obj["explicit"].asBool() ?: false)
         val typeStr = strOf(obj, "type")
         val about = if (typeStr == "podcast" || typeStr == "audiobook" || typeStr == "fairy-tale") {
             val labels = obj["labels"].asArr().orEmpty().mapNotNull { l ->
@@ -407,6 +410,8 @@ object JsonParsers {
             artistCover = obj.pointer("/artists/0/cover/uri").asStr(),
             artistList = artistList,
             about = about,
+            explicit = explicit,
+            color = hexColor(obj.pointer("/derivedColors/average")),
         )
     }
 

@@ -112,11 +112,7 @@ fun TrackRow(
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        when (event.type) {
-                            PointerEventType.Enter, PointerEventType.Move -> pointerHovered = true
-                            PointerEventType.Exit -> pointerHovered = false
-                            else -> Unit
-                        }
+                        pointerHovered = event.nextHoverState(pointerHovered)
                     }
                 }
             }
@@ -285,22 +281,39 @@ fun TrackRow(
             }
 
             if (track.artists.isNotEmpty()) {
-                val firstArtistId = track.artistList.firstOrNull()?.id?.takeIf { it.isNotEmpty() }
-                Text(
-                    text = track.artists,
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = typo.fontSizeLabelM,
-                    lineHeight = typo.fontLineHeightLabelM,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = if (onArtistClick != null && firstArtistId != null) {
-                        Modifier
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { onArtistClick(firstArtistId) }
-                    } else {
-                        Modifier
-                    },
-                )
+                val artistAction = remember(track.id, track.artistList) { resolveTrackArtistClick(track) }
+                var artistPickerOpen by remember(track.id) { mutableStateOf(false) }
+                Box {
+                    Text(
+                        text = track.artists,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelM,
+                        lineHeight = typo.fontLineHeightLabelM,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (onArtistClick != null && artistAction != ArtistClickAction.None) {
+                            Modifier
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable {
+                                    when (artistAction) {
+                                        is ArtistClickAction.OpenDirect -> onArtistClick(artistAction.artistId)
+                                        is ArtistClickAction.ShowPicker -> artistPickerOpen = true
+                                        ArtistClickAction.None -> Unit
+                                    }
+                                }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    if (onArtistClick != null && artistAction is ArtistClickAction.ShowPicker) {
+                        ArtistPickerMenu(
+                            artists = artistAction.artists,
+                            expanded = artistPickerOpen,
+                            onDismiss = { artistPickerOpen = false },
+                            onSelectArtist = onArtistClick,
+                        )
+                    }
+                }
             }
         }
 
@@ -428,6 +441,7 @@ fun AlbumTrackRow(
     isLiked: Boolean = false,
     onLike: (() -> Unit)? = null,
     onMore: (() -> Unit)? = null,
+    onArtistClick: ((String) -> Unit)? = null,
 ) {
     TrackRow(
         track = track,
@@ -439,6 +453,7 @@ fun AlbumTrackRow(
         leadingNumber = number,
         onLike = onLike,
         onMore = onMore,
+        onArtistClick = onArtistClick,
     )
 }
 

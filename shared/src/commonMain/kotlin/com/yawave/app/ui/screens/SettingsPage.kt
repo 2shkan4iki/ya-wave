@@ -57,12 +57,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yawave.app.Platform
+import com.yawave.app.getPlatform
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.shell.LocalIsMobileLayout
+import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -70,6 +75,7 @@ import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.Bypass451Mode
 import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.state.SloplessMode
+import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
@@ -86,6 +92,8 @@ private val AccentColorPresets: List<Pair<String, Color>> = listOf(
 )
 
 private val SloplessThresholdOptions = listOf(5, 10, 25, 50)
+
+internal fun shouldShowAutostartSetting(platform: Platform = getPlatform()): Boolean = !platform.isMobile
 
 @Composable
 fun SettingsPage(
@@ -158,13 +166,15 @@ fun SettingsPage(
             onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Network)) },
         )
 
-        SettingItemRow(
-            title = strings.settingsAutostart,
-            description = strings.settingsAutostartDesc,
-            toggle = true,
-            checked = state.autostart,
-            onClick = { store.setAutostart(!state.autostart) },
-        )
+        if (remember { shouldShowAutostartSetting() }) {
+            SettingItemRow(
+                title = strings.settingsAutostart,
+                description = strings.settingsAutostartDesc,
+                toggle = true,
+                checked = state.autostart,
+                onClick = { store.setAutostart(!state.autostart) },
+            )
+        }
 
         SettingItemRow(
             title = strings.logout,
@@ -286,6 +296,34 @@ private fun AppearanceSettingsContent(
     store: AppStore,
 ) {
     val strings = LocalStrings.current
+    val isMobile = LocalIsMobileLayout.current
+
+    if (isMobile) {
+        SettingSectionGroup(title = strings.appearance) {
+            SettingRadioGroup(
+                title = strings.themeWithMode(state.themeMode),
+                options = listOf(
+                    RadioOption(
+                        value = ThemeMode.System,
+                        title = strings.themeSystem,
+                        description = "",
+                    ),
+                    RadioOption(
+                        value = ThemeMode.Light,
+                        title = strings.themeLight,
+                        description = "",
+                    ),
+                    RadioOption(
+                        value = ThemeMode.Dark,
+                        title = strings.themeDark,
+                        description = "",
+                    ),
+                ),
+                selected = state.themeMode,
+                onSelect = store::setThemeMode,
+            )
+        }
+    }
 
     SettingSectionGroup(title = strings.settingsColorsGroup) {
         SettingItemRow(
@@ -347,22 +385,25 @@ private fun AppearanceSettingsContent(
     val waveMediaActive = state.waveVideoClips || state.waveTrackCover
     SettingSectionGroup(title = strings.settingsMyWaveScreenGroup) {
         SettingItemRow(
-            title = strings.settingsWaveLiveAura,
-            description = strings.settingsWaveLiveAuraDesc,
-            toggle = true,
-            checked = state.waveLiveAura,
-            enabled = !waveMediaActive,
-            onClick = { store.setWaveLiveAura(!state.waveLiveAura) },
-        )
-
-        SettingItemRow(
             title = strings.settingsWaveAuraPulse,
             description = strings.settingsWaveAuraPulseDesc,
             toggle = true,
             checked = state.waveAuraPulse,
-            enabled = !waveMediaActive && state.waveLiveAura,
+            enabled = !waveMediaActive,
             onClick = { store.setWaveAuraPulse(!state.waveAuraPulse) },
         )
+
+        AnimatedVisibility(
+            visible = state.waveAuraPulse && !waveMediaActive,
+            enter = expandVertically(tween(220)) + fadeIn(tween(220)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
+        ) {
+            PulseSharpnessSlider(
+                label = strings.settingsPlayerPulseSharpness,
+                value = state.playerPulseSharpness,
+                onValueChange = store::setPlayerPulseSharpness,
+            )
+        }
 
         SettingItemRow(
             title = strings.settingsWaveVideoClips,
@@ -638,42 +679,51 @@ private fun SettingsPageScaffold(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
+    val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 40.dp),
+            .padding(
+                start = if (narrow) 16.dp else 24.dp,
+                top = if (narrow) topOverlay + 12.dp else 24.dp,
+                end = if (narrow) 16.dp else 24.dp,
+                bottom = if (narrow) bottomOverlay + 32.dp else 40.dp,
+            ),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            if (showBack) {
-                YaCircleButton(
-                    icon = YaIconId.ArrowLeftSmall,
-                    onClick = onBack,
-                    size = 32.dp,
-                    iconSize = 16.dp,
-                    contentDescription = strings.back,
+        if (!narrow) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (showBack) {
+                    YaCircleButton(
+                        icon = YaIconId.ArrowLeftSmall,
+                        onClick = onBack,
+                        size = 32.dp,
+                        iconSize = 16.dp,
+                        contentDescription = strings.back,
+                    )
+                }
+                Text(
+                    text = title,
+                    fontFamily = typo.headlineFontFamily,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = typo.fontSizeHeadlineXl,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                text = title,
-                fontFamily = typo.headlineFontFamily,
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = typo.fontSizeHeadlineXl,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
 
-        Spacer(Modifier.height(if (narrow) 28.dp else 56.dp))
+            Spacer(Modifier.height(56.dp))
+        }
 
         Column(
             modifier = Modifier
-                .widthIn(max = 482.dp)
+                .then(if (narrow) Modifier else Modifier.widthIn(max = 482.dp))
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(36.dp),
         ) {

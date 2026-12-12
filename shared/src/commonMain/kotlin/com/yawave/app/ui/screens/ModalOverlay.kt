@@ -63,8 +63,10 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,21 +77,29 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import com.yawave.app.audio.AudioEq
 import com.yawave.app.audio.AudioEqSettings
+import com.yawave.app.network.ApiLinks
 import com.yawave.app.network.ApiTarget
+import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.components.LocalTrackMenuCallbacks
+import com.yawave.app.ui.components.MobileTrackMenuSheetContent
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaIconButton
+import com.yawave.app.ui.components.YaMobileBottomSheetOverlay
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.components.YandexIdIcons
+import com.yawave.app.ui.shell.LocalIsMobileLayout
+import com.yawave.app.ui.shell.LocalMobileTopBarController
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.HotkeyAction
 import com.yawave.app.ui.state.HotkeyKeyCatalog
+import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.theme.YaWaveTheme
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -103,6 +113,16 @@ fun ModalOverlay(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
+    if (modal is ActiveModal.TrackMenu && isMobile) {
+        MobileTrackMenuModalSheet(
+            track = modal.track,
+            expanded = state.activeModal is ActiveModal.TrackMenu,
+            state = state,
+            store = store,
+        )
+        return
+    }
     val density = LocalDensity.current
     val isShowing = state.activeModal != null
     val enterOffsetPx = with(density) { 14.dp.toPx() }
@@ -297,11 +317,6 @@ fun ModalOverlay(
                         MenuItemRow(strings.addToQueueEnd, YaIconId.PlayLast) {
                             store.appendToQueue(t)
                             store.closeModal()
-                        }
-                        if (!t.albumId.isNullOrBlank()) {
-                            MenuItemRow(strings.goToAlbum, YaIconId.Album) {
-                                store.openTarget(ApiTarget.album(t.albumId), t.albumTitle)
-                            }
                         }
                         val firstArtist = t.artistList.firstOrNull()?.id?.takeIf { it.isNotEmpty() }
                         if (firstArtist != null) {
@@ -748,6 +763,92 @@ private fun VectorMenuItemRow(
             text = label,
             color = YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant,
             fontSize = YaWaveTheme.typography.fontSizeLabelM,
+        )
+    }
+}
+
+@Composable
+private fun MobileTrackMenuModalSheet(
+    track: Track,
+    expanded: Boolean,
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val clipboard = LocalClipboardManager.current
+    val menuCallbacks = LocalTrackMenuCallbacks.current
+    val ownPlaylists = menuCallbacks?.ownPlaylists ?: remember(state.userPlaylists, state.collection.data, state.uid) {
+        (state.userPlaylists + state.collection.data?.playlistTabs.orEmpty().flatMap { it.second })
+            .filter { it.uid == state.uid && it.kind != "3" }
+            .distinctBy { it.kind }
+    }
+    val liked = track.id in (menuCallbacks?.likedTrackIds ?: state.likedTrackIds)
+    val disliked = track.id in (menuCallbacks?.dislikedTrackIds ?: state.dislikedTrackIds)
+    val isCurrent = (menuCallbacks?.currentTrackId ?: state.player.currentTrack?.id) == track.id
+
+    YaMobileBottomSheetOverlay(
+        expanded = expanded,
+        onDismissRequest = store::closeModal,
+        backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
+        maxHeightFraction = 0.90f,
+    ) {
+        MobileTrackMenuSheetContent(
+            track = track,
+            expanded = expanded,
+            liked = liked,
+            disliked = disliked,
+            isCurrent = isCurrent,
+            ownPlaylists = ownPlaylists,
+            onDismiss = store::closeModal,
+            onToggleLike = { (menuCallbacks?.onToggleLike ?: store::toggleLike)(track) },
+            onToggleDislike = { (menuCallbacks?.onToggleDislike ?: store::toggleDislike)(track) },
+            onStartWave = { (menuCallbacks?.onStartTrackWave ?: store::startTrackWave)(track) },
+            onPlayNext = { (menuCallbacks?.onPlayNext ?: store::playNextInQueue)(track) },
+            onAppendToQueue = { (menuCallbacks?.onAppendToQueue ?: store::appendToQueue)(track) },
+            onOpenQueue = if (isCurrent) {
+                { menuCallbacks?.onOpenQueue?.invoke() ?: store.toggleSidePanel(PlayerSidePanel.Queue) }
+            } else {
+                null
+            },
+            onOpenLyrics = if (isCurrent) {
+                { menuCallbacks?.onOpenLyrics?.invoke() ?: store.toggleSidePanel(PlayerSidePanel.Lyrics) }
+            } else {
+                null
+            },
+            onAddToPlaylist = { pl -> (menuCallbacks?.onAddToPlaylist ?: store::addTrackToPlaylist)(track, pl) },
+            onCreatePlaylist = { menuCallbacks?.onCreatePlaylist?.invoke() ?: store.openModal(ActiveModal.CreatePlaylist) },
+            onShare = {
+                val link = ApiLinks.trackLink(track)
+                if (menuCallbacks != null) {
+                    menuCallbacks.onCopyLink(link)
+                } else {
+                    clipboard.setText(AnnotatedString(link))
+                    store.showToast(strings.linkCopied)
+                }
+            },
+            onOpenAlbum = if (!track.albumId.isNullOrBlank()) {
+                {
+                    val target = ApiTarget.album(track.albumId)
+                    if (menuCallbacks != null) {
+                        menuCallbacks.onOpenAlbum(target, track.albumTitle)
+                    } else {
+                        store.openTarget(target, track.albumTitle)
+                    }
+                }
+            } else {
+                null
+            },
+            onOpenArtist = { artistId ->
+                if (menuCallbacks != null) {
+                    menuCallbacks.onOpenArtist(artistId)
+                } else {
+                    store.navigate(AppRoute.Artist(artistId))
+                }
+            },
+            onOpenTrackAbout = { (menuCallbacks?.onOpenTrackAbout ?: store::openTrackInfoPanel)(track) },
+            onReplaceTrackAudio = { (menuCallbacks?.onReplaceTrackAudio ?: store::replaceTrackAudio)(track) },
+            onRemoveLocalAudio = { (menuCallbacks?.onRemoveLocalAudio ?: store::removeLocalTrackAudio)(track) },
         )
     }
 }

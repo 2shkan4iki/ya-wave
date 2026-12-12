@@ -409,6 +409,62 @@ class WaveAndUiParityTest {
     }
 
     @Test
+    fun waveSurfacePaletteAdaptsForLightThemeAndMediaBackdrop() {
+        val darkClean = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false)
+        assertEquals(androidx.compose.ui.graphics.Color.Black, darkClean.baseBg)
+        assertEquals(false, darkClean.useDarkContent)
+        assertEquals(androidx.compose.ui.graphics.Color.White, darkClean.titleColor)
+        assertEquals(1f, darkClean.auraAlpha)
+
+        val lightClean = resolveWaveSurfacePalette(isDark = false, hasMediaBackdrop = false)
+        assertTrue(lightClean.baseBg.red > 0.9f && lightClean.baseBg.green > 0.9f && lightClean.baseBg.blue > 0.9f)
+        assertEquals(true, lightClean.useDarkContent)
+        assertTrue(lightClean.titleColor.red < 0.2f && lightClean.titleColor.green < 0.2f && lightClean.titleColor.blue < 0.2f)
+        assertTrue(lightClean.auraAlpha < 0.8f)
+
+        val lightMedia = resolveWaveSurfacePalette(isDark = false, hasMediaBackdrop = true)
+        assertTrue(lightMedia.baseBg.red > 0.9f)
+        assertEquals(false, lightMedia.useDarkContent)
+        assertEquals(androidx.compose.ui.graphics.Color.White, lightMedia.titleColor)
+    }
+
+    @Test
+    fun wavePageRendersLightThemeOnDesktopAndMobile() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+        val wheel = listOf(
+            WheelItem(name = "Любимое", seeds = listOf("user:onyourwave"), color = RgbColor(255, 80, 120)),
+            WheelItem(name = "Бодрое", description = "Настроение", seeds = listOf("mood:energetic")),
+        )
+        val uiState = AppUiState(
+            waveAnimationStyle = WaveAnimationStyle.Aura,
+            wave = WaveUiState(wheel = wheel, selectedWheelIndex = 0),
+        )
+        for (narrow in listOf(false, true)) {
+            val w = if (narrow) 390 else 960
+            val h = if (narrow) 844 else 720
+            val scene = ImageComposeScene(width = w, height = h, density = Density(1f)) {
+                YaWaveTheme(dark = false) {
+                    CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                        WavePage(state = uiState, store = store, narrow = narrow)
+                    }
+                }
+            }
+            try {
+                val img = scene.render()
+                assertEquals(w, img.width)
+                assertEquals(h, img.height)
+            } finally {
+                scene.close()
+            }
+        }
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
     fun waveDisplayTitlesUseMyWaveWhenNoCustomStationIsActive() {
         val defaultSource = resolveWaveSourceLabel(
             canPinWave = false,

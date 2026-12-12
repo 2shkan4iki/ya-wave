@@ -162,6 +162,8 @@ data class Album(
     val artistCover: String? = null,
     val artistList: List<Named> = emptyList(),
     val about: AlbumAbout? = null,
+    val explicit: Boolean = false,
+    val color: RgbColor? = null,
 )
 
 data class Playlist(
@@ -332,6 +334,18 @@ data class SearchLanding(
     val history: List<Card> = emptyList(),
 )
 
+data class ArtistLink(
+    val title: String = "",
+    val href: String = "",
+    val type: String = "",
+    val socialNetwork: String = "",
+)
+
+data class ArtistDonation(
+    val goal: String = "",
+    val tipUrl: String = "",
+)
+
 data class ArtistFull(
     val id: String = "",
     val name: String = "",
@@ -347,6 +361,16 @@ data class ArtistFull(
     val compilations: List<Card> = emptyList(),
     val similar: List<Card> = emptyList(),
     val release: Card? = null,
+    val description: String = "",
+    val links: List<ArtistLink> = emptyList(),
+    val donations: List<ArtistDonation> = emptyList(),
+    val bannerCovers: List<String> = emptyList(),
+)
+
+data class ArtistFamiliarData(
+    val collectionTracks: List<Track> = emptyList(),
+    val collectionAlbums: List<Album> = emptyList(),
+    val waveTracks: List<Track> = emptyList(),
 )
 
 // ---------- Landing models ----------
@@ -368,6 +392,7 @@ data class LandingTab(
     val subtitle: String = "",
     val covers: List<String> = emptyList(),
     val blocks: List<BlockDef> = emptyList(),
+    val id: String = "",
 )
 
 data class Skeleton(

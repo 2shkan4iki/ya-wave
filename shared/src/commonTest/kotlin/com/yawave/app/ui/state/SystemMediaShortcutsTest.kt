@@ -1,9 +1,13 @@
 package com.yawave.app.ui.state
 
 import androidx.compose.ui.input.key.Key
+import com.yawave.app.network.ClipsApi
+import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.Track
+import com.yawave.app.ui.shell.NowPlayingSyncTracker
+import com.yawave.app.ui.shell.PlatformMediaMetadata
 import com.yawave.app.ui.shell.SystemMediaActionDeduplicator
 import com.yawave.app.ui.shell.SystemMediaSource
 import com.yawave.app.ui.shell.buildPlatformMediaMetadata
@@ -17,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -225,6 +230,140 @@ class SystemMediaShortcutsTest {
         assertEquals(180f, store.state.value.player.positionSec)
         store.seekToPosition(Float.POSITIVE_INFINITY)
         assertEquals(180f, store.state.value.player.positionSec)
+
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun nowPlayingSyncTrackerDetectsChangesAndSeekDriftWithoutTickSpam() {
+        var nowMs = 1_000L
+        val tracker = NowPlayingSyncTracker(driftThresholdMs = 1500L, clockMs = { nowMs })
+
+        // First null publishes once, repeated nulls are suppressed
+        assertTrue(tracker.shouldPublish(null))
+        assertFalse(tracker.shouldPublish(null))
+
+        val base = PlatformMediaMetadata(
+            trackId = "t1",
+            title = "Song 1",
+            artists = listOf("Artist"),
+            album = "Album",
+            coverUrl = "https://example.com/1.jpg",
+            durationMs = 180_000L,
+            positionMs = 0L,
+            isPlaying = true,
+            canGoNext = true,
+            canGoPrevious = true,
+            isLiked = false,
+        )
+        assertTrue(tracker.shouldPublish(base))
+
+        // Regular 250ms playback tick matches extrapolated elapsed time -> no republish
+        nowMs += 250L
+        assertFalse(tracker.shouldPublish(base.copy(positionMs = 260L)))
+
+        // Seek jump > 1500ms -> republish
+        nowMs += 250L
+        assertTrue(tracker.shouldPublish(base.copy(positionMs = 30_000L)))
+
+        // Forced sync triggers publish even for small position delta
+        tracker.requestForceSync()
+        nowMs += 100L
+        assertTrue(tracker.shouldPublish(base.copy(positionMs = 30_100L)))
+
+        // Like toggle -> republish
+        assertTrue(tracker.shouldPublish(base.copy(positionMs = 30_100L, isLiked = true)))
+
+        // Pause -> republish
+        assertTrue(tracker.shouldPublish(base.copy(positionMs = 30_100L, isLiked = true, isPlaying = false)))
+
+        // Track change -> republish
+        assertTrue(tracker.shouldPublish(base.copy(trackId = "t2", title = "Song 2", positionMs = 0L, isPlaying = true)))
+
+        // Clearing back to null -> republish once
+        assertTrue(tracker.shouldPublish(null))
+        assertFalse(tracker.shouldPublish(null))
+    }
+
+    @Test
+    fun clipsApiExtractsProtocolRelativeUriAndFallsBackToTracksEndpoint() = runTest {
+        val vh = HttpClientFactory.json.parseToJsonElement(
+            """{"content":{"streams":[
+                {"streamType":"mp4","height":720,"uri":"//cdn.example.com/clip.mp4"}
+            ]}}""",
+        )
+        assertEquals("https://cdn.example.com/clip.mp4", ClipsApi.extractMp4FromVh(vh))
+
+        var tracksRequests = 0
+        val api = YaMusicApi(
+            HttpClient(MockEngine { req ->
+                val url = req.url.toString()
+                if (url.contains("/tracks")) {
+                    tracksRequests++
+                    respond(
+                        content = """{"result":[{"id":"999","title":"BgTrack","backgroundVideoUri":"//video.example.com/bg.mp4"}]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                } else {
+                    respond(
+                        content = """{"result":{}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }),
+        )
+        val clipsApi = ClipsApi(api.client)
+        val bareTrack = Track(id = "999", title = "BgTrack")
+        assertEquals("https://video.example.com/bg.mp4", clipsApi.resolveVideoUrl(api, bareTrack))
+        assertEquals(1, tracksRequests)
+        // Second call uses cache without hitting /tracks again
+        assertEquals("https://video.example.com/bg.mp4", clipsApi.resolveVideoUrl(api, bareTrack))
+        assertEquals(1, tracksRequests)
+        api.close()
+    }
+
+    @Test
+    fun appStoreCachesArtistBriefAcrossPlayerOpens() = runTest {
+        var artistRequests = 0
+        val api = YaMusicApi(
+            HttpClient(MockEngine { req ->
+                if (req.url.toString().contains("/artists/a42/brief-info")) {
+                    artistRequests++
+                    respond(
+                        content = """{"result":{"artist":{"id":"a42","name":"Cached Artist","cover":{"uri":"avatars.yandex.net/get-music-content/1/a42/%%"}},"stats":{"lastMonthListeners":12345}}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                } else {
+                    respond(
+                        content = """{"result":{}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }),
+        )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val store = AppStore(api = api, scope = scope)
+
+        assertNull(store.cachedArtistBrief("a42"))
+        assertNull(store.fetchArtistBrief(""))
+
+        val first = store.fetchArtistBrief("a42")
+        assertNotNull(first)
+        assertEquals("Cached Artist", first.name)
+        assertEquals(1, artistRequests)
+
+        // Synchronous cache lookup returns immediately
+        assertEquals(first, store.cachedArtistBrief("a42"))
+
+        // Subsequent fetchArtistBrief hits cache instead of network
+        val second = store.fetchArtistBrief("a42")
+        assertEquals(first, second)
+        assertEquals(1, artistRequests)
 
         scope.cancel()
         api.close()

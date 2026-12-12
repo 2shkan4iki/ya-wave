@@ -6,6 +6,8 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,7 +30,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -58,7 +63,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isBackPressed
@@ -67,10 +71,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import com.yawave.app.ui.components.LocalArtistCoverLoader
 import com.yawave.app.ui.components.LocalTextInputFocusTracker
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TextInputFocusTracker
 import com.yawave.app.ui.components.TrackMenuCallbacks
+import com.yawave.app.ui.screens.MobileTrailerSheet
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.HotkeyAction
 import com.yawave.app.ui.state.HotkeyKeyCatalog
@@ -102,23 +108,6 @@ internal class MouseNavDebounce(
 }
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-internal fun classifyMouseNavButton(
-    button: PointerButton?,
-    isBackPressed: Boolean,
-    isForwardPressed: Boolean,
-): MouseNavDirection? {
-    // Windows/Wayland: AWT button 4/5 -> PointerButton(3)/PointerButton(4) (Back/Forward).
-    // Linux X11: AWT button 8/9 -> PointerButton(7)/PointerButton(8).
-    val isBack = button == PointerButton.Back || button == PointerButton(7) || isBackPressed
-    val isForward = button == PointerButton.Forward || button == PointerButton(8) || isForwardPressed
-    return when {
-        isBack -> MouseNavDirection.Back
-        isForward -> MouseNavDirection.Forward
-        else -> null
-    }
-}
-
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun AppShell(
     state: AppUiState,
@@ -126,6 +115,7 @@ fun AppShell(
     onLogout: () -> Unit,
     pageContent: @Composable (narrow: Boolean) -> Unit,
     modalOverlay: @Composable (ActiveModal, () -> Unit) -> Unit = { _, _ -> },
+    previousPageContent: (@Composable () -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -144,13 +134,14 @@ fun AppShell(
                 MouseNavDirection.Back -> {
                     when {
                         cur.activeModal != null -> store.closeModal()
+                        cur.trailerSheet.open -> store.closeTrailerSheet()
                         cur.player.fullscreenOpen -> store.setFullscreen(false)
                         cur.trackInfoPanel != null -> store.closeTrackInfoPanel()
                         cur.canBack -> store.back()
                     }
                 }
                 MouseNavDirection.Forward -> {
-                    if (cur.activeModal == null && !cur.player.fullscreenOpen && cur.canForward) {
+                    if (cur.activeModal == null && !cur.trailerSheet.open && !cur.player.fullscreenOpen && cur.canForward) {
                         store.forward()
                     }
                 }
@@ -178,9 +169,15 @@ fun AppShell(
     }
 
     PlatformMediaControlsEffect(
-        metadata = buildPlatformMediaMetadata(state.player),
+        metadata = buildPlatformMediaMetadata(
+            player = state.player,
+            isLiked = state.player.currentTrack?.id in state.likedTrackIds,
+        ),
         onAction = handleSystemMediaAction,
         onSeekToSec = store::seekToPosition,
+        onToggleLike = { store.state.value.player.currentTrack?.let(store::toggleLike) },
+        stateFlow = store.state,
+        api = store.api,
     )
 
     LaunchedEffect(state.activeModal, state.capturingHotkey) {
@@ -200,12 +197,16 @@ fun AppShell(
             .distinctBy { it.kind }
     }
 
+    val platformShare = rememberPlatformShare()
+    val useSystemShare = com.yawave.app.getPlatform().isMobile
     val trackMenuCallbacks = remember(
         state.likedTrackIds,
         state.dislikedTrackIds,
         state.player.currentTrack?.id,
         ownPlaylists,
         store,
+        platformShare,
+        useSystemShare,
     ) {
         TrackMenuCallbacks(
             likedTrackIds = state.likedTrackIds,
@@ -222,8 +223,13 @@ fun AppShell(
             onAddToPlaylist = store::addTrackToPlaylist,
             onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
             onCopyLink = { link ->
-                clipboard.setText(AnnotatedString(link))
-                store.showToast(strings.linkCopied)
+                shareOrCopyLink(
+                    url = link,
+                    useSystemShare = useSystemShare,
+                    platformShare = platformShare,
+                    copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                    showCopiedToast = { store.showToast(strings.linkCopied) },
+                )
             },
             onCopyHtml = { html ->
                 clipboard.setText(AnnotatedString(html))
@@ -238,14 +244,23 @@ fun AppShell(
         )
     }
 
+    val isDark = YaWaveTheme.isDark
+    val waveBaseBg = if (isDark) Color.Black else colors.backgroundColorPrimaryEnabledBasic
+    val artistCoverLoader: suspend (String) -> String? = remember(store) {
+        { artistId ->
+            store.cachedArtistBrief(artistId)?.cover?.takeIf { it.isNotBlank() }
+                ?: store.fetchArtistBrief(artistId)?.cover?.takeIf { it.isNotBlank() }
+        }
+    }
     CompositionLocalProvider(
         LocalTextInputFocusTracker provides textInputFocusTracker,
         LocalTrackMenuCallbacks provides trackMenuCallbacks,
+        LocalArtistCoverLoader provides artistCoverLoader,
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(if (isWave) Color.Black else colors.backgroundColorPrimaryEnabledBasic)
+                .background(if (isWave) waveBaseBg else colors.backgroundColorPrimaryEnabledBasic)
                 .focusRequester(rootFocusRequester)
                 .focusable()
                 .pointerInput(store) {
@@ -253,11 +268,7 @@ fun AppShell(
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.type == PointerEventType.Press) {
-                                val navDir = classifyMouseNavButton(
-                                    button = event.button,
-                                    isBackPressed = event.buttons.isBackPressed,
-                                    isForwardPressed = event.buttons.isForwardPressed,
-                                )
+                                val navDir = event.platformMouseNavDirection()
                                 if (navDir != null) {
                                     handleMouseNav(navDir)
                                     event.changes.forEach { it.consume() }
@@ -294,6 +305,10 @@ fun AppShell(
                         when {
                             state.activeModal != null -> {
                                 store.closeModal()
+                                true
+                            }
+                            state.trailerSheet.open -> {
+                                store.closeTrailerSheet()
                                 true
                             }
                             state.player.fullscreenOpen -> {
@@ -373,64 +388,123 @@ fun AppShell(
         val shellWidth = maxWidth
         val narrow = shellWidth < 680.dp
 
+        CompositionLocalProvider(LocalIsMobileLayout provides narrow) {
         if (narrow) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .then(
-                            if (isWave) {
-                                Modifier.background(Brush.verticalGradient(waveStops))
-                            } else {
-                                Modifier.background(colors.backgroundColorPrimaryEnabledContent)
-                            },
-                        )
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
-                ) {
-                    pageContent(true)
+            val mobileTopBarController = remember { MobileTopBarController(initialRoute = state.route) }
+            mobileTopBarController.syncRoute(state.route)
+            val safePadding = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+            val showBottomBar = state.route != AppRoute.Settings
+            val showMiniPlayer = showBottomBar && state.route !is AppRoute.Wave
+            val topOverlayPadding = MOBILE_TOP_BAR_HEIGHT + safePadding.calculateTopPadding()
+            val bottomOverlayPadding = (if (showBottomBar) 60.dp else 0.dp) +
+                (if (showMiniPlayer) 68.dp else 0.dp) + safePadding.calculateBottomPadding()
+            val canHandleMobileBack = state.activeModal != null ||
+                state.trailerSheet.open ||
+                state.player.fullscreenOpen ||
+                state.trackInfoPanel != null ||
+                state.canBack ||
+                !isMobileTopLevelRoute(state.route)
+            val handleMobileBack: () -> Unit = {
+                val cur = store.state.value
+                when {
+                    cur.activeModal != null -> store.closeModal()
+                    cur.trailerSheet.open -> store.closeTrailerSheet()
+                    cur.player.fullscreenOpen -> store.setFullscreen(false)
+                    cur.trackInfoPanel != null -> store.closeTrackInfoPanel()
+                    cur.canBack -> store.back()
+                    !isMobileTopLevelRoute(cur.route) -> store.navigate(AppRoute.Wave)
                 }
-                MiniPlayer(
-                    player = state.player,
-                    isLiked = state.player.currentTrack?.id in state.likedTrackIds,
-                    onTogglePlay = store::togglePlayPause,
-                    onToggleLike = { state.player.currentTrack?.let(store::toggleLike) },
-                    onOpenFullscreen = { store.setFullscreen(true) },
-                )
-                val renderMobileNavbar: @Composable () -> Unit = {
-                    MobileNavbar(
-                        currentRoute = state.route,
-                        accountName = state.accountName,
-                        accountLogin = state.accountLogin,
-                        avatarUrl = state.avatarUrl,
-                        hasPlus = state.hasPlus,
-                        darkTheme = state.darkTheme,
-                        themeMode = state.themeMode,
-                        lang = state.lang,
-                        onSelectRoute = store::navigate,
-                        onOpenHistory = { store.navigate(AppRoute.History) },
-                        onToggleTheme = store::toggleTheme,
-                        onSetDarkTheme = store::setDarkTheme,
-                        onSetThemeMode = store::setThemeMode,
-                        onSelectLang = store::requestLangChange,
-                        onOpenSettings = { store.navigate(AppRoute.Settings) },
-                        onOpenShortcuts = { store.openModal(ActiveModal.Shortcuts) },
-                        onLogout = onLogout,
-                        modifier = if (isWave) Modifier.background(Color.Black) else Modifier,
-                    )
-                }
-                if (isWave) {
-                    val typo = YaWaveTheme.typography
-                    YaWaveTheme(
-                        dark = true,
-                        customAccent = state.customAccent,
-                        bodyFontFamily = typo.bodyFontFamily,
-                        headlineFontFamily = typo.headlineFontFamily,
-                    ) {
-                        renderMobileNavbar()
-                    }
+            }
+
+            val handleSwipeBack: () -> Unit = {
+                val cur = store.state.value
+                if (cur.canBack && cur.activeModal == null && !cur.trailerSheet.open && !cur.player.fullscreenOpen && cur.trackInfoPanel == null) {
+                    store.backInstant()
                 } else {
-                    renderMobileNavbar()
+                    handleMobileBack()
+                }
+            }
+
+            PlatformBackHandler(
+                enabled = canHandleMobileBack,
+                onBack = handleMobileBack,
+            )
+
+            CompositionLocalProvider(
+                LocalMobileTopOverlayPadding provides topOverlayPadding,
+                LocalMobileBottomOverlayPadding provides bottomOverlayPadding,
+                LocalMobileTopBarController provides mobileTopBarController,
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    val noOverlayOpen = state.activeModal == null &&
+                        !state.trailerSheet.open &&
+                        !state.player.fullscreenOpen &&
+                        state.trackInfoPanel == null
+                    MobileSwipeBackContainer(
+                        enabled = noOverlayOpen && (state.canBack || !isMobileTopLevelRoute(state.route)),
+                        onBack = handleSwipeBack,
+                        routeKey = state.route,
+                        previousContent = if (noOverlayOpen && state.canBack && previousPageContent != null) {
+                            { previousPageContent() }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (isWave && isDark) {
+                                        Modifier.background(Brush.verticalGradient(waveStops))
+                                    } else if (isWave) {
+                                        Modifier.background(waveBaseBg)
+                                    } else {
+                                        Modifier.background(colors.backgroundColorPrimaryEnabledContent)
+                                    },
+                                ),
+                        ) {
+                            pageContent(true)
+                        }
+                    }
+
+                    if (!state.player.fullscreenOpen) {
+                        Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                            MobileTopBar(
+                                state = state,
+                                controller = mobileTopBarController,
+                                onBack = handleMobileBack,
+                                onOpenSearch = { store.navigate(AppRoute.Search) },
+                                onOpenProfile = { store.navigate(AppRoute.Settings) },
+                            )
+                        }
+                    }
+
+                    if (showBottomBar) Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(),
+                    ) {
+                        if (showMiniPlayer) {
+                            MiniPlayer(
+                                player = state.player,
+                                isLiked = state.player.currentTrack?.id in state.likedTrackIds,
+                                onTogglePlay = store::togglePlayPause,
+                                onToggleLike = { state.player.currentTrack?.let(store::toggleLike) },
+                                onOpenFullscreen = { store.setFullscreen(true) },
+                                onPrev = store::prevTrack,
+                                onNext = store::nextTrack,
+                                onSeek = store::seekTo,
+                            )
+                        }
+                        MobileNavbar(
+                            currentRoute = state.route,
+                            hideNavTrends = state.hideNavTrends,
+                            hideNavConcerts = state.hideNavConcerts,
+                            hideNavNonMusic = state.hideNavNonMusic,
+                            onSelectRoute = store::navigate,
+                        )
+                    }
                 }
             }
         } else {
@@ -470,27 +544,16 @@ fun AppShell(
                         onLogout = onLogout,
                         modifier = Modifier
                             .padding(start = 8.dp)
-                            .then(if (isWave) Modifier.background(Color.Black) else Modifier),
+                            .then(if (isWave) Modifier.background(waveBaseBg) else Modifier),
                     )
                 }
-                if (isWave) {
-                    YaWaveTheme(
-                        dark = true,
-                        customAccent = state.customAccent,
-                        bodyFontFamily = typo.bodyFontFamily,
-                        headlineFontFamily = typo.headlineFontFamily,
-                    ) {
-                        renderNavbar()
-                    }
-                } else {
-                    renderNavbar()
-                }
+                renderNavbar()
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
                 ) {
-                    // Content Frame: seamless pure black on WavePage (no border), rounded 16dp frame on other pages.
+                    // Content Frame: seamless background on WavePage (no border), rounded 16dp frame on other pages.
                     // Right TrackInfoSidePanel overlays main content instead of squeezing it.
                     val frameShape = RoundedCornerShape(sizes.radiusSizeXl)
                     val trackPanel = state.trackInfoPanel
@@ -504,7 +567,7 @@ fun AppShell(
                             .fillMaxWidth()
                             .then(
                                 if (isWave) {
-                                    Modifier.background(Color.Black)
+                                    Modifier.background(waveBaseBg)
                                 } else {
                                     Modifier.padding(top = 8.dp, start = 12.dp, end = 12.dp)
                                 },
@@ -515,7 +578,7 @@ fun AppShell(
                                 .fillMaxSize()
                                 .then(
                                     if (isWave) {
-                                        Modifier.background(Color.Black)
+                                        Modifier.background(waveBaseBg)
                                     } else {
                                         Modifier
                                             .clip(frameShape)
@@ -624,16 +687,20 @@ fun AppShell(
 
         AnimatedVisibility(
             visible = state.player.fullscreenOpen,
-            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 18 },
+            enter = fadeIn(tween(if (narrow) 240 else 220, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(if (narrow) 300 else 240, easing = FastOutSlowInEasing)) { if (narrow) it / 3 else it / 18 } +
+                scaleIn(tween(if (narrow) 300 else 240, easing = FastOutSlowInEasing), initialScale = if (narrow) 0.92f else 1f),
             exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 18 },
+                slideOutVertically(tween(if (narrow) 220 else 180, easing = FastOutSlowInEasing)) { if (narrow) it / 3 else it / 18 } +
+                scaleOut(tween(if (narrow) 220 else 180, easing = FastOutSlowInEasing), targetScale = if (narrow) 0.92f else 1f),
         ) {
             FullscreenPlayer(
                 player = state.player,
                 narrow = narrow,
                 likedTrackIds = state.likedTrackIds,
                 dislikedTrackIds = state.dislikedTrackIds,
+                likedArtistIds = state.likedArtistIds,
+                ownPlaylists = ownPlaylists,
                 blurredBg = state.playerBlurredBg,
                 beatPulse = state.playerBeatPulse,
                 coverShake = state.playerCoverShake,
@@ -646,6 +713,7 @@ fun AppShell(
                 onSeekBy = store::seekBy,
                 onToggleLike = store::toggleLike,
                 onToggleDislike = store::toggleDislike,
+                onToggleLikeArtist = store::toggleLikeArtist,
                 onToggleShuffle = store::toggleShuffle,
                 onCycleRepeat = store::cycleRepeat,
                 onSelectSidePanel = { panel ->
@@ -657,6 +725,31 @@ fun AppShell(
                     state.player.currentTrack?.let(store::onTrackTitleClick)
                 },
                 onArtistClick = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
+                onStartTrackWave = { track ->
+                    store.startTrackWave(track)
+                    store.setFullscreen(false)
+                },
+                onAddToPlaylist = store::addTrackToPlaylist,
+                onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
+                onOpenSoundSettings = { store.openModal(ActiveModal.SoundSettings) },
+                onOpenTrackAbout = { track ->
+                    store.setFullscreen(false)
+                    store.openTrackInfoPanel(track)
+                },
+                onShareTrack = { track ->
+                    shareOrCopyLink(
+                        url = com.yawave.app.network.ApiLinks.trackLink(track),
+                        title = track.title,
+                        useSystemShare = useSystemShare,
+                        platformShare = platformShare,
+                        copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                        showCopiedToast = { store.showToast(strings.linkCopied) },
+                    )
+                },
+                onStartSleepTimer = store::startSleepTimer,
+                onCancelSleepTimer = store::cancelSleepTimer,
+                onGetCachedArtistBrief = store::cachedArtistBrief,
+                onFetchArtistBrief = store::fetchArtistBrief,
             )
         }
 
@@ -666,10 +759,12 @@ fun AppShell(
         }
         AnimatedVisibility(
             visible = narrow && state.trackInfoPanel != null,
-            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 10 },
-            exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
-                slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { it / 12 },
+            enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 4 } +
+                scaleIn(tween(280, easing = FastOutSlowInEasing), initialScale = 0.92f),
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it / 4 } +
+                scaleOut(tween(200, easing = FastOutSlowInEasing), targetScale = 0.92f),
         ) {
             val activeNarrowPanel = state.trackInfoPanel ?: lastNarrowTrackPanel
             if (activeNarrowPanel != null) {
@@ -715,6 +810,33 @@ fun AppShell(
             }
         }
 
+        var lastTrailerSheet by remember { mutableStateOf(state.trailerSheet) }
+        if (state.trailerSheet.open) {
+            lastTrailerSheet = state.trailerSheet
+        }
+        AnimatedVisibility(
+            visible = narrow && state.trailerSheet.open,
+            enter = fadeIn(tween(200, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            MobileTrailerSheet(
+                trailerSheet = if (state.trailerSheet.open) state.trailerSheet else lastTrailerSheet,
+                player = state.player,
+                likedTrackIds = state.likedTrackIds,
+                onClose = store::closeTrailerSheet,
+                onTogglePlayPause = store::toggleTrailerPlayPause,
+                onTrackClick = store::playTrailerTrack,
+                onToggleLike = store::toggleLike,
+                onMore = { track -> store.openModal(ActiveModal.TrackMenu(track)) },
+                onListenFull = store::listenFullFromTrailer,
+                sheetModifier = Modifier.animateEnterExit(
+                    enter = slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it },
+                    exit = slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it },
+                ),
+            )
+        }
+
         var lastModal by remember { mutableStateOf(state.activeModal) }
         if (state.activeModal != null) {
             lastModal = state.activeModal
@@ -757,6 +879,7 @@ fun AppShell(
                     fontSize = YaWaveTheme.typography.fontSizeLabelM,
                 )
             }
+        }
         }
     }
     }

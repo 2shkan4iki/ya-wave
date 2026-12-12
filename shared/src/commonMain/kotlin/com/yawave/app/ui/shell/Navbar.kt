@@ -29,7 +29,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -46,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.yawave.app.ui.components.AccountDropdownMenu
 import com.yawave.app.ui.components.YaIconButton
+import com.yawave.app.ui.components.nextHoverState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -60,6 +63,8 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yawave.app.network.model.Pin
@@ -89,12 +94,24 @@ private fun desktopSections(strings: com.yawave.app.ui.i18n.AppStrings) = listOf
     NavSection(AppRoute.Collection, strings.navCollection, YaIconId.NavCollection, YaIconId.NavCollectionSelected),
 )
 
-private fun mobileSections(strings: com.yawave.app.ui.i18n.AppStrings) = listOf(
-    NavSection(AppRoute.Wave, strings.navWaveShort, YaIconId.NavWave),
-    NavSection(AppRoute.Trends, strings.navTrendsShort, YaIconId.NavTrends, YaIconId.NavTrendsSelected),
-    NavSection(AppRoute.Search, strings.navSearch, YaIconId.NavSearch),
-    NavSection(AppRoute.Collection, strings.navCollection, YaIconId.NavCollection, YaIconId.NavCollectionSelected),
-)
+private fun mobileSections(
+    strings: com.yawave.app.ui.i18n.AppStrings,
+    hideNavTrends: Boolean = false,
+    hideNavConcerts: Boolean = false,
+    hideNavNonMusic: Boolean = false,
+) = buildList {
+    add(NavSection(AppRoute.Wave, strings.navWaveShort, YaIconId.NavWave))
+    if (!hideNavTrends) {
+        add(NavSection(AppRoute.Trends, strings.navTrendsShort, YaIconId.NavTrends, YaIconId.NavTrendsSelected))
+    }
+    if (!hideNavConcerts) {
+        add(NavSection(AppRoute.Concerts, strings.navConcerts, YaIconId.NavConcerts, YaIconId.NavConcertsSelected))
+    }
+    if (!hideNavNonMusic) {
+        add(NavSection(AppRoute.NonMusic, strings.navNonMusicShort, YaIconId.NavNonMusic, YaIconId.NavNonMusicSelected))
+    }
+    add(NavSection(AppRoute.Collection, strings.navCollection, YaIconId.NavCollection, YaIconId.NavCollectionSelected))
+}
 
 @Composable
 fun DesktopNavbar(
@@ -151,11 +168,7 @@ fun DesktopNavbar(
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        when (event.type) {
-                            PointerEventType.Enter, PointerEventType.Move -> sidebarHovered = true
-                            PointerEventType.Exit -> sidebarHovered = false
-                            else -> Unit
-                        }
+                        sidebarHovered = event.nextHoverState(sidebarHovered)
                     }
                 }
             }
@@ -364,11 +377,7 @@ fun DesktopNavbar(
                             awaitPointerEventScope {
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    when (event.type) {
-                                        PointerEventType.Enter, PointerEventType.Move -> pointerHovered = true
-                                        PointerEventType.Exit -> pointerHovered = false
-                                        else -> Unit
-                                    }
+                                    pointerHovered = event.nextHoverState(pointerHovered)
                                 }
                             }
                         }
@@ -555,35 +564,50 @@ fun DesktopNavbar(
 @Composable
 fun MobileNavbar(
     currentRoute: AppRoute,
-    accountName: String,
-    accountLogin: String,
-    avatarUrl: String?,
+    accountName: String = "",
+    accountLogin: String = "",
+    avatarUrl: String? = null,
     hasPlus: Boolean = false,
-    darkTheme: Boolean,
+    darkTheme: Boolean = true,
     themeMode: com.yawave.app.ui.state.ThemeMode = if (darkTheme) com.yawave.app.ui.state.ThemeMode.Dark else com.yawave.app.ui.state.ThemeMode.Light,
     lang: String = "ru",
+    hideNavTrends: Boolean = false,
+    hideNavConcerts: Boolean = false,
+    hideNavNonMusic: Boolean = false,
     onSelectRoute: (AppRoute) -> Unit,
-    onOpenHistory: () -> Unit,
-    onToggleTheme: () -> Unit,
+    onOpenHistory: () -> Unit = {},
+    onToggleTheme: () -> Unit = {},
     onSetDarkTheme: ((Boolean) -> Unit)? = null,
     onSetThemeMode: ((com.yawave.app.ui.state.ThemeMode) -> Unit)? = null,
     onSelectLang: (String) -> Unit = {},
-    onOpenSettings: () -> Unit,
-    onOpenShortcuts: () -> Unit,
-    onLogout: () -> Unit,
+    onOpenSettings: () -> Unit = {},
+    onOpenShortcuts: () -> Unit = {},
+    onLogout: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors
-    val typo = YaWaveTheme.typography
     val strings = LocalStrings.current
+    val isDark = YaWaveTheme.isDark
+    val isWave = currentRoute is AppRoute.Wave
+    val barBg = (if (isWave && isDark) Color.Black else colors.backgroundColorPrimaryEnabledBasic)
+        .copy(alpha = 0.86f)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(colors.backgroundColorPrimaryEnabledBasic)
-            .border(width = 1.dp, color = colors.outlineColorPrimaryDisabled)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
+            .background(barBg),
     ) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding((WindowInsets.systemBars.union(WindowInsets.displayCutout)).only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(colors.outlineColorPrimaryDisabled),
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -592,93 +616,61 @@ fun MobileNavbar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceAround,
         ) {
-        mobileSections(strings).forEach { section ->
-            val selected = currentRoute == section.route
+            mobileSections(
+                strings = strings,
+                hideNavTrends = hideNavTrends,
+                hideNavConcerts = hideNavConcerts,
+                hideNavNonMusic = hideNavNonMusic,
+            ).forEach { section ->
+                val selected = currentRoute == section.route
 
-            val iconTint by animateColorAsState(
-                targetValue = if (selected) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorPrimaryTextEnabled,
-                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-            )
+                val iconTint by animateColorAsState(
+                    targetValue = when {
+                        selected && section.route == AppRoute.Wave -> colors.controlsColorPrimaryDefaultEnabled
+                        selected -> if (isDark) Color.White else Color.Black
+                        else -> colors.controlsColorPrimaryTextEnabled
+                    },
+                    animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                )
 
-            val labelColor by animateColorAsState(
-                targetValue = if (selected) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
-                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-            )
-
-            val iconScale by animateFloatAsState(
-                targetValue = if (selected) 1.06f else 1f,
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-            )
-            Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { onSelectRoute(section.route) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (section.route == AppRoute.Wave) {
-                    Box(
-                        modifier = Modifier.size(22.dp).scale(iconScale),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        YaWaveLogoMark(
-                            size = 28.dp,
-                            modifier = Modifier.requiredSize(28.dp),
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.06f else 1f,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(10.dp))
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable { onSelectRoute(section.route) }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (section.route == AppRoute.Wave) {
+                        Box(
+                            modifier = Modifier.size(26.4.dp).scale(iconScale)
+                                .semantics { contentDescription = section.label },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            YaWaveLogoMark(
+                                size = 33.6.dp,
+                                modifier = Modifier.requiredSize(33.6.dp),
+                                tint = iconTint,
+                            )
+                        }
+                    } else {
+                        YaIcon(
+                            icon = if (selected) section.selectedIcon else section.icon,
+                            size = 26.4.dp,
                             tint = iconTint,
+                            modifier = Modifier.scale(iconScale),
+                            contentDescription = section.label,
                         )
                     }
-                } else {
-                    YaIcon(
-                        icon = if (selected) section.selectedIcon else section.icon,
-                        size = 22.dp,
-                        tint = iconTint,
-                        modifier = Modifier.scale(iconScale),
-                    )
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = section.label,
-                    color = labelColor,
-                    fontSize = typo.fontSizeLabelXs,
-                    maxLines = 1,
-                )
             }
         }
-        var mobileAccountOpen by remember { mutableStateOf(false) }
-        Box {
-            Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { mobileAccountOpen = !mobileAccountOpen }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                CoverImage(url = avatarUrl, size = 28.dp, round = true, requestPx = 100)
-            }
-            AccountDropdownMenu(
-                expanded = mobileAccountOpen,
-                onDismiss = { mobileAccountOpen = false },
-                accountName = accountName,
-                accountLogin = accountLogin,
-                avatarUrl = avatarUrl,
-                darkTheme = darkTheme,
-                themeMode = themeMode,
-                hasPlus = hasPlus,
-                lang = lang,
-                onOpenHistory = onOpenHistory,
-                onToggleTheme = onToggleTheme,
-                onSetDarkTheme = onSetDarkTheme,
-                onSetThemeMode = onSetThemeMode,
-                onSelectLang = onSelectLang,
-                onOpenSettings = onOpenSettings,
-                onOpenShortcuts = onOpenShortcuts,
-                onLogout = onLogout,
-                preferAbove = true,
-                horizontalAlignment = Alignment.End,
-            )
-        }
-        }
+    }
     }
 }

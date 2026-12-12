@@ -3,6 +3,7 @@ package com.yawave.app.network
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.network.JsonParsers.albumCard
 import com.yawave.app.network.JsonParsers.asArr
+import com.yawave.app.network.JsonParsers.asBool
 import com.yawave.app.network.JsonParsers.asLong
 import com.yawave.app.network.JsonParsers.asObj
 import com.yawave.app.network.JsonParsers.asStr
@@ -64,16 +65,16 @@ suspend fun YaMusicApi.likesCover(uid: String): String? =
         ?: runCatching { get("/users/$uid/playlists/3", listOf("rich-tracks" to "false")) }.getOrNull()?.let(::extractLikesCover)
         ?: runCatching { get("/users/$uid/playlists/3") }.getOrNull()?.let(::extractLikesCover)
 
-suspend fun YaMusicApi.collectionLikes(): Result<Pair<Long, List<Track>>> = runCatching {
+suspend fun YaMusicApi.collectionLikes(limit: Int = 8): Result<Pair<Long, List<Track>>> = runCatching {
     val likes = getRaw("/landing-blocks/collection/playlist-with-likes?count=16")
     val count = likes.pointer("/summary/count").asLong() ?: 0L
-    val tracks = likes.asObj()?.get("tracks").asArr().orEmpty().mapNotNull(::parseTrack).take(8)
+    val tracks = likes.asObj()?.get("tracks").asArr().orEmpty().mapNotNull(::parseTrack).take(limit)
     count to tracks
 }
 
 /** Collection page sections with `count` items per tab. */
 suspend fun YaMusicApi.collection(uid: String, count: Int = 8): Result<UserCollection> = runCatching {
-    val (likesCount, likesPreview) = collectionLikes().getOrThrow()
+    val (likesCount, likesPreview) = collectionLikes(limit = 12).getOrThrow()
     val top = runCatching { getRaw("/personal/top/artists/month?count=5") }.getOrDefault(JsonNull)
     val pls = runCatching {
         getRaw("/landing-blocks/collection/playlists-liked-and-playlists-created?count=$count")
@@ -219,6 +220,100 @@ suspend fun YaMusicApi.likedNonMusic(uid: String): Result<List<Card>> = runCatch
         if (batch.size < 100) break
     }
     out
+}
+
+/** Parse a clip JSON object into a [Card]. */
+internal fun parseClipCard(el: JsonElement): Card? {
+    val outer = el.asObj() ?: return null
+    val inner = outer["clip"]?.asObj()
+        ?: outer["data"]?.asObj()?.get("clip")?.asObj()
+        ?: outer
+    val clipId = s(inner["clipId"]) ?: s(inner["id"]) ?: s(outer["clipId"]) ?: s(outer["id"]) ?: return null
+    val title = inner["title"].asStr()?.takeIf { it.isNotBlank() } ?: return null
+    val version = inner["version"].asStr()?.takeIf { it.isNotBlank() }
+    val fullTitle = if (version != null) "$title ($version)" else title
+    val artistsArr = inner["artists"].asArr()
+        ?: outer["artists"].asArr()
+        ?: outer["data"]?.asObj()?.get("artists").asArr()
+    val artists = artistsArr.orEmpty().mapNotNull { it.asObj()?.get("name").asStr() }.joinToString(", ")
+    val cover = inner["thumbnail"].asStr()?.takeIf { it.isNotBlank() }
+        ?: inner.pointer("/cover/uri").asStr()?.takeIf { it.isNotBlank() }
+        ?: inner["coverUri"].asStr()?.takeIf { it.isNotBlank() }
+        ?: outer["thumbnail"].asStr()?.takeIf { it.isNotBlank() }
+    val durationSec = inner["duration"].asLong()?.let { if (it > 10_000L) it / 1000L else it } ?: 0L
+    val year = if (durationSec > 0L) Fmt.mmss(durationSec.toFloat()) else ""
+    val explicit = inner["contentWarning"].asStr() == "explicit" || (inner["explicit"].asBool() ?: false)
+    return Card(
+        title = fullTitle,
+        subtitle = artists,
+        year = year,
+        covers = listOfNotNull(cover),
+        explicit = explicit,
+        target = "clip:$clipId",
+        kind = "clip",
+    )
+}
+
+/** Saved / liked music video clips. Returns an empty list gracefully when empty or 404. */
+suspend fun YaMusicApi.likedClips(uid: String): Result<List<Card>> = runCatching {
+    if (uid.isBlank()) return@runCatching emptyList()
+    val rawItems = mutableListOf<JsonElement>()
+    for (page in 0 until 10) {
+        val v = runCatching {
+            getRaw("/users/$uid/likes/clips?page=$page&pageSize=100")
+        }.getOrElse { err ->
+            val msg = err.message.orEmpty()
+            if (msg.startsWith("HTTP 404") || msg.startsWith("HTTP 204")) {
+                return@runCatching emptyList()
+            }
+            throw err
+        }
+        val batch = (
+            v.asObj()?.get("clips").asArr()
+                ?: v.pointer("/library/clips").asArr()
+                ?: v.asArr()
+            ).orEmpty()
+        rawItems.addAll(batch)
+        val total = v.pointer("/pager/total").asLong()
+        if (batch.size < 100 || (total != null && rawItems.size >= total)) break
+    }
+    if (rawItems.isEmpty()) return@runCatching emptyList()
+
+    fun clipIdOf(el: JsonElement): String? {
+        val obj = el.asObj() ?: return s(el)
+        val inner = obj["clip"]?.asObj() ?: obj["data"]?.asObj()?.get("clip")?.asObj() ?: obj
+        return s(inner["clipId"]) ?: s(inner["id"]) ?: s(obj["clipId"]) ?: s(obj["id"])
+    }
+
+    val missingIds = mutableListOf<String>()
+    val parsedById = LinkedHashMap<String, Card>()
+    val orderedIds = mutableListOf<String>()
+    for (item in rawItems) {
+        val cid = clipIdOf(item)?.takeIf { it.isNotBlank() } ?: continue
+        if (cid !in parsedById && cid !in orderedIds) orderedIds.add(cid)
+        val card = parseClipCard(item)
+        if (card != null) {
+            parsedById[cid] = card
+        } else {
+            missingIds.add(cid)
+        }
+    }
+
+    if (missingIds.isNotEmpty()) {
+        for (chunk in missingIds.distinct().chunked(50)) {
+            val resolved = runCatching {
+                get("/clips", listOf("clip-ids" to chunk.joinToString(",")))
+            }.getOrNull() ?: continue
+            val list = (resolved.asArr() ?: resolved.asObj()?.get("clips").asArr()).orEmpty()
+            for (el in list) {
+                val cid = clipIdOf(el)?.takeIf { it.isNotBlank() } ?: continue
+                val card = parseClipCard(el) ?: continue
+                parsedById[cid] = card
+            }
+        }
+    }
+
+    orderedIds.mapNotNull { parsedById[it] }
 }
 
 /** Liked playlists as target keys. */

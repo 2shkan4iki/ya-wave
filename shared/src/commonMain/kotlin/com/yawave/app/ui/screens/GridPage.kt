@@ -2,6 +2,7 @@ package com.yawave.app.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -21,6 +22,8 @@ import com.yawave.app.ui.components.PodcastBookCardMenuItems
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.isNonMusicAlbumCard
 import com.yawave.app.ui.components.isTargetPinned
+import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 
@@ -33,20 +36,36 @@ fun GridPage(
     narrow: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier.fillMaxSize().padding(24.dp)) {
-        NavArrows(
-            canBack = state.canBack,
-            canForward = state.canForward,
-            onBack = store::back,
-            onForward = store::forward,
-            title = title,
-            showBack = !narrow,
-        )
-        Spacer(Modifier.height(20.dp))
+    val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
+    val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .then(
+                if (narrow) {
+                    Modifier.padding(start = 16.dp, end = 16.dp, top = topOverlay + 12.dp)
+                } else {
+                    Modifier.padding(24.dp)
+                },
+            ),
+    ) {
+        if (!narrow) {
+            NavArrows(
+                canBack = state.canBack,
+                canForward = state.canForward,
+                onBack = store::back,
+                onForward = store::forward,
+                title = title,
+                showBack = true,
+            )
+            Spacer(Modifier.height(20.dp))
+        }
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 204.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            columns = GridCells.Adaptive(minSize = if (narrow) 156.dp else 204.dp),
+            contentPadding = PaddingValues(bottom = if (narrow) bottomOverlay + 24.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (narrow) 12.dp else 24.dp),
+            verticalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 24.dp),
         ) {
             items(cards) { card ->
                 val isLikesCard = isLikesTarget(card.target)

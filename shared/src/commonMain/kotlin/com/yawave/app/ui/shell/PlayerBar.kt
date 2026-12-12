@@ -4,7 +4,10 @@ import androidx.compose.animation.AnimatedContent
 import com.yawave.app.ui.i18n.LocalStrings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,6 +17,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
@@ -26,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -43,14 +49,20 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import com.yawave.app.ui.components.ArtistClickAction
+import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.YaAnchoredPopup
 import com.yawave.app.ui.components.YaVerticalVolumeSlider
+import com.yawave.app.ui.components.resolveTrackArtistClick
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +74,8 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +85,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.Track
@@ -78,6 +94,7 @@ import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.nextHoverState
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.SoundSettingsDropdown
@@ -88,7 +105,11 @@ import com.yawave.app.ui.components.YaIconButton
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
+import com.yawave.app.ui.theme.RgbColor
+import com.yawave.app.ui.theme.WavePalette
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlin.math.max
+import kotlin.math.min
 
 @Composable
 fun DesktopPlayerBar(
@@ -350,22 +371,41 @@ fun DesktopPlayerBar(
                         }
                     }
                     if (!track?.artists.isNullOrEmpty()) {
-                        val firstArtistId = track.artistList.firstOrNull()?.id?.takeIf { it.isNotEmpty() }
-                        Text(
-                            text = track.artists,
-                            color = Color.White.copy(alpha = 0.55f),
-                            fontSize = typo.fontSizeLabelM,
-                            lineHeight = typo.fontLineHeightLabelM,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = if (firstArtistId != null) {
-                                Modifier
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { onArtistClick(firstArtistId) }
-                            } else {
-                                Modifier
-                            },
-                        )
+                        val artistAction = remember(track.id, track.artistList) { resolveTrackArtistClick(track) }
+                        var artistPickerOpen by remember(track.id) { mutableStateOf(false) }
+                        Box {
+                            Text(
+                                text = track.artists,
+                                color = Color.White.copy(alpha = 0.55f),
+                                fontSize = typo.fontSizeLabelM,
+                                lineHeight = typo.fontLineHeightLabelM,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (artistAction != ArtistClickAction.None) {
+                                    Modifier
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable {
+                                            when (artistAction) {
+                                                is ArtistClickAction.OpenDirect -> onArtistClick(artistAction.artistId)
+                                                is ArtistClickAction.ShowPicker -> artistPickerOpen = true
+                                                ArtistClickAction.None -> Unit
+                                            }
+                                        }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            if (artistAction is ArtistClickAction.ShowPicker) {
+                                ArtistPickerMenu(
+                                    artists = artistAction.artists,
+                                    expanded = artistPickerOpen,
+                                    onDismiss = { artistPickerOpen = false },
+                                    onSelectArtist = onArtistClick,
+                                    preferAbove = true,
+                                    horizontalAlignment = Alignment.Start,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -577,8 +617,9 @@ fun DesktopPlayerBar(
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
                                     when (event.type) {
-                                        PointerEventType.Enter, PointerEventType.Move -> volumeIconHovered = true
-                                        PointerEventType.Exit -> volumeIconHovered = false
+                                        PointerEventType.Enter, PointerEventType.Move, PointerEventType.Exit -> {
+                                            volumeIconHovered = event.nextHoverState(volumeIconHovered)
+                                        }
                                         PointerEventType.Scroll -> {
                                             val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
                                             if (dy != 0f) {
@@ -789,6 +830,54 @@ fun DesktopPlayerBar(
     }
 }
 
+internal fun miniPlayerTintColor(
+    rgb: RgbColor?,
+    fallback: Color,
+    isDark: Boolean,
+): Color {
+    val alpha = 0.86f
+    if (rgb == null) return fallback.copy(alpha = alpha)
+    val (h, s, _) = WavePalette.rgbToHsl(rgb)
+    val clampedS = if (s < 8f) {
+        (s * 0.5f).coerceIn(0f, 8f) / 100f
+    } else if (isDark) {
+        (s * 0.55f).coerceIn(12f, 52f) / 100f
+    } else {
+        (s * 0.45f).coerceIn(12f, 45f) / 100f
+    }
+    val l = if (isDark) 0.24f else 0.88f
+    val a = clampedS * min(l, 1f - l)
+    fun channel(n: Float): Float {
+        val k = (n + h / 30f) % 12f
+        return l - a * max(-1f, min(k - 3f, min(9f - k, 1f)))
+    }
+    return Color(
+        red = channel(0f).coerceIn(0f, 1f),
+        green = channel(8f).coerceIn(0f, 1f),
+        blue = channel(4f).coerceIn(0f, 1f),
+        alpha = alpha,
+    )
+}
+
+internal const val MINI_PLAYER_HOLD_SCRUB_MS = 260L
+
+internal enum class MiniPlayerGestureMode {
+    Idle,
+    Swiping,
+    Scrubbing,
+}
+
+internal fun computeMiniPlayerScrubProgress(xPx: Float, widthPx: Float): Float {
+    if (widthPx <= 0f) return 0f
+    return (xPx / widthPx).coerceIn(0f, 1f)
+}
+
+internal fun shouldStartMiniPlayerSwipe(
+    totalDx: Float,
+    totalDy: Float,
+    touchSlop: Float,
+): Boolean = abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * TRACK_SWIPE_SLOP_RATIO
+
 @Composable
 fun MiniPlayer(
     player: PlayerUiState,
@@ -796,68 +885,295 @@ fun MiniPlayer(
     onTogglePlay: () -> Unit,
     onToggleLike: () -> Unit,
     onOpenFullscreen: () -> Unit,
+    onPrev: () -> Unit = {},
+    onNext: () -> Unit = {},
+    onSeek: (Float) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val isDark = YaWaveTheme.isDark
+    val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
     val track = player.currentTrack
+    val shape = RoundedCornerShape(14.dp)
+    val trackRgb = track?.color?.let { RgbColor(it.r, it.g, it.b) }
+    val targetBgColor = remember(trackRgb, colors.backgroundColorPrimaryEnabledPlayer, isDark) {
+        miniPlayerTintColor(
+            rgb = trackRgb,
+            fallback = colors.backgroundColorPrimaryEnabledPlayer,
+            isDark = isDark,
+        )
+    }
+    val bgColor by animateColorAsState(
+        targetValue = targetBgColor,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "miniPlayerBgTint",
+    )
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
+    val swipeController = rememberTrackSwipeController()
+    var miniWidthPx by remember { mutableFloatStateOf(1f) }
+    var scrubActive by remember(track?.id) { mutableStateOf(false) }
+    var scrubProgress by remember(track?.id) { mutableStateOf<Float?>(null) }
 
-    Column(
+    val currentHasTrack = rememberUpdatedState(track != null)
+    val currentCanScrub = rememberUpdatedState(track != null && player.durationSec > 0f)
+    val currentOnPrev = rememberUpdatedState(onPrev)
+    val currentOnNext = rememberUpdatedState(onNext)
+    val currentOnSeek = rememberUpdatedState(onSeek)
+    val currentOnOpenFullscreen = rememberUpdatedState(onOpenFullscreen)
+
+    val distThresholdPx = with(density) { TRACK_SWIPE_MIN_DISTANCE_DP.dp.toPx() }
+    val velThresholdPx = with(density) { TRACK_SWIPE_MIN_VELOCITY_DP_PER_SEC.dp.toPx() }
+    val maxVisualPx = with(density) { 56.dp.toPx() }
+
+    val shownProgress = (if (scrubActive) scrubProgress else null)?.coerceIn(0f, 1f)
+        ?: player.progress.coerceIn(0f, 1f)
+    val topBarHeight by animateDpAsState(
+        targetValue = if (scrubActive) 4.dp else 2.dp,
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+        label = "miniScrubBarHeight",
+    )
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(60.dp)
-            .background(colors.backgroundColorPrimaryEnabledPlayer)
-            .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-            .clickable(enabled = track != null, onClick = onOpenFullscreen),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(2.dp)
-                .background(colors.sliderColorPrimaryProgress),
+                .height(60.dp)
+                .onSizeChanged { miniWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .clip(shape)
+                .background(bgColor, shape)
+                .border(1.dp, borderColor, shape)
+                .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                .pointerInput(track?.id, distThresholdPx, velThresholdPx, maxVisualPx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        if (!currentHasTrack.value) return@awaitEachGesture
+
+                        val touchSlop = viewConfiguration.touchSlop
+                        val velocityTracker = VelocityTracker()
+                        velocityTracker.addPosition(down.uptimeMillis, down.position)
+                        var mode = MiniPlayerGestureMode.Idle
+                        var rawDx = 0f
+                        var completed = false
+                        var latestX = down.position.x
+                        var stillDown = true
+
+                        val holdJob = coroutineScope.launch {
+                            delay(MINI_PLAYER_HOLD_SCRUB_MS)
+                            if (stillDown && mode == MiniPlayerGestureMode.Idle && currentCanScrub.value) {
+                                mode = MiniPlayerGestureMode.Scrubbing
+                                scrubActive = true
+                                scrubProgress = computeMiniPlayerScrubProgress(latestX, miniWidthPx)
+                            }
+                        }
+
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                latestX = change.position.x
+
+                                if (!change.pressed) {
+                                    stillDown = false
+                                    holdJob.cancel()
+                                    when (mode) {
+                                        MiniPlayerGestureMode.Scrubbing -> {
+                                            val target = computeMiniPlayerScrubProgress(change.position.x, miniWidthPx)
+                                            scrubActive = false
+                                            scrubProgress = null
+                                            change.consume()
+                                            currentOnSeek.value(target)
+                                        }
+                                        MiniPlayerGestureMode.Swiping -> {
+                                            if (!change.isConsumed) {
+                                                change.consume()
+                                                completed = true
+                                            }
+                                        }
+                                        MiniPlayerGestureMode.Idle -> {
+                                            if (!change.isConsumed) {
+                                                val inBounds = change.position.x in 0f..size.width.toFloat() &&
+                                                    change.position.y in 0f..size.height.toFloat()
+                                                if (inBounds) {
+                                                    change.consume()
+                                                    currentOnOpenFullscreen.value()
+                                                }
+                                            }
+                                        }
+                                    }
+                                    break
+                                }
+
+                                if (change.isConsumed && mode != MiniPlayerGestureMode.Scrubbing) {
+                                    stillDown = false
+                                    holdJob.cancel()
+                                    break
+                                }
+
+                                when (mode) {
+                                    MiniPlayerGestureMode.Scrubbing -> {
+                                        change.consume()
+                                        scrubProgress = computeMiniPlayerScrubProgress(change.position.x, miniWidthPx)
+                                    }
+                                    MiniPlayerGestureMode.Swiping -> {
+                                        val dx = change.positionChange().x
+                                        change.consume()
+                                        rawDx += dx
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        val visual = (rawDx * 0.45f).coerceIn(-maxVisualPx, maxVisualPx)
+                                        coroutineScope.launch { swipeController.offsetX.snapTo(visual) }
+                                    }
+                                    MiniPlayerGestureMode.Idle -> {
+                                        val totalDx = change.position.x - down.position.x
+                                        val totalDy = change.position.y - down.position.y
+                                        if (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop) {
+                                            holdJob.cancel()
+                                            if (shouldStartMiniPlayerSwipe(totalDx, totalDy, touchSlop)) {
+                                                mode = MiniPlayerGestureMode.Swiping
+                                                change.consume()
+                                                rawDx = totalDx
+                                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                                val visual = (rawDx * 0.45f).coerceIn(-maxVisualPx, maxVisualPx)
+                                                coroutineScope.launch { swipeController.offsetX.snapTo(visual) }
+                                            } else {
+                                                stillDown = false
+                                                break
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } finally {
+                            stillDown = false
+                            holdJob.cancel()
+                            if (scrubActive) {
+                                scrubActive = false
+                                scrubProgress = null
+                            }
+                        }
+
+                        if (mode == MiniPlayerGestureMode.Swiping) {
+                            if (completed) {
+                                val velocityX = velocityTracker.calculateVelocity().x
+                                when (
+                                    resolveTrackSwipeDirection(
+                                        dragOffsetPx = rawDx,
+                                        velocityXPxPerSec = velocityX,
+                                        distanceThresholdPx = distThresholdPx,
+                                        velocityThresholdPxPerSec = velThresholdPx,
+                                    )
+                                ) {
+                                    TrackSwipeDirection.Next -> currentOnNext.value()
+                                    TrackSwipeDirection.Prev -> currentOnPrev.value()
+                                    TrackSwipeDirection.None -> Unit
+                                }
+                            }
+                            coroutineScope.launch {
+                                swipeController.offsetX.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                )
+                            }
+                        }
+                    }
+                },
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(player.progress)
-                    .fillMaxHeight()
-                    .background(colors.controlsColorPrimaryDefaultEnabled),
-            )
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CoverImage(url = track?.cover, size = 40.dp, cornerRadius = 6.dp, requestPx = 100)
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track?.title ?: strings.myWave,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = typo.fontSizeLabelM,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            if (scrubActive) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(shownProgress)
+                        .fillMaxHeight()
+                        .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.24f)),
                 )
-                if (!track?.artists.isNullOrEmpty()) {
-                    Text(
-                        text = track.artists,
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = typo.fontSizeLabelXs,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+            }
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(topBarHeight)
+                        .background(colors.sliderColorPrimaryProgress),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(shownProgress)
+                            .fillMaxHeight()
+                            .background(colors.controlsColorPrimaryDefaultEnabled),
                     )
                 }
-            }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .graphicsLayer { translationX = swipeController.offsetX.value },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CoverImage(url = track?.cover, size = 40.dp, cornerRadius = 6.dp, requestPx = 100)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            if (scrubActive && player.durationSec > 0f) {
+                                Text(
+                                    text = "${Fmt.mmss(shownProgress * player.durationSec)} / ${Fmt.mmss(player.durationSec)}",
+                                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                                    fontSize = typo.fontSizeLabelM,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = track?.title ?: strings.myWave,
+                                    color = colors.controlsColorPrimaryTextEnabled,
+                                    fontSize = typo.fontSizeLabelXs,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(
+                                        text = track?.title ?: strings.myWave,
+                                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                                        fontSize = typo.fontSizeLabelM,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (track?.explicit == true) {
+                                        ExplicitMark(tint = colors.controlsColorPrimaryTextEnabled)
+                                    }
+                                }
+                                if (!track?.artists.isNullOrEmpty()) {
+                                    Text(
+                                        text = track.artists,
+                                        color = colors.controlsColorPrimaryTextEnabled,
+                                        fontSize = typo.fontSizeLabelXs,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
             if (track != null) {
                 YaIconButton(
                     icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
                     onClick = onToggleLike,
-                    tint = colors.controlsColorPrimaryTextEnabled,
+                    tint = if (isLiked) Color(0xFFFF3B30) else colors.controlsColorPrimaryTextEnabled,
                 )
             }
             val miniPlayInteraction = remember { MutableInteractionSource() }
@@ -872,7 +1188,7 @@ fun MiniPlayer(
                     .size(36.dp)
                     .scale(miniPlayScale)
                     .clip(CircleShape)
-                    .background(colors.controlsColorPrimaryDefaultEnabled)
+                    .background(colors.controlsColorPrimaryDefaultEnabled, CircleShape)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(interactionSource = miniPlayInteraction, indication = null, onClick = onTogglePlay),
                 contentAlignment = Alignment.Center,
@@ -895,6 +1211,8 @@ fun MiniPlayer(
                     )
                 }
             }
+        }
+        }
         }
     }
 }

@@ -26,7 +26,10 @@ import com.yawave.app.network.JsonParsers.s
 import com.yawave.app.network.JsonParsers.strOf
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Artist
+import com.yawave.app.network.model.ArtistDonation
+import com.yawave.app.network.model.ArtistFamiliarData
 import com.yawave.app.network.model.ArtistFull
+import com.yawave.app.network.model.ArtistLink
 import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.ChartTrack
 import com.yawave.app.network.model.Lyrics
@@ -214,13 +217,53 @@ suspend fun YaMusicApi.artistFull(id: String): Result<ArtistFull> = runCatching 
     fun byYear(list: List<Card>): List<Card> =
         list.sortedByDescending { c -> c.year.take(4).toIntOrNull() ?: 0 }
 
+    val description = listOfNotNull(
+        info.pointer("/artist/description/text").asStr(),
+        info.pointer("/description/text").asStr(),
+        info.pointer("/artist/description").asStr(),
+        info.asObj()?.get("description").asStr(),
+    ).firstOrNull { it.isNotEmpty() }?.let(::plainText).orEmpty()
+
+    val links = (info.pointer("/artist/links").asArr() ?: info.asObj()?.get("links").asArr())
+        .orEmpty()
+        .map {
+            ArtistLink(
+                title = strOf(it, "title"),
+                href = strOf(it, "href"),
+                type = strOf(it, "type"),
+                socialNetwork = strOf(it, "socialNetwork"),
+            )
+        }
+        .filter { it.href.isNotBlank() }
+
+    val rawDonations = (info.asObj()?.get("donations").asArr() ?: info.pointer("/artist/donations").asArr())
+        .orEmpty()
+        .ifEmpty {
+            val fallback = runCatching { getRaw("/artists/$id/blocks/donations") }.getOrNull()
+            (fallback?.asObj()?.get("donations").asArr() ?: fallback?.asObj()?.get("items").asArr()).orEmpty()
+        }
+    val donations = rawDonations.map { el ->
+        val d = el.asObj()?.get("data") ?: el
+        ArtistDonation(
+            goal = d.pointer("/goal/title").asStr() ?: strOf(d, "goal").ifEmpty { strOf(d, "title") },
+            tipUrl = strOf(d, "tipUrl").ifEmpty { strOf(d, "url").ifEmpty { strOf(d, "href") } },
+        )
+    }.filter { it.tipUrl.isNotBlank() }
+
+    val bannerCovers = buildList {
+        info.pointer("/artist/backgroundImageUrl").asStr()?.let(::add)
+        info.asObj()?.get("backgroundImageUrl").asStr()?.let(::add)
+        addAll(info.pointer("/artist/covers").asArr().orEmpty().mapNotNull { it.asObj()?.get("uri").asStr() ?: it.asStr() })
+        addAll(info.asObj()?.get("covers").asArr().orEmpty().mapNotNull { it.asObj()?.get("uri").asStr() ?: it.asStr() })
+    }.filter { it.isNotBlank() }.distinct()
+
     ArtistFull(
         id = a.id,
         name = a.name,
         cover = a.cover,
         color = a.color,
         listeners = info.pointer("/stats/lastMonthListeners").asLong(),
-        popular = tracks.asObj()?.get("tracks").asArr().orEmpty().mapNotNull(::parseTrack).take(5),
+        popular = tracks.asObj()?.get("tracks").asArr().orEmpty().mapNotNull(::parseTrack).take(12),
         familiarTracks = (fam.pointer("/collection/trackCount").asLong() ?: 0L) +
             (fam.pointer("/wave/trackCount").asLong() ?: 0L),
         familiarAlbums = fam.pointer("/collection/albumCount").asLong() ?: 0L,
@@ -230,12 +273,58 @@ suspend fun YaMusicApi.artistFull(id: String): Result<ArtistFull> = runCatching 
         compilations = block("artist-compilations"),
         similar = block("similar-artists"),
         release = runCatching { getRaw("/artists/$id/blocks/artist-release") }.getOrNull()?.let(::releaseCard),
+        description = description,
+        links = links,
+        donations = donations,
+        bannerCovers = bannerCovers,
     )
 }
 
 /** Full landing block content, first page of 100 cards. */
 suspend fun YaMusicApi.blockEntities(id: String): Result<List<Card>> = runCatching {
     cards(getRaw("/landing/block/$id/entities?page=0&pageSize=100"))
+}
+
+/** New album releases hydrated into catalog cards. */
+suspend fun YaMusicApi.newReleases(): Result<List<Card>> = runCatching {
+    val landing3Res = runCatching { get("/landing3/new-releases") }
+    val landing3Json = landing3Res.getOrNull()
+    val rawList = landing3Json?.asObj()?.get("newReleases").asArr()
+        ?: landing3Json?.pointer("/result/newReleases").asArr()
+        ?: emptyList()
+    val ids = rawList.mapNotNull { el ->
+        s(el) ?: s(el.asObj()?.get("id")) ?: s(el.pointer("/album/id"))
+    }
+    if (ids.isNotEmpty()) {
+        val resultCards = mutableListOf<Card>()
+        for (chunk in ids.chunked(100)) {
+            val batch = get("/albums", listOf("album-ids" to chunk.joinToString(",")))
+            resultCards.addAll(batch.asArr().orEmpty().mapNotNull(::parseAlbum).map(::albumCard))
+        }
+        if (resultCards.isNotEmpty()) return@runCatching resultCards
+    }
+
+    val fallbackRes = runCatching { getRaw("/landing/block/new-releases") }
+    val fallbackJson = fallbackRes.getOrNull()
+    if (fallbackJson != null) {
+        val fromBlock = LandingParser.parseBlock("NEW_RELEASES", fallbackJson).cards.map { c ->
+            Card(
+                title = c.title,
+                subtitle = c.subtitle,
+                year = c.sub2,
+                covers = c.covers.filter { it.isNotBlank() },
+                round = c.round,
+                explicit = c.explicit,
+                target = c.target,
+                kind = c.kind,
+            )
+        }
+        if (fromBlock.isNotEmpty()) return@runCatching fromBlock
+    }
+
+    landing3Res.exceptionOrNull()?.let { if (fallbackRes.isFailure) throw it }
+    fallbackRes.exceptionOrNull()?.let { throw it }
+    emptyList()
 }
 
 /** Podcast subcategory title and albums. */
@@ -431,15 +520,150 @@ suspend fun YaMusicApi.artistFamiliar(id: String): Result<List<Track>> = runCatc
     out
 }
 
+/** Detailed familiar-you data for an artist: collection tracks, collection albums, and My Vibe tracks. */
+suspend fun YaMusicApi.artistFamiliarDetailed(id: String): Result<ArtistFamiliarData> = runCatching {
+    val v = getRaw("/artists/$id/familiar-you?waveTracksLimit=100&collectionTracksLimit=100&collectionAlbumsLimit=20")
+    val collectionTracks = v.pointer("/collection/tracks").asArr().orEmpty()
+        .mapNotNull { x -> parseTrack(x.asObj()?.get("track") ?: x) }
+        .distinctBy { it.id }
+    val collectionAlbums = v.pointer("/collection/albums").asArr().orEmpty()
+        .mapNotNull { x -> parseAlbum(x.asObj()?.get("album") ?: x) }
+        .distinctBy { it.id }
+    val waveTracks = v.pointer("/wave/tracks").asArr().orEmpty()
+        .mapNotNull { x -> parseTrack(x.asObj()?.get("track") ?: x) }
+        .distinctBy { it.id }
+    ArtistFamiliarData(
+        collectionTracks = collectionTracks,
+        collectionAlbums = collectionAlbums,
+        waveTracks = waveTracks,
+    )
+}
+
 suspend fun YaMusicApi.artistTracks(id: String): Result<List<Track>> = runCatching {
     collectArtistTracks { page -> getRaw("/artists/$id/tracks?page=$page&page-size=100") }
 }
 
 suspend fun YaMusicApi.album(id: String): Result<Pair<Album, List<Track>>> = runCatching {
-    val v = get("/albums/$id/with-tracks")
-    val album = parseAlbum(v) ?: error("нет данных об альбоме")
-    val vols = albumVolumes(v)
-    album to flattenAlbumVolumes(vols)
+    if (FckCensorService.enabled) {
+        runCatching { FckCensorService.ensureLoaded() }
+    }
+    val albumOv = FckCensorService.albumOverride(id)
+    val remoteRes = if (albumOv?.virtual == true) {
+        Result.failure(IllegalStateException("virtual album"))
+    } else {
+        runCatching { get("/albums/$id/with-tracks") }
+    }
+    val remoteJson = remoteRes.getOrNull()
+
+    val baseAlbum = remoteJson?.let(::parseAlbum)
+    val album = when {
+        baseAlbum != null -> {
+            val mergedArtists = baseAlbum.artistList.ifEmpty { albumOv?.artists.orEmpty() }
+            baseAlbum.copy(
+                title = albumOv?.title ?: baseAlbum.title,
+                cover = albumOv?.cover ?: baseAlbum.cover,
+                year = baseAlbum.year ?: albumOv?.year,
+                kind = baseAlbum.kind.ifEmpty { albumOv?.kind ?: "" },
+                artistList = mergedArtists,
+                artists = baseAlbum.artists.ifEmpty { mergedArtists.joinToString(", ") { it.name } },
+                artistCover = baseAlbum.artistCover ?: mergedArtists.firstOrNull()?.cover,
+            )
+        }
+        albumOv != null && !albumOv.title.isNullOrBlank() -> Album(
+            id = id,
+            title = albumOv.title,
+            artists = albumOv.artists.joinToString(", ") { it.name },
+            year = albumOv.year,
+            kind = albumOv.kind ?: "album",
+            cover = albumOv.cover,
+            artistCover = albumOv.artists.firstOrNull()?.cover,
+            artistList = albumOv.artists,
+        )
+        else -> {
+            remoteRes.exceptionOrNull()?.let { throw it }
+            error("нет данных об альбоме")
+        }
+    }
+
+    val baseVols = remoteJson?.let(::albumVolumes).orEmpty()
+    if (albumOv == null || albumOv.volumes.isEmpty()) {
+        return@runCatching album to flattenAlbumVolumes(baseVols)
+    }
+
+    val existingById = baseVols.flatMap { it.second }.associateBy { it.id }
+    val overrideIds = albumOv.volumes.flatten().distinct()
+    val missingIds = overrideIds.filter { tid ->
+        tid !in existingById && FckCensorService.trackOverride(tid)?.virtual != true
+    }
+    val fetchedById = if (missingIds.isNotEmpty()) {
+        runCatching { tracks(missingIds).getOrDefault(emptyList()) }
+            .getOrDefault(emptyList())
+            .associateBy { it.id }
+    } else {
+        emptyMap()
+    }
+
+    fun resolveTrack(tid: String, positionIndex: Int): Track? {
+        val base = existingById[tid] ?: fetchedById[tid]
+        val ov = FckCensorService.trackOverride(tid)
+        if (base != null) {
+            val artists = when {
+                albumOv.replaceArtistsInAlbumVolumes && album.artistList.isNotEmpty() -> album.artistList
+                base.artistList.isNotEmpty() -> base.artistList
+                ov != null && ov.artists.isNotEmpty() -> ov.artists
+                else -> album.artistList
+            }
+            return base.copy(
+                albumId = base.albumId ?: album.id,
+                albumTitle = base.albumTitle.ifEmpty { album.title },
+                cover = base.cover ?: ov?.cover ?: album.cover,
+                artistList = artists,
+                artists = artists.joinToString(", ") { it.name }.ifEmpty { base.artists.ifEmpty { album.artists } },
+                year = base.year ?: album.year,
+                position = base.position ?: (positionIndex + 1),
+            )
+        }
+        if (ov == null || (ov.title.isNullOrBlank() && !ov.hasAudio)) return null
+        val artists = when {
+            albumOv.replaceArtistsInAlbumVolumes && album.artistList.isNotEmpty() -> album.artistList
+            ov.artists.isNotEmpty() -> ov.artists
+            else -> album.artistList
+        }
+        return Track(
+            id = tid,
+            albumId = album.id,
+            title = ov.title ?: tid,
+            artists = artists.joinToString(", ") { it.name }.ifEmpty { album.artists },
+            artistList = artists,
+            durationMs = ov.durationMs ?: 0L,
+            cover = ov.cover ?: album.cover,
+            albumTitle = album.title,
+            year = album.year,
+            position = positionIndex + 1,
+        )
+    }
+
+    val includedIds = HashSet<String>()
+    val mergedVols = albumOv.volumes.mapIndexedNotNull { volIdx, volIds ->
+        val resolved = volIds.mapIndexedNotNull { idx, tid ->
+            resolveTrack(tid, idx)?.also { includedIds.add(it.id) }
+        }
+        if (resolved.isEmpty()) null else (volIdx + 1) to resolved
+    }.toMutableList()
+
+    // Preserve any extra tracks returned by Yandex that were not listed in the override volumes.
+    val extras = baseVols.flatMap { it.second }.filter { it.id !in includedIds }
+    if (extras.isNotEmpty()) {
+        if (mergedVols.isEmpty()) {
+            mergedVols.add(1 to extras)
+        } else {
+            val lastIdx = mergedVols.lastIndex
+            val (diskNum, lastTracks) = mergedVols[lastIdx]
+            mergedVols[lastIdx] = diskNum to (lastTracks + extras)
+        }
+    }
+
+    album to flattenAlbumVolumes(mergedVols)
 }
 
 /** Resolve a clip `playerId` by clip ID. */

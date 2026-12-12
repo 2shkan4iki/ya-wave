@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import com.yawave.app.ui.i18n.LocalStrings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +28,8 @@ import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.isTargetPinned
+import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
@@ -42,34 +45,50 @@ fun CollectionSectionPage(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val section = state.collectionSection
-    val isPlaylistsSection = !section.block.startsWith("albums")
+    val isPlaylistsSection = section.block.startsWith("playlists")
     val selectedTab = if (section.tabs.isNotEmpty()) {
         section.selectedTab.coerceIn(0, section.tabs.lastIndex)
     } else {
         0
     }
     val cards = section.tabs.getOrNull(selectedTab)?.second.orEmpty()
+    val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
+    val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
 
-    Column(modifier = modifier.fillMaxSize().padding(24.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            NavArrows(
-                canBack = state.canBack,
-                canForward = state.canForward,
-                onBack = store::back,
-                onForward = store::forward,
-                title = section.title.ifEmpty { if (isPlaylistsSection) strings.myPlaylists else strings.favoriteAlbums },
-                showBack = !narrow,
-            )
-            if (isPlaylistsSection) {
-                YaPillButton(
-                    text = strings.createPlaylist,
-                    icon = YaIconId.Add,
-                    onClick = { store.openModal(ActiveModal.CreatePlaylist) },
-                )
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .then(
+                if (narrow) {
+                    Modifier.padding(start = 16.dp, end = 16.dp, top = topOverlay + 12.dp)
+                } else {
+                    Modifier.padding(24.dp)
+                },
+            ),
+    ) {
+        if (!narrow || isPlaylistsSection) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (narrow) Arrangement.Start else Arrangement.SpaceBetween,
+            ) {
+                if (!narrow) {
+                    NavArrows(
+                        canBack = state.canBack,
+                        canForward = state.canForward,
+                        onBack = store::back,
+                        onForward = store::forward,
+                        title = section.title.ifEmpty { if (isPlaylistsSection) strings.myPlaylists else strings.favoriteAlbums },
+                        showBack = true,
+                    )
+                }
+                if (isPlaylistsSection) {
+                    YaPillButton(
+                        text = strings.createPlaylist,
+                        icon = YaIconId.Add,
+                        onClick = { store.openModal(ActiveModal.CreatePlaylist) },
+                    )
+                }
             }
         }
         if (section.tabs.size > 1) {
@@ -94,9 +113,10 @@ fun CollectionSectionPage(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 186.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
+                columns = GridCells.Adaptive(minSize = if (narrow) 156.dp else 186.dp),
+                contentPadding = PaddingValues(bottom = if (narrow) bottomOverlay + 24.dp else 0.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (narrow) 12.dp else 20.dp),
+                verticalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 24.dp),
             ) {
                 items(cards) { card ->
                     val isLikesCard = isLikesTarget(card.target)

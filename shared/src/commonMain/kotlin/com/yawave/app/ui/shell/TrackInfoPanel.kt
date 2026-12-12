@@ -46,7 +46,10 @@ import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.ArtistClickAction
+import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
@@ -151,29 +154,45 @@ fun TrackInfoSidePanel(
                     }
 
                     if (track.artists.isNotBlank()) {
+                        val artistAction = remember(track.id, track.artistList) { resolveTrackArtistClick(track) }
+                        var artistPickerOpen by remember(track.id) { mutableStateOf(false) }
                         val artistInteraction = remember { MutableInteractionSource() }
                         val artistHovered by artistInteraction.collectIsHoveredAsState()
-                        Text(
-                            text = track.artists,
-                            color = if (firstArtistId != null && artistHovered) {
-                                colors.controlsColorPrimaryTextEnabledVariant
-                            } else {
-                                colors.controlsColorPrimaryTextEnabled
-                            },
-                            fontSize = typo.fontSizeLabelM,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = if (firstArtistId != null) {
-                                Modifier
-                                    .hoverable(artistInteraction)
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable(interactionSource = artistInteraction, indication = null) {
-                                        onOpenArtist(firstArtistId)
-                                    }
-                            } else {
-                                Modifier
-                            },
-                        )
+                        Box {
+                            Text(
+                                text = track.artists,
+                                color = if (artistAction != ArtistClickAction.None && artistHovered) {
+                                    colors.controlsColorPrimaryTextEnabledVariant
+                                } else {
+                                    colors.controlsColorPrimaryTextEnabled
+                                },
+                                fontSize = typo.fontSizeLabelM,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (artistAction != ArtistClickAction.None) {
+                                    Modifier
+                                        .hoverable(artistInteraction)
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable(interactionSource = artistInteraction, indication = null) {
+                                            when (artistAction) {
+                                                is ArtistClickAction.OpenDirect -> onOpenArtist(artistAction.artistId)
+                                                is ArtistClickAction.ShowPicker -> artistPickerOpen = true
+                                                ArtistClickAction.None -> Unit
+                                            }
+                                        }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            if (artistAction is ArtistClickAction.ShowPicker) {
+                                ArtistPickerMenu(
+                                    artists = artistAction.artists,
+                                    expanded = artistPickerOpen,
+                                    onDismiss = { artistPickerOpen = false },
+                                    onSelectArtist = onOpenArtist,
+                                )
+                            }
+                        }
                     }
 
                     Spacer(Modifier.height(2.dp))

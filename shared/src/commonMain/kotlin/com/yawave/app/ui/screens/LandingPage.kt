@@ -87,6 +87,9 @@ import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.isNonMusicAlbumCard
 import com.yawave.app.ui.components.isTargetPinned
 import com.yawave.app.ui.components.resolveCoverUrl
+import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -109,6 +112,18 @@ fun LandingPage(
     val skeleton = page?.skeleton
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
+    val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
+    val sectionTitle = if (skeletonId == "main") {
+        skeleton?.title?.ifEmpty { strings.navTrends } ?: strings.navTrends
+    } else {
+        skeleton?.title?.ifEmpty { fallbackTitle } ?: fallbackTitle
+    }
+
+    RegisterMobileTopBar(
+        enabled = narrow,
+        title = sectionTitle,
+    )
 
     val hasMultipleTabs = (skeleton?.tabs?.size ?: 0) > 1
     val selectedTabIndex = if (skeleton != null && skeleton.tabs.isNotEmpty()) {
@@ -131,24 +146,24 @@ fun LandingPage(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 24.dp),
+            contentPadding = PaddingValues(
+                top = if (narrow) topOverlay + 12.dp else 24.dp,
+                bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
-            item(key = "${skeletonId}_header") {
-                val sectionTitle = if (skeletonId == "main") {
-                    skeleton?.title?.ifEmpty { strings.navTrends } ?: strings.navTrends
-                } else {
-                    skeleton?.title?.ifEmpty { fallbackTitle } ?: fallbackTitle
+            if (!narrow) {
+                item(key = "${skeletonId}_header") {
+                    NavArrows(
+                        canBack = state.canBack,
+                        canForward = state.canForward,
+                        onBack = store::back,
+                        onForward = store::forward,
+                        title = sectionTitle,
+                        showBack = state.canBack,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                    )
                 }
-                NavArrows(
-                    canBack = state.canBack,
-                    canForward = state.canForward,
-                    onBack = store::back,
-                    onForward = store::forward,
-                    title = sectionTitle,
-                    showBack = !narrow && state.canBack,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                )
             }
 
             if (page == null || (page.loading && skeleton == null)) {
@@ -295,7 +310,7 @@ fun LandingPage(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(92.dp)
+                        .height(if (narrow) topOverlay + 64.dp else 92.dp)
                         .background(
                             Brush.verticalGradient(
                                 0.0f to Color.Black.copy(alpha = 0.90f),
@@ -312,7 +327,10 @@ fun LandingPage(
                 exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = 24.dp, top = 14.dp),
+                    .padding(
+                        start = if (narrow) 16.dp else 24.dp,
+                        top = if (narrow) topOverlay + 6.dp else 14.dp,
+                    ),
             ) {
                 StickyCompactTabs(
                     tabs = skeleton.tabs.map { it.title },
@@ -705,14 +723,22 @@ private fun LandingBlockView(
                 def.kind == "CONTINUE_LISTEN" -> strings.continueListen
                 else -> def.kind
             }
-            val moreTarget = def.moreTarget?.takeIf { it.isNotBlank() } ?: block.target?.takeIf { it.isNotBlank() }
+            val rawMoreTarget = def.moreTarget?.takeIf { it.isNotBlank() } ?: block.target?.takeIf { it.isNotBlank() }
+            val moreTarget = when {
+                isNewReleases && (rawMoreTarget.isNullOrBlank() || rawMoreTarget.startsWith("url:")) -> "new-releases"
+                else -> rawMoreTarget
+            }
             val onMoreClick: (() -> Unit)? = when {
-                !moreTarget.isNullOrBlank() -> {
+                !moreTarget.isNullOrBlank() && !moreTarget.startsWith("url:") -> {
                     { store.openTarget(moreTarget, resolvedTitle) }
                 }
 
-                def.more && cards.isNotEmpty() -> {
+                (def.more || !moreTarget.isNullOrBlank()) && cards.isNotEmpty() -> {
                     { store.openGrid(resolvedTitle, asGridCards) }
+                }
+
+                !moreTarget.isNullOrBlank() -> {
+                    { store.openTarget(moreTarget, resolvedTitle) }
                 }
 
                 cards.size > 6 && !isWaveLandingBlock(def, cards.first()) && !isDonations -> {

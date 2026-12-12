@@ -7,6 +7,7 @@ import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Playlist
+import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.screens.isLikesListPage
 import com.yawave.app.ui.screens.isOwnLikesListPage
@@ -274,6 +275,21 @@ class WaveAndPlaylistFixesTest {
         assertTrue(settled.listPage.covers.isEmpty(), "Likes page must not display track mosaic covers")
         assertNull(settled.likesCover)
         api.close()
+    }
+
+    @Test
+    fun parseAlbumReadsAverageColorAndAllowsMissingColor() {
+        val colored = JsonParsers.parseAlbum(Json.parseToJsonElement(
+            """{"id":9001,"title":"Album","derivedColors":{"average":"#123456"}}""",
+        ))
+        assertNotNull(colored)
+        assertEquals(RgbColor(18, 52, 86), colored.color)
+
+        val withoutColor = JsonParsers.parseAlbum(Json.parseToJsonElement(
+            """{"id":9002,"title":"Album"}""",
+        ))
+        assertNotNull(withoutColor)
+        assertNull(withoutColor.color)
     }
 
     @Test

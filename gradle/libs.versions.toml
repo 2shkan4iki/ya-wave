@@ -2,7 +2,7 @@
 agp = "9.3.1"
 android-compileSdk = "37"
 android-compileSdkMinor = "1"
-android-minSdk = "24"
+android-minSdk = "26"
 android-targetSdk = "37"
 androidx-activity = "1.13.0"
 androidx-lifecycle = "2.11.1"
@@ -13,7 +13,7 @@ kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
 ktor = "3.6.2"
 material3 = "1.13.0"
-coil = "3.7.0"
+coil = "3.6.3"
 
 [libraries]
 androidx-lifecycle-viewmodelCompose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "androidx-lifecycle" }

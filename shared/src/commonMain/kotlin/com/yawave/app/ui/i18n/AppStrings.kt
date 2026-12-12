@@ -19,6 +19,7 @@ interface AppStrings {
     val navTrendsShort: String
     val navConcerts: String
     val navNonMusic: String
+    val navNonMusicShort: String
     val navCollection: String
     val navProfile: String
     val navSectionFallback: String
@@ -75,14 +76,22 @@ interface AppStrings {
     val download: String
     val downloadUnavailable: String
     val trailer: String
+    val trailerAlbum: String
+    val trailerArtist: String
+    val trailerPlaylist: String
+    val listenFull: String
     val trailerUnavailable: String
     val track: String
     val album: String
+    val albumWord: String
+    val singleWord: String
     val artist: String
     val playlist: String
+    val playlistWord: String
     val likesTitle: String
     val dislikesTitle: String
     val explicitAgeRestriction: String
+    val ageRestriction18: String
 
     // Player & Fullscreen & TrackInfoPanel
     val nothingPlaying: String
@@ -103,6 +112,7 @@ interface AppStrings {
     val aboutTrack: String
     val soundSettings: String
     val playNext: String
+    val addToQueue: String
     val addToQueueEnd: String
     val addToPlaylist: String
     val goToAlbum: String
@@ -110,7 +120,21 @@ interface AppStrings {
     val goToArtists: String
     val trackAddedNext: String
     val trackAddedToEnd: String
+    val tracksAddedNext: String
+    val tracksAddedToEnd: String
     val audioLoadFailed: String
+
+    // Sleep timer & mobile fullscreen player
+    val sleepTimer: String
+    val sleepTimerEndOfTrack: String
+    val sleepTimerStart: String
+    val sleepTimerStop: String
+    val sleepTimerActiveEndOfTrack: String
+    fun sleepTimerSetMinutes(minutes: Int): String
+    val sleepTimerCancelled: String
+    fun monthlyListeners(count: String): String
+    val listenersPerMonthShort: String
+    val listenersPerMonthLabel: String
 
     // Wave
     val myWave: String
@@ -119,6 +143,11 @@ interface AppStrings {
     val myWaveByAlbum: String
     val myWaveByPlaylist: String
     val myWaveByArtist: String
+    val myWaveByCollection: String
+    val familiarToYou: String
+    val familiarInCollection: String
+    val familiarInMyWave: String
+    val filterAll: String
     val tuneWave: String
     val tuneWaveShort: String
     fun tuneWaveWithCount(count: Int): String
@@ -295,8 +324,16 @@ interface AppStrings {
     val myPlaylists: String
     val favoriteAlbums: String
     val favoriteArtists: String
+    val yourMonthTop: String
+    val youLiked: String
     val noFavoriteArtists: String
     val podcastsAndBooks: String
+    val moreInCollection: String
+    val clipsTitle: String
+    val booksTitle: String
+    val podcastsTitle: String
+    val kidsTitle: String
+    val yourDislikes: String
     val collectionLoadFailed: String
     val pinnedToSidebar: String
     val unpinnedFromSidebar: String
@@ -335,6 +372,12 @@ interface AppStrings {
     val albums: String
     val artists: String
     val playlists: String
+    val tracksTitle: String
+    val albumsTitle: String
+    val artistsTitle: String
+    val sortByRating: String
+    val sortByTitle: String
+    val sortByAlbum: String
     val chart: String
     val chartEmpty: String
 
@@ -357,6 +400,10 @@ interface AppStrings {
     val recentlyPlayed: String
     val favoriteTracks: String
     val supportArtist: String
+    val aboutArtist: String
+    val supportWithDonation: String
+    val supportAction: String
+    val officialPages: String
     val historyEmpty: String
     val listeningSessionFallback: String
     val categoryFallback: String

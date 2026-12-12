@@ -84,6 +84,9 @@ internal class MpvAudioPlayer : AudioPlayer {
         Thread(r, "yawave-mpv-cmd").apply { isDaemon = true }
     }
     private val released = AtomicBoolean(false)
+    private val beatResetPending = AtomicBoolean(false)
+    private val beatTimeline = MpvBeatTimeline(leadSec = VISUAL_SYNC_LEAD_SEC)
+    private val beatPacerLock = Object()
     private val requestId = AtomicInteger(1)
     private val ipcSessionId = AtomicLong(0L)
     private val loadSeq = AtomicLong(0L)
@@ -151,6 +154,35 @@ internal class MpvAudioPlayer : AudioPlayer {
 
     init {
         runCatching { Runtime.getRuntime().addShutdownHook(shutdownHook) }
+        Thread({
+            while (!released.get()) {
+                val active = desiredPlaying && !mpvPaused && !awaitingFileLoaded
+                if (!active) {
+                    synchronized(beatPacerLock) {
+                        runCatching { beatPacerLock.wait(100L) }
+                    }
+                    continue
+                }
+                val nowNanos = System.nanoTime()
+                val dueTarget = beatTimeline.pollDueTarget(nowNanos)
+                if (dueTarget != null) {
+                    BassMeterBus.publishTargetEnergy(dueTarget)
+                }
+                val waitMs = beatTimeline.millisUntilNext(nowNanos).coerceIn(1L, 12L)
+                synchronized(beatPacerLock) {
+                    runCatching { beatPacerLock.wait(waitMs) }
+                }
+            }
+        }, "yawave-mpv-beat-pacer").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun wakeBeatPacer() {
+        synchronized(beatPacerLock) {
+            beatPacerLock.notifyAll()
+        }
     }
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
@@ -160,6 +192,9 @@ internal class MpvAudioPlayer : AudioPlayer {
         awaitingFileLoaded = true
         expectFlacForCurrent = expectFlac
         flacVerified = !expectFlac
+        beatResetPending.set(true)
+        beatTimeline.reset()
+        BassMeterBus.reset()
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
             positionSec = 0f,
@@ -206,6 +241,9 @@ internal class MpvAudioPlayer : AudioPlayer {
         awaitingFileLoaded = true
         expectFlacForCurrent = expectFlac
         flacVerified = !expectFlac
+        beatResetPending.set(true)
+        beatTimeline.reset()
+        BassMeterBus.reset()
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
             positionSec = 0f,
@@ -344,6 +382,7 @@ internal class MpvAudioPlayer : AudioPlayer {
     override fun play() {
         if (released.get()) return
         desiredPlaying = true
+        wakeBeatPacer()
         commandExecutor.execute {
             if (released.get()) return@execute
             if (writer == null) return@execute
@@ -364,6 +403,8 @@ internal class MpvAudioPlayer : AudioPlayer {
     override fun pause() {
         if (released.get()) return
         desiredPlaying = false
+        beatTimeline.reset()
+        BassMeterBus.reset()
         commandExecutor.execute {
             if (released.get()) return@execute
             if (writer == null) return@execute
@@ -383,6 +424,9 @@ internal class MpvAudioPlayer : AudioPlayer {
         val myLoadSeq = loadSeq.incrementAndGet()
         desiredPlaying = false
         awaitingFileLoaded = true
+        beatResetPending.set(true)
+        beatTimeline.reset()
+        BassMeterBus.reset()
         _state.value = AudioPlaybackState(status = PlaybackStatus.Idle)
         commandExecutor.execute {
             if (released.get() || loadSeq.get() != myLoadSeq) return@execute
@@ -396,6 +440,8 @@ internal class MpvAudioPlayer : AudioPlayer {
         if (released.get()) return
         val clamped = positionSec.coerceAtLeast(0f)
         lastSeekAtMs = System.currentTimeMillis()
+        beatTimeline.reset()
+        BassMeterBus.reset()
         _state.update { it.copy(positionSec = clamped) }
         commandExecutor.execute {
             if (released.get()) return@execute
@@ -462,10 +508,6 @@ internal class MpvAudioPlayer : AudioPlayer {
 
     private fun applyEqLocked(extraFilter: String? = null) {
         val eq = eqSettings
-        if (!eq.enabled && extraFilter == null) {
-            sendCommand("af", "clr", "")
-            return
-        }
         val parts = buildList {
             if (extraFilter != null) {
                 add(extraFilter)
@@ -481,11 +523,16 @@ internal class MpvAudioPlayer : AudioPlayer {
                 add("asoftclip=type=tanh:threshold=0.9:output=1")
             }
         }
-        sendCommand("af", "set", "lavfi=[${parts.joinToString(",")}]")
+        val prefix = parts.joinToString(",")
+        val graph = if (prefix.isEmpty()) MPV_BEAT_TAP_FILTER else "$prefix,$MPV_BEAT_TAP_FILTER"
+        sendCommand("af", "set", "lavfi=[$graph]")
     }
 
     override fun release() {
         if (!released.compareAndSet(false, true)) return
+        beatTimeline.reset()
+        BassMeterBus.reset()
+        wakeBeatPacer()
         runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
         commandExecutor.execute {
             runCatching { sendCommand("quit") }
@@ -540,12 +587,60 @@ internal class MpvAudioPlayer : AudioPlayer {
         val started = runCatching { pb.start() }.getOrNull() ?: return false
         process = started
 
-        // Drain stdout/stderr so process buffer never blocks
+        // Parse real-time dual-band RMS frames from mpv's lavfi beat tap and drain stdout/stderr
         Thread({
+            val meter = BassMeter(sampleRate = 48_000f, channels = 1)
+            var pendingLow: Float? = null
+            var lastPtsTime: Double? = null
+            var currentPtsTime: Double? = null
             runCatching {
                 started.inputStream.bufferedReader().use { r ->
-                    while (r.readLine() != null) {
-                        // discard mpv terminal output
+                    while (true) {
+                        val line = r.readLine() ?: break
+                        if (released.get() || process !== started) continue
+                        if (beatResetPending.compareAndSet(true, false)) {
+                            meter.reset()
+                            pendingLow = null
+                            lastPtsTime = null
+                            currentPtsTime = null
+                        }
+                        when {
+                            line.startsWith("frame:") -> {
+                                val ptsIdx = line.indexOf("pts_time:")
+                                if (ptsIdx >= 0) {
+                                    currentPtsTime = line.substring(ptsIdx + 9).trim().toDoubleOrNull()
+                                }
+                            }
+                            line.startsWith(ASTATS_LOW_PREFIX) -> {
+                                pendingLow = parseAstatsRmsDbToLinear(line.substring(ASTATS_LOW_PREFIX.length))
+                            }
+                            line.startsWith(ASTATS_MID_PREFIX) -> {
+                                val low = pendingLow ?: continue
+                                pendingLow = null
+                                if (mpvPaused || !desiredPlaying) continue
+                                val mid = parseAstatsRmsDbToLinear(line.substring(ASTATS_MID_PREFIX.length))
+                                val pts = currentPtsTime
+                                val dt = if (pts != null && lastPtsTime != null) {
+                                    val delta = pts - lastPtsTime!!
+                                    if (delta in 0.004..0.08) delta.toFloat() else DEFAULT_MPV_BLOCK_DT
+                                } else {
+                                    DEFAULT_MPV_BLOCK_DT
+                                }
+                                lastPtsTime = pts
+                                val target = meter.processBandRms(
+                                    rmsLow = low,
+                                    rmsMid = mid,
+                                    dtSec = dt,
+                                    publishToBus = false,
+                                )
+                                if (pts != null && pts.isFinite()) {
+                                    beatTimeline.enqueue(pts, target)
+                                    wakeBeatPacer()
+                                } else {
+                                    BassMeterBus.publishTargetEnergy(target)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -684,6 +779,10 @@ internal class MpvAudioPlayer : AudioPlayer {
                         if (System.currentTimeMillis() - lastSeekAtMs < 180L) return
                         val sec = data?.jsonPrimitive?.doubleOrNull?.toFloat() ?: return
                         if (sec >= 0f) {
+                            if (!mpvPaused && desiredPlaying) {
+                                beatTimeline.updatePlaybackClock(sec.toDouble(), System.nanoTime())
+                                wakeBeatPacer()
+                            }
                             _state.update { cur ->
                                 if (cur.status == PlaybackStatus.Idle) cur else cur.copy(positionSec = sec)
                             }
@@ -703,6 +802,11 @@ internal class MpvAudioPlayer : AudioPlayer {
                     "pause" -> {
                         val paused = data?.jsonPrimitive?.booleanOrNull ?: return
                         mpvPaused = paused
+                        if (paused) {
+                            beatTimeline.reset()
+                        } else {
+                            wakeBeatPacer()
+                        }
                         if (awaitingFileLoaded) return
                         _state.update { cur ->
                             if (cur.status == PlaybackStatus.Ended || cur.status == PlaybackStatus.Idle || cur.status == PlaybackStatus.Error) {
@@ -717,6 +821,8 @@ internal class MpvAudioPlayer : AudioPlayer {
                         val eof = data?.jsonPrimitive?.booleanOrNull ?: return
                         if (awaitingFileLoaded || _state.value.status == PlaybackStatus.Idle) return
                         if (eof) {
+                            beatTimeline.reset()
+                            BassMeterBus.reset()
                             _state.update { cur ->
                                 if (cur.status == PlaybackStatus.Idle) {
                                     cur
@@ -805,6 +911,32 @@ internal class MpvAudioPlayer : AudioPlayer {
         readerThread = null
         socketPath?.let { p -> runCatching { Files.deleteIfExists(p) } }
         socketPath = null
+    }
+
+    companion object {
+        private const val ASTATS_LOW_PREFIX = "lavfi.astats.1.RMS_level="
+        private const val ASTATS_MID_PREFIX = "lavfi.astats.2.RMS_level="
+        private const val DEFAULT_MPV_BLOCK_DT = 1024f / 48_000f
+        // Pre-fire beat targets ahead of audible time-pos to compensate for BeatEnvelopeSmoother
+        // attack rise (~35ms), display vsync sampling (~8ms), and GPU frame presentation (~16ms).
+        internal const val VISUAL_SYNC_LEAD_SEC = 0.065
+        private const val MPV_BEAT_TAP_FILTER =
+            "asplit=3[out][l1][m1];" +
+            "[l1]aformat=channel_layouts=mono,lowpass=f=160:p=1[lo];" +
+            "[m1]aformat=channel_layouts=mono,lowpass=f=1800:p=1,highpass=f=160:p=1[mi];" +
+            "[lo][mi]amerge=inputs=2,asetnsamples=n=1024:p=0," +
+            "astats=metadata=1:reset=1:measure_perchannel=RMS_level:measure_overall=none," +
+            "ametadata=print:direct=1:file=-,anullsink"
+
+        internal fun parseAstatsRmsDbToLinear(raw: String): Float {
+            val trimmed = raw.trim()
+            if (trimmed.equals("-inf", ignoreCase = true) || trimmed.equals("nan", ignoreCase = true)) {
+                return 0f
+            }
+            val db = trimmed.toDoubleOrNull() ?: return 0f
+            if (!db.isFinite() || db <= -120.0) return 0f
+            return Math.pow(10.0, db / 20.0).toFloat().coerceIn(0f, 4f)
+        }
     }
 }
 
@@ -895,6 +1027,7 @@ internal class FfmpegAudioPlayer : AudioPlayer {
             paused = true
             activeLine?.stop()
         }
+        BassMeterBus.reset()
         _state.update { if (it.status == PlaybackStatus.Playing) it.copy(status = PlaybackStatus.Paused) else it }
     }
 
@@ -1004,7 +1137,7 @@ internal class FfmpegAudioPlayer : AudioPlayer {
 
             val info = DataLine.Info(SourceDataLine::class.java, format)
             line = (AudioSystem.getLine(info) as SourceDataLine).apply {
-                open(format, 65_536)
+                open(format, 16_384)
                 if (!paused) start()
             }
             activeLine = line
@@ -1039,6 +1172,9 @@ internal class FfmpegAudioPlayer : AudioPlayer {
                 }
 
                 val aligned = read - (read % bytesPerFrame)
+                if (aligned > 0) {
+                    bassMeter.processPcm16Le(buffer, aligned)
+                }
                 val curEq = eqSettings
                 eqProcessor.update(curEq)
                 val gain = if (muted) 0f else loudness.gainFor(volume)
@@ -1056,7 +1192,6 @@ internal class FfmpegAudioPlayer : AudioPlayer {
                     )
                 }
                 if (aligned > 0) {
-                    bassMeter.processPcm16Le(buffer, aligned)
                     line.write(buffer, 0, aligned)
                     totalBytesWritten += aligned
                     totalFramesWritten += (aligned / bytesPerFrame)
@@ -1072,6 +1207,7 @@ internal class FfmpegAudioPlayer : AudioPlayer {
 
             if (generation.get() == gen && !released.get()) {
                 line.drain()
+                BassMeterBus.reset()
                 val exitCode = runCatching { proc.waitFor() }.getOrDefault(0)
                 if (totalBytesWritten == 0L && exitCode != 0) {
                     _state.update { it.copy(status = PlaybackStatus.Error, error = "Ошибка декодирования аудио") }
@@ -1133,6 +1269,7 @@ internal class FfmpegAudioPlayer : AudioPlayer {
     }
 
     private fun teardownActive() {
+        BassMeterBus.reset()
         synchronized(pauseLock) {
             pauseLock.notifyAll()
         }
@@ -1167,4 +1304,79 @@ private class UnavailableAudioPlayer : AudioPlayer {
     override fun setVolume(volume: Float) = Unit
     override fun setMuted(muted: Boolean) = Unit
     override fun release() = Unit
+}
+
+/**
+ * Aligns burst-decoded `mpv` lavfi beat samples (`pts_time`) with actual audible speaker playback
+ * (`time-pos`) so beats neither fire 200-400 ms early nor get overwritten within 1 ms bursts.
+ */
+internal class MpvBeatTimeline(
+    private val maxEntries: Int = 300,
+    private val leadSec: Double = 0.0,
+) {
+    private data class TimedSample(val ptsSec: Double, val targetEnergy: Float)
+
+    private val queue = ArrayDeque<TimedSample>()
+    private var anchorPtsSec: Double = 0.0
+    private var anchorWallNanos: Long = 0L
+    private var hasAnchor: Boolean = false
+    private var lastQueuedPtsSec: Double = Double.NEGATIVE_INFINITY
+
+    @Synchronized
+    fun reset() {
+        queue.clear()
+        anchorPtsSec = 0.0
+        anchorWallNanos = 0L
+        hasAnchor = false
+        lastQueuedPtsSec = Double.NEGATIVE_INFINITY
+    }
+
+    @Synchronized
+    fun enqueue(ptsSec: Double, targetEnergy: Float) {
+        if (!ptsSec.isFinite()) return
+        if (lastQueuedPtsSec.isFinite() && ptsSec + 0.25 < lastQueuedPtsSec) {
+            queue.clear()
+        }
+        lastQueuedPtsSec = ptsSec
+        while (queue.size >= maxEntries) {
+            queue.removeFirst()
+        }
+        queue.addLast(TimedSample(ptsSec, targetEnergy.coerceIn(0f, 1f)))
+    }
+
+    @Synchronized
+    fun updatePlaybackClock(timePosSec: Double, nowNanos: Long) {
+        if (!timePosSec.isFinite() || timePosSec < 0.0) return
+        anchorPtsSec = timePosSec
+        anchorWallNanos = nowNanos
+        hasAnchor = true
+    }
+
+    @Synchronized
+    fun pollDueTarget(nowNanos: Long): Float? {
+        if (!hasAnchor || queue.isEmpty()) return null
+        val elapsedSec = ((nowNanos - anchorWallNanos) / 1_000_000_000.0).coerceIn(0.0, 0.5)
+        val effectivePts = anchorPtsSec + elapsedSec + leadSec
+
+        // Drop any severely stale frames (> 0.35s behind effective target clock)
+        while (queue.isNotEmpty() && queue.first().ptsSec < effectivePts - 0.35) {
+            queue.removeFirst()
+        }
+
+        var peakDue: Float? = null
+        while (queue.isNotEmpty() && queue.first().ptsSec <= effectivePts + 0.005) {
+            val sample = queue.removeFirst()
+            peakDue = if (peakDue == null) sample.targetEnergy else maxOf(peakDue, sample.targetEnergy)
+        }
+        return peakDue
+    }
+
+    @Synchronized
+    fun millisUntilNext(nowNanos: Long): Long {
+        if (!hasAnchor || queue.isEmpty()) return 10L
+        val elapsedSec = ((nowNanos - anchorWallNanos) / 1_000_000_000.0).coerceIn(0.0, 0.5)
+        val effectivePts = anchorPtsSec + elapsedSec + leadSec
+        val deltaMs = ((queue.first().ptsSec - effectivePts) * 1000.0).toLong()
+        return deltaMs.coerceIn(1L, 12L)
+    }
 }

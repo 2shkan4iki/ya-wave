@@ -2,6 +2,7 @@ package com.yawave.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.shell.LocalIsMobileLayout
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -46,6 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -300,11 +303,7 @@ fun CardTile(
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        when (event.type) {
-                            PointerEventType.Enter, PointerEventType.Move -> pointerHovered = true
-                            PointerEventType.Exit -> pointerHovered = false
-                            else -> Unit
-                        }
+                        pointerHovered = event.nextHoverState(pointerHovered)
                     }
                 }
             }
@@ -691,7 +690,7 @@ fun <T> Shelf(
     val scope = rememberCoroutineScope()
     val canPrev by remember(listState) { derivedStateOf { listState.canScrollBackward } }
     val canNext by remember(listState) { derivedStateOf { listState.canScrollForward } }
-    val showArrows = canPrev || canNext
+    val showArrows = !LocalIsMobileLayout.current && (canPrev || canNext)
 
     Column(modifier = modifier.fillMaxWidth()) {
         BlockHeader(
@@ -837,6 +836,7 @@ fun YaTextField(
     leadingIcon: YaIconId? = YaIconId.Search,
     height: Dp = 42.dp,
     searchGlow: Boolean = false,
+    focusRequester: FocusRequester? = null,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -956,6 +956,7 @@ fun YaTextField(
                 cursorBrush = SolidColor(colors.controlsColorPrimaryDefaultEnabled),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                     .onFocusChanged { focusState ->
                         focused = focusState.isFocused
                         focusTracker?.setFocused(focusToken, focusState.isFocused)

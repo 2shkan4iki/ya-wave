@@ -21,9 +21,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import com.yawave.app.ui.components.YaSpinner
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,8 +34,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.ApiLinks
@@ -44,6 +49,11 @@ import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.LikesCover
 import com.yawave.app.ui.components.ListEntityDropdownMenu
 import com.yawave.app.ui.components.ListEntityKind
+import com.yawave.app.ui.components.MobileFilterChipsRow
+import com.yawave.app.ui.components.MobileHeroAction
+import com.yawave.app.ui.components.MobileHeroActionBar
+import com.yawave.app.ui.components.extractQuickArtistFilters
+import com.yawave.app.ui.components.matchesQuickArtistFilter
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PlaylistCollage
@@ -51,11 +61,17 @@ import com.yawave.app.ui.components.TrackRow
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaTextField
+import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.MobileTopBarSearchConfig
+import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.theme.YaWaveTheme
+import com.yawave.app.ui.theme.ColorExtractor
+import com.yawave.app.ui.theme.LocalYaWaveTheme
 
 internal fun isLikesListPage(target: String, playlistKind: String?): Boolean =
     isLikesTarget(target, playlistKind)
@@ -84,18 +100,43 @@ fun ListPage(
     narrow: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val page = state.listPage
+    if (narrow && page.target == "dislikes") {
+        MobileDislikesContent(state = state, store = store, modifier = modifier)
+        return
+    }
+    if (narrow && page.target.startsWith("artist-tracks:")) {
+        MobileArtistTracksContent(state = state, store = store, modifier = modifier)
+        return
+    }
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
-    val page = state.listPage
     val q = page.filterQuery.trim().lowercase()
-    val filtered = if (q.isEmpty()) page.tracks else page.tracks.filter { it.matches(q) }
     val isAlbum = page.album != null
     val isArtistTracks = page.target.startsWith("artist-tracks:")
-    val artistTracksId = if (isArtistTracks) page.target.removePrefix("artist-tracks:") else ""
+    val isArtistFamiliar = page.target.startsWith("artist-familiar:")
+    val isArtistList = isArtistTracks || isArtistFamiliar
+    val artistTracksId = when {
+        isArtistTracks -> page.target.removePrefix("artist-tracks:")
+        isArtistFamiliar -> page.target.removePrefix("artist-familiar:")
+        else -> ""
+    }
     val isLikes = isLikesListPage(page.target, page.playlist?.kind)
     val isOwnLikes = isOwnLikesListPage(page.target, page.playlist?.uid, page.playlist?.kind, state.uid)
+    var selectedArtistChip by remember(page.target) { mutableStateOf<String?>(null) }
+    val quickArtistChips = remember(isLikes, page.tracks) {
+        if (isLikes) extractQuickArtistFilters(page.tracks) else emptyList()
+    }
+    val effectiveArtistChip = selectedArtistChip?.takeIf { it in quickArtistChips }
+    val queryFiltered = if (q.isEmpty()) page.tracks else page.tracks.filter { it.matches(q) }
+    val filtered = if (narrow && isLikes && effectiveArtistChip != null) {
+        queryFiltered.filter { track -> matchesQuickArtistFilter(track, effectiveArtistChip) }
+    } else {
+        queryFiltered
+    }
 
+    val platformShare = com.yawave.app.ui.shell.rememberPlatformShare()
     val entityKind = when {
         isOwnLikes -> ListEntityKind.Likes
         isAlbum -> ListEntityKind.Album
@@ -105,7 +146,7 @@ fun ListPage(
 
     val pinTarget = when {
         page.target == "likes" && state.uid.isNotEmpty() -> ApiTarget.playlist(state.uid, "3")
-        isArtistTracks && artistTracksId.isNotBlank() -> ApiTarget.artist(artistTracksId)
+        isArtistList && artistTracksId.isNotBlank() -> ApiTarget.artist(artistTracksId)
         else -> page.target
     }
     val isPinned = state.pins.any { it.target == pinTarget }
@@ -183,7 +224,24 @@ fun ListPage(
             else -> null
         }
         if (path != null) {
-            store.playTrailer(path, page.title.ifBlank { strings.trailer })
+            if (narrow) {
+                val trailerHeader = when {
+                    path.startsWith("albums/") -> strings.trailerAlbum
+                    path.startsWith("artists/") -> strings.trailerArtist
+                    else -> strings.trailerPlaylist
+                }
+                store.openMobileTrailer(
+                    path = path,
+                    headerTitle = trailerHeader,
+                    entityTitle = page.title,
+                    coverUrl = page.covers.firstOrNull { it.isNotBlank() },
+                    fullTracks = page.tracks,
+                    fullSourceTitle = page.title,
+                    fullSourceHeader = page.subtitle,
+                )
+            } else {
+                store.playTrailer(path, page.title.ifBlank { strings.trailer })
+            }
         } else {
             store.showToast(strings.trailerUnavailable)
         }
@@ -212,23 +270,202 @@ fun ListPage(
     val onDownload = {
         store.showToast(strings.downloadUnavailable)
     }
-    val headerTint = if (isLikes) {
-        Color(0xFF4B1418)
-    } else {
-        colors.controlsColorSecondaryDefaultEnabled
+    val entityRgb = if (isLikes) null else page.album?.color ?: page.playlist?.color
+        ?: if (isAlbum) page.tracks.firstNotNullOfOrNull { it.color } else null
+    val entityAccent = remember(entityRgb) { entityRgb?.let(ColorExtractor::accentFromRgb) }
+    val appTheme = YaWaveTheme.state
+    val buttonTheme = remember(appTheme, entityAccent) {
+        entityAccent?.let { accent ->
+            appTheme.copy(
+                colors = appTheme.colors.copy(
+                    controlsColorPrimaryDefaultEnabled = accent.primary,
+                    controlsColorPrimaryDefaultHovered = accent.hover,
+                    controlsColorPrimaryOnDefaultEnabled = accent.onPrimary,
+                    controlsColorSecondaryDefaultEnabled = accent.primary.copy(alpha = 0.18f),
+                    controlsColorSecondaryDefaultHovered = accent.primary.copy(alpha = 0.28f),
+                ),
+            )
+        } ?: appTheme
+    }
+    val isDark = YaWaveTheme.isDark
+    val headerTint = remember(isLikes, page.playlist?.color, isAlbum, isDark, colors.controlsColorSecondaryDefaultEnabled) {
+        val plRgb = page.playlist?.color
+        when {
+            isLikes -> Color(0xFF8C1D24)
+            plRgb != null -> Color(
+                red = (plRgb.r * 0.55f).toInt().coerceIn(24, 150),
+                green = (plRgb.g * 0.55f).toInt().coerceIn(24, 150),
+                blue = (plRgb.b * 0.55f).toInt().coerceIn(24, 150),
+            )
+            isAlbum && isDark -> Color(0xFF2A2A30)
+            else -> colors.controlsColorSecondaryDefaultEnabled
+        }
+    }
+    val hasDarkHero = isLikes || page.playlist?.color != null || isDark
+    val listState = rememberLazyListState()
+    val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
+    val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
+    val density = LocalDensity.current
+    val scrollThresholdPx = with(density) { 240.dp.roundToPx() }
+    val scrolledPastHeader by remember(scrollThresholdPx) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > scrollThresholdPx }
     }
 
+    RegisterMobileTopBar(
+        enabled = narrow,
+        title = if (scrolledPastHeader) page.title.ifEmpty { strings.trackListFallback } else "",
+        transparentBackground = !scrolledPastHeader,
+        lightIconsOnTransparent = hasDarkHero,
+        searchConfig = if (page.tracks.size > 5 || page.filterQuery.isNotEmpty()) {
+            MobileTopBarSearchConfig(
+                query = page.filterQuery,
+                placeholder = strings.searchTrackPlaceholder,
+                onQueryChange = store::updateListFilter,
+                clearOnCollapse = true,
+            )
+        } else {
+            null
+        },
+        contextMenu = if (entityKind != null) {
+            val entitySubtitle = when (entityKind) {
+                ListEntityKind.Album -> {
+                    val albumKindWord = if (page.album?.kind.equals("single", ignoreCase = true)) {
+                        strings.singleWord
+                    } else {
+                        strings.albumWord
+                    }
+                    listOfNotNull(albumKindWord, page.album?.year?.toString()).joinToString(" · ")
+                }
+                ListEntityKind.Playlist -> {
+                    listOfNotNull(
+                        strings.playlistWord,
+                        page.playlist?.owner?.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                }
+                ListEntityKind.Likes -> ""
+            }
+            val isExplicit = entityKind == ListEntityKind.Album &&
+                (page.album?.explicit == true || page.album?.about?.explicit == true || page.tracks.any { it.explicit })
+            val albumArtists = if (entityKind == ListEntityKind.Album) page.album?.artistList.orEmpty() else emptyList()
+            val artistDisplayName = if (entityKind == ListEntityKind.Album) {
+                page.album?.artists.orEmpty().ifBlank { albumArtists.joinToString(", ") { it.name } }
+            } else {
+                ""
+            }
+            val artistCover = if (entityKind == ListEntityKind.Album) {
+                page.album?.artistCover ?: albumArtists.firstOrNull()?.cover
+            } else {
+                null
+            }
+            { expanded, onDismiss ->
+                ListEntityDropdownMenu(
+                    kind = entityKind,
+                    expanded = expanded,
+                    onDismiss = onDismiss,
+                    isPinned = isPinned,
+                    isLiked = isLiked,
+                    isOwnPlaylist = entityKind == ListEntityKind.Playlist && page.isOwnPlaylist && page.playlist != null && page.playlist.kind != "3",
+                    hasDescription = entityKind == ListEntityKind.Playlist && !page.playlist?.description.isNullOrBlank(),
+                    ownPlaylists = ownPlaylists,
+                    shareLink = shareLink,
+                    shareHtml = shareHtml,
+                    onTogglePin = { store.togglePin(pinTarget) },
+                    onToggleLike = {
+                        when (entityKind) {
+                            ListEntityKind.Playlist -> page.playlist?.let(store::toggleLikePlaylist)
+                            ListEntityKind.Album -> page.album?.let(store::toggleLikeAlbum)
+                            ListEntityKind.Likes -> Unit
+                        }
+                    },
+                    onPlayTrailer = if (entityKind == ListEntityKind.Likes) { {} } else onPlayTrailer,
+                    onStartWave = onStartWave,
+                    onAddToPlaylist = { targetPl -> store.addTracksToPlaylist(page.tracks, targetPl) },
+                    onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
+                    onDownload = onDownload,
+                    onCopyLink = { link ->
+                        com.yawave.app.ui.shell.shareOrCopyLink(
+                            url = link,
+                            title = page.title.ifBlank { null },
+                            useSystemShare = com.yawave.app.getPlatform().isMobile,
+                            platformShare = platformShare,
+                            copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                            showCopiedToast = { store.showToast(strings.linkCopied) },
+                        )
+                    },
+                    onCopyHtml = { html ->
+                        clipboard.setText(AnnotatedString(html))
+                        store.showToast(strings.htmlCodeCopied)
+                    },
+                    onEditTitle = {
+                        if (entityKind == ListEntityKind.Playlist) {
+                            page.playlist?.let { store.openModal(ActiveModal.EditPlaylist(it)) }
+                        }
+                    },
+                    onEditDescription = {
+                        if (entityKind == ListEntityKind.Playlist) {
+                            page.playlist?.let { store.openModal(ActiveModal.EditPlaylist(it)) }
+                        }
+                    },
+                    onEditCover = {
+                        if (entityKind == ListEntityKind.Playlist) {
+                            store.showToast(strings.changeCoverUnavailable)
+                        }
+                    },
+                    onDeletePlaylist = {
+                        if (entityKind == ListEntityKind.Playlist) {
+                            page.playlist?.let { store.deleteUserPlaylist(it.uid, it.kind) }
+                        }
+                    },
+                    preferAbove = false,
+                    horizontalAlignment = Alignment.End,
+                    entityTitle = page.title,
+                    entitySubtitle = entitySubtitle,
+                    coverUrl = page.covers.firstOrNull { it.isNotBlank() } ?: page.album?.cover,
+                    artists = albumArtists,
+                    artistDisplayName = artistDisplayName,
+                    artistCover = artistCover,
+                    isExplicit = isExplicit,
+                    onOpenArtist = { id -> store.openTarget(ApiTarget.artist(id)) },
+                    onPlayNext = if (page.tracks.isNotEmpty()) {
+                        { store.playNextInQueue(page.tracks) }
+                    } else {
+                        null
+                    },
+                    onAppendToQueue = if (page.tracks.isNotEmpty()) {
+                        { store.appendToQueue(page.tracks) }
+                    } else {
+                        null
+                    },
+                )
+            }
+        } else {
+            null
+        },
+    )
+
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    0.0f to headerTint,
-                    0.32f to colors.backgroundColorPrimaryEnabledContent,
-                    1.0f to colors.backgroundColorPrimaryEnabledContent,
-                ),
+            .then(
+                if (narrow) {
+                    Modifier.background(colors.backgroundColorPrimaryEnabledContent)
+                } else {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            0.0f to headerTint,
+                            0.32f to colors.backgroundColorPrimaryEnabledContent,
+                            1.0f to colors.backgroundColorPrimaryEnabledContent,
+                        ),
+                    )
+                },
             ),
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp),
+        contentPadding = PaddingValues(
+            start = if (narrow) 0.dp else 24.dp,
+            end = if (narrow) 0.dp else 24.dp,
+            top = if (narrow) 0.dp else 24.dp,
+            bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (!narrow) {
@@ -245,7 +482,263 @@ fun ListPage(
 
         // Header
         item {
-            val coverSize = if (narrow) 112.dp else 204.dp
+            val playFilteredAction: () -> Unit = {
+                store.playQueue(
+                    tracks = filtered,
+                    startIndex = 0,
+                    sourceTitle = page.title,
+                    sourceHeader = when {
+                        isArtistFamiliar -> strings.familiarToYou
+                        isArtistTracks -> strings.popularTracks
+                        isAlbum -> strings.album
+                        else -> strings.playlist
+                    },
+                    sourceTarget = page.target,
+                )
+            }
+
+            if (narrow) {
+                val heroTitleColor = if (hasDarkHero) Color.White else colors.controlsColorPrimaryTextEnabledVariant
+                val heroSubColor = if (hasDarkHero) Color.White.copy(alpha = 0.78f) else colors.controlsColorPrimaryTextEnabled
+
+                if (isLikes) {
+                    val likesBottomBg = if (isDark) colors.backgroundColorPrimaryEnabledContent else Color(0xFF4A141C)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to Color(0xFF9C2029),
+                                    0.58f to Color(0xFF6B1A22),
+                                    0.88f to Color(0xFF3E1117),
+                                    1.0f to likesBottomBg,
+                                ),
+                            )
+                            .padding(top = topOverlay + 14.dp, bottom = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        LikesCover(
+                            url = page.covers.firstOrNull { it.isNotBlank() } ?: state.resolvedLikesCover,
+                            size = 164.dp,
+                            cornerRadius = 28.dp,
+                            requestPx = 400,
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        Text(
+                            text = page.title.ifEmpty { strings.likesTitle },
+                            fontFamily = typo.headlineFontFamily,
+                            color = Color.White,
+                            fontSize = typo.fontSizeHeadlineL,
+                            lineHeight = typo.fontLineHeightHeadlineL,
+                            fontWeight = FontWeight.Black,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        )
+                        Spacer(Modifier.height(20.dp))
+                        MobileHeroActionBar(
+                            onDarkHero = true,
+                            actions = listOf(
+                                MobileHeroAction(
+                                    icon = YaIconId.DownloadSmall,
+                                    label = strings.download,
+                                    onClick = onDownload,
+                                ),
+                                MobileHeroAction(
+                                    icon = YaIconId.Vibe,
+                                    label = strings.navWaveShort,
+                                    onClick = onStartWave,
+                                ),
+                                MobileHeroAction(
+                                    icon = YaIconId.Play,
+                                    label = strings.listen,
+                                    primary = true,
+                                    enabled = filtered.isNotEmpty(),
+                                    onClick = playFilteredAction,
+                                ),
+                            ),
+                        )
+                        if (quickArtistChips.isNotEmpty()) {
+                            Spacer(Modifier.height(20.dp))
+                            MobileFilterChipsRow(
+                                allLabel = strings.filterAll,
+                                chips = quickArtistChips,
+                                selectedChip = effectiveArtistChip,
+                                onSelectChip = { selectedArtistChip = it },
+                                onDarkHero = true,
+                            )
+                        }
+                    }
+                } else {
+                    val album = page.album
+                    val mobileSubtitle = when {
+                        album != null -> buildList {
+                            val artists = album.artists.ifBlank { album.artistList.joinToString(", ") { it.name } }
+                            if (artists.isNotBlank()) add(artists)
+                            if (album.year != null) add(album.year.toString())
+                        }.joinToString(" · ").ifBlank { page.subtitle }
+                        else -> page.subtitle
+                    }
+                    val mobileActions = when (entityKind) {
+                        ListEntityKind.Album -> listOf(
+                            MobileHeroAction(
+                                icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                                label = if (album != null && album.likes > 0L) Fmt.groupDigits(album.likes) else strings.like,
+                                active = isLiked,
+                                activeTint = Color(0xFFFF3B30),
+                                enabled = album != null,
+                                onClick = { album?.let(store::toggleLikeAlbum) },
+                            ),
+                            MobileHeroAction(
+                                icon = YaIconId.DownloadSmall,
+                                label = strings.download,
+                                onClick = onDownload,
+                            ),
+                            MobileHeroAction(
+                                icon = YaIconId.Trailer,
+                                label = strings.trailer,
+                                onClick = onPlayTrailer,
+                            ),
+                            MobileHeroAction(
+                                icon = YaIconId.Play,
+                                label = strings.listen,
+                                primary = true,
+                                enabled = filtered.isNotEmpty(),
+                                onClick = playFilteredAction,
+                            ),
+                        )
+                        ListEntityKind.Playlist -> listOf(
+                            MobileHeroAction(
+                                icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
+                                label = page.playlist?.likes?.takeIf { it > 0L }?.let(Fmt::groupDigits) ?: strings.like,
+                                active = isLiked,
+                                activeTint = Color(0xFFFF3B30),
+                                enabled = page.playlist != null,
+                                onClick = { page.playlist?.let(store::toggleLikePlaylist) },
+                            ),
+                            MobileHeroAction(
+                                icon = YaIconId.DownloadSmall,
+                                label = strings.download,
+                                onClick = onDownload,
+                            ),
+                            MobileHeroAction(
+                                icon = YaIconId.Trailer,
+                                label = strings.trailer,
+                                onClick = onPlayTrailer,
+                            ),
+                            MobileHeroAction(
+                                icon = YaIconId.Play,
+                                label = strings.listen,
+                                primary = true,
+                                enabled = filtered.isNotEmpty(),
+                                onClick = playFilteredAction,
+                            ),
+                        )
+                        else -> buildList {
+                            if (isArtistList && artistTracksId.isNotBlank()) {
+                                add(
+                                    MobileHeroAction(
+                                        icon = if (isPinned) YaIconId.PinFilledSmall else YaIconId.PinSmall,
+                                        label = if (isPinned) strings.unpin else strings.pin,
+                                        active = isPinned,
+                                        onClick = { store.togglePin(pinTarget) },
+                                    ),
+                                )
+                            }
+                            add(
+                                MobileHeroAction(
+                                    icon = YaIconId.Play,
+                                    label = strings.listen,
+                                    primary = true,
+                                    enabled = filtered.isNotEmpty(),
+                                    onClick = playFilteredAction,
+                                ),
+                            )
+                        }
+                    }
+
+                    val heroEndBg = if (hasDarkHero && !isDark) {
+                        headerTint.copy(alpha = 0.90f)
+                    } else {
+                        colors.backgroundColorPrimaryEnabledContent
+                    }
+                    val heroMidBg = if (hasDarkHero && !isDark) {
+                        headerTint.copy(alpha = 0.95f)
+                    } else {
+                        headerTint.copy(alpha = 0.30f)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to headerTint,
+                                    0.72f to heroMidBg,
+                                    1.0f to heroEndBg,
+                                ),
+                            )
+                            .padding(top = topOverlay + 14.dp, start = 20.dp, end = 20.dp, bottom = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        if (isArtistList) {
+                            CoverImage(
+                                url = page.covers.firstOrNull { it.isNotBlank() },
+                                size = 196.dp,
+                                round = true,
+                                requestPx = 400,
+                            )
+                        } else {
+                            PlaylistCollage(
+                                covers = page.covers,
+                                size = 206.dp,
+                                cornerRadius = 14.dp,
+                                requestPx = 400,
+                            )
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        Text(
+                            text = page.title.ifEmpty { strings.trackListFallback },
+                            fontFamily = typo.headlineFontFamily,
+                            color = heroTitleColor,
+                            fontSize = typo.fontSizeHeadlineM,
+                            lineHeight = typo.fontLineHeightHeadlineM,
+                            fontWeight = FontWeight.Black,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (mobileSubtitle.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            if (album != null) {
+                                AlbumArtistSubtitle(
+                                    album = album,
+                                    subtitle = mobileSubtitle,
+                                    color = heroSubColor,
+                                    textAlign = TextAlign.Center,
+                                    onOpenArtist = { store.navigate(AppRoute.Artist(it)) },
+                                )
+                            } else {
+                                Text(
+                                    text = mobileSubtitle,
+                                    color = heroSubColor,
+                                    fontSize = typo.fontSizeLabelM,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(20.dp))
+                        MobileHeroActionBar(
+                            actions = mobileActions,
+                            onDarkHero = hasDarkHero,
+                            accent = entityAccent,
+                        )
+                    }
+                }
+            } else {
+            val coverSize = 204.dp
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
@@ -257,7 +750,7 @@ fun ListPage(
                         cornerRadius = 12.dp,
                         requestPx = 400,
                     )
-                } else if (isArtistTracks) {
+                } else if (isArtistList) {
                     CoverImage(
                         url = page.covers.firstOrNull { it.isNotBlank() },
                         size = coverSize,
@@ -276,6 +769,7 @@ fun ListPage(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = when {
+                            isArtistFamiliar -> strings.familiarToYou
                             isArtistTracks -> strings.popularTracks
                             isAlbum -> strings.album
                             else -> strings.playlist
@@ -290,22 +784,36 @@ fun ListPage(
                         text = page.title.ifEmpty { strings.trackListFallback },
                         fontFamily = typo.headlineFontFamily,
                         color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = if (narrow) typo.fontSizeHeadlineS else typo.fontSizeHeadlineXxl,
-                        lineHeight = if (narrow) typo.fontLineHeightHeadlineS else typo.fontLineHeightHeadlineXxl,
+                        fontSize = typo.fontSizeHeadlineXxl,
+                        lineHeight = typo.fontLineHeightHeadlineXxl,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val resolvedSubtitle = page.subtitle.ifEmpty { if (isLikes) state.accountName else "" }
+                    val resolvedSubtitle = page.subtitle.ifEmpty {
+                        if (isLikes) state.accountName else page.album?.let { album ->
+                            album.artists.ifBlank { album.artistList.joinToString(", ") { it.name } }
+                        }.orEmpty()
+                    }
                     if (resolvedSubtitle.isNotEmpty()) {
                         Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = resolvedSubtitle,
-                            color = colors.controlsColorPrimaryTextEnabled,
-                            fontSize = typo.fontSizeLabelM,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        val album = page.album
+                        if (album != null) {
+                            AlbumArtistSubtitle(
+                                album = album,
+                                subtitle = resolvedSubtitle,
+                                color = colors.controlsColorPrimaryTextEnabled,
+                                onOpenArtist = { store.navigate(AppRoute.Artist(it)) },
+                            )
+                        } else {
+                            Text(
+                                text = resolvedSubtitle,
+                                color = colors.controlsColorPrimaryTextEnabled,
+                                fontSize = typo.fontSizeLabelM,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     val modifiedLabel = if (!isOwnLikes && page.playlist != null) {
                         Fmt.playlistModifiedLabel(page.playlist.modified)
@@ -323,6 +831,7 @@ fun ListPage(
                         )
                     }
                     Spacer(Modifier.height(14.dp))
+                    CompositionLocalProvider(LocalYaWaveTheme provides buttonTheme) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -332,19 +841,7 @@ fun ListPage(
                             icon = YaIconId.PlaySmall,
                             primary = true,
                             enabled = filtered.isNotEmpty(),
-                            onClick = {
-                                store.playQueue(
-                                    tracks = filtered,
-                                    startIndex = 0,
-                                    sourceTitle = page.title,
-                                    sourceHeader = when {
-                                        isArtistTracks -> strings.popularTracks
-                                        isAlbum -> strings.album
-                                        else -> strings.playlist
-                                    },
-                                    sourceTarget = page.target,
-                                )
-                            },
+                            onClick = playFilteredAction,
                         )
                         when (entityKind) {
                             ListEntityKind.Likes -> {
@@ -378,8 +875,14 @@ fun ListPage(
                                         onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
                                         onDownload = onDownload,
                                         onCopyLink = { link ->
-                                            clipboard.setText(AnnotatedString(link))
-                                            store.showToast(strings.linkCopied)
+                                            com.yawave.app.ui.shell.shareOrCopyLink(
+                                                url = link,
+                                                title = page.title.ifBlank { null },
+                                                useSystemShare = com.yawave.app.getPlatform().isMobile,
+                                                platformShare = platformShare,
+                                                copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                                                showCopiedToast = { store.showToast(strings.linkCopied) },
+                                            )
                                         },
                                         onCopyHtml = { html ->
                                             clipboard.setText(AnnotatedString(html))
@@ -441,8 +944,14 @@ fun ListPage(
                                         onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
                                         onDownload = onDownload,
                                         onCopyLink = { link ->
-                                            clipboard.setText(AnnotatedString(link))
-                                            store.showToast(strings.linkCopied)
+                                            com.yawave.app.ui.shell.shareOrCopyLink(
+                                                url = link,
+                                                title = page.title.ifBlank { null },
+                                                useSystemShare = com.yawave.app.getPlatform().isMobile,
+                                                platformShare = platformShare,
+                                                copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                                                showCopiedToast = { store.showToast(strings.linkCopied) },
+                                            )
                                         },
                                         onCopyHtml = { html ->
                                             clipboard.setText(AnnotatedString(html))
@@ -496,8 +1005,14 @@ fun ListPage(
                                         onCreatePlaylist = { store.openModal(ActiveModal.CreatePlaylist) },
                                         onDownload = onDownload,
                                         onCopyLink = { link ->
-                                            clipboard.setText(AnnotatedString(link))
-                                            store.showToast(strings.linkCopied)
+                                            com.yawave.app.ui.shell.shareOrCopyLink(
+                                                url = link,
+                                                title = page.title.ifBlank { null },
+                                                useSystemShare = com.yawave.app.getPlatform().isMobile,
+                                                platformShare = platformShare,
+                                                copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                                                showCopiedToast = { store.showToast(strings.linkCopied) },
+                                            )
                                         },
                                         onCopyHtml = { html ->
                                             clipboard.setText(AnnotatedString(html))
@@ -522,13 +1037,15 @@ fun ListPage(
                             }
                         }
                     }
+                    }
                 }
             }
             Spacer(Modifier.height(18.dp))
+            }
         }
 
-        // Filter bar
-        if (page.tracks.size > 5) {
+        // Filter bar (desktop only; on narrow it expands in MobileTopBar)
+        if (!narrow && page.tracks.size > 5) {
             item {
                 YaTextField(
                     value = page.filterQuery,
@@ -549,15 +1066,36 @@ fun ListPage(
             }
         } else if (page.error != null) {
             item {
-                Text(text = page.error, color = colors.messageColorErrorTextEnabled)
+                Text(
+                    text = page.error,
+                    color = colors.messageColorErrorTextEnabled,
+                    modifier = Modifier.padding(horizontal = if (narrow) 16.dp else 0.dp),
+                )
+            }
+        } else if (page.tracks.isNotEmpty() && filtered.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = if (narrow) 24.dp else 0.dp, vertical = 36.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.searchNothingFound,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelM,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         } else {
             val hasMultipleDisks = isAlbum && filtered.mapNotNull { it.disk }.distinct().size > 1
+            val rowPadModifier = if (narrow) Modifier.padding(horizontal = 12.dp) else Modifier
             itemsIndexed(filtered, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
                 val prevDisk = if (idx > 0) filtered[idx - 1].disk else null
                 val showDiskHeader = hasMultipleDisks && track.disk != null && track.disk != prevDisk
                 if (isAlbum) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth().then(rowPadModifier)) {
                         if (showDiskHeader) {
                             Text(
                                 text = strings.diskHeader(track.disk),
@@ -584,6 +1122,7 @@ fun ListPage(
                             },
                             onLike = { store.toggleLike(track) },
                             onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                            onArtistClick = { store.navigate(AppRoute.Artist(it)) },
                         )
                     }
                 } else {
@@ -594,6 +1133,7 @@ fun ListPage(
                         isLiked = track.id in state.likedTrackIds,
                         isDisliked = track.id in state.dislikedTrackIds,
                         compact = narrow,
+                        modifier = rowPadModifier,
                         onPlay = {
                             store.playOrToggleQueueTrack(
                                 tracks = filtered,

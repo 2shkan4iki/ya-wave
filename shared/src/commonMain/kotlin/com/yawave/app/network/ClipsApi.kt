@@ -26,6 +26,23 @@ class ClipsApi(
         const val VH_PLAYER_BASE = "https://frontend.vh.yandex.ru/player"
         const val USER_AGENT = "YaWave/1.0"
 
+        internal fun normalizeVideoUrl(raw: String?): String? {
+            val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val withScheme = when {
+                trimmed.startsWith("//") -> "https:$trimmed"
+                trimmed.startsWith("https://") || trimmed.startsWith("http://") -> trimmed
+                else -> "https://$trimmed"
+            }
+            return withScheme
+        }
+
+        internal fun isMp4Url(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val lower = url.lowercase()
+            if (!lower.startsWith("https://") && !lower.startsWith("http://")) return false
+            return lower.contains(".mp4")
+        }
+
         internal fun extractMp4FromVh(v: JsonElement): String? {
             val streams = (v.pointer("/content/streams") ?: v.asObj()?.get("streams")).asArr() ?: return null
 
@@ -46,10 +63,11 @@ class ClipsApi(
 
             var best: Pair<Long, String>? = null
             streams.forEachIndexed { idx, s ->
-                val stype = s.asObj()?.get("stream_type").asStr() ?: ""
+                val obj = s.asObj()
+                val stype = obj?.get("stream_type").asStr() ?: obj?.get("streamType").asStr() ?: ""
                 if (stype.equals("mp4", ignoreCase = true)) {
-                    val u = s.asObj()?.get("url").asStr()
-                    if (u != null && u.startsWith("https://")) {
+                    val u = normalizeVideoUrl(obj?.get("url").asStr() ?: obj?.get("uri").asStr())
+                    if (u != null && (u.startsWith("https://") || u.startsWith("http://"))) {
                         val sc = score(s, idx)
                         val cur = best
                         if (cur == null || sc >= cur.first) {
@@ -61,12 +79,13 @@ class ClipsApi(
             best?.let { return it.second }
 
             streams.forEachIndexed { idx, s ->
-                val u = s.asObj()?.get("url").asStr()
-                if (u != null && u.startsWith("https://") && u.contains(".mp4")) {
+                val obj = s.asObj()
+                val u = normalizeVideoUrl(obj?.get("url").asStr() ?: obj?.get("uri").asStr())
+                if (isMp4Url(u)) {
                     val sc = score(s, idx)
                     val cur = best
                     if (cur == null || sc >= cur.first) {
-                        best = sc to u
+                        best = sc to u!!
                     }
                 }
             }
@@ -77,20 +96,34 @@ class ClipsApi(
     private val urlCache = mutableMapOf<String, String?>()
 
     suspend fun resolveVideoUrl(api: YaMusicApi, track: Track): String? {
-        if (track.id in urlCache) return urlCache[track.id]
+        val cacheKey = track.id.substringBefore(':').ifBlank { track.id }
+        if (cacheKey in urlCache) return urlCache[cacheKey]
         val resolved = resolveUncached(api, track)
         if (urlCache.size >= 256) urlCache.clear()
-        urlCache[track.id] = resolved
+        urlCache[cacheKey] = resolved
         return resolved
     }
 
     private suspend fun resolveUncached(api: YaMusicApi, track: Track): String? {
-        val bg = track.backgroundVideoUri
-        if (bg != null && bg.startsWith("https://") && bg.contains(".mp4")) {
+        val bg = normalizeVideoUrl(track.backgroundVideoUri)
+        if (isMp4Url(bg)) {
             return bg
         }
-        val clipId = track.clipIds.firstOrNull() ?: return null
-        val playerId = api.clipPlayerId(clipId).getOrNull() ?: return null
+        var clipId = track.clipIds.firstOrNull()
+        if (clipId == null && track.id.isNotBlank()) {
+            val normalizedId = track.id.substringBefore(':')
+            val fullTrack = api.tracks(listOf(track.id)).getOrNull()
+                ?.firstOrNull { it.id.substringBefore(':') == normalizedId }
+            if (fullTrack != null) {
+                val fullBg = normalizeVideoUrl(fullTrack.backgroundVideoUri)
+                if (isMp4Url(fullBg)) {
+                    return fullBg
+                }
+                clipId = fullTrack.clipIds.firstOrNull()
+            }
+        }
+        val resolvedClipId = clipId ?: return null
+        val playerId = api.clipPlayerId(resolvedClipId).getOrNull() ?: return null
         val resp = runCatching {
             client.get("$VH_PLAYER_BASE/$playerId.json") {
                 header(HttpHeaders.UserAgent, USER_AGENT)

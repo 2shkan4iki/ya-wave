@@ -45,6 +45,7 @@ import com.yawave.app.network.likesCover
 import com.yawave.app.network.lyricsFor
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Album
+import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.Pin
 import com.yawave.app.network.model.Playlist
@@ -84,6 +85,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 
+const val TRAILER_PREVIEW_LIMIT_MS = 30_000L
+
 class AppStore(
     val api: YaMusicApi,
     internal val scope: CoroutineScope,
@@ -110,6 +113,7 @@ class AppStore(
     private val initialRestoredTrack: Track? = initialRestoredQueue.getOrNull(initialRestoredIndex)
     private var lastPlayedAtMs: Long = initialSettings.lastPlayedAtMs
     private var lastPeriodicPersistAtMs: Long = 0L
+    private val artistBriefCache = mutableMapOf<String, ArtistFull>()
 
     internal val _state = MutableStateFlow(
         AppUiState(
@@ -137,7 +141,7 @@ class AppStore(
             playerBeatPulse = initialSettings.playerBeatPulse,
             playerCoverShake = initialSettings.playerCoverShake,
             playerPulseSharpness = initialSettings.playerPulseSharpness,
-            waveLiveAura = initialSettings.waveLiveAura,
+            waveLiveAura = false,
             waveAuraPulse = initialSettings.waveAuraPulse,
             waveVideoClips = initialSettings.waveVideoClips,
             waveTrackCover = initialSettings.waveTrackCover,
@@ -209,7 +213,9 @@ class AppStore(
     private var activeAudioGen: Long = -1L
     private var trackEndedHandledForGen: Long = -1L
     private var crossfadeTriggeredForGen: Long = -1L
+    private var trailerLimitHandledForGen: Long = -1L
     private var sloplessCheckJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var currentStreamExpectsFlac: Boolean = false
     private var flacFallbackAttemptedForGen: Long = -1L
     private var pendingSeekSec: Float? = null
@@ -252,6 +258,7 @@ class AppStore(
 
     fun release() {
         tickerJob?.cancel()
+        sleepTimerJob?.cancel()
         streamLoadJob?.cancel()
         waveMoreJob?.cancel()
         audioObserverJob?.cancel()
@@ -668,6 +675,14 @@ class AppStore(
             }
             return
         }
+        if (t.startsWith("clip:")) {
+            val id = t.removePrefix("clip:").trim()
+            if (id.isNotEmpty()) {
+                val opened = runCatching { urlOpener("https://music.yandex.ru/video?ids=$id") }.getOrDefault(false)
+                showToast(if (opened) strings.openedInBrowser else strings.openPageFailed)
+            }
+            return
+        }
         if (t.startsWith("track:")) {
             val id = t.removePrefix("track:").substringBefore(':')
             if (id.isNotEmpty()) {
@@ -788,7 +803,15 @@ class AppStore(
     }
 
     fun selectCollectionSectionTab(index: Int) {
-        _state.update { it.copy(collectionSection = it.collectionSection.copy(selectedTab = index)) }
+        _state.update { st ->
+            val updated = st.collectionSection.copy(selectedTab = index)
+            val nextCached = if (updated.block.isNotBlank()) {
+                st.cachedCollectionSections.putBounded(updated.block, updated)
+            } else {
+                st.cachedCollectionSections
+            }
+            st.copy(collectionSection = updated, cachedCollectionSections = nextCached)
+        }
     }
 
     fun back() {
@@ -805,15 +828,33 @@ class AppStore(
         }
     }
 
+    fun backInstant() {
+        router.back()?.let { next ->
+            if (next == AppRoute.Search && _state.value.search.query.isNotEmpty()) {
+                pagesController.updateSearchQuery("")
+            }
+            applyRoute(next, NavDirection.Back, skipAnimation = true)
+        }
+    }
+
     fun forward() {
         router.forward()?.let { applyRoute(it, NavDirection.Forward) }
     }
 
-    private fun applyRoute(route: AppRoute, direction: NavDirection = NavDirection.Tab) {
+    private fun applyRoute(
+        route: AppRoute,
+        direction: NavDirection = NavDirection.Tab,
+        skipAnimation: Boolean = false,
+    ) {
+        if (_state.value.trailerSheet.open) {
+            closeTrailerSheet()
+        }
         _state.update {
             it.copy(
                 route = route,
+                previousRoute = router.previousRoute,
                 navDirection = direction,
+                skipNextRouteAnimation = skipAnimation,
                 canBack = router.canBack,
                 canForward = router.canForward,
                 activeModal = null,
@@ -834,7 +875,13 @@ class AppStore(
             is AppRoute.CollectionSection -> loadCollectionSection(route.block, route.title)
             is AppRoute.ListPage -> loadListPage(route.target, route.title)
             is AppRoute.Artist -> loadArtist(route.id)
-            AppRoute.Artists -> loadMyArtists()
+            is AppRoute.ArtistFamiliar -> loadArtistFamiliar(route.artistId, route.artistName)
+            AppRoute.Artists -> {
+                if (_state.value.collection.data == null && !_state.value.collection.loading) {
+                    loadCollection()
+                }
+                loadMyArtists()
+            }
             AppRoute.Chart -> loadChart()
             AppRoute.History -> loadHistory()
             is AppRoute.Landing -> loadLanding(route.skeletonId)
@@ -1048,6 +1095,7 @@ class AppStore(
         sourceHeader: String = "",
         sourceTarget: String = "",
         isWave: Boolean = false,
+        trailerMode: Boolean = false,
     ) {
         if (tracks.isEmpty()) return
         if (!isWave) {
@@ -1062,7 +1110,7 @@ class AppStore(
         val idx = startIndex.coerceIn(0, tracks.lastIndex)
         val current = tracks[idx]
         val shuffleEnabled = if (isWave) false else _state.value.player.shuffle
-        shuffleOrder = if (shuffleEnabled) buildShuffleOrder(tracks.size, idx) else emptyList()
+        shuffleOrder = if (shuffleEnabled && !trailerMode) buildShuffleOrder(tracks.size, idx) else emptyList()
         _state.update {
             it.copy(
                 player = it.player.copy(
@@ -1075,6 +1123,7 @@ class AppStore(
                     sourceHeader = sourceHeader,
                     sourceTarget = sourceTarget,
                     isWaveQueue = isWave,
+                    trailerMode = trailerMode,
                     shuffle = shuffleEnabled,
                     lyrics = null,
                     similarTracks = emptyList(),
@@ -1125,6 +1174,48 @@ class AppStore(
         showToast(strings.trackAddedToEnd)
     }
 
+    fun playNextInQueue(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        if (_state.value.player.queue.isEmpty()) {
+            playQueue(tracks, 0)
+            showToast(strings.tracksAddedNext)
+            return
+        }
+        _state.update { st ->
+            val p = st.player
+            val insertAt = (p.index + 1).coerceAtMost(p.queue.size)
+            val nextQueue = p.queue.toMutableList().apply { addAll(insertAt, tracks) }
+            if (p.shuffle && shuffleOrder.isNotEmpty()) {
+                val shifted = shuffleOrder.map { i -> if (i >= insertAt) i + tracks.size else i }.toMutableList()
+                val curPos = shifted.indexOf(p.index)
+                val insertShufflePos = if (curPos >= 0) curPos + 1 else shifted.size
+                shifted.addAll(insertShufflePos, (insertAt until insertAt + tracks.size).toList())
+                shuffleOrder = shifted
+            }
+            st.copy(player = p.copy(queue = nextQueue))
+        }
+        showToast(strings.tracksAddedNext)
+    }
+
+    fun appendToQueue(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        _state.update { st ->
+            val p = st.player
+            val startIdx = p.queue.size
+            val nextQueue = p.queue + tracks
+            val nextIdx = if (p.index < 0) 0 else p.index
+            if (p.shuffle) {
+                shuffleOrder = if (shuffleOrder.isEmpty()) {
+                    buildShuffleOrder(nextQueue.size, nextIdx)
+                } else {
+                    shuffleOrder + (startIdx until startIdx + tracks.size)
+                }
+            }
+            st.copy(player = p.copy(queue = nextQueue, index = nextIdx))
+        }
+        showToast(strings.tracksAddedToEnd)
+    }
+
     fun play() {
         val p = _state.value.player
         if (p.currentTrack == null || !p.isPlaying) {
@@ -1156,10 +1247,16 @@ class AppStore(
             lastPlayedAtMs = currentEpochMillis()
             persistSettingsDebounced()
         } else {
+            val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
+            val effectiveDur = if (p.trailerMode) {
+                if (p.durationSec > 0f) minOf(p.durationSec, trailerLimitSec) else trailerLimitSec
+            } else {
+                p.durationSec
+            }
             if (audioPlayer != null) {
                 val audioStatus = audioPlayer.state.value.status
                 val atEnd = audioStatus == PlaybackStatus.Ended ||
-                    (p.durationSec > 0f && p.positionSec >= p.durationSec)
+                    (effectiveDur > 0f && p.positionSec >= effectiveDur)
                 when {
                     activeAudioGen != playbackGeneration ||
                         audioStatus == PlaybackStatus.Idle ||
@@ -1177,16 +1274,15 @@ class AppStore(
                     }
                 }
             } else {
-                val atEnd = p.durationSec > 0f && p.positionSec >= p.durationSec
-                _state.update {
-                    it.copy(
-                        player = it.player.copy(
-                            isPlaying = true,
-                            positionSec = if (atEnd) 0f else it.player.positionSec,
-                        ),
-                    )
+                val atEnd = effectiveDur > 0f && p.positionSec >= effectiveDur
+                if (atEnd) {
+                    restartCurrentTrack()
+                } else {
+                    _state.update {
+                        it.copy(player = it.player.copy(isPlaying = true))
+                    }
+                    startTicker()
                 }
-                startTicker()
             }
         }
     }
@@ -1287,7 +1383,14 @@ class AppStore(
     fun seekToPosition(sec: Float) {
         if (!sec.isFinite()) return
         val p = _state.value.player
-        val clamped = if (p.durationSec > 0f) sec.coerceIn(0f, p.durationSec) else sec.coerceAtLeast(0f)
+        val maxSec = if (p.trailerMode) {
+            val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
+            if (p.durationSec > 0f) minOf(p.durationSec, trailerLimitSec) else trailerLimitSec
+        } else {
+            p.durationSec
+        }
+        val clamped = if (maxSec > 0f) sec.coerceIn(0f, maxSec) else sec.coerceAtLeast(0f)
+        trailerLimitHandledForGen = -1L
         _state.update { it.copy(player = it.player.copy(positionSec = clamped)) }
         if (audioPlayer != null) {
             if (activeAudioGen == playbackGeneration) {
@@ -1399,6 +1502,9 @@ class AppStore(
 
     private fun computeNextIndex(p: PlayerUiState, reshuffleOnWrap: Boolean): Int? {
         if (p.queue.isEmpty()) return null
+        if (p.trailerMode) {
+            return if (p.index + 1 < p.queue.size) p.index + 1 else null
+        }
         if (p.shuffle) {
             if (shuffleOrder.size != p.queue.size || p.index !in shuffleOrder) {
                 shuffleOrder = buildShuffleOrder(p.queue.size, p.index.coerceIn(0, p.queue.lastIndex))
@@ -1430,6 +1536,9 @@ class AppStore(
 
     private fun computePrevIndex(p: PlayerUiState): Int? {
         if (p.queue.isEmpty()) return null
+        if (p.trailerMode) {
+            return if (p.index > 0) p.index - 1 else null
+        }
         if (p.shuffle) {
             if (shuffleOrder.size != p.queue.size || p.index !in shuffleOrder) {
                 shuffleOrder = buildShuffleOrder(p.queue.size, p.index.coerceIn(0, p.queue.lastIndex))
@@ -1451,11 +1560,13 @@ class AppStore(
     private fun restartCurrentTrack() {
         val p = _state.value.player
         val current = p.currentTrack ?: return
+        trailerLimitHandledForGen = -1L
         _state.update { it.copy(player = it.player.copy(positionSec = 0f, isPlaying = true)) }
         if (audioPlayer != null) {
             val st = audioPlayer.state.value.status
             if (activeAudioGen == playbackGeneration && st != PlaybackStatus.Idle && st != PlaybackStatus.Error) {
                 trackEndedHandledForGen = -1L
+                trailerLimitHandledForGen = -1L
                 audioPlayer.seekTo(0f)
                 audioPlayer.play()
             } else {
@@ -1523,6 +1634,7 @@ class AppStore(
         val gen = ++playbackGeneration
         trackEndedHandledForGen = -1L
         crossfadeTriggeredForGen = -1L
+        trailerLimitHandledForGen = -1L
         currentStreamExpectsFlac = false
         flacFallbackAttemptedForGen = -1L
         pendingSeekSec = startPositionSec.takeIf { it > 0f }
@@ -1682,7 +1794,17 @@ class AppStore(
                     }
                     val st = _state.value
                     val p = st.player
+                    val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
+                    if (p.trailerMode &&
+                        audio.positionSec >= trailerLimitSec &&
+                        trailerLimitHandledForGen != gen
+                    ) {
+                        trailerLimitHandledForGen = gen
+                        handleTrailerPreviewLimitReached()
+                        return
+                    }
                     if ((st.crossfade || st.djMix) &&
+                        !p.trailerMode &&
                         p.repeatMode != RepeatMode.One &&
                         crossfadeTriggeredForGen != gen
                     ) {
@@ -1735,9 +1857,51 @@ class AppStore(
         }
     }
 
+    private fun handleTrailerPreviewLimitReached() {
+        val p = _state.value.player
+        if (!p.trailerMode || p.queue.isEmpty()) return
+        val nextIdx = p.index + 1
+        if (nextIdx < p.queue.size) {
+            selectQueueIndexInternal(nextIdx, recordFeedback = false)
+        } else {
+            val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
+            _state.update { it.copy(player = it.player.copy(positionSec = trailerLimitSec, isPlaying = false)) }
+            if (audioPlayer != null) {
+                audioPlayer.pause()
+            } else {
+                tickerJob?.cancel()
+            }
+        }
+    }
+
     private fun handleTrackEnded() {
         val p = _state.value.player
         if (p.queue.isEmpty()) return
+        if (p.trailerMode) {
+            val nextIdx = p.index + 1
+            if (nextIdx < p.queue.size) {
+                selectQueueIndexInternal(nextIdx, recordFeedback = false)
+            } else {
+                val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
+                val endPos = if (p.durationSec > 0f) minOf(p.durationSec, trailerLimitSec) else p.positionSec
+                _state.update { it.copy(player = it.player.copy(positionSec = endPos, isPlaying = false)) }
+            }
+            return
+        }
+        if (p.sleepTimerEndOfTrack) {
+            sleepTimerJob?.cancel()
+            sleepTimerJob = null
+            pause()
+            _state.update {
+                it.copy(
+                    player = it.player.copy(
+                        sleepTimerEndOfTrack = false,
+                        sleepTimerRemainingSec = null,
+                    ),
+                )
+            }
+            return
+        }
         if (p.repeatMode == RepeatMode.One) {
             restartCurrentTrack()
             return
@@ -1764,7 +1928,12 @@ class AppStore(
                 if (!p.isPlaying || p.currentTrack == null) break
                 val dur = p.durationSec
                 val nextPos = p.positionSec + 0.5f
-                if (dur > 0f && nextPos >= dur) {
+                val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
+                if (p.trailerMode && nextPos >= trailerLimitSec && trailerLimitHandledForGen != playbackGeneration) {
+                    trailerLimitHandledForGen = playbackGeneration
+                    handleTrailerPreviewLimitReached()
+                    if (!_state.value.player.isPlaying) break
+                } else if (dur > 0f && nextPos >= dur) {
                     handleTrackEnded()
                     if (!_state.value.player.isPlaying) break
                 } else {
@@ -1787,6 +1956,12 @@ class AppStore(
             if (_state.value.player.currentTrack?.id == track.id) {
                 _state.update { it.copy(player = it.player.copy(similarTracks = similar)) }
             }
+        }
+        scope.launch {
+            track.allArtists()
+                .filter { it.id.isNotBlank() }
+                .take(4)
+                .forEach { artist -> fetchArtistBrief(artist.id) }
         }
     }
 
@@ -1899,6 +2074,27 @@ class AppStore(
     fun toggleLikeArtist(artistId: String, artistName: String = "") = libraryController.toggleLikeArtist(artistId, artistName)
     fun toggleDislikeArtist(artistId: String, artistName: String = "") = libraryController.toggleDislikeArtist(artistId, artistName)
     fun playTrailer(path: String, fallbackTitle: String = strings.trailer) = libraryController.playTrailer(path, fallbackTitle)
+    fun openMobileTrailer(
+        path: String,
+        headerTitle: String,
+        entityTitle: String,
+        coverUrl: String?,
+        fullTracks: List<Track> = emptyList(),
+        fullSourceTitle: String = entityTitle,
+        fullSourceHeader: String = "",
+    ) = libraryController.openMobileTrailer(
+        path = path,
+        headerTitle = headerTitle,
+        entityTitle = entityTitle,
+        coverUrl = coverUrl,
+        fullTracks = fullTracks,
+        fullSourceTitle = fullSourceTitle,
+        fullSourceHeader = fullSourceHeader,
+    )
+    fun playTrailerTrack(index: Int) = libraryController.playTrailerTrack(index)
+    fun toggleTrailerPlayPause() = libraryController.toggleTrailerPlayPause()
+    fun closeTrailerSheet() = libraryController.closeTrailerSheet()
+    fun listenFullFromTrailer() = libraryController.listenFullFromTrailer()
     fun loadCollection() = libraryController.loadCollection()
     fun selectCollectionPlaylistTab(index: Int) = libraryController.selectCollectionPlaylistTab(index)
     fun selectCollectionAlbumTab(index: Int) = libraryController.selectCollectionAlbumTab(index)
@@ -1909,6 +2105,93 @@ class AppStore(
     fun editPlaylist(uid: String, kind: String, title: String, description: String) =
         libraryController.editPlaylist(uid, kind, title, description)
     fun deleteUserPlaylist(uid: String, kind: String) = libraryController.deleteUserPlaylist(uid, kind)
+
+    fun startSleepTimer(minutes: Int, endOfTrack: Boolean) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (endOfTrack) {
+            _state.update {
+                it.copy(
+                    player = it.player.copy(
+                        sleepTimerEndOfTrack = true,
+                        sleepTimerRemainingSec = null,
+                    ),
+                )
+            }
+            showToast(strings.sleepTimerActiveEndOfTrack)
+            return
+        }
+        val clampedMinutes = minutes.coerceIn(1, 180)
+        val totalSec = clampedMinutes * 60
+        _state.update {
+            it.copy(
+                player = it.player.copy(
+                    sleepTimerEndOfTrack = false,
+                    sleepTimerRemainingSec = totalSec,
+                ),
+            )
+        }
+        showToast(strings.sleepTimerSetMinutes(clampedMinutes))
+        sleepTimerJob = scope.launch {
+            var remaining = totalSec
+            while (remaining > 0) {
+                delay(1000L)
+                remaining--
+                _state.update { it.copy(player = it.player.copy(sleepTimerRemainingSec = remaining)) }
+            }
+            pause()
+            _state.update {
+                it.copy(
+                    player = it.player.copy(
+                        sleepTimerEndOfTrack = false,
+                        sleepTimerRemainingSec = null,
+                    ),
+                )
+            }
+            sleepTimerJob = null
+        }
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        val hadTimer = _state.value.player.sleepTimerEndOfTrack || _state.value.player.sleepTimerRemainingSec != null
+        _state.update {
+            it.copy(
+                player = it.player.copy(
+                    sleepTimerEndOfTrack = false,
+                    sleepTimerRemainingSec = null,
+                ),
+            )
+        }
+        if (hadTimer) {
+            showToast(strings.sleepTimerCancelled)
+        }
+    }
+
+    fun cachedArtistBrief(artistId: String): ArtistFull? =
+        if (artistId.isBlank()) null else artistBriefCache[artistId]
+
+    suspend fun fetchArtistBrief(artistId: String): ArtistFull? {
+        if (artistId.isBlank()) return null
+        artistBriefCache[artistId]?.let { return it }
+        val loaded = runCatching {
+            api.artistBrief(artistId).getOrNull()?.let { (artist, listeners) ->
+                ArtistFull(
+                    id = artist.id,
+                    name = artist.name,
+                    cover = artist.cover,
+                    color = artist.color,
+                    listeners = listeners,
+                )
+            }
+        }.getOrNull()
+        if (loaded != null) {
+            if (artistBriefCache.size >= 256) artistBriefCache.clear()
+            artistBriefCache[artistId] = loaded
+        }
+        return loaded
+    }
 
     // ---------- Pages & Search (delegated to PagesController) ----------
 
@@ -1929,9 +2212,12 @@ class AppStore(
     internal fun loadListPage(target: String, fallbackTitle: String) = pagesController.loadListPage(target, fallbackTitle)
     fun playArtist(artistId: String, artistName: String = "") = pagesController.playArtist(artistId, artistName)
     internal fun loadArtist(id: String) = pagesController.loadArtist(id)
+    fun loadArtistFamiliar(artistId: String, artistName: String = "") =
+        pagesController.loadArtistFamiliar(artistId, artistName)
     internal fun loadMyArtists() = pagesController.loadMyArtists()
     fun loadLanding(skeletonId: String) = pagesController.loadLanding(skeletonId)
     fun selectLandingTab(skeletonId: String, tabIndex: Int) = pagesController.selectLandingTab(skeletonId, tabIndex)
+    fun openNonMusicPodcasts() = pagesController.openNonMusicPodcasts()
     internal fun loadCollectionSection(block: String, title: String) = pagesController.loadCollectionSection(block, title)
     internal fun loadChart() = pagesController.loadChart()
     internal fun loadHistory() = pagesController.loadHistory()

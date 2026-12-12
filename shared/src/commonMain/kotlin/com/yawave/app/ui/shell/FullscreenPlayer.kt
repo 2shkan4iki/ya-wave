@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import com.yawave.app.ui.i18n.LocalStrings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
@@ -88,10 +89,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
+import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.Lyrics
+import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.ArtistClickAction
+import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
@@ -102,6 +107,7 @@ import com.yawave.app.ui.components.computeBeatCoverScale
 import com.yawave.app.ui.components.rememberAuraClock
 import com.yawave.app.ui.components.rememberBeatLevel
 import com.yawave.app.ui.components.resolveCoverUrl
+import com.yawave.app.ui.components.resolveTrackArtistClick
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
@@ -214,6 +220,8 @@ fun FullscreenPlayer(
     narrow: Boolean,
     likedTrackIds: Set<String>,
     dislikedTrackIds: Set<String> = emptySet(),
+    likedArtistIds: Set<String> = emptySet(),
+    ownPlaylists: List<Playlist> = emptyList(),
     blurredBg: Boolean = true,
     beatPulse: Boolean = true,
     coverShake: Boolean = false,
@@ -226,6 +234,7 @@ fun FullscreenPlayer(
     onSeekBy: (Float) -> Unit = {},
     onToggleLike: (Track) -> Unit,
     onToggleDislike: (Track) -> Unit = {},
+    onToggleLikeArtist: (String, String) -> Unit = { _, _ -> },
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSelectSidePanel: (PlayerSidePanel) -> Unit,
@@ -233,6 +242,16 @@ fun FullscreenPlayer(
     onPlaySimilar: (List<Track>, Int) -> Unit,
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
     onArtistClick: (String) -> Unit,
+    onStartTrackWave: (Track) -> Unit = {},
+    onAddToPlaylist: (Track, Playlist) -> Unit = { _, _ -> },
+    onCreatePlaylist: () -> Unit = {},
+    onOpenSoundSettings: () -> Unit = {},
+    onOpenTrackAbout: (Track) -> Unit = {},
+    onShareTrack: (Track) -> Unit = {},
+    onStartSleepTimer: (Int, Boolean) -> Unit = { _, _ -> },
+    onCancelSleepTimer: () -> Unit = {},
+    onGetCachedArtistBrief: (String) -> ArtistFull? = { null },
+    onFetchArtistBrief: suspend (String) -> ArtistFull? = { null },
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors
@@ -274,9 +293,19 @@ fun FullscreenPlayer(
         }
     }
 
+    val mobileDismissOffsetY = remember { Animatable(0f) }
+    LaunchedEffect(player.fullscreenOpen) {
+        if (player.fullscreenOpen && mobileDismissOffsetY.value != 0f) {
+            mobileDismissOffsetY.snapTo(0f)
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .graphicsLayer {
+                translationY = if (narrow) mobileDismissOffsetY.value.coerceAtLeast(0f) else 0f
+            }
             .background(if (blurredBg) Color.Black else bgColor)
             .pointerInput(player.sidePanel) {
                 if (player.sidePanel == PlayerSidePanel.Lyrics) {
@@ -327,13 +356,16 @@ fun FullscreenPlayer(
         val containerMaxHeight = maxHeight
         Box(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
             if (narrow) {
-                MobileFullscreenContent(
+                MobileFullscreenPlayerView(
                     player = player,
                     bgColor = bgColor,
+                    coverScale = coverScale,
                     displayProgress = displayProgress,
                     displayPositionSec = displayPositionSec,
                     likedTrackIds = likedTrackIds,
                     dislikedTrackIds = dislikedTrackIds,
+                    likedArtistIds = likedArtistIds,
+                    ownPlaylists = ownPlaylists,
                     onDragProgress = { dragProgress = it },
                     onCommitSeek = {
                         dragProgress?.let(onSeek)
@@ -346,12 +378,24 @@ fun FullscreenPlayer(
                     onSeek = onSeek,
                     onToggleLike = onToggleLike,
                     onToggleDislike = onToggleDislike,
+                    onToggleLikeArtist = onToggleLikeArtist,
                     onToggleShuffle = onToggleShuffle,
                     onCycleRepeat = onCycleRepeat,
                     onSelectSidePanel = onSelectSidePanel,
                     onSelectQueueIndex = onSelectQueueIndex,
                     onOpenAlbum = onOpenAlbum,
                     onArtistClick = onArtistClick,
+                    onStartTrackWave = onStartTrackWave,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onCreatePlaylist = onCreatePlaylist,
+                    onOpenSoundSettings = onOpenSoundSettings,
+                    onOpenTrackAbout = onOpenTrackAbout,
+                    onShareTrack = onShareTrack,
+                    onStartSleepTimer = onStartSleepTimer,
+                    onCancelSleepTimer = onCancelSleepTimer,
+                    onGetCachedArtistBrief = onGetCachedArtistBrief,
+                    onFetchArtistBrief = onFetchArtistBrief,
+                    dismissOffsetY = mobileDismissOffsetY,
                 )
             } else {
                 DesktopFullscreenContent(
@@ -809,30 +853,48 @@ private fun DesktopPoster(
         Spacer(Modifier.height(4.dp))
 
         // Artist links
-        val firstArtistId = track?.artistList?.firstOrNull()?.id?.takeIf { it.isNotEmpty() }
+        val artistAction = remember(track?.id, track?.artistList) { resolveTrackArtistClick(track) }
+        var artistPickerOpen by remember(track?.id) { mutableStateOf(false) }
         val artistInteraction = remember { MutableInteractionSource() }
         val artistHovered by artistInteraction.collectIsHoveredAsState()
-        Text(
-            text = track?.artists ?: "",
-            color = if (firstArtistId != null && artistHovered) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.62f),
-            fontSize = typo.fontSizeLabelM,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .widthIn(max = posterSize)
-                .hoverable(artistInteraction)
-                .then(
-                    if (firstArtistId != null) {
-                        Modifier
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { onArtistClick(firstArtistId) }
-                    } else {
-                        Modifier
-                    },
-                ),
-        )
+        Box {
+            Text(
+                text = track?.artists ?: "",
+                color = if (artistAction != ArtistClickAction.None && artistHovered) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.62f),
+                fontSize = typo.fontSizeLabelM,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .widthIn(max = posterSize)
+                    .hoverable(artistInteraction)
+                    .then(
+                        if (artistAction != ArtistClickAction.None) {
+                            Modifier
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable {
+                                    when (artistAction) {
+                                        is ArtistClickAction.OpenDirect -> onArtistClick(artistAction.artistId)
+                                        is ArtistClickAction.ShowPicker -> artistPickerOpen = true
+                                        ArtistClickAction.None -> Unit
+                                    }
+                                }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+            if (artistAction is ArtistClickAction.ShowPicker) {
+                ArtistPickerMenu(
+                    artists = artistAction.artists,
+                    expanded = artistPickerOpen,
+                    onDismiss = { artistPickerOpen = false },
+                    onSelectArtist = onArtistClick,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                )
+            }
+        }
 
         Spacer(Modifier.height(20.dp))
 
@@ -851,7 +913,7 @@ private fun DesktopPoster(
 }
 
 @Composable
-private fun FullscreenSeekBar(
+internal fun FullscreenSeekBar(
     progress: Float,
     positionSec: Float,
     durationSec: Float,
@@ -972,7 +1034,7 @@ private fun FullscreenSeekBar(
 }
 
 @Composable
-private fun FullscreenQueuePanel(
+internal fun FullscreenQueuePanel(
     player: PlayerUiState,
     likedTrackIds: Set<String>,
     onTogglePlay: () -> Unit,
@@ -1162,7 +1224,7 @@ private fun FullscreenQueueRow(
 }
 
 @Composable
-private fun SyncedLyricsPanel(
+internal fun SyncedLyricsPanel(
     lyrics: Lyrics?,
     lyricsLoading: Boolean,
     trackId: String?,
@@ -1173,6 +1235,7 @@ private fun SyncedLyricsPanel(
     upperVisible: Boolean,
     onSeekSec: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
@@ -1220,9 +1283,13 @@ private fun SyncedLyricsPanel(
             },
     ) {
         val density = LocalDensity.current
-        val topInset = (maxHeight * 0.50f).coerceAtLeast(80.dp)
-        val bottomInset = (maxHeight * 0.50f).coerceAtLeast(80.dp)
-        val lyricFontSize = (maxWidth.value * 0.068f).coerceIn(28f, 44f).sp
+        val topInset = if (compact) (maxHeight * 0.42f).coerceAtLeast(48.dp) else (maxHeight * 0.50f).coerceAtLeast(80.dp)
+        val bottomInset = if (compact) (maxHeight * 0.42f).coerceAtLeast(48.dp) else (maxHeight * 0.50f).coerceAtLeast(80.dp)
+        val lyricFontSize = if (compact) {
+            (maxWidth.value * 0.058f).coerceIn(18f, 24f).sp
+        } else {
+            (maxWidth.value * 0.068f).coerceIn(28f, 44f).sp
+        }
         val lyricLineHeight = (lyricFontSize.value * 1.24f).sp
         val fallbackLinePx = with(density) { lyricLineHeight.toPx() }.toInt().coerceAtLeast(24)
 
@@ -1274,7 +1341,7 @@ private fun SyncedLyricsPanel(
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(top = topInset, bottom = bottomInset, start = 16.dp, end = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(32.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.fillMaxSize(),
                 ) {
@@ -1381,19 +1448,21 @@ private fun SyncedLyricsPanel(
         }
 
         // Top and bottom fade masks
+        val fadeHeight = if (compact) (maxHeight * 0.18f).coerceIn(28.dp, 52.dp) else 140.dp
+        val maskColor = if (compact) Color.Black.copy(alpha = 0.42f) else bgColor
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(140.dp)
-                .background(Brush.verticalGradient(listOf(bgColor, bgColor.copy(alpha = 0f)))),
+                .height(fadeHeight)
+                .background(Brush.verticalGradient(listOf(maskColor, maskColor.copy(alpha = 0f)))),
         )
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(140.dp)
-                .background(Brush.verticalGradient(listOf(bgColor.copy(alpha = 0f), bgColor))),
+                .height(fadeHeight)
+                .background(Brush.verticalGradient(listOf(maskColor.copy(alpha = 0f), maskColor))),
         )
     }
 }
@@ -1471,13 +1540,14 @@ private fun LyricsDotsLoader(paused: Boolean) {
 }
 
 @Composable
-private fun PosterRoundButton(
+internal fun PosterRoundButton(
     icon: YaIconId,
     size: Dp,
     iconSize: Dp,
     tint: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    showBackground: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -1491,7 +1561,7 @@ private fun PosterRoundButton(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(bg)
+            .then(if (showBackground) Modifier.background(bg) else Modifier)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick),
@@ -1718,23 +1788,41 @@ private fun MobileFullscreenContent(
                             )
                         },
                 )
-                Text(
-                    text = track?.artists ?: "",
-                    color = Color.White.copy(alpha = 0.65f),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .then(if (!track?.artistList?.firstOrNull()?.id.isNullOrBlank()) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                        .clickable {
-                            val artistId = track?.artistList?.firstOrNull()?.id
-                            if (!artistId.isNullOrBlank()) {
+                val compactArtistAction = remember(track?.id, track?.artistList) { resolveTrackArtistClick(track) }
+                var compactArtistPickerOpen by remember(track?.id) { mutableStateOf(false) }
+                Box {
+                    Text(
+                        text = track?.artists ?: "",
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .then(if (compactArtistAction != ArtistClickAction.None) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                            .clickable(enabled = compactArtistAction != ArtistClickAction.None) {
+                                when (compactArtistAction) {
+                                    is ArtistClickAction.OpenDirect -> {
+                                        onClose()
+                                        onArtistClick(compactArtistAction.artistId)
+                                    }
+                                    is ArtistClickAction.ShowPicker -> compactArtistPickerOpen = true
+                                    ArtistClickAction.None -> Unit
+                                }
+                            },
+                    )
+                    if (compactArtistAction is ArtistClickAction.ShowPicker) {
+                        ArtistPickerMenu(
+                            artists = compactArtistAction.artists,
+                            expanded = compactArtistPickerOpen,
+                            onDismiss = { compactArtistPickerOpen = false },
+                            onSelectArtist = { artistId ->
                                 onClose()
                                 onArtistClick(artistId)
-                            }
-                        },
-                )
+                            },
+                        )
+                    }
+                }
             }
             Box {
                 PosterRoundButton(

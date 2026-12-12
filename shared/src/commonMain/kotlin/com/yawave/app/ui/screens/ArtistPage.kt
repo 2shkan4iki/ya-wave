@@ -1,6 +1,7 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import com.yawave.app.ui.i18n.LocalStrings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,11 +13,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,11 +29,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.yawave.app.auth.openBrowserUrl
 import com.yawave.app.network.ApiLinks
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
@@ -36,6 +52,12 @@ import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.BlockHeader
 import com.yawave.app.ui.components.CardTile
 import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.MobileArtistAboutSheetContent
+import com.yawave.app.ui.components.MobileArtistMenuSheetContent
+import com.yawave.app.ui.components.MobileHeroAction
+import com.yawave.app.ui.components.MobileHeroActionBar
+import com.yawave.app.ui.components.MobileTrackColumnsGrid
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.Shelf
@@ -44,8 +66,13 @@ import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaDropdownMenuItem
 import com.yawave.app.ui.components.YaDropdownPopover
 import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.YaMobileBottomSheetOverlay
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.resolveCoverUrl
+import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
+import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -64,11 +91,91 @@ fun ArtistPage(
     val typo = YaWaveTheme.typography
     val page = state.artistPage
     val artist = page.data
+    val listState = rememberLazyListState()
+    val clipboard = LocalClipboardManager.current
+    val platformShare = com.yawave.app.ui.shell.rememberPlatformShare()
+    val uriHandler = LocalUriHandler.current
+    var artistAboutOpen by remember(artist?.id) { mutableStateOf(false) }
+    val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
+    val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
+    val density = LocalDensity.current
+    val scrollThresholdPx = with(density) { 260.dp.roundToPx() }
+    val scrolledPastHeader by remember(scrollThresholdPx) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > scrollThresholdPx }
+    }
+
+    RegisterMobileTopBar(
+        enabled = narrow,
+        title = if (scrolledPastHeader) artist?.name.orEmpty() else "",
+        transparentBackground = !scrolledPastHeader,
+        lightIconsOnTransparent = true,
+        contextMenu = if (artist != null) {
+            val isArtistDisliked = artist.id in state.dislikedArtistIds
+            { expanded, onDismiss ->
+                YaMobileBottomSheetOverlay(
+                    expanded = expanded,
+                    onDismissRequest = onDismiss,
+                    backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
+                    maxHeightFraction = 0.85f,
+                ) {
+                    MobileArtistMenuSheetContent(
+                        artist = artist,
+                        isDisliked = isArtistDisliked,
+                        onDismiss = onDismiss,
+                        onStartWave = {
+                            store.playWave(
+                                seedOverride = listOf("artist:${artist.id}"),
+                                titleOverride = artist.name,
+                                headerOverride = strings.myWaveByArtist,
+                            )
+                            store.navigate(AppRoute.Wave)
+                        },
+                        onShare = {
+                            com.yawave.app.ui.shell.shareOrCopyLink(
+                                url = ApiLinks.artistLink(artist.id),
+                                title = artist.name,
+                                useSystemShare = com.yawave.app.getPlatform().isMobile,
+                                platformShare = platformShare,
+                                copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                                showCopiedToast = { store.showToast(strings.linkCopied) },
+                            )
+                        },
+                        onOpenAbout = { artistAboutOpen = true },
+                        onToggleDislike = { store.toggleDislikeArtist(artist.id, artist.name) },
+                    )
+                }
+            }
+        } else {
+            null
+        },
+    )
+
+    if (narrow && artist != null) {
+        YaMobileBottomSheetOverlay(
+            expanded = artistAboutOpen,
+            onDismissRequest = { artistAboutOpen = false },
+            backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
+            maxHeightFraction = 0.92f,
+        ) {
+            MobileArtistAboutSheetContent(
+                artist = artist,
+                onDismiss = { artistAboutOpen = false },
+                onOpenUrl = { url ->
+                    runCatching { uriHandler.openUri(url) }
+                        .onFailure { openBrowserUrl(url) }
+                },
+            )
+        }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(32.dp),
+        contentPadding = PaddingValues(
+            top = if (narrow) 0.dp else 24.dp,
+            bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(if (narrow) 28.dp else 32.dp),
     ) {
         if (!narrow) {
             item {
@@ -84,7 +191,13 @@ fun ArtistPage(
 
         if (page.loading && artist == null) {
             item {
-                Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = topOverlay)
+                        .height(240.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
                 }
             }
@@ -93,7 +206,12 @@ fun ArtistPage(
 
         if (artist == null) {
             item {
-                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = topOverlay + 24.dp, start = 24.dp, end = 24.dp, bottom = 24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(page.error ?: strings.artistLoadFailed, color = colors.controlsColorPrimaryTextEnabled)
                 }
             }
@@ -107,15 +225,165 @@ fun ArtistPage(
             val isArtistDisliked = artist.id in state.dislikedArtistIds
             val isArtistPinned = state.pins.any { it.target == artistTarget }
             var artistMenuOpen by remember(artist.id) { mutableStateOf(false) }
-            val clipboard = LocalClipboardManager.current
 
+            if (narrow) {
+                val heroTint = remember(artist.color) {
+                    val rgb = artist.color
+                    if (rgb != null) {
+                        Color(
+                            red = (rgb.r * 0.45f).toInt().coerceIn(18, 120),
+                            green = (rgb.g * 0.45f).toInt().coerceIn(18, 120),
+                            blue = (rgb.b * 0.45f).toInt().coerceIn(18, 120),
+                        )
+                    } else {
+                        Color(0xFF282630)
+                    }
+                }
+                val heroCoverUrl = resolveCoverUrl(artist.cover, requestPx = 1000)
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(390.dp + topOverlay)
+                        .background(heroTint),
+                ) {
+                    if (!heroCoverUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = heroCoverUrl,
+                            contentDescription = artist.name,
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.Medium,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    // Subtle top scrim so transparent MobileTopBar icons stay legible over bright photos
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(topOverlay + 56.dp)
+                            .align(Alignment.TopCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.42f),
+                                        Color.Transparent,
+                                    ),
+                                ),
+                            ),
+                    )
+                    // Smooth bottom scrim that stays dark behind white hero controls in both dark & light themes
+                    val heroBottomBg = if (YaWaveTheme.isDark) {
+                        colors.backgroundColorPrimaryEnabledContent
+                    } else {
+                        heroTint
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.36f to Color.Transparent,
+                                    0.64f to heroTint.copy(alpha = 0.84f),
+                                    0.88f to heroBottomBg.copy(alpha = 0.95f),
+                                    1.0f to heroBottomBg,
+                                ),
+                            ),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = artist.name,
+                            fontFamily = typo.headlineFontFamily,
+                            color = Color.White,
+                            fontSize = typo.fontSizeHeadlineXl,
+                            lineHeight = typo.fontLineHeightHeadlineXl,
+                            fontWeight = FontWeight.Black,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (artist.listeners != null && artist.listeners > 0L) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                YaIcon(
+                                    icon = YaIconId.Users,
+                                    size = 15.dp,
+                                    tint = Color.White.copy(alpha = 0.86f),
+                                )
+                                Text(
+                                    text = Fmt.listenersWord(artist.listeners),
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    fontSize = typo.fontSizeLabelM,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(20.dp))
+                        MobileHeroActionBar(
+                            onDarkHero = true,
+                            actions = listOf(
+                                MobileHeroAction(
+                                    icon = if (isArtistLiked) YaIconId.Liked else YaIconId.Like,
+                                    label = strings.like,
+                                    active = isArtistLiked,
+                                    activeTint = Color(0xFFFF3B30),
+                                    onClick = { store.toggleLikeArtist(artist.id, artist.name) },
+                                ),
+                                MobileHeroAction(
+                                    icon = YaIconId.Vibe,
+                                    label = strings.navWaveShort,
+                                    onClick = {
+                                        store.playWave(
+                                            seedOverride = listOf("artist:${artist.id}"),
+                                            titleOverride = artist.name,
+                                            headerOverride = strings.myWaveByArtist,
+                                        )
+                                        store.navigate(AppRoute.Wave)
+                                    },
+                                ),
+                                MobileHeroAction(
+                                    icon = YaIconId.Trailer,
+                                    label = strings.trailer,
+                                    onClick = {
+                                        store.openMobileTrailer(
+                                            path = "artists/${artist.id}",
+                                            headerTitle = strings.trailerArtist,
+                                            entityTitle = artist.name,
+                                            coverUrl = artist.cover,
+                                            fullTracks = artist.popular,
+                                            fullSourceTitle = artist.name,
+                                            fullSourceHeader = strings.artist,
+                                        )
+                                    },
+                                ),
+                                MobileHeroAction(
+                                    icon = YaIconId.Play,
+                                    label = strings.listen,
+                                    primary = true,
+                                    enabled = artist.popular.isNotEmpty(),
+                                    onClick = { store.playQueue(artist.popular, 0, artist.name) },
+                                ),
+                            ),
+                        )
+                    }
+                }
+            } else {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CoverImage(
                     url = artist.cover,
-                    size = if (narrow) 112.dp else 204.dp,
+                    size = 204.dp,
                     round = true,
                     requestPx = 400,
                 )
@@ -132,8 +400,8 @@ fun ArtistPage(
                         text = artist.name,
                         fontFamily = typo.headlineFontFamily,
                         color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = if (narrow) typo.fontSizeHeadlineM else typo.fontSizeHeadlineXxl,
-                        lineHeight = if (narrow) typo.fontLineHeightHeadlineM else typo.fontLineHeightHeadlineXxl,
+                        fontSize = typo.fontSizeHeadlineXxl,
+                        lineHeight = typo.fontLineHeightHeadlineXxl,
                         fontWeight = FontWeight.Black,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -225,8 +493,14 @@ fun ArtistPage(
                                     icon = YaIconId.Share,
                                     onClick = {
                                         artistMenuOpen = false
-                                        clipboard.setText(AnnotatedString(ApiLinks.artistLink(artist.id)))
-                                        store.showToast(strings.linkCopied)
+                                        com.yawave.app.ui.shell.shareOrCopyLink(
+                                            url = ApiLinks.artistLink(artist.id),
+                                            title = artist.name,
+                                            useSystemShare = com.yawave.app.getPlatform().isMobile,
+                                            platformShare = platformShare,
+                                            copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                                            showCopiedToast = { store.showToast(strings.linkCopied) },
+                                        )
                                     },
                                 )
                             }
@@ -234,12 +508,149 @@ fun ArtistPage(
                     }
                 }
             }
+            }
         }
 
         // 60% / 40% split: Popular tracks + New release
         if (artist.popular.isNotEmpty() || artist.release != null) {
             item {
-                if (narrow || artist.release == null) {
+                if (narrow) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (artist.release != null) {
+                            val rel = artist.release
+                            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                BlockHeader(title = strings.newRelease)
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable { store.openTarget(rel.target, rel.title) }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    CoverImage(
+                                        url = rel.covers.firstOrNull(),
+                                        size = 74.dp,
+                                        cornerRadius = 10.dp,
+                                        requestPx = 200,
+                                    )
+                                    Spacer(Modifier.width(14.dp))
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = rel.title,
+                                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                                fontSize = typo.fontSizeLabelL,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            if (rel.explicit) {
+                                                ExplicitMark(tint = colors.controlsColorPrimaryTextEnabled)
+                                            }
+                                        }
+                                        val releaseMeta = rel.year.trim()
+                                        if (releaseMeta.isNotBlank()) {
+                                            Text(
+                                                text = releaseMeta,
+                                                color = colors.controlsColorPrimaryTextEnabled,
+                                                fontSize = typo.fontSizeLabelM,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    YaIcon(
+                                        icon = YaIconId.ArrowRightSmall,
+                                        size = 18.dp,
+                                        tint = colors.controlsColorPrimaryTextEnabled,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(24.dp))
+                        }
+                        if (artist.popular.isNotEmpty()) {
+                            BlockHeader(
+                                title = strings.popularTracks,
+                                onMoreClick = { store.openTarget("artist-tracks:${artist.id}", artist.name) },
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            MobileTrackColumnsGrid(
+                                tracks = artist.popular,
+                                rowsPerColumn = 3,
+                                maxColumns = 4,
+                            ) { idx, track ->
+                                TrackRow(
+                                    track = track,
+                                    isCurrent = state.player.currentTrack?.id == track.id,
+                                    isPlaying = state.player.isPlaying,
+                                    isLiked = track.id in state.likedTrackIds,
+                                    compact = true,
+                                    showBestMark = true,
+                                    onPlay = { store.playOrToggleQueueTrack(artist.popular, idx, artist.name) },
+                                    onLike = { store.toggleLike(track) },
+                                    onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
+                                )
+                            }
+                        }
+                        if (artist.familiarTracks > 0L || artist.familiarAlbums > 0L) {
+                            Spacer(Modifier.height(24.dp))
+                            val familiarSubtitle = buildList {
+                                if (artist.familiarTracks > 0L) add(Fmt.tracksWord(artist.familiarTracks))
+                                if (artist.familiarAlbums > 0L) add(Fmt.albumsWord(artist.familiarAlbums))
+                            }.joinToString(" · ")
+                            val openFamiliar: () -> Unit = {
+                                store.navigate(AppRoute.ArtistFamiliar(artist.id, artist.name))
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable(onClick = openFamiliar)
+                                    .padding(vertical = 4.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(Color(0xFFFF7A7A), Color(0xFFD94A5A)),
+                                            ),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    YaIcon(
+                                        icon = YaIconId.Liked,
+                                        size = 24.dp,
+                                        tint = Color.White,
+                                    )
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                BlockHeader(
+                                    title = strings.familiarToYou,
+                                    subtitle = familiarSubtitle,
+                                    onMoreClick = openFamiliar,
+                                )
+                            }
+                        }
+                    }
+                } else if (artist.release == null) {
                     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
                         BlockHeader(
                             title = strings.popularTracks,
@@ -252,26 +663,12 @@ fun ArtistPage(
                                 isCurrent = state.player.currentTrack?.id == track.id,
                                 isPlaying = state.player.isPlaying,
                                 isLiked = track.id in state.likedTrackIds,
-                                compact = narrow,
+                                compact = false,
                                 showBestMark = true,
                                 onPlay = { store.playOrToggleQueueTrack(artist.popular, idx, artist.name) },
                                 onLike = { store.toggleLike(track) },
                                 onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
-                            )
-                        }
-                        if (narrow && artist.release != null) {
-                            Spacer(Modifier.height(24.dp))
-                            BlockHeader(title = strings.newRelease)
-                            Spacer(Modifier.height(10.dp))
-                            val rel = artist.release
-                            CardTile(
-                                title = rel.title,
-                                subtitle = rel.subtitle,
-                                sub2 = rel.year,
-                                covers = rel.covers,
-                                explicit = rel.explicit,
-                                cardWidth = 220.dp,
-                                onClick = { store.openTarget(rel.target, rel.title) },
+                                onArtistClick = { store.navigate(AppRoute.Artist(it)) },
                             )
                         }
                     }
@@ -297,6 +694,7 @@ fun ArtistPage(
                                     onPlay = { store.playOrToggleQueueTrack(artist.popular, idx, artist.name) },
                                     onLike = { store.toggleLike(track) },
                                     onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
+                                    onArtistClick = { store.navigate(AppRoute.Artist(it)) },
                                 )
                             }
                         }

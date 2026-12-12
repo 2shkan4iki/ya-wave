@@ -5,10 +5,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -20,26 +22,37 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,9 +67,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,12 +81,16 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.shell.LocalIsMobileLayout
+import com.yawave.app.ui.shell.LocalMobileTopBarController
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * Native loading indicator in the style of Yandex Music.
@@ -690,28 +709,205 @@ fun YaSubmenuPopup(
         onDismissRequest = onDismissRequest,
         properties = PopupProperties(focusable = false),
     ) {
-        Column(
-            modifier = Modifier
-                .graphicsLayer {
-                    alpha = alphaAnim.value
-                    scaleX = scaleAnim.value
-                    scaleY = scaleAnim.value
-                    transformOrigin = TransformOrigin(0f, 0.2f)
-                    translationX = -slideDistancePx * slideAnim.value
+        BoxWithConstraints {
+            val effectiveMaxHeight = (maxHeight - 24.dp).coerceAtLeast(160.dp)
+            val effectiveMaxWidth = (maxWidth - 16.dp).coerceAtLeast(180.dp)
+            Column(
+                modifier = Modifier
+                    .graphicsLayer {
+                        alpha = alphaAnim.value
+                        scaleX = scaleAnim.value
+                        scaleY = scaleAnim.value
+                        transformOrigin = TransformOrigin(0f, 0.2f)
+                        translationX = -slideDistancePx * slideAnim.value
+                    }
+                    .widthIn(min = minWidth.coerceAtMost(effectiveMaxWidth), max = maxWidth.coerceAtMost(effectiveMaxWidth))
+                    .heightIn(max = effectiveMaxHeight)
+                    .shadow(elevation = 16.dp, shape = shape, ambientColor = Color(0x7A000000), spotColor = Color(0x7A000000))
+                    .clip(shape)
+                    .background(colors.backgroundColorPrimaryEnabledPopover)
+                    .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
+                    .verticalScroll(rememberScrollState())
+                    .padding(8.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+private val LocalMobileSheetDepth = compositionLocalOf { 0 }
+
+internal fun shouldDismissBottomSheetDrag(dragOffsetPx: Float, dismissThresholdPx: Float): Boolean =
+    dragOffsetPx >= dismissThresholdPx
+
+internal object FullScreenWindowPopupPositionProvider : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset = IntOffset.Zero
+}
+
+/**
+ * Full-screen mobile bottom-sheet overlay with backdrop scrim, rounded top corners,
+ * top drag-handle with swipe-down-to-dismiss, safe navigation bar padding, and
+ * nested sheet stacking support.
+ */
+@Composable
+fun YaMobileBottomSheetOverlay(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    backgroundColor: Color = YaWaveTheme.colors.backgroundColorPrimaryEnabledPopover,
+    maxHeightFraction: Float = 0.88f,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val sheetDepth = LocalMobileSheetDepth.current
+    var mounted by remember { mutableStateOf(expanded) }
+    val progressAnim = remember { Animatable(0f) }
+    val dragOffsetAnim = remember { Animatable(0f) }
+    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    val coroutineScope = rememberCoroutineScope()
+    val currentOnDismiss by rememberUpdatedState(onDismissRequest)
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            mounted = true
+            dragOffsetAnim.snapTo(0f)
+            progressAnim.snapTo(0f)
+            progressAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+            )
+        } else if (mounted) {
+            progressAnim.animateTo(0f, tween(durationMillis = 200, easing = FastOutSlowInEasing))
+            dragOffsetAnim.snapTo(0f)
+            mounted = false
+        }
+    }
+
+    if (!mounted) return
+
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 84.dp.toPx() }
+    val fallbackSlidePx = with(density) { 320.dp.toPx() }
+    val sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    val effectiveMaxHeightFraction = (maxHeightFraction - 0.04f * sheetDepth).coerceAtLeast(0.50f)
+    val baseScrimAlpha = if (sheetDepth > 0) 0.42f else 0.58f
+
+    Popup(
+        popupPositionProvider = FullScreenWindowPopupPositionProvider,
+        onDismissRequest = { currentOnDismiss() },
+        properties = mobileBottomSheetPopupProperties(),
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val sheetMaxHeight = (maxHeight * effectiveMaxHeightFraction).coerceAtLeast(240.dp)
+            val progress = progressAnim.value.coerceIn(0f, 1f)
+            val dragOffsetPx = dragOffsetAnim.value.coerceAtLeast(0f)
+            val slideBasePx = if (sheetHeightPx > 1f) sheetHeightPx else fallbackSlidePx
+            val scrimAlpha = (baseScrimAlpha * progress * (1f - (dragOffsetPx / (dismissThresholdPx * 3f)).coerceIn(0f, 0.7f))).coerceIn(0f, 0.6f)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = scrimAlpha))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { currentOnDismiss() },
+            )
+
+            val morphScale = 0.90f + 0.10f * progress
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .heightIn(max = sheetMaxHeight)
+                    .onSizeChanged { sheetHeightPx = it.height.toFloat() }
+                    .graphicsLayer {
+                        val animSlide = (1f - progress) * slideBasePx
+                        translationY = animSlide + dragOffsetPx
+                        scaleX = morphScale
+                        scaleY = morphScale
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                        alpha = progress.coerceIn(0f, 1f)
+                    }
+                    .shadow(24.dp, sheetShape, ambientColor = Color(0x88000000), spotColor = Color(0x88000000))
+                    .clip(sheetShape)
+                    .background(backgroundColor, sheetShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {},
+            ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(dismissThresholdPx) {
+                            detectVerticalDragGestures(
+                                onVerticalDrag = { change, dragAmount ->
+                                    val cur = dragOffsetAnim.value
+                                    if (dragAmount > 0f || cur > 0f) {
+                                        change.consume()
+                                        val next = (cur + dragAmount).coerceAtLeast(0f)
+                                        coroutineScope.launch { dragOffsetAnim.snapTo(next) }
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (shouldDismissBottomSheetDrag(dragOffsetAnim.value, dismissThresholdPx)) {
+                                        currentOnDismiss()
+                                    } else {
+                                        coroutineScope.launch {
+                                            dragOffsetAnim.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                            )
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    coroutineScope.launch {
+                                        dragOffsetAnim.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                        .padding(top = 10.dp, bottom = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val handleColor = if (backgroundColor.luminance() > 0.5f) {
+                        Color.Black.copy(alpha = 0.20f)
+                    } else {
+                        Color.White.copy(alpha = 0.28f)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(40.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(handleColor),
+                    )
                 }
-                .widthIn(min = minWidth, max = maxWidth)
-                .shadow(elevation = 16.dp, shape = shape, ambientColor = Color(0x7A000000), spotColor = Color(0x7A000000))
-                .clip(shape)
-                .background(colors.backgroundColorPrimaryEnabledPopover)
-                .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
-                .padding(8.dp),
-            content = content,
-        )
+
+                CompositionLocalProvider(LocalMobileSheetDepth provides (sheetDepth + 1)) {
+                    content()
+                }
+            }
+            }
+        }
     }
 }
 
 /**
- * Yandex Music dropdown menu: attached to the button through Popup, without a full-screen overlay.
+ * Yandex Music dropdown menu: anchored Popup on desktop, bottom-sheet overlay on mobile.
  */
 @Composable
 fun YaDropdownPopover(
@@ -725,6 +921,27 @@ fun YaDropdownPopover(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = YaWaveTheme.colors
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
+
+    if (isMobile) {
+        YaMobileBottomSheetOverlay(
+            expanded = expanded,
+            onDismissRequest = onDismissRequest,
+            backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                content = content,
+            )
+        }
+        return
+    }
+
     val shape = RoundedCornerShape(16.dp)
 
     YaAnchoredPopup(
@@ -734,16 +951,25 @@ fun YaDropdownPopover(
         horizontalAlignment = horizontalAlignment,
         gap = gap,
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(min = minWidth, max = maxWidth)
-                .shadow(elevation = 16.dp, shape = shape, ambientColor = Color(0x7A000000), spotColor = Color(0x7A000000))
-                .clip(shape)
-                .background(colors.backgroundColorPrimaryEnabledPopover)
-                .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
-                .padding(8.dp),
-            content = content,
-        )
+        BoxWithConstraints {
+            val effectiveMaxHeight = (maxHeight - 24.dp).coerceAtLeast(180.dp)
+            val effectiveMaxWidth = (maxWidth - 16.dp).coerceAtLeast(200.dp)
+            Column(
+                modifier = Modifier
+                    .widthIn(
+                        min = minWidth.coerceAtMost(effectiveMaxWidth),
+                        max = maxWidth.coerceAtMost(effectiveMaxWidth),
+                    )
+                    .heightIn(max = effectiveMaxHeight)
+                    .shadow(elevation = 16.dp, shape = shape, ambientColor = Color(0x7A000000), spotColor = Color(0x7A000000))
+                    .clip(shape)
+                    .background(colors.backgroundColorPrimaryEnabledPopover)
+                    .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
+                    .verticalScroll(rememberScrollState())
+                    .padding(8.dp),
+                content = content,
+            )
+        }
     }
 }
 
@@ -757,6 +983,7 @@ fun YaDropdownMenuItem(
 ) {
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
 
@@ -769,23 +996,23 @@ fun YaDropdownMenuItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(36.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .then(if (isMobile) Modifier.heightIn(min = 48.dp) else Modifier.height(36.dp))
+            .clip(RoundedCornerShape(if (isMobile) 12.dp else 8.dp))
             .background(if (hovered) colors.surfaceColorPrimaryEnabledList else Color.Transparent)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp, vertical = if (isMobile) 12.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            YaIcon(icon = icon, size = 18.dp, tint = ink)
-            Spacer(Modifier.width(12.dp))
+            YaIcon(icon = icon, size = if (isMobile) 20.dp else 18.dp, tint = ink)
+            Spacer(Modifier.width(if (isMobile) 14.dp else 12.dp))
         }
 
         Text(
             text = text,
             color = if (destructive) colors.messageColorErrorTextEnabled else colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = typo.fontSizeLabelM,
+            fontSize = if (isMobile) 15.sp else typo.fontSizeLabelM,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -794,7 +1021,7 @@ fun YaDropdownMenuItem(
 
         if (checked) {
             Spacer(Modifier.width(8.dp))
-            YaIcon(icon = YaIconId.Check, size = 16.dp, tint = colors.controlsColorPrimaryDefaultEnabled)
+            YaIcon(icon = YaIconId.Check, size = if (isMobile) 18.dp else 16.dp, tint = colors.controlsColorPrimaryDefaultEnabled)
         }
     }
 }

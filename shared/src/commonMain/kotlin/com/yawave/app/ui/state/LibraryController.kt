@@ -87,6 +87,8 @@ import kotlinx.serialization.json.JsonElement
 internal class LibraryController(
     private val store: AppStore,
 ) {
+    private var trailerLoadGen: Long = 0L
+    private var trailerLoadJob: Job? = null
     fun toggleLike(track: Track) {
         val uid = store._state.value.uid
         val currentlyLiked = track.id in store._state.value.likedTrackIds
@@ -111,14 +113,66 @@ internal class LibraryController(
     fun toggleDislike(track: Track) {
         val uid = store._state.value.uid
         val currentlyDisliked = track.id in store._state.value.dislikedTrackIds
+        val wasOnDislikes = store._state.value.listPage.target == "dislikes"
+        val previousCachedDislikes = store._state.value.cachedListPages["dislikes"]
+        val previousListTracks = store._state.value.listPage.tracks
         store._state.update { st ->
             val next = st.dislikedTrackIds.toMutableSet()
             if (currentlyDisliked) next.remove(track.id) else next.add(track.id)
-            st.copy(dislikedTrackIds = next)
+            val nextListPage = if (currentlyDisliked && st.listPage.target == "dislikes") {
+                st.listPage.copy(
+                    tracks = st.listPage.tracks.filterNot { it.id == track.id },
+                )
+            } else {
+                st.listPage
+            }
+            val nextCachedListPages = if (currentlyDisliked) {
+                val cachedDislikes = st.cachedListPages["dislikes"]
+                if (cachedDislikes != null) {
+                    st.cachedListPages + (
+                        "dislikes" to cachedDislikes.copy(
+                            tracks = cachedDislikes.tracks.filterNot { it.id == track.id },
+                        )
+                    )
+                } else {
+                    st.cachedListPages
+                }
+            } else {
+                st.cachedListPages
+            }
+            st.copy(
+                dislikedTrackIds = next,
+                listPage = nextListPage,
+                cachedListPages = nextCachedListPages,
+            )
         }
         if (uid.isNotEmpty()) {
             store.scope.launch {
-                store.api.dislike(uid, track.fullId(), remove = currentlyDisliked)
+                store.api.dislike(uid, track.fullId(), remove = currentlyDisliked).onFailure { err ->
+                    store._state.update { st ->
+                        val revert = st.dislikedTrackIds.toMutableSet()
+                        if (currentlyDisliked) revert.add(track.id) else revert.remove(track.id)
+                        val revertedListPage = if (currentlyDisliked && wasOnDislikes && st.listPage.target == "dislikes") {
+                            st.listPage.copy(tracks = previousListTracks)
+                        } else {
+                            st.listPage
+                        }
+                        val revertedCached = if (currentlyDisliked && previousCachedDislikes != null) {
+                            st.cachedListPages + ("dislikes" to previousCachedDislikes)
+                        } else {
+                            st.cachedListPages
+                        }
+                        st.copy(
+                            dislikedTrackIds = revert,
+                            listPage = revertedListPage,
+                            cachedListPages = revertedCached,
+                        )
+                    }
+                    store.showToast(
+                        err.message?.takeIf { it.isNotBlank() }
+                            ?: if (currentlyDisliked) store.strings.removeFromDisliked else store.strings.dislike,
+                    )
+                }
             }
         }
     }
@@ -260,6 +314,8 @@ internal class LibraryController(
         val uid = store._state.value.uid
         val currentlyDisliked = artistId in store._state.value.dislikedArtistIds
         val wasLiked = artistId in store._state.value.likedArtistIds
+        val previousCachedDislikes = store._state.value.cachedListPages["dislikes"]
+        val previousListDislikedArtists = store._state.value.listPage.dislikedArtists
         store._state.update { st ->
             val nextDisliked = st.dislikedArtistIds.toMutableSet()
             val nextLiked = st.likedArtistIds.toMutableSet()
@@ -269,7 +325,33 @@ internal class LibraryController(
                 nextDisliked.add(artistId)
                 nextLiked.remove(artistId)
             }
-            st.copy(dislikedArtistIds = nextDisliked, likedArtistIds = nextLiked)
+            val nextListPage = if (currentlyDisliked && st.listPage.target == "dislikes") {
+                st.listPage.copy(
+                    dislikedArtists = st.listPage.dislikedArtists.filterNot { it.id == artistId },
+                )
+            } else {
+                st.listPage
+            }
+            val nextCachedListPages = if (currentlyDisliked) {
+                val cachedDislikes = st.cachedListPages["dislikes"]
+                if (cachedDislikes != null) {
+                    st.cachedListPages + (
+                        "dislikes" to cachedDislikes.copy(
+                            dislikedArtists = cachedDislikes.dislikedArtists.filterNot { it.id == artistId },
+                        )
+                    )
+                } else {
+                    st.cachedListPages
+                }
+            } else {
+                st.cachedListPages
+            }
+            st.copy(
+                dislikedArtistIds = nextDisliked,
+                likedArtistIds = nextLiked,
+                listPage = nextListPage,
+                cachedListPages = nextCachedListPages,
+            )
         }
         if (uid.isNotEmpty()) {
             store.scope.launch {
@@ -282,7 +364,22 @@ internal class LibraryController(
                         val revertLiked = st.likedArtistIds.toMutableSet()
                         if (currentlyDisliked) revertDisliked.add(artistId) else revertDisliked.remove(artistId)
                         if (wasLiked) revertLiked.add(artistId)
-                        st.copy(dislikedArtistIds = revertDisliked, likedArtistIds = revertLiked)
+                        val revertedListPage = if (currentlyDisliked && st.listPage.target == "dislikes") {
+                            st.listPage.copy(dislikedArtists = previousListDislikedArtists)
+                        } else {
+                            st.listPage
+                        }
+                        val revertedCached = if (currentlyDisliked && previousCachedDislikes != null) {
+                            st.cachedListPages + ("dislikes" to previousCachedDislikes)
+                        } else {
+                            st.cachedListPages
+                        }
+                        st.copy(
+                            dislikedArtistIds = revertDisliked,
+                            likedArtistIds = revertLiked,
+                            listPage = revertedListPage,
+                            cachedListPages = revertedCached,
+                        )
                     }
                     store.showToast(err.message ?: store.strings.artistDislikeUpdateFailed)
                 }
@@ -306,6 +403,142 @@ internal class LibraryController(
             }.onFailure {
                 store.showToast(store.strings.trailerUnavailable)
             }
+        }
+    }
+
+    fun openMobileTrailer(
+        path: String,
+        headerTitle: String,
+        entityTitle: String,
+        coverUrl: String?,
+        fullTracks: List<Track> = emptyList(),
+        fullSourceTitle: String = entityTitle,
+        fullSourceHeader: String = "",
+    ) {
+        val gen = ++trailerLoadGen
+        trailerLoadJob?.cancel()
+        store._state.update {
+            it.copy(
+                trailerSheet = TrailerSheetUiState(
+                    open = true,
+                    loading = true,
+                    headerTitle = headerTitle,
+                    entityTitle = entityTitle,
+                    coverUrl = coverUrl,
+                    fullTracks = fullTracks,
+                    fullSourceTitle = fullSourceTitle,
+                    fullSourceHeader = fullSourceHeader,
+                ),
+            )
+        }
+        trailerLoadJob = store.scope.launch {
+            store.api.trailer(path).onSuccess { (title, tracks) ->
+                if (gen != trailerLoadGen || !store._state.value.trailerSheet.open) return@onSuccess
+                if (tracks.isNotEmpty()) {
+                    val resolvedHeader = headerTitle.ifBlank { title.ifBlank { store.strings.trailer } }
+                    val resolvedTitle = entityTitle.ifBlank { title }
+                    store._state.update {
+                        it.copy(
+                            trailerSheet = it.trailerSheet.copy(
+                                loading = false,
+                                headerTitle = resolvedHeader,
+                                tracks = tracks,
+                                error = null,
+                            ),
+                        )
+                    }
+                    store.playQueueInternal(
+                        tracks = tracks,
+                        startIndex = 0,
+                        sourceTitle = resolvedTitle,
+                        sourceHeader = resolvedHeader,
+                        isWave = false,
+                        trailerMode = true,
+                    )
+                } else {
+                    store._state.update { it.copy(trailerSheet = TrailerSheetUiState()) }
+                    store.showToast(store.strings.trailerUnavailable)
+                }
+            }.onFailure {
+                if (gen != trailerLoadGen) return@onFailure
+                store._state.update { it.copy(trailerSheet = TrailerSheetUiState()) }
+                store.showToast(store.strings.trailerUnavailable)
+            }
+        }
+    }
+
+    fun playTrailerTrack(index: Int) {
+        val sheet = store._state.value.trailerSheet
+        if (index !in sheet.tracks.indices) return
+        val resolvedHeader = sheet.headerTitle.ifBlank { store.strings.trailer }
+        val resolvedTitle = sheet.entityTitle.ifBlank { resolvedHeader }
+        store.playQueueInternal(
+            tracks = sheet.tracks,
+            startIndex = index,
+            sourceTitle = resolvedTitle,
+            sourceHeader = resolvedHeader,
+            isWave = false,
+            trailerMode = true,
+        )
+    }
+
+    fun toggleTrailerPlayPause() {
+        val st = store._state.value
+        val p = st.player
+        val sheet = st.trailerSheet
+        val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
+        if (p.trailerMode && p.queue.isNotEmpty()) {
+            val atTrackEnd = p.positionSec >= trailerLimitSec ||
+                (p.durationSec > 0f && p.positionSec >= p.durationSec)
+            when {
+                !p.isPlaying && p.index == p.queue.lastIndex && atTrackEnd -> playTrailerTrack(0)
+                !p.isPlaying && atTrackEnd -> playTrailerTrack(p.index)
+                else -> store.togglePlayPause()
+            }
+        } else if (sheet.tracks.isNotEmpty()) {
+            playTrailerTrack(0)
+        }
+    }
+
+    fun closeTrailerSheet() {
+        trailerLoadGen++
+        trailerLoadJob?.cancel()
+        trailerLoadJob = null
+        val p = store._state.value.player
+        if (p.trailerMode && p.isPlaying) {
+            store.pause()
+        }
+        store._state.update {
+            it.copy(
+                trailerSheet = TrailerSheetUiState(),
+                player = it.player.copy(trailerMode = false),
+            )
+        }
+    }
+
+    fun listenFullFromTrailer() {
+        val sheet = store._state.value.trailerSheet
+        val tracksToPlay = sheet.fullTracks.ifEmpty { sheet.tracks }
+        val title = sheet.fullSourceTitle.ifBlank { sheet.entityTitle }
+        val header = sheet.fullSourceHeader
+        trailerLoadGen++
+        trailerLoadJob?.cancel()
+        trailerLoadJob = null
+        if (tracksToPlay.isNotEmpty()) {
+            store._state.update {
+                it.copy(
+                    trailerSheet = TrailerSheetUiState(),
+                    player = it.player.copy(trailerMode = false),
+                )
+            }
+            store.playQueue(
+                tracks = tracksToPlay,
+                startIndex = 0,
+                sourceTitle = title,
+                sourceHeader = header,
+            )
+        } else {
+            closeTrailerSheet()
         }
     }
 

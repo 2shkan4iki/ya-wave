@@ -2,7 +2,10 @@ package com.yawave.app.ui.state
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.yawave.app.network.LandingParser
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.likedClips
+import com.yawave.app.network.newReleases
 import com.yawave.app.network.model.Banner
 import com.yawave.app.network.model.BlockDef
 import com.yawave.app.network.model.LBlock
@@ -34,6 +37,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -448,5 +452,403 @@ class AppStoreAndLandingTest {
         assertFalse(api2.allowExplicit)
         assertTrue(api2.lessAi)
         api2.close()
+    }
+
+    @Test
+    fun openNonMusicPodcastsSelectsPodcastTabAsyncAndWhenAlreadyLoaded() = runTest {
+        val api = mockApi { path ->
+            if (path.contains("/landing/skeleton/non_music")) {
+                """
+                {
+                  "result": {
+                    "title": "Подкасты и книги",
+                    "blocks": [
+                      {
+                        "type": "TABS",
+                        "data": {
+                          "selectedTabIndex": 0,
+                          "tabs": [
+                            {"id": "books", "title": "Книги", "blocks": []},
+                            {"id": "podcasts", "title": "Подкасты", "blocks": []}
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            } else {
+                """{"result":{}}"""
+            }
+        }
+        val store = AppStore(api = api, scope = backgroundScope)
+
+        store.openNonMusicPodcasts()
+        store.state.first { it.landings["non_music"]?.loading == false }
+
+        assertEquals(AppRoute.NonMusic, store.state.value.route)
+        assertEquals(1, store.state.value.landings["non_music"]?.selectedTab)
+
+        // Switching manually to Books, then calling openNonMusicPodcasts when already loaded
+        store.selectLandingTab("non_music", 0)
+        assertEquals(0, store.state.value.landings["non_music"]?.selectedTab)
+
+        store.openNonMusicPodcasts()
+        assertEquals(1, store.state.value.landings["non_music"]?.selectedTab)
+        api.close()
+    }
+
+    @Test
+    fun likedClipsParsesDirectAndHandles404Gracefully() = runTest {
+        val engine = MockEngine.create {
+            addHandler { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.contains("/users/404user/likes/clips") -> respond(
+                        content = """{"error":{"name":"not-found","message":"Not Found"}}""",
+                        status = HttpStatusCode.NotFound,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.contains("/users/123/likes/clips") -> respond(
+                        content = """
+                        {
+                          "clips": [
+                            {
+                              "clipId": "101",
+                              "title": "Clip One",
+                              "thumbnail": "avatars.yandex.net/c1/%%",
+                              "duration": 185,
+                              "artists": [{"name": "Artist A"}]
+                            },
+                            {
+                              "id": "102"
+                            }
+                          ],
+                          "pager": {"total": 2}
+                        }
+                        """.trimIndent(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.contains("/clips") -> respond(
+                        content = """
+                        {
+                          "result": [
+                            {
+                              "clipId": "102",
+                              "title": "Clip Two",
+                              "thumbnail": "avatars.yandex.net/c2/%%",
+                              "artists": [{"name": "Artist B"}]
+                            }
+                          ]
+                        }
+                        """.trimIndent(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    else -> respond(
+                        content = """{"result":{}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine))
+
+        val emptyOn404 = api.likedClips("404user").getOrThrow()
+        assertTrue(emptyOn404.isEmpty())
+
+        val clips = api.likedClips("123").getOrThrow()
+        assertEquals(2, clips.size)
+        assertEquals("Clip One", clips[0].title)
+        assertEquals("Artist A", clips[0].subtitle)
+        assertEquals("03:05", clips[0].year)
+        assertEquals("clip:101", clips[0].target)
+        assertEquals("Clip Two", clips[1].title)
+        assertEquals("Artist B", clips[1].subtitle)
+        assertEquals("clip:102", clips[1].target)
+
+        api.close()
+    }
+
+    @Test
+    fun mobileTrailerOpensPlays30sPreviewsAutoAdvancesAndListensFull() = runTest {
+        val api = mockApi(dispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)) { path ->
+            when {
+                path.endsWith("/albums/99/trailer") -> """
+                    {
+                      "trailer": {
+                        "title": "Трейлер альбома",
+                        "tracks": [
+                          {"id": "tr1", "title": "Preview 1", "durationMs": 180000},
+                          {"id": "tr2", "title": "Preview 2", "durationMs": 180000}
+                        ]
+                      }
+                    }
+                """.trimIndent()
+                path.endsWith("/albums/404/trailer") -> """{"trailer": {"tracks": []}}"""
+                else -> """{"result":{}}"""
+            }
+        }
+        val store = AppStore(api = api, scope = backgroundScope)
+        val fullAlbumTracks = listOf(
+            sampleTrack("full1", durationMs = 200_000L),
+            sampleTrack("full2", durationMs = 220_000L),
+        )
+
+        // Desktop playTrailer keeps trailerSheet closed and trailerMode false
+        store.playTrailer("albums/99", "Album 99")
+        runCurrent()
+        assertFalse(store.state.value.trailerSheet.open)
+        assertFalse(store.state.value.player.trailerMode)
+        assertEquals(listOf("tr1", "tr2"), store.state.value.player.queue.map { it.id })
+
+        // Mobile trailer opens sheet and starts 30s preview mode at index 0
+        store.openMobileTrailer(
+            path = "albums/99",
+            headerTitle = "Трейлер альбома",
+            entityTitle = "HYPERPOP ATTACK",
+            coverUrl = "cover.jpg",
+            fullTracks = fullAlbumTracks,
+            fullSourceTitle = "HYPERPOP ATTACK",
+            fullSourceHeader = "Artist",
+        )
+        runCurrent()
+        val opened = store.state.value
+        assertTrue(opened.trailerSheet.open)
+        assertFalse(opened.trailerSheet.loading)
+        assertEquals("Трейлер альбома", opened.trailerSheet.headerTitle)
+        assertEquals("HYPERPOP ATTACK", opened.trailerSheet.entityTitle)
+        assertEquals(listOf("tr1", "tr2"), opened.trailerSheet.tracks.map { it.id })
+        assertTrue(opened.player.trailerMode)
+        assertTrue(opened.player.isPlaying)
+        assertEquals(0, opened.player.index)
+
+        // Advance 30s -> auto-advances to track 1 keeping trailerMode = true
+        advanceTimeBy(TRAILER_PREVIEW_LIMIT_MS)
+        runCurrent()
+        assertEquals(1, store.state.value.player.index)
+        assertTrue(store.state.value.player.trailerMode)
+        assertTrue(store.state.value.player.isPlaying)
+
+        // Advance another 30s -> pauses at end of last trailer track
+        advanceTimeBy(TRAILER_PREVIEW_LIMIT_MS)
+        runCurrent()
+        assertEquals(1, store.state.value.player.index)
+        assertFalse(store.state.value.player.isPlaying)
+        assertEquals(30f, store.state.value.player.positionSec)
+
+        // toggleTrailerPlayPause when paused at end of last track restarts from index 0
+        store.toggleTrailerPlayPause()
+        runCurrent()
+        assertEquals(0, store.state.value.player.index)
+        assertTrue(store.state.value.player.isPlaying)
+        assertTrue(store.state.value.player.trailerMode)
+
+        // Clicking row 1 starts track 1 from 0s in trailerMode
+        store.playTrailerTrack(1)
+        runCurrent()
+        assertEquals(1, store.state.value.player.index)
+        assertEquals(0f, store.state.value.player.positionSec)
+        assertTrue(store.state.value.player.isPlaying)
+        assertTrue(store.state.value.player.trailerMode)
+
+        // Listen in full closes sheet, disables trailerMode, and plays fullTracks
+        store.listenFullFromTrailer()
+        runCurrent()
+        val fullState = store.state.value
+        assertFalse(fullState.trailerSheet.open)
+        assertFalse(fullState.player.trailerMode)
+        assertTrue(fullState.player.isPlaying)
+        assertEquals(listOf("full1", "full2"), fullState.player.queue.map { it.id })
+
+        // Close sheet stops trailerMode playback
+        store.openMobileTrailer(
+            path = "albums/99",
+            headerTitle = "Трейлер альбома",
+            entityTitle = "HYPERPOP ATTACK",
+            coverUrl = null,
+        )
+        runCurrent()
+        assertTrue(store.state.value.trailerSheet.open)
+        assertTrue(store.state.value.player.trailerMode)
+        store.closeTrailerSheet()
+        runCurrent()
+        assertFalse(store.state.value.trailerSheet.open)
+        assertFalse(store.state.value.player.trailerMode)
+        assertFalse(store.state.value.player.isPlaying)
+
+        // Unavailable trailer closes sheet and shows toast
+        store.openMobileTrailer(
+            path = "albums/404",
+            headerTitle = "Трейлер альбома",
+            entityTitle = "Missing",
+            coverUrl = null,
+        )
+        runCurrent()
+        assertFalse(store.state.value.trailerSheet.open)
+        assertEquals("Трейлер недоступен", store.state.value.toast)
+
+        api.close()
+    }
+
+    @Test
+    fun webTargetAndRouterMapNewReleasesInApp() {
+        assertEquals("new-releases", LandingParser.webTarget("/new-releases"))
+        assertEquals("new-releases", LandingParser.webTarget("/editorial-new-releases"))
+        assertEquals("new-releases", LandingParser.webTarget("/landing/new-releases"))
+        assertEquals("new-releases", LandingParser.webTarget("https://music.yandex.ru/new-releases"))
+        assertEquals("new-releases", LandingParser.webTarget("https://music.yandex.ru/new-releases?from=home"))
+        assertEquals(
+            AppRoute.CollectionSection(block = "new-releases", title = "Новые релизы"),
+            AppRouter.routeForTarget("new-releases", "Новые релизы"),
+        )
+    }
+
+    @Test
+    fun concertsBigExtractsCoverAndArtistAvatarFromFallbackFields() {
+        val json = Json.parseToJsonElement(
+            """
+            {
+              "items": [
+                {
+                  "data": {
+                    "concert": {
+                      "id": "c1",
+                      "concertTitle": "Artist Afisha",
+                      "city": "Москва",
+                      "images": [{"uri": "avatars.mds.yandex.net/get-afisha-images/1/2/%%"}],
+                      "artist": {"cover": {"uri": "avatars.yandex.net/get-music-content/1/2/%%"}}
+                    }
+                  }
+                },
+                {
+                  "type": "concert_item",
+                  "data": {
+                    "concert": {
+                      "id": "c2",
+                      "concertTitle": "Artist Avatar Only",
+                      "city": "Казань",
+                      "artists": [{"ogImage": "avatars.yandex.net/get-music-content/3/4/{size}"}]
+                    }
+                  }
+                },
+                {
+                  "type": "concert_item",
+                  "data": {
+                    "concert": {
+                      "id": "c3",
+                      "concertTitle": "CoverUri Field",
+                      "city": "Сочи",
+                      "coverUri": "//avatars.yandex.net/get-music-content/5/6/%%"
+                    }
+                  }
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val block = LandingParser.parseBlock("CONCERTS_BIG", json)
+        assertEquals(3, block.cards.size)
+        assertEquals(
+            listOf(
+                "https://avatars.mds.yandex.net/get-afisha-images/1/2/960x690_noncrop",
+                "avatars.yandex.net/get-music-content/1/2/%%",
+            ),
+            block.cards[0].covers,
+        )
+        assertEquals(
+            listOf("avatars.yandex.net/get-music-content/3/4/%%"),
+            block.cards[1].covers,
+        )
+        assertEquals(
+            listOf("https://avatars.yandex.net/get-music-content/5/6/%%"),
+            block.cards[2].covers,
+        )
+    }
+
+    @Test
+    fun newReleasesHydratesFromLanding3AndFallsBackToLandingBlock() = runTest {
+        val engine = MockEngine.create {
+            addHandler { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/landing3/new-releases") -> respond(
+                        content = """{"result":{"newReleases":[101,102]}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/albums") -> respond(
+                        content = """
+                            {
+                              "result": [
+                                {"id": 101, "title": "Release One", "artists": [{"id": 1, "name": "Artist 1"}]},
+                                {"id": 102, "title": "Release Two", "artists": [{"id": 2, "name": "Artist 2"}]}
+                              ]
+                            }
+                        """.trimIndent(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    else -> respond(
+                        content = """{"result":{}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine))
+        val store = AppStore(api = api, scope = backgroundScope)
+
+        store.openTarget("new-releases", "Новые релизы")
+        val settled = store.state.first { !it.collectionSection.loading && it.collectionSection.tabs.isNotEmpty() }
+        assertEquals(AppRoute.CollectionSection("new-releases", "Новые релизы"), settled.route)
+        assertEquals("Новые релизы", settled.collectionSection.title)
+        assertEquals(listOf("Release One", "Release Two"), settled.collectionSection.tabs.single().second.map { it.title })
+
+        // Verify fallback when /landing3/new-releases fails
+        val fallbackEngine = MockEngine.create {
+            addHandler { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/landing3/new-releases") -> respond(
+                        content = """{"error":{"name":"not-found"}}""",
+                        status = HttpStatusCode.NotFound,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/landing/block/new-releases") -> respond(
+                        content = """
+                            {
+                              "newReleases": [
+                                {
+                                  "album": {"id": 201, "title": "Fallback Release"},
+                                  "artists": [{"name": "Fallback Artist"}],
+                                  "releaseDate": "2026-12-01T00:00:00+03:00"
+                                }
+                              ]
+                            }
+                        """.trimIndent(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    else -> respond(
+                        content = """{"result":{}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+        }
+        val fallbackApi = YaMusicApi(HttpClient(fallbackEngine))
+        val fallbackCards = fallbackApi.newReleases().getOrThrow()
+        assertEquals(1, fallbackCards.size)
+        assertEquals("Fallback Release", fallbackCards.single().title)
+        assertEquals("Fallback Artist", fallbackCards.single().subtitle)
+        assertEquals("album:201", fallbackCards.single().target)
+
+        api.close()
+        fallbackApi.close()
     }
 }

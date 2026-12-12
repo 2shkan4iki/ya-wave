@@ -16,6 +16,8 @@ import com.yawave.app.network.YnisonPlaying
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.album
 import com.yawave.app.network.artistBrief
+import com.yawave.app.network.artistFamiliar
+import com.yawave.app.network.artistFamiliarDetailed
 import com.yawave.app.network.artistFull
 import com.yawave.app.network.artistTracks
 import com.yawave.app.network.chartTracks
@@ -39,13 +41,16 @@ import com.yawave.app.network.addToPlaylist
 import com.yawave.app.network.createVibeRoom
 import com.yawave.app.network.exitVibeRoom
 import com.yawave.app.network.likedArtists
+import com.yawave.app.network.likedClips
 import com.yawave.app.network.likedIds
 import com.yawave.app.network.likedTracks
 import com.yawave.app.network.likesCover
 import com.yawave.app.network.lyricsFor
+import com.yawave.app.network.newReleases
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Card
+import com.yawave.app.network.model.LandingTab
 import com.yawave.app.network.model.Pin
 import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.Track
@@ -84,6 +89,19 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 
+internal fun <K, V> Map<K, V>.putBounded(key: K, value: V, maxEntries: Int = 8): Map<K, V> {
+    val next = LinkedHashMap<K, V>(size + 1)
+    for ((k, v) in this) {
+        if (k != key) next[k] = v
+    }
+    next[key] = value
+    while (next.size > maxEntries) {
+        val oldest = next.keys.firstOrNull() ?: break
+        next.remove(oldest)
+    }
+    return next
+}
+
 internal class PagesController(
     private val store: AppStore,
 ) {
@@ -91,6 +109,8 @@ internal class PagesController(
     private var lastSearchFeedbackJob: Job? = null
     private var listJob: Job? = null
     private var artistJob: Job? = null
+    private var artistFamiliarJob: Job? = null
+    private var pendingNonMusicTabQuery: String? = null
 
     fun loadSearchLanding() {
         store._state.update { it.copy(search = it.search.copy(loading = true, error = null)) }
@@ -207,17 +227,25 @@ internal class PagesController(
 
     fun loadListPage(target: String, fallbackTitle: String) {
         listJob?.cancel()
+        val cached = store._state.value.cachedListPages[target]
         val isLikes = isLikesTarget(target)
         val initialCovers = if (isLikes) listOfNotNull(store._state.value.resolvedLikesCover) else emptyList()
         store._state.update {
-            it.copy(
-                listPage = ListPageUiState(
-                    target = target,
-                    title = fallbackTitle,
-                    covers = initialCovers,
-                    loading = true,
-                ),
-            )
+            if (cached != null) {
+                it.copy(
+                    listPage = cached.copy(loading = false, error = null, filterQuery = ""),
+                    cachedListPages = it.cachedListPages.putBounded(target, cached),
+                )
+            } else {
+                it.copy(
+                    listPage = ListPageUiState(
+                        target = target,
+                        title = fallbackTitle,
+                        covers = initialCovers,
+                        loading = true,
+                    ),
+                )
+            }
         }
         val uid = store._state.value.uid
         listJob = store.scope.launch {
@@ -239,15 +267,17 @@ internal class PagesController(
                         if (store._state.value.listPage.target != target) return@onSuccess
                         store._state.update {
                             val resolvedCover = likesCover ?: it.resolvedLikesCover
+                            val loaded = ListPageUiState(
+                                target = target,
+                                title = store.strings.likesTitle,
+                                subtitle = store.strings.tracksCount(tracks.size),
+                                covers = listOfNotNull(resolvedCover),
+                                tracks = tracks,
+                            )
                             it.copy(
                                 likesCover = resolvedCover ?: it.likesCover,
-                                listPage = ListPageUiState(
-                                    target = target,
-                                    title = store.strings.likesTitle,
-                                    subtitle = store.strings.tracksCount(tracks.size),
-                                    covers = listOfNotNull(resolvedCover),
-                                    tracks = tracks,
-                                ),
+                                listPage = loaded.copy(filterQuery = it.listPage.filterQuery),
+                                cachedListPages = it.cachedListPages.putBounded(target, loaded),
                             )
                         }
                     }.onFailure { setListError(it.message, target) }
@@ -258,20 +288,37 @@ internal class PagesController(
                         setListError(store.strings.authRequired, target)
                         return@launch
                     }
-                    store.api.dislikedIds(uid).onSuccess { ids ->
-                        val loaded = if (ids.isEmpty()) emptyList() else store.api.tracks(ids.take(100)).getOrDefault(emptyList())
-                        if (store._state.value.listPage.target != target) return@onSuccess
-                        store._state.update {
-                            it.copy(
-                                listPage = ListPageUiState(
-                                    target = target,
-                                    title = store.strings.dislikesTitle,
-                                    subtitle = store.strings.tracksCount(loaded.size),
-                                    tracks = loaded,
-                                ),
-                            )
+                    val tracksDeferred = async {
+                        store.api.dislikedIds(uid).map { ids ->
+                            if (ids.isEmpty()) emptyList() else store.api.tracks(ids.take(100)).getOrDefault(emptyList())
                         }
-                    }.onFailure { setListError(it.message, target) }
+                    }
+                    val artistsDeferred = async { store.api.dislikedArtists(uid) }
+                    val tracksRes = tracksDeferred.await()
+                    val artistsRes = artistsDeferred.await()
+                    if (tracksRes.isFailure && artistsRes.isFailure) {
+                        setListError(
+                            tracksRes.exceptionOrNull()?.message ?: artistsRes.exceptionOrNull()?.message,
+                            target,
+                        )
+                        return@launch
+                    }
+                    val loadedTracks = tracksRes.getOrDefault(emptyList())
+                    val loadedArtists = artistsRes.getOrDefault(emptyList())
+                    if (store._state.value.listPage.target != target) return@launch
+                    store._state.update {
+                        val loaded = ListPageUiState(
+                            target = target,
+                            title = store.strings.dislikesTitle,
+                            subtitle = store.strings.tracksCount(loadedTracks.size),
+                            tracks = loadedTracks,
+                            dislikedArtists = loadedArtists,
+                        )
+                        it.copy(
+                            listPage = loaded.copy(filterQuery = it.listPage.filterQuery),
+                            cachedListPages = it.cachedListPages.putBounded(target, loaded),
+                        )
+                    }
                 }
 
                 target.startsWith("album:") -> {
@@ -279,15 +326,17 @@ internal class PagesController(
                     store.api.album(id).onSuccess { (alb, tracks) ->
                         if (store._state.value.listPage.target != target) return@onSuccess
                         store._state.update {
+                            val loaded = ListPageUiState(
+                                target = target,
+                                title = alb.title,
+                                subtitle = listOfNotNull(alb.artists.takeIf { s -> s.isNotEmpty() }, alb.year?.toString()).joinToString(" • "),
+                                covers = listOfNotNull(alb.cover),
+                                tracks = tracks,
+                                album = alb,
+                            )
                             it.copy(
-                                listPage = ListPageUiState(
-                                    target = target,
-                                    title = alb.title,
-                                    subtitle = listOfNotNull(alb.artists.takeIf { s -> s.isNotEmpty() }, alb.year?.toString()).joinToString(" • "),
-                                    covers = listOfNotNull(alb.cover),
-                                    tracks = tracks,
-                                    album = alb,
-                                ),
+                                listPage = loaded.copy(filterQuery = it.listPage.filterQuery),
+                                cachedListPages = it.cachedListPages.putBounded(target, loaded),
                             )
                         }
                     }.onFailure { setListError(it.message, target) }
@@ -310,21 +359,23 @@ internal class PagesController(
                                 } else {
                                     pl.covers
                                 }
+                                val loaded = ListPageUiState(
+                                    target = target,
+                                    title = pl.title,
+                                    subtitle = pl.description.ifEmpty { pl.owner },
+                                    covers = resolvedCovers,
+                                    tracks = tracks,
+                                    playlist = pl,
+                                    isOwnPlaylist = pUid == uid && !pl.generated && pKind != "3" && pl.kind != "3",
+                                )
                                 it.copy(
                                     likesCover = if (isLikesPlaylist && pUid == uid) {
                                         resolvedCovers.firstOrNull() ?: it.likesCover
                                     } else {
                                         it.likesCover
                                     },
-                                    listPage = ListPageUiState(
-                                        target = target,
-                                        title = pl.title,
-                                        subtitle = pl.description.ifEmpty { pl.owner },
-                                        covers = resolvedCovers,
-                                        tracks = tracks,
-                                        playlist = pl,
-                                        isOwnPlaylist = pUid == uid && !pl.generated && pKind != "3" && pl.kind != "3",
-                                    ),
+                                    listPage = loaded.copy(filterQuery = it.listPage.filterQuery),
+                                    cachedListPages = it.cachedListPages.putBounded(target, loaded),
                                 )
                             }
                         }.onFailure { setListError(it.message, target) }
@@ -335,7 +386,8 @@ internal class PagesController(
 
                 target.startsWith("artist-tracks:") -> {
                     val id = target.removePrefix("artist-tracks:")
-                    val cachedArtist = store._state.value.artistPage.data?.takeIf { it.id == id }
+                    val cachedArtist = (store._state.value.artistPage.data?.takeIf { it.id == id }
+                        ?: store._state.value.cachedArtistPages[id]?.data)
                     val artistInfo = if (cachedArtist?.cover != null && cachedArtist.name.isNotBlank()) {
                         cachedArtist.name to cachedArtist.cover
                     } else {
@@ -347,14 +399,46 @@ internal class PagesController(
                         val resolvedCover = artistInfo?.second?.takeIf { it.isNotBlank() }
                             ?: tracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
                         store._state.update {
+                            val loaded = ListPageUiState(
+                                target = target,
+                                title = resolvedTitle,
+                                subtitle = Fmt.tracksWord(tracks.size.toLong()),
+                                covers = listOfNotNull(resolvedCover),
+                                tracks = tracks,
+                            )
                             it.copy(
-                                listPage = ListPageUiState(
-                                    target = target,
-                                    title = resolvedTitle,
-                                    subtitle = Fmt.tracksWord(tracks.size.toLong()),
-                                    covers = listOfNotNull(resolvedCover),
-                                    tracks = tracks,
-                                ),
+                                listPage = loaded.copy(filterQuery = it.listPage.filterQuery),
+                                cachedListPages = it.cachedListPages.putBounded(target, loaded),
+                            )
+                        }
+                    }.onFailure { setListError(it.message, target) }
+                }
+
+                target.startsWith("artist-familiar:") -> {
+                    val id = target.removePrefix("artist-familiar:")
+                    val cachedArtist = (store._state.value.artistPage.data?.takeIf { it.id == id }
+                        ?: store._state.value.cachedArtistPages[id]?.data)
+                    val artistInfo = if (cachedArtist?.cover != null && cachedArtist.name.isNotBlank()) {
+                        cachedArtist.name to cachedArtist.cover
+                    } else {
+                        store.api.artistBrief(id).getOrNull()?.first?.let { it.name to it.cover }
+                    }
+                    store.api.artistFamiliar(id).onSuccess { tracks ->
+                        if (store._state.value.listPage.target != target) return@onSuccess
+                        val resolvedTitle = fallbackTitle.ifBlank { artistInfo?.first.orEmpty() }.ifBlank { store.strings.familiarToYou }
+                        val resolvedCover = artistInfo?.second?.takeIf { it.isNotBlank() }
+                            ?: tracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
+                        store._state.update {
+                            val loaded = ListPageUiState(
+                                target = target,
+                                title = resolvedTitle,
+                                subtitle = Fmt.tracksWord(tracks.size.toLong()),
+                                covers = listOfNotNull(resolvedCover),
+                                tracks = tracks,
+                            )
+                            it.copy(
+                                listPage = loaded.copy(filterQuery = it.listPage.filterQuery),
+                                cachedListPages = it.cachedListPages.putBounded(target, loaded),
                             )
                         }
                     }.onFailure { setListError(it.message, target) }
@@ -368,7 +452,13 @@ internal class PagesController(
     private fun setListError(msg: String?, expectedTarget: String? = null) {
         store._state.update {
             if (expectedTarget != null && it.listPage.target != expectedTarget) return@update it
-            it.copy(listPage = it.listPage.copy(loading = false, error = msg ?: store.strings.loadingError))
+            val hasContent = it.listPage.tracks.isNotEmpty() || it.listPage.dislikedArtists.isNotEmpty()
+            it.copy(
+                listPage = it.listPage.copy(
+                    loading = false,
+                    error = if (hasContent) null else (msg ?: store.strings.loadingError),
+                ),
+            )
         }
     }
 
@@ -391,14 +481,95 @@ internal class PagesController(
 
     fun loadArtist(id: String) {
         artistJob?.cancel()
-        store._state.update { it.copy(artistPage = ArtistPageUiState(id = id, loading = true)) }
+        val cached = store._state.value.cachedArtistPages[id]?.takeIf { it.data != null }
+        store._state.update {
+            if (cached != null) {
+                it.copy(
+                    artistPage = cached.copy(loading = false, error = null),
+                    cachedArtistPages = it.cachedArtistPages.putBounded(id, cached),
+                )
+            } else {
+                it.copy(artistPage = ArtistPageUiState(id = id, loading = true))
+            }
+        }
         artistJob = store.scope.launch {
             store.api.artistFull(id).onSuccess { full ->
-                if (store._state.value.artistPage.id != id) return@onSuccess
-                store._state.update { it.copy(artistPage = ArtistPageUiState(id = id, data = full)) }
+                val loaded = ArtistPageUiState(id = id, data = full)
+                store._state.update {
+                    val nextCached = it.cachedArtistPages.putBounded(id, loaded)
+                    if (it.artistPage.id != id) {
+                        it.copy(cachedArtistPages = nextCached)
+                    } else {
+                        it.copy(artistPage = loaded, cachedArtistPages = nextCached)
+                    }
+                }
             }.onFailure { err ->
-                if (store._state.value.artistPage.id != id) return@onFailure
-                store._state.update { it.copy(artistPage = ArtistPageUiState(id = id, error = err.message)) }
+                store._state.update {
+                    if (it.artistPage.id != id) return@update it
+                    if (it.artistPage.data != null) {
+                        it.copy(artistPage = it.artistPage.copy(loading = false, error = null))
+                    } else {
+                        it.copy(artistPage = ArtistPageUiState(id = id, error = err.message))
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadArtistFamiliar(artistId: String, artistName: String = "") {
+        artistFamiliarJob?.cancel()
+        val cached = store._state.value.cachedArtistFamiliar[artistId]
+        val resolvedName = artistName.ifBlank { cached?.artistName.orEmpty() }
+        store._state.update {
+            if (cached != null) {
+                val hydrated = cached.copy(artistName = resolvedName, loading = false, error = null)
+                it.copy(
+                    artistFamiliar = hydrated,
+                    cachedArtistFamiliar = it.cachedArtistFamiliar.putBounded(artistId, hydrated),
+                )
+            } else {
+                it.copy(
+                    artistFamiliar = ArtistFamiliarUiState(
+                        artistId = artistId,
+                        artistName = resolvedName,
+                        loading = true,
+                    ),
+                )
+            }
+        }
+        artistFamiliarJob = store.scope.launch {
+            store.api.artistFamiliarDetailed(artistId).onSuccess { data ->
+                val loaded = ArtistFamiliarUiState(
+                    artistId = artistId,
+                    artistName = resolvedName,
+                    loading = false,
+                    error = null,
+                    collectionTracks = data.collectionTracks,
+                    collectionAlbums = data.collectionAlbums,
+                    waveTracks = data.waveTracks,
+                )
+                store._state.update {
+                    val nextCached = it.cachedArtistFamiliar.putBounded(artistId, loaded)
+                    if (it.artistFamiliar.artistId != artistId) {
+                        it.copy(cachedArtistFamiliar = nextCached)
+                    } else {
+                        it.copy(artistFamiliar = loaded, cachedArtistFamiliar = nextCached)
+                    }
+                }
+            }.onFailure { err ->
+                store._state.update { st ->
+                    if (st.artistFamiliar.artistId != artistId) return@update st
+                    val cur = st.artistFamiliar
+                    val hasContent = cur.collectionTracks.isNotEmpty() ||
+                        cur.collectionAlbums.isNotEmpty() ||
+                        cur.waveTracks.isNotEmpty()
+                    st.copy(
+                        artistFamiliar = cur.copy(
+                            loading = false,
+                            error = if (hasContent) null else (err.message ?: store.strings.loadingError),
+                        ),
+                    )
+                }
             }
         }
     }
@@ -534,6 +705,16 @@ internal class PagesController(
             }
             skeletonResult.onSuccess { skeleton ->
                 val initialBlocks = skeleton.inline
+                val pendingQuery = if (skeletonId == "non_music") {
+                    pendingNonMusicTabQuery?.also { pendingNonMusicTabQuery = null }
+                } else {
+                    null
+                }
+                val initialSelectedTab = if (pendingQuery != null && skeleton.tabs.isNotEmpty()) {
+                    findLandingTabIndex(skeleton.tabs, pendingQuery)
+                } else {
+                    skeleton.selected.coerceAtLeast(0)
+                }
                 store._state.update {
                     it.copy(
                         landings = it.landings + (
@@ -541,7 +722,7 @@ internal class PagesController(
                                 skeletonId = skeletonId,
                                 skeleton = skeleton,
                                 blocks = initialBlocks,
-                                selectedTab = skeleton.selected.coerceAtLeast(0),
+                                selectedTab = initialSelectedTab,
                                 loading = false,
                             )
                             ),
@@ -564,6 +745,9 @@ internal class PagesController(
                     }
                 }
             }.onFailure { err ->
+                if (skeletonId == "non_music") {
+                    pendingNonMusicTabQuery = null
+                }
                 store._state.update {
                     it.copy(
                         landings = it.landings + (
@@ -580,66 +764,142 @@ internal class PagesController(
     }
 
     fun selectLandingTab(skeletonId: String, tabIndex: Int) {
+        if (skeletonId == "non_music") {
+            pendingNonMusicTabQuery = null
+        }
         store._state.update { st ->
             val cur = st.landings[skeletonId] ?: return@update st
             st.copy(landings = st.landings + (skeletonId to cur.copy(selectedTab = tabIndex)))
         }
     }
 
+    fun openNonMusicPodcasts() {
+        val tabs = store._state.value.landings["non_music"]?.skeleton?.tabs.orEmpty()
+        if (tabs.isNotEmpty()) {
+            pendingNonMusicTabQuery = null
+            selectLandingTab("non_music", findLandingTabIndex(tabs, "подкаст"))
+        } else {
+            pendingNonMusicTabQuery = "подкаст"
+        }
+        store.navigate(AppRoute.NonMusic)
+    }
+
+    private fun findLandingTabIndex(tabs: List<LandingTab>, query: String): Int {
+        if (tabs.isEmpty()) return 0
+        val idx = tabs.indexOfFirst { tab ->
+            tab.title.contains(query, ignoreCase = true) ||
+                tab.title.contains("podcast", ignoreCase = true) ||
+                tab.id.contains(query, ignoreCase = true) ||
+                tab.id.contains("podcast", ignoreCase = true)
+        }
+        return when {
+            idx >= 0 -> idx
+            tabs.size > 1 -> 1
+            else -> 0
+        }
+    }
+
     fun loadCollectionSection(block: String, title: String) {
         val existing = store._state.value.collectionSection
-        if (existing.block == block && existing.tabs.isNotEmpty() && !existing.loading) return
-        val fallbackTabs: List<Pair<String, List<Card>>> = store._state.value.collection.data?.let { col ->
-            if (block.startsWith("albums")) {
-                col.albumTabs.map { (tabTitle, albums) ->
-                    tabTitle to albums.map { alb ->
-                        Card(
-                            title = alb.title,
-                            subtitle = alb.artists,
-                            year = alb.year?.toString().orEmpty(),
-                            covers = listOfNotNull(alb.cover),
-                            target = ApiTarget.album(alb.id),
-                            kind = alb.kind,
-                        )
+        if (existing.block == block && existing.loading) return
+        val resolvedTitle = if (block == "new-releases") title.ifBlank { "Новые релизы" } else title
+        val isCustomSection = block == "liked-clips" || block == "new-releases"
+        val cached = store._state.value.cachedCollectionSections[block]?.takeIf {
+            it.tabs.isNotEmpty() || isCustomSection
+        }
+        val fallbackTabs: List<Pair<String, List<Card>>> = if (isCustomSection) {
+            emptyList()
+        } else {
+            store._state.value.collection.data?.let { col ->
+                if (block.startsWith("albums")) {
+                    col.albumTabs.map { (tabTitle, albums) ->
+                        tabTitle to albums.map { alb ->
+                            Card(
+                                title = alb.title,
+                                subtitle = alb.artists,
+                                year = alb.year?.toString().orEmpty(),
+                                covers = listOfNotNull(alb.cover),
+                                target = ApiTarget.album(alb.id),
+                                kind = alb.kind,
+                            )
+                        }
+                    }
+                } else {
+                    col.playlistTabs.map { (tabTitle, playlists) ->
+                        tabTitle to playlists.map { pl ->
+                            Card(
+                                title = pl.title,
+                                subtitle = if (pl.trackCount > 0) com.yawave.app.network.Fmt.tracksWord(pl.trackCount) else pl.owner,
+                                covers = pl.covers,
+                                target = ApiTarget.playlist(pl.uid, pl.kind),
+                                kind = "playlist",
+                            )
+                        }
                     }
                 }
-            } else {
-                col.playlistTabs.map { (tabTitle, playlists) ->
-                    tabTitle to playlists.map { pl ->
-                        Card(
-                            title = pl.title,
-                            subtitle = if (pl.trackCount > 0) com.yawave.app.network.Fmt.tracksWord(pl.trackCount) else pl.owner,
-                            covers = pl.covers,
-                            target = ApiTarget.playlist(pl.uid, pl.kind),
-                            kind = "playlist",
-                        )
-                    }
-                }
-            }
-        }.orEmpty()
+            }.orEmpty()
+        }
         store._state.update {
-            it.copy(
-                collectionSection = CollectionSectionUiState(
-                    block = block,
-                    title = title,
-                    tabs = fallbackTabs,
-                    selectedTab = 0,
-                    loading = true,
+            if (cached != null) {
+                val hydrated = cached.copy(
+                    title = resolvedTitle.ifBlank { cached.title },
+                    loading = false,
                     error = null,
-                ),
-            )
+                )
+                it.copy(
+                    collectionSection = hydrated,
+                    cachedCollectionSections = it.cachedCollectionSections.putBounded(block, hydrated),
+                )
+            } else {
+                it.copy(
+                    collectionSection = CollectionSectionUiState(
+                        block = block,
+                        title = resolvedTitle,
+                        tabs = fallbackTabs,
+                        selectedTab = 0,
+                        loading = true,
+                        error = null,
+                    ),
+                )
+            }
         }
         store.scope.launch {
-            store.api.collectionTabs(block).onSuccess { loadedTabs ->
+            val result = when (block) {
+                "liked-clips" -> {
+                    val uid = store._state.value.uid
+                    if (uid.isEmpty()) {
+                        Result.success(emptyList())
+                    } else {
+                        store.api.likedClips(uid).map { clips ->
+                            if (clips.isEmpty()) emptyList() else listOf(title.ifBlank { store.strings.clipsTitle } to clips)
+                        }
+                    }
+                }
+                "new-releases" -> {
+                    store.api.newReleases().map { cards ->
+                        if (cards.isEmpty()) emptyList() else listOf(resolvedTitle to cards)
+                    }
+                }
+                else -> store.api.collectionTabs(block)
+            }
+            result.onSuccess { loadedTabs ->
                 store._state.update { st ->
-                    if (st.collectionSection.block != block) return@update st
-                    st.copy(
-                        collectionSection = st.collectionSection.copy(
-                            tabs = if (loadedTabs.isNotEmpty()) loadedTabs else st.collectionSection.tabs,
-                            loading = false,
-                            error = null,
-                        ),
+                    val currentOrCached = if (st.collectionSection.block == block) {
+                        st.collectionSection
+                    } else {
+                        st.cachedCollectionSections[block] ?: CollectionSectionUiState(block = block, title = resolvedTitle)
+                    }
+                    val updated = currentOrCached.copy(
+                        tabs = if (loadedTabs.isNotEmpty() || isCustomSection) loadedTabs else currentOrCached.tabs,
+                        loading = false,
+                        error = null,
                     )
+                    val nextCached = st.cachedCollectionSections.putBounded(block, updated)
+                    if (st.collectionSection.block != block) {
+                        st.copy(cachedCollectionSections = nextCached)
+                    } else {
+                        st.copy(collectionSection = updated, cachedCollectionSections = nextCached)
+                    }
                 }
             }.onFailure { err ->
                 store._state.update { st ->

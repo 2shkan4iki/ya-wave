@@ -9,9 +9,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import com.yawave.app.network.YaMusicApi
+import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.SystemMediaAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import java.awt.AWTEvent
 import java.awt.GraphicsEnvironment
@@ -46,6 +49,9 @@ internal actual fun PlatformMediaControlsEffect(
     metadata: PlatformMediaMetadata?,
     onAction: (SystemMediaAction, SystemMediaSource) -> Unit,
     onSeekToSec: (Float) -> Unit,
+    onToggleLike: () -> Unit,
+    stateFlow: StateFlow<AppUiState>?,
+    api: YaMusicApi?,
 ) {
     val currentOnAction by rememberUpdatedState(onAction)
     val latestMetadata by rememberUpdatedState(metadata)

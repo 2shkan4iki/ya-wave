@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.zIndex
 import kotlin.math.PI
@@ -355,6 +356,13 @@ fun SplashScreenVisual(
     )
 }
 
+internal fun computeSplashStageSize(maxWidth: Dp, maxHeight: Dp): Dp =
+    if (maxWidth < maxHeight) {
+        min(maxWidth * 0.92f, maxHeight * 0.65f)
+    } else {
+        min(maxWidth * 0.65f, maxHeight * 0.92f)
+    }
+
 /**
  * Draw-only renderer (zero recompositions per frame, zero `Modifier.blur` overhead) for locked 60/120fps playback.
  */
@@ -379,7 +387,7 @@ private fun SplashScreenVisual(
             },
         contentAlignment = Alignment.Center,
     ) {
-        val stageSize = min(maxWidth * 0.65f, maxHeight * 0.92f)
+        val stageSize = computeSplashStageSize(maxWidth, maxHeight)
 
         Canvas(modifier = Modifier.size(stageSize)) {
             val progress = progressProvider().coerceIn(0f, 1f)
