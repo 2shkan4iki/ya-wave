@@ -331,6 +331,8 @@ object EnStrings : AppStrings {
     override val settingsNetworkErrorLogs: String = "Error logs"
     override val settingsNetworkErrorLogsDesc: String = "Open the error log file without your Yandex token"
     override val errorLogEmpty: String = "No errors recorded."
+    override val settingsAutoDownloadListened: String = "Automatically download listened tracks"
+    override val settingsAutoDownloadListenedDesc: String = "Save tracks after listening to them in full"
     override val settingsDownloadSpeedLimit: String = "Download speed limit"
     override val settingsDownloadSpeedLimitDesc: String = "Maximum total track download speed"
     override val settingsDownloadSpeedUnlimited: String = "Unlimited"

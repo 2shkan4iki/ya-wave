@@ -331,6 +331,8 @@ object RuStrings : AppStrings {
     override val settingsNetworkErrorLogs: String = "Логи ошибок"
     override val settingsNetworkErrorLogsDesc: String = "Открыть файл лога ошибок без токена Яндекса"
     override val errorLogEmpty: String = "Ошибок не зафиксировано."
+    override val settingsAutoDownloadListened: String = "Автоскачивание прослушанных треков"
+    override val settingsAutoDownloadListenedDesc: String = "Сохранять треки после полного прослушивания"
     override val settingsDownloadSpeedLimit: String = "Ограничение скорости загрузки"
     override val settingsDownloadSpeedLimitDesc: String = "Максимальная общая скорость скачивания треков"
     override val settingsDownloadSpeedUnlimited: String = "Без ограничений"

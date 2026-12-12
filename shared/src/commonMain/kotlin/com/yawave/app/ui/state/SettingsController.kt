@@ -26,6 +26,11 @@ internal class SettingsController(
         store.setManualOfflineMode(enabled)
     }
 
+    fun setAutoDownloadListened(enabled: Boolean) {
+        store._state.update { it.copy(autoDownloadListened = enabled) }
+        store.persistSettingsNow()
+    }
+
     fun toggleSidebar() {
         store._state.update { it.copy(sidebarCollapsed = !it.sidebarCollapsed) }
         store.persistSettingsNow()

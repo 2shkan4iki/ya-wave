@@ -312,6 +312,7 @@ data class AppUiState(
     val queuedDownloadTrackIds: Set<String> = emptySet(),
     val downloadProgressByTrackId: Map<String, Float> = emptyMap(),
     val downloadSpeedLimitKbps: Int = 0,
+    val autoDownloadListened: Boolean = false,
     val offlineMode: Boolean = false,
     val manualOfflineMode: Boolean = false,
     val networkAvailable: Boolean = true,
