@@ -1,0 +1,38 @@
+# Compose's default rules already preserve Skiko JNI bindings and Kotlin serializers.
+# The desktop plugin does not load consumer rules embedded in dependency JARs.
+
+# OkHttp 5.5.1 selects these optional TLS providers only when explicitly installed.
+# The bundled JDK uses its built-in Jdk9Platform; Graal classes are native-image tooling.
+-dontwarn org.bouncycastle.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
+-dontwarn com.oracle.svm.core.annotate.**
+-dontwarn org.graalvm.nativeimage.**
+
+# Ktor 3.6.2: META-INF/proguard/ktor.pro.
+-keepclassmembers class io.ktor.** {
+    volatile <fields>;
+}
+-keepclassmembernames class io.ktor.** {
+    volatile <fields>;
+}
+-keep class io.ktor.client.engine.** implements io.ktor.client.HttpClientEngineContainer { *; }
+
+# Provider named by ktor-serialization-kotlinx-json's META-INF/services entry.
+-keep class * implements io.ktor.serialization.kotlinx.KotlinxSerializationExtensionProvider { *; }
+
+# Coil 3.6.3: META-INF/proguard/proguard-rules.pro and shrinker-rules.pro.
+-keep class coil3.util.DecoderServiceLoaderTarget { *; }
+-keep class coil3.util.FetcherServiceLoaderTarget { *; }
+-keep class coil3.util.ServiceLoaderComponentRegistry { *; }
+-keep class * implements coil3.util.DecoderServiceLoaderTarget { *; }
+-keep class * implements coil3.util.FetcherServiceLoaderTarget { *; }
+-keep class * extends coil3.target.GenericViewTarget { *; }
+
+# Coroutines 1.11.0 GC anchors, in addition to Compose's default coroutines rules.
+-keepclassmembers class kotlinx.coroutines.flow.ReadonlySharedFlow {
+    kotlinx.coroutines.Job job;
+}
+-keepclassmembers class kotlinx.coroutines.flow.ReadonlyStateFlow {
+    kotlinx.coroutines.Job job;
+}

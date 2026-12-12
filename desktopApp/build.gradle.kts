@@ -35,6 +35,13 @@ val desktopPackageVersion: String = run {
 compose.desktop {
     application {
         mainClass = "com.yawave.app.MainKt"
+        buildTypes.release.proguard {
+            // The optimizer emits unverifiable Okio bytecode; retain shrinking only.
+            optimize.set(false)
+            // Keep launcher arguments short even when the app is installed in a long path.
+            joinOutputJars.set(true)
+            configurationFiles.from(project.file("proguard-rules.pro"))
+        }
 
         nativeDistributions {
             targetFormats(
