@@ -66,6 +66,14 @@ kotlin {
         iosArm64(),
         iosSimulatorArm64()
     ).forEach { iosTarget ->
+        iosTarget.compilations.configureEach {
+            compileTaskProvider.configure {
+                compilerOptions.optIn.addAll(
+                    "kotlinx.cinterop.ExperimentalForeignApi",
+                    "kotlinx.cinterop.BetaInteropApi",
+                )
+            }
+        }
         iosTarget.binaries.framework {
             baseName = "Shared"
             isStatic = true
@@ -126,10 +134,6 @@ kotlin {
         }
         jvmMain.dependencies {
             implementation(libs.ktor.client.okhttp)
-        }
-        iosMain {
-            languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi")
-            languageSettings.optIn("kotlinx.cinterop.BetaInteropApi")
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
