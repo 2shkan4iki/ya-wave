@@ -128,6 +128,10 @@ object RuStrings : AppStrings {
     override val listenersPerMonthLabel: String = "слушателей за месяц"
 
     override val myWave: String = "Моя волна"
+    override val offlineWave = "Волна офлайн"
+    override val offlineWaveEmpty = "Скачайте музыку, чтобы слушать Мою волну без интернета"
+    override val offlineWavePersonalOnly = "Офлайн доступна только Моя волна"
+    override val offlineWaveTuningUnavailable = "Настройки волны доступны с интернетом"
     override val myWaveForTwo: String = "Моя волна на двоих"
     override val myWaveByTrack: String = "Моя волна по треку"
     override val myWaveByAlbum: String = "Моя волна по альбому"
@@ -333,6 +337,13 @@ object RuStrings : AppStrings {
     override val settingsDownloadSpeedLimit: String = "Ограничение скорости загрузки"
     override val settingsDownloadSpeedLimitDesc: String = "Максимальная общая скорость скачивания треков"
     override val settingsDownloadSpeedUnlimited: String = "Без ограничений"
+    override val settingsAutoWaveDownloads: String = "Скачивать Мою волну автоматически"
+    override val settingsAutoLikedDownloads: String = "Скачивать любимые треки автоматически"
+    override val settingsOfflineReserveDesc: String = "Сохранять музыку для прослушивания без интернета"
+    override val settingsOfflineReserveQuota: String = "Место для автоматических загрузок"
+    override val settingsOfflineReserveQuotaDesc: String = "Общий лимит для Моей волны и любимых треков. Ручные загрузки сохраняются отдельно"
+    override fun formatOfflineReserveQuota(bytes: Long): String =
+        if (bytes >= 1_000_000_000L && bytes % 1_000_000_000L == 0L) "${bytes / 1_000_000_000L} ГБ" else "${bytes / 1_000_000L} МБ"
     override fun formatDownloadSpeedLimit(kbps: Int): String = when {
         kbps <= 0 -> settingsDownloadSpeedUnlimited
         kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} МБ/с"

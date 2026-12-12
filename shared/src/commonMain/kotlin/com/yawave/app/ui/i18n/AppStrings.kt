@@ -155,6 +155,10 @@ interface AppStrings {
     val waveSettingsTitle: String
     val waveSettingsLoadFailed: String
     val waveStartFailed: String
+    val offlineWave: String
+    val offlineWaveEmpty: String
+    val offlineWavePersonalOnly: String
+    val offlineWaveTuningUnavailable: String
     val waveNextLoadFailed: String
     val waveForTwoCreateFailed: String
     fun waveForTwoInvite(id: String): String
@@ -333,6 +337,12 @@ interface AppStrings {
     val settingsDownloadSpeedLimitDesc: String
     val settingsDownloadSpeedUnlimited: String
     fun formatDownloadSpeedLimit(kbps: Int): String
+    val settingsAutoWaveDownloads: String
+    val settingsAutoLikedDownloads: String
+    val settingsOfflineReserveDesc: String
+    val settingsOfflineReserveQuota: String
+    val settingsOfflineReserveQuotaDesc: String
+    fun formatOfflineReserveQuota(bytes: Long): String
 
     // Hotkeys
     fun hotkeyLabel(action: HotkeyAction): String

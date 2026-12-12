@@ -33,6 +33,7 @@ enum class RepeatMode { Off, All, One }
 enum class PlayerSidePanel { None, Queue, Lyrics, Similar }
 
 enum class WaveAnimationStyle { Original, Aura }
+enum class WavePlaybackMode { Online, Offline }
 
 enum class ThemeMode { System, Light, Dark }
 
@@ -71,6 +72,8 @@ data class PlayerUiState(
 
 @Immutable
 data class WaveUiState(
+    val playbackMode: WavePlaybackMode = WavePlaybackMode.Online,
+    val offlineCandidateCount: Int = 0,
     val wheel: List<WheelItem> = emptyList(),
     val selectedWheelIndex: Int = 0,
     val settingGroups: List<WaveSettingGroup> = emptyList(),
@@ -239,6 +242,7 @@ enum class NavDirection {
 
 @Immutable
 data class AppUiState(
+    val offlineWaveSettings: com.yawave.app.offline.OfflineWaveSettings = com.yawave.app.offline.OfflineWaveSettings(),
     val route: AppRoute = AppRoute.Wave,
     val previousRoute: AppRoute? = null,
     val navDirection: NavDirection = NavDirection.Tab,

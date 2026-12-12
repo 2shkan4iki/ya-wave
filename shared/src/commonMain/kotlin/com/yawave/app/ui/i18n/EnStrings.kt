@@ -128,6 +128,10 @@ object EnStrings : AppStrings {
     override val listenersPerMonthLabel: String = "monthly listeners"
 
     override val myWave: String = "My Vibe"
+    override val offlineWave = "Offline Vibe"
+    override val offlineWaveEmpty = "Download music to listen to My Vibe offline"
+    override val offlineWavePersonalOnly = "Only My Vibe is available offline"
+    override val offlineWaveTuningUnavailable = "Vibe settings require an internet connection"
     override val myWaveForTwo: String = "My Vibe for Two"
     override val myWaveByTrack: String = "My Vibe by track"
     override val myWaveByAlbum: String = "My Vibe by album"
@@ -333,6 +337,13 @@ object EnStrings : AppStrings {
     override val settingsDownloadSpeedLimit: String = "Download speed limit"
     override val settingsDownloadSpeedLimitDesc: String = "Maximum total track download speed"
     override val settingsDownloadSpeedUnlimited: String = "Unlimited"
+    override val settingsAutoWaveDownloads: String = "Download My Vibe automatically"
+    override val settingsAutoLikedDownloads: String = "Download liked tracks automatically"
+    override val settingsOfflineReserveDesc: String = "Save music for listening without an internet connection"
+    override val settingsOfflineReserveQuota: String = "Automatic downloads storage"
+    override val settingsOfflineReserveQuotaDesc: String = "Shared limit for My Vibe and liked tracks. Manual downloads are kept separately"
+    override fun formatOfflineReserveQuota(bytes: Long): String =
+        if (bytes >= 1_000_000_000L && bytes % 1_000_000_000L == 0L) "${bytes / 1_000_000_000L} GB" else "${bytes / 1_000_000L} MB"
     override fun formatDownloadSpeedLimit(kbps: Int): String = when {
         kbps <= 0 -> settingsDownloadSpeedUnlimited
         kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} MB/s"

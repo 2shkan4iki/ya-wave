@@ -1,0 +1,166 @@
+package com.yawave.app.ui.state
+
+import com.yawave.app.network.OfflineMusicStore
+import com.yawave.app.network.model.Track
+import com.yawave.app.network.model.WAVE
+import com.yawave.app.offline.ShuffleOfflineRecommender
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** The local source never changes the API's global network policy. */
+internal class OfflineWaveController(private val store: AppStore) {
+    private val recommender by lazy {
+        ShuffleOfflineRecommender(store.offlineWaveStorage, store._state.value.uid)
+    }
+    private val failedFiles = mutableMapOf<String, String?>()
+    private var pendingAdvancePauseGeneration = 0L
+
+    private fun candidates(): List<Track> {
+        val state = store._state.value
+        return (store.offlineWaveCandidates?.invoke()
+            ?: OfflineMusicStore.loadIndex(state.uid).filter { OfflineMusicStore.localFilePath(it.id, state.uid) != null }.map { it.toTrack() })
+            .asSequence()
+            .filter { track ->
+                (track.id !in failedFiles || failedFiles[track.id] != OfflineMusicStore.localFilePath(track.id, state.uid)) && !track.isNonMusic() &&
+                    track.id !in state.dislikedTrackIds &&
+                    (state.allowExplicit || !track.explicit) &&
+                    track.allArtists().none { it.id in state.dislikedArtistIds }
+            }.toList()
+    }
+
+    fun canPlay(trackId: String): Boolean = candidates().any { it.id == trackId }
+
+    private suspend fun nextCandidate(excludedId: String? = null): Pair<Track?, Int> {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val pool = candidates()
+            val next = recommender.next(pool, if (pool.size > 1) setOfNotNull(excludedId) else emptySet())
+            val latest = candidates()
+            if (next == null) {
+                if (latest.isEmpty()) return null to 0
+                continue
+            }
+            val available = latest.firstOrNull { it.id == next.id }
+            if (available != null) return available to latest.size
+        }
+    }
+
+    fun replaceTailAndAdvance() {
+        val player = store._state.value.player
+        store._state.update { it.copy(player = it.player.copy(queue = player.queue.take(player.index + 1))) }
+        refill(advance = true)
+    }
+
+    fun start(station: String, keepCurrent: Boolean = false, advance: Boolean = false) {
+        if (station != WAVE || store._state.value.uid.isBlank()) {
+            val error = if (station != WAVE) store.strings.offlineWavePersonalOnly else store.strings.authRequired
+            store._state.update { it.copy(wave = it.wave.copy(loading = false, error = error)) }
+            return
+        }
+        store.wavePlayJob?.cancel()
+        store.waveMoreJob?.cancel()
+        val generation = ++store.waveGeneration
+        val pauseGeneration = store.playbackPauseGeneration
+        store.activeWaveStation = WAVE
+        store.activeWaveSessionId = ""
+        store.pendingWaveFeedbacks.clear()
+        store.pendingWaveAdvance = false
+        store._state.update { it.copy(wave = it.wave.copy(
+            playbackMode = WavePlaybackMode.Offline, activeStation = WAVE, sessionId = "",
+            loading = true, error = null,
+        )) }
+        store.wavePlayJob = store.scope.launch {
+            try {
+                val current = store._state.value.player.currentTrack
+                val (chosen, candidateCount) = nextCandidate(current?.id.takeIf { keepCurrent })
+                if (generation != store.waveGeneration) return@launch
+                store._state.update { it.copy(wave = it.wave.copy(offlineCandidateCount = candidateCount, loading = false)) }
+                if (chosen == null) {
+                    store._state.update { it.copy(
+                        wave = it.wave.copy(error = store.strings.offlineWaveEmpty),
+                        player = if (keepCurrent && !advance) it.player else it.player.copy(isPlaying = false),
+                    ) }
+                    if (!keepCurrent || advance) store.stopUnavailablePlayback()
+                    return@launch
+                }
+                if (keepCurrent && current != null && store._state.value.player.isWaveQueue) {
+                    val p = store._state.value.player
+                    val queue = p.queue.take(p.index + 1) + chosen
+                    store._state.update { it.copy(player = it.player.copy(queue = queue), wave = it.wave.copy(tracks = queue)) }
+                    if (advance && pauseGeneration == store.playbackPauseGeneration) store.selectQueueIndex(p.index + 1)
+                } else {
+                    store._state.update { it.copy(wave = it.wave.copy(tracks = listOf(chosen))) }
+                    store.playQueueInternal(listOf(chosen), sourceTitle = store.strings.myWave,
+                        sourceHeader = store.strings.offlineWave, sourceTarget = "station:$WAVE", isWave = true)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (generation == store.waveGeneration) store._state.update { it.copy(
+                    wave = it.wave.copy(loading = false, error = error.message ?: store.strings.waveStartFailed),
+                ) }
+                if (generation == store.waveGeneration && (!keepCurrent || advance)) {
+                    store._state.update { it.copy(player = it.player.copy(isPlaying = false)) }
+                    store.stopUnavailablePlayback()
+                }
+            }
+        }
+    }
+
+    fun refill(advance: Boolean) {
+        val p = store._state.value.player
+        if (!p.isWaveQueue) return
+        if (advance) {
+            store.pendingWaveAdvance = true
+            pendingAdvancePauseGeneration = store.playbackPauseGeneration
+        }
+        if (store.waveMoreJob?.isActive == true) return
+        if (!advance && p.queue.lastIndex - p.index >= 1) return
+        val generation = store.waveGeneration
+        store.waveMoreJob = store.scope.launch {
+            try {
+                val (next, candidateCount) = nextCandidate()
+                if (generation != store.waveGeneration) return@launch
+                val current = store._state.value.player
+                if (next == null) {
+                    val shouldStop = store.pendingWaveAdvance
+                    store.pendingWaveAdvance = false
+                    store._state.update { it.copy(
+                        wave = it.wave.copy(error = store.strings.offlineWaveEmpty, offlineCandidateCount = 0),
+                        player = if (shouldStop) it.player.copy(isPlaying = false) else it.player,
+                    ) }
+                    if (shouldStop) store.stopUnavailablePlayback()
+                    return@launch
+                }
+                val newIndex = current.queue.size
+                store._state.update { it.copy(
+                    player = it.player.copy(queue = it.player.queue + next),
+                    wave = it.wave.copy(tracks = it.wave.tracks + next, offlineCandidateCount = candidateCount, error = null),
+                ) }
+                if (store.pendingWaveAdvance) {
+                    store.pendingWaveAdvance = false
+                    if (pendingAdvancePauseGeneration == store.playbackPauseGeneration) store.selectQueueIndex(newIndex)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val shouldStop = store.pendingWaveAdvance
+                if (generation == store.waveGeneration) store._state.update { it.copy(
+                    wave = it.wave.copy(loading = false, error = error.message ?: store.strings.waveNextLoadFailed),
+                    player = if (shouldStop) it.player.copy(isPlaying = false) else it.player,
+                ) }
+                if (generation == store.waveGeneration && shouldStop) store.stopUnavailablePlayback()
+            } finally {
+                if (generation == store.waveGeneration) store.pendingWaveAdvance = false
+            }
+        }
+    }
+
+    fun failed(trackId: String) {
+        failedFiles[trackId] = OfflineMusicStore.localFilePath(trackId, store._state.value.uid)
+        replaceTailAndAdvance()
+    }
+}

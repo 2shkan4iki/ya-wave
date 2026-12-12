@@ -26,8 +26,14 @@ import com.yawave.app.network.tracks
 import com.yawave.app.network.trailer
 import com.yawave.app.ui.components.isLikesTarget
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal class LibraryController(
     private val store: AppStore,
@@ -35,14 +41,30 @@ internal class LibraryController(
     private var trailerLoadGen: Long = 0L
     private var trailerLoadJob: Job? = null
     fun toggleLike(track: Track) {
+        store.reactionEditGeneration++
         val uid = store._state.value.uid
         val currentlyLiked = track.id in store._state.value.likedTrackIds
         store._state.update { st ->
             val next = st.likedTrackIds.toMutableSet()
             if (currentlyLiked) next.remove(track.id) else next.add(track.id)
-            st.copy(likedTrackIds = next)
+            st.copy(
+                likedTrackIds = next,
+                dislikedTrackIds = if (!currentlyLiked && store.offlineReactions != null) {
+                    st.dislikedTrackIds - track.id
+                } else st.dislikedTrackIds,
+                listPage = if (!currentlyLiked && store.offlineReactions != null && st.listPage.target == "dislikes") {
+                    st.listPage.copy(tracks = st.listPage.tracks.filterNot { it.id == track.id })
+                } else st.listPage,
+                cachedListPages = if (!currentlyLiked && store.offlineReactions != null) {
+                    st.cachedListPages["dislikes"]?.let { page ->
+                        st.cachedListPages + ("dislikes" to page.copy(tracks = page.tracks.filterNot { it.id == track.id }))
+                    } ?: st.cachedListPages
+                } else st.cachedListPages,
+            )
         }
         store.rebuildDownloadedPlaylistsForLikes()
+        store.recordWaveFeedback(if (currentlyLiked) "unlike" else "like", track)
+        if (persistTrackReaction(track)) return
         if (uid.isNotEmpty()) {
             store.scope.launch {
                 store.api.like(uid, track.fullId(), remove = currentlyLiked).onFailure {
@@ -58,6 +80,7 @@ internal class LibraryController(
     }
 
     fun toggleDislike(track: Track) {
+        store.reactionEditGeneration++
         val uid = store._state.value.uid
         val currentlyDisliked = track.id in store._state.value.dislikedTrackIds
         val wasOnDislikes = store._state.value.listPage.target == "dislikes"
@@ -89,10 +112,16 @@ internal class LibraryController(
             }
             st.copy(
                 dislikedTrackIds = next,
+                likedTrackIds = if (!currentlyDisliked && store.offlineReactions != null) {
+                    st.likedTrackIds - track.id
+                } else st.likedTrackIds,
                 listPage = nextListPage,
                 cachedListPages = nextCachedListPages,
             )
         }
+        if (store.offlineReactions != null) store.rebuildDownloadedPlaylistsForLikes()
+        store.recordWaveFeedback(if (currentlyDisliked) "undislike" else "dislike", track)
+        if (persistTrackReaction(track)) return
         if (uid.isNotEmpty()) {
             store.scope.launch {
                 store.api.dislike(uid, track.fullId(), remove = currentlyDisliked).onFailure { err ->
@@ -122,6 +151,42 @@ internal class LibraryController(
                 }
             }
         }
+    }
+
+    private fun persistTrackReaction(track: Track): Boolean {
+        val reactions = store.offlineReactions ?: return false
+        val state = store._state.value
+        val editGeneration = store.reactionEditGeneration
+        store.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val snapshot = withContext(NonCancellable) {
+                    reactions.record(
+                        trackId = track.id,
+                        trackFullId = track.fullId(),
+                        liked = track.id in state.likedTrackIds,
+                        disliked = track.id in state.dislikedTrackIds,
+                        baseLikedIds = state.likedTrackIds,
+                        baseDislikedIds = state.dislikedTrackIds,
+                    )
+                }
+                currentCoroutineContext().ensureActive()
+                if (editGeneration == store.reactionEditGeneration) {
+                    store._state.update { it.copy(
+                        likedTrackIds = snapshot.likedIds,
+                        dislikedTrackIds = snapshot.dislikedIds,
+                    ) }
+                    store.rebuildDownloadedPlaylistsForLikes()
+                    store.offlineReserve?.offerLikes(snapshot.likedIds)
+                }
+                if (!store._state.value.offlineMode) reactions.sync(store.api)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                store.showToast(error.message ?: store.strings.like)
+            }
+        }
+        return true
     }
 
     fun togglePin(target: String) {
@@ -223,6 +288,10 @@ internal class LibraryController(
 
     fun toggleLikeArtist(artistId: String, artistName: String = "") {
         if (artistId.isBlank()) return
+        if (store._state.value.offlineMode) {
+            store.showToast(store.strings.artistLikeUpdateFailed)
+            return
+        }
         val uid = store._state.value.uid
         val currentlyLiked = artistId in store._state.value.likedArtistIds
         val wasDisliked = artistId in store._state.value.dislikedArtistIds
@@ -240,6 +309,7 @@ internal class LibraryController(
         if (uid.isNotEmpty()) {
             store.scope.launch {
                 store.api.likeEntity(uid, "artists", artistId, remove = currentlyLiked).onSuccess {
+                    store.offlineReactions?.merge(serverDislikedArtistIds = store._state.value.dislikedArtistIds)
                     val label = artistName.ifBlank { store.strings.artist }
                     store.showToast(if (currentlyLiked) store.strings.artistRemovedFromCollection(label) else store.strings.artistAddedToCollection(label))
                 }.onFailure { err ->
@@ -258,6 +328,10 @@ internal class LibraryController(
 
     fun toggleDislikeArtist(artistId: String, artistName: String = "") {
         if (artistId.isBlank()) return
+        if (store._state.value.offlineMode) {
+            store.showToast(store.strings.artistDislikeUpdateFailed)
+            return
+        }
         val uid = store._state.value.uid
         val currentlyDisliked = artistId in store._state.value.dislikedArtistIds
         val wasLiked = artistId in store._state.value.likedArtistIds
@@ -303,6 +377,7 @@ internal class LibraryController(
         if (uid.isNotEmpty()) {
             store.scope.launch {
                 store.api.dislikeArtist(uid, artistId, remove = currentlyDisliked).onSuccess {
+                    store.offlineReactions?.merge(serverDislikedArtistIds = store._state.value.dislikedArtistIds)
                     val label = artistName.ifBlank { store.strings.artist }
                     store.showToast(if (currentlyDisliked) store.strings.artistUndisliked(label) else store.strings.artistDisliked(label))
                 }.onFailure { err ->

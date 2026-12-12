@@ -129,6 +129,7 @@ data class PersistedSettings(
     val lastSourceTarget: String = "",
     val lastIsWaveQueue: Boolean = false,
     val lastWaveStation: String = "",
+    val lastWaveOffline: Boolean = false,
     val lastQueue: List<PersistedTrack> = emptyList(),
     val lastQueueIndex: Int = 0,
     val hotkeys: Map<String, List<String>> = emptyMap(),

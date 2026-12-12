@@ -26,6 +26,19 @@ internal class SettingsController(
         store.setManualOfflineMode(enabled)
     }
 
+    fun setAutoWaveDownloads(enabled: Boolean) {
+        store.offlineReserve?.updateSettings { it.copy(autoWaveEnabled = enabled) }
+    }
+
+    fun setAutoLikedDownloads(enabled: Boolean) {
+        store.offlineReserve?.updateSettings { it.copy(autoLikesEnabled = enabled) }
+    }
+
+    fun setOfflineReserveQuota(bytes: Long) {
+        if (bytes <= 0L) return
+        store.offlineReserve?.updateSettings { it.copy(quotaBytes = bytes) }
+    }
+
     fun toggleSidebar() {
         store._state.update { it.copy(sidebarCollapsed = !it.sidebarCollapsed) }
         store.persistSettingsNow()
