@@ -12,6 +12,45 @@ import com.yawave.app.network.wheel
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+private const val WAVE_HISTORY_LIMIT = 64
+
+private data class RetainedWaveHistory(
+    val queue: List<Track>,
+    val index: Int,
+    val shuffleOrder: List<Int>,
+)
+
+private fun retainWaveHistory(player: PlayerUiState, shuffleOrder: List<Int>, limit: Int): RetainedWaveHistory {
+    if (!player.shuffle) {
+        val removeCount = (player.index - limit).coerceAtLeast(0)
+        val retainedQueue = if (removeCount > 0) player.queue.drop(removeCount) else player.queue
+        return RetainedWaveHistory(retainedQueue, player.index - removeCount, emptyList())
+    }
+    val currentPosition = shuffleOrder.indexOf(player.index)
+    val removeCount = (currentPosition - limit).coerceAtLeast(0)
+    // An incomplete order cannot establish which tracks have already played.
+    if (removeCount == 0 || shuffleOrder.size != player.queue.size ||
+        shuffleOrder.toSet() != player.queue.indices.toSet()
+    ) {
+        return RetainedWaveHistory(player.queue, player.index, shuffleOrder)
+    }
+    val removed = shuffleOrder.take(removeCount).toSet()
+    val newIndices = IntArray(player.queue.size) { -1 }
+    val retainedQueue = buildList {
+        player.queue.forEachIndexed { oldIndex, track ->
+            if (oldIndex !in removed) {
+                newIndices[oldIndex] = size
+                add(track)
+            }
+        }
+    }
+    return RetainedWaveHistory(
+        retainedQueue,
+        newIndices[player.index],
+        shuffleOrder.drop(removeCount).map { newIndices[it] },
+    )
+}
+
 internal class WaveController(
     private val store: AppStore,
 ) {
@@ -195,25 +234,29 @@ internal class WaveController(
                 if (batch.session.isNotEmpty()) {
                     store.activeWaveSessionId = batch.session
                 }
-                val oldSize = curPlayer.queue.size
+                var firstFreshIndex = curPlayer.queue.size
                 store._state.update { st ->
                     val pl = st.player
-                    val updatedQueue = pl.queue + freshTracks
+                    // Reserve one history slot for the current track when advancing on arrival.
+                    val historyLimit = WAVE_HISTORY_LIMIT - if (store.pendingWaveAdvance) 1 else 0
+                    val retained = retainWaveHistory(pl, store.shuffleOrder, historyLimit)
+                    firstFreshIndex = retained.queue.size
+                    val updatedQueue = retained.queue + freshTracks
                     if (pl.shuffle && store.shuffleOrder.isNotEmpty()) {
-                        store.shuffleOrder = store.shuffleOrder + (oldSize until updatedQueue.size)
+                        store.shuffleOrder = retained.shuffleOrder + (firstFreshIndex until updatedQueue.size)
                     }
                     st.copy(
                         likedTrackIds = if (batch.liked.isNotEmpty()) st.likedTrackIds + batch.liked else st.likedTrackIds,
                         wave = st.wave.copy(
                             sessionId = store.activeWaveSessionId,
-                            tracks = st.wave.tracks + freshTracks,
+                            tracks = updatedQueue,
                         ),
-                        player = pl.copy(queue = updatedQueue),
+                        player = pl.copy(queue = updatedQueue, index = retained.index),
                     )
                 }
                 if (store.pendingWaveAdvance) {
                     store.pendingWaveAdvance = false
-                    store.selectQueueIndex(oldSize)
+                    store.selectQueueIndex(firstFreshIndex)
                 }
             }.onFailure { err ->
                 if (reqGen != store.waveGeneration) return@onFailure
