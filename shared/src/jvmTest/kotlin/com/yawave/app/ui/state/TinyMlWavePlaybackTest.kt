@@ -195,62 +195,65 @@ class TinyMlWavePlaybackTest {
 
     @Test
     fun latestOnlineBatchWinsWhenBackgroundCapturesRunInReverseOrder() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val captures = mutableListOf<Runnable>()
-        val captureDispatcher = object : CoroutineDispatcher() {
-            override fun dispatch(context: CoroutineContext, block: Runnable) { captures += block }
-        }
-        val online = tracks(4)
-        val api = YaMusicApi(HttpClient(MockEngine.create {
-            this.dispatcher = dispatcher
-            addHandler { request ->
-                val path = request.url.encodedPath
-                val body = when {
-                    path.endsWith("/rotor/session/new") -> batch(online, listOf(1), "older-batch")
-                    path.endsWith("/rotor/session/online-session/tracks") -> batch(tracks(4), listOf(2), "newer-batch")
-                    path.endsWith("/download-info") -> "{\"result\":[]}"
-                    path == "/get-file-info" -> """
-                        {"result":{"downloadInfo":{"trackId":"${request.url.parameters["trackId"]}","codec":"mp3","url":"https://audio.example/online.mp3"}}}
-                    """.trimIndent()
-                    else -> "{\"result\":{}}"
+        for (latestData in listOf(listOf(2), null)) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val captures = mutableListOf<Runnable>()
+            val captureDispatcher = object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) { captures += block }
+            }
+            val online = tracks(4)
+            val api = YaMusicApi(HttpClient(MockEngine.create {
+                this.dispatcher = dispatcher
+                addHandler { request ->
+                    val path = request.url.encodedPath
+                    val body = when {
+                        path.endsWith("/rotor/session/new") -> batch(online, listOf(1), "older-batch")
+                        path.endsWith("/rotor/session/online-session/tracks") -> batch(tracks(4), latestData, "newer-batch")
+                        path.endsWith("/download-info") -> "{\"result\":[]}"
+                        path == "/get-file-info" -> """
+                            {"result":{"downloadInfo":{"trackId":"${request.url.parameters["trackId"]}","codec":"mp3","url":"https://audio.example/online.mp3"}}}
+                        """.trimIndent()
+                        else -> "{\"result\":{}}"
+                    }
+                    respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
                 }
-                respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
-            }
-        }))
-        val storage = InMemoryOfflineWaveStore()
-        val store = AppStore(
-            api, backgroundScope, AccountStatusResult(AccountInfo(uid = UID.toLong())), Player(),
-            offlineWaveStorage = storage, offlineReactionStorage = InMemoryOfflineReactionStorage(),
-            offlineWaveDispatcher = captureDispatcher,
-        )
-        try {
-            store.playWave(listOf("user:onyourwave"))
-            runCurrent()
-            val generation = store.waveGeneration
-            store.maybeFetchMoreWaveTracks(advanceOnArrival = true)
-            runCurrent()
-            assertEquals(generation, store.waveGeneration)
-            assertEquals(2, captures.size)
+            }))
+            val storage = InMemoryOfflineWaveStore()
+            val store = AppStore(
+                api, backgroundScope, AccountStatusResult(AccountInfo(uid = UID.toLong())), Player(),
+                offlineWaveStorage = storage, offlineReactionStorage = InMemoryOfflineReactionStorage(),
+                offlineWaveDispatcher = captureDispatcher,
+            )
+            try {
+                store.playWave(listOf("user:onyourwave"))
+                runCurrent()
+                val generation = store.waveGeneration
+                store.maybeFetchMoreWaveTracks(advanceOnArrival = true)
+                runCurrent()
+                assertEquals(generation, store.waveGeneration)
+                assertEquals(2, captures.size)
 
-            // Hold A, finish B, then release A: persisted metadata must still describe B.
-            val olderCapture = captures.removeAt(0)
-            while (captures.isNotEmpty()) {
-                captures.removeAt(0).run()
+                // Dispatch B before A; captures must still apply A before B, retaining
+                // A when B omits the optional payload.
+                val olderCapture = captures.removeAt(0)
+                while (captures.isNotEmpty()) {
+                    captures.removeAt(0).run()
+                    runCurrent()
+                }
+                assertTrue(storage.load(UID).serverData.isEmpty())
+                olderCapture.run()
                 runCurrent()
+                while (captures.isNotEmpty()) {
+                    captures.removeAt(0).run()
+                    runCurrent()
+                }
+                val saved = storage.load(UID)
+                assertEquals(latestData ?: listOf(1), saved.serverData)
+                assertEquals(if (latestData != null) "newer-batch" else "older-batch", saved.serverDataBatchId)
+            } finally {
+                store.release()
+                api.close()
             }
-            assertEquals(listOf(2), storage.load(UID).serverData)
-            olderCapture.run()
-            runCurrent()
-            while (captures.isNotEmpty()) {
-                captures.removeAt(0).run()
-                runCurrent()
-            }
-            val saved = storage.load(UID)
-            assertEquals(listOf(2), saved.serverData)
-            assertEquals("newer-batch", saved.serverDataBatchId)
-        } finally {
-            store.release()
-            api.close()
         }
     }
 
@@ -282,8 +285,8 @@ class TinyMlWavePlaybackTest {
         }
     }
 
-    private fun batch(tracks: List<Track>, serverData: List<Int>, batchId: String = "online-batch") = """
-        {"radioSessionId":"online-session","batchId":"$batchId","offlineRecommenderData":[${serverData.joinToString(",")}],"sequence":[
+    private fun batch(tracks: List<Track>, serverData: List<Int>?, batchId: String = "online-batch") = """
+        {"radioSessionId":"online-session","batchId":"$batchId",${serverData?.let { "\"offlineRecommenderData\":[${it.joinToString(",")}]," }.orEmpty()}"sequence":[
         ${tracks.joinToString(",") { """{"track":{"id":"${it.id}","title":"${it.title}","durationMs":180000}}""" }}
         ]}
     """.trimIndent()

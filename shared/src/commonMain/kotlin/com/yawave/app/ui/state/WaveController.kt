@@ -14,9 +14,8 @@ import com.yawave.app.network.waveSettings
 import com.yawave.app.network.wheel
 import com.yawave.app.offline.OfflineWaveProgramSync
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -26,7 +25,7 @@ internal class WaveController(
     private val offline = OfflineWaveController(store)
     private var programSyncUid: String? = null
     private var programSync: OfflineWaveProgramSync? = null
-    private val batchCaptureRevision = MutableStateFlow(0L)
+    private var batchCaptureJob: Job? = null
 
     private fun captureOnlineBatch(batch: Batch, station: String, uid: String, generation: Long) {
         if (station != WAVE || uid.isBlank() || uid != store._state.value.uid || generation != store.waveGeneration) return
@@ -41,13 +40,14 @@ internal class WaveController(
             },
             executionDispatcher = store.offlineWaveDispatcher,
         ).also { programSyncUid = uid; programSync = it }
-        // Assign order before dispatch: background jobs may start in reverse order.
-        val revision = batchCaptureRevision.updateAndGet { it + 1L }
-        store.scope.launch(store.offlineWaveDispatcher) {
+        // Preserve receipt order even if dispatch reverses it. A later batch without
+        // data must retain the payload from the preceding batch in the same session.
+        val previousCapture = batchCaptureJob
+        batchCaptureJob = store.scope.launch(store.offlineWaveDispatcher) {
             try {
+                previousCapture?.join()
                 sync.acceptBatch(batch, isCurrent = {
-                    batchCaptureRevision.value == revision &&
-                        store._state.value.uid == uid && generation == store.waveGeneration
+                    store._state.value.uid == uid && generation == store.waveGeneration
                 })
             } catch (cancelled: CancellationException) {
                 throw cancelled
