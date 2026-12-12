@@ -303,6 +303,7 @@ data class Batch(
     val liked: List<String>,
     val batchId: String,
     val session: String,
+    val offlineRecommenderData: List<Int>? = null,
 )
 
 data class Account(

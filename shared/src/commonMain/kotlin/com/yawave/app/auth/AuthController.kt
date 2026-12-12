@@ -5,13 +5,17 @@ import com.yawave.app.network.TokenPair
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.DeviceCodeResponse
+import com.yawave.app.offline.cancelOfflineReserveBackgroundWork
+import com.yawave.app.offline.refreshOfflineReserveBackgroundWork
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 
 sealed interface AuthUiState {
     data object CheckingSession : AuthUiState
@@ -31,11 +35,14 @@ class AuthController(
     private val storage: TokenStorage,
     private val platformName: String,
     private val scope: CoroutineScope,
+    private val openVerificationUrl: (String) -> Boolean = ::openBrowserUrl,
 ) {
     private val _state = MutableStateFlow<AuthUiState>(AuthUiState.CheckingSession)
     val state: StateFlow<AuthUiState> = _state.asStateFlow()
 
     private var currentSession: AuthSession? = null
+    private var sessionGeneration = 0L
+    private var restoreJob: Job? = null
     private var pollJob: Job? = null
 
     init {
@@ -43,10 +50,13 @@ class AuthController(
     }
 
     private fun restoreSession() {
-        scope.launch {
+        val generation = sessionGeneration
+        restoreJob = scope.launch {
+            if (!isCurrent(generation)) return@launch
             val saved = storage.loadSession()
             if (saved == null || saved.accessToken.isBlank()) {
                 _state.value = AuthUiState.LoggedOut()
+                cancelOfflineReserveBackgroundWork()
                 return@launch
             }
 
@@ -54,6 +64,7 @@ class AuthController(
             val cachedStatus = saved.accountStatus
             currentSession = saved
             _state.value = AuthUiState.Authenticated(cachedStatus ?: AccountStatusResult())
+            refreshOfflineReserveBackgroundWork()
             if (api.offlineMode) return@launch
 
             val now = currentEpochSeconds()
@@ -61,33 +72,38 @@ class AuthController(
 
             if (needsRefresh && !saved.refreshToken.isNullOrBlank()) {
                 val refreshed = tryRefresh(saved.refreshToken)
+                if (!isCurrent(generation)) return@launch
                 if (refreshed != null) {
-                    verifyAndApplySession(refreshed, saveOnSuccess = true)
+                    verifyAndApplySession(refreshed, saveOnSuccess = true, generation = generation)
                     return@launch
                 }
             }
 
             val statusResult = api.getAccountStatus(saved.accessToken)
+            if (!isCurrent(generation)) return@launch
             statusResult.fold(
                 onSuccess = { status ->
                     val updatedSession = saved.copy(accountStatus = status)
                     currentSession = updatedSession
                     storage.saveSession(updatedSession)
                     _state.value = AuthUiState.Authenticated(status)
+                    refreshOfflineReserveBackgroundWork()
                 },
                 onFailure = { err ->
                     val refresh = saved.refreshToken
                     if (!refresh.isNullOrBlank()) {
                         val refreshed = tryRefresh(refresh)
+                        if (!isCurrent(generation)) return@launch
                         if (refreshed != null) {
-                            verifyAndApplySession(refreshed, saveOnSuccess = true)
+                            verifyAndApplySession(refreshed, saveOnSuccess = true, generation = generation)
                             return@launch
                         }
                     }
-                    val msg = err.message.orEmpty()
                     if (isAuthenticationFailure(err)) {
                         storage.clearSession()
                         currentSession = null
+                        api.clearToken()
+                        cancelOfflineReserveBackgroundWork()
                         _state.value = AuthUiState.LoggedOut(
                             error = "Сессия истекла, войдите снова",
                         )
@@ -95,6 +111,7 @@ class AuthController(
                         currentSession = saved
                         api.setToken(saved.accessToken)
                         _state.value = AuthUiState.Authenticated(cachedStatus ?: AccountStatusResult())
+                        refreshOfflineReserveBackgroundWork()
                     }
                 },
             )
@@ -102,20 +119,23 @@ class AuthController(
     }
 
     fun startDeviceFlow() {
-        cancelDevicePolling()
+        val generation = cancelAuthenticationWork()
+        cancelOfflineReserveBackgroundWork()
         pollJob = scope.launch {
+            if (!isCurrent(generation)) return@launch
             _state.value = AuthUiState.LoggedOut(isLoading = true)
             val deviceId = storage.getOrCreateDeviceId()
             val codeResult = api.requestDeviceCode(
                 deviceId = deviceId,
                 deviceName = "YaWave ($platformName)",
             )
+            if (!isCurrent(generation)) return@launch
             val code = codeResult.getOrElse { err ->
                 _state.value = AuthUiState.LoggedOut(error = err.message ?: "Ошибка запроса кода")
                 return@launch
             }
 
-            openBrowserUrl(code.url)
+            openVerificationUrl(code.url)
             _state.value = AuthUiState.LoggedOut(deviceCode = code)
 
             var intervalSec = code.interval.coerceAtLeast(3).toLong()
@@ -124,11 +144,14 @@ class AuthController(
 
             while (elapsedSec < maxValidSec) {
                 delay(intervalSec * 1_000L)
+                if (!isCurrent(generation)) return@launch
                 elapsedSec += intervalSec
-                when (val poll = api.pollDeviceToken(code.deviceCode)) {
+                val poll = api.pollDeviceToken(code.deviceCode)
+                if (!isCurrent(generation)) return@launch
+                when (poll) {
                     is DevicePollResult.Authorized -> {
                         val session = poll.tokens.toAuthSession()
-                        verifyAndApplySession(session, saveOnSuccess = true)
+                        verifyAndApplySession(session, saveOnSuccess = true, generation = generation)
                         return@launch
                     }
                     DevicePollResult.Pending -> continue
@@ -145,20 +168,23 @@ class AuthController(
     }
 
     fun cancelDeviceFlow() {
-        cancelDevicePolling()
+        cancelAuthenticationWork()
+        restoreCurrentToken()
+        cancelOfflineReserveBackgroundWork()
         _state.value = AuthUiState.LoggedOut()
     }
 
     fun openVerificationPage(url: String) {
-        openBrowserUrl(url)
+        openVerificationUrl(url)
     }
 
     fun logout() {
-        cancelDevicePolling()
+        cancelAuthenticationWork()
         val tokenToRevoke = currentSession?.accessToken ?: storage.loadSession()?.accessToken
         storage.clearSession()
         currentSession = null
         api.clearToken()
+        cancelOfflineReserveBackgroundWork()
         _state.value = AuthUiState.LoggedOut()
 
         if (!tokenToRevoke.isNullOrBlank()) {
@@ -180,8 +206,10 @@ class AuthController(
         return api.refreshToken(refreshToken).getOrNull()?.toAuthSession()
     }
 
-    private suspend fun verifyAndApplySession(session: AuthSession, saveOnSuccess: Boolean) {
+    private suspend fun verifyAndApplySession(session: AuthSession, saveOnSuccess: Boolean, generation: Long) {
+        if (!isCurrent(generation)) return
         val result = api.getAccountStatus(session.accessToken)
+        if (!isCurrent(generation)) return
         result.fold(
             onSuccess = { status ->
                 val updatedSession = session.copy(accountStatus = status)
@@ -189,16 +217,21 @@ class AuthController(
                     storage.saveSession(updatedSession)
                 }
                 currentSession = updatedSession
+                api.setToken(updatedSession.accessToken)
                 _state.value = AuthUiState.Authenticated(status)
+                refreshOfflineReserveBackgroundWork()
             },
             onFailure = { err ->
                 val previous = currentSession
                 if (previous != null && !isAuthenticationFailure(err)) {
                     api.setToken(previous.accessToken)
                     _state.value = AuthUiState.Authenticated(previous.accountStatus ?: AccountStatusResult())
+                    refreshOfflineReserveBackgroundWork()
                 } else {
                     if (previous != null || !saveOnSuccess) storage.clearSession()
                     currentSession = null
+                    api.clearToken()
+                    cancelOfflineReserveBackgroundWork()
                     _state.value = AuthUiState.LoggedOut(
                         error = err.message ?: "Не удалось выполнить вход",
                     )
@@ -216,8 +249,28 @@ class AuthController(
         )
     }
 
-    private fun cancelDevicePolling() {
+    private fun cancelAuthenticationWork(): Long {
+        sessionGeneration++
+        restoreJob?.cancel()
+        restoreJob = null
         pollJob?.cancel()
         pollJob = null
+        return sessionGeneration
+    }
+
+    private suspend fun isCurrent(generation: Long): Boolean {
+        if (generation == sessionGeneration && currentCoroutineContext().isActive) return true
+        // getAccountStatus also applies its token internally, even when its caller was superseded.
+        restoreCurrentToken()
+        return false
+    }
+
+    private fun restoreCurrentToken() {
+        val session = currentSession
+        api.clearToken()
+        if (session != null) {
+            api.setToken(session.accessToken)
+            session.accountStatus?.plus?.let { api.setHasPlus(it.hasPlus) }
+        }
     }
 }

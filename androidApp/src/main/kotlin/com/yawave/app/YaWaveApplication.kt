@@ -4,6 +4,7 @@ import android.app.Application
 import com.yawave.app.applyPlatformTheme
 import com.yawave.app.network.OfflineDownloadBridge
 import com.yawave.app.ui.assets.PlatformAssetStorage
+import com.yawave.app.offline.OfflineReserveBackgroundScheduler
 import com.yawave.app.ui.state.createAppSettingsStorage
 
 class YaWaveApplication : Application() {
@@ -20,5 +21,6 @@ class YaWaveApplication : Application() {
                 OfflineDownloadService.stop(appCtx)
             },
         )
+        OfflineReserveBackgroundScheduler.refresh()
     }
 }

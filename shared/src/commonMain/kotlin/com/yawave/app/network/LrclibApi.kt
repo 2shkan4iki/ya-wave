@@ -102,6 +102,7 @@ class LrclibApi(
         configure: io.ktor.client.request.HttpRequestBuilder.() -> Unit,
     ): io.ktor.client.statement.HttpResponse? {
         for (base in API_BASES) {
+            if (!enabled) return null
             val resp = runCatching {
                 client.get("$base$path") {
                     header(HttpHeaders.UserAgent, USER_AGENT)
@@ -166,6 +167,7 @@ class LrclibApi(
 
         val cacheKey = trackId.ifEmpty { "${cleanArtists.lowercase()}::${cleanTitle.lowercase()}" }
         cache[cacheKey]?.let { hit -> return toLyrics(hit.synced, hit.plain) }
+        if (!enabled) return null
 
         val primaryArtist = cleanArtists.substringBefore(',').trim()
         val durationSecs = if (durationMs > 0L) (durationMs + 500L) / 1_000L else null
@@ -190,6 +192,7 @@ class LrclibApi(
             val searched = querySearch(listOf("q" to q), cleanTitle, primaryArtist, durationDouble)
             found = pickBest(listOfNotNull(found, searched), cleanTitle, primaryArtist, durationDouble)
         }
+        if (found == null && !enabled) return null
 
         val synced = nonEmpty(found?.syncedLyrics)
             ?.takeIf { JsonParsers.parseLrc(it).any { line -> line.text.isNotBlank() } }

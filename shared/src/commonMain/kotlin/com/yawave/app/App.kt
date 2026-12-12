@@ -22,6 +22,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.setSingletonImageLoaderFactory
 import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.audio.MediaPlaybackBridge
@@ -444,6 +447,17 @@ fun App() {
                         LaunchedEffect(appStore) {
                             appStore.bootstrap()
                         }
+                    }
+                    val lifecycleOwner = LocalLifecycleOwner.current
+                    DisposableEffect(appStore, lifecycleOwner) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                appStore.refreshOfflineDownloads()
+                                com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
+                            }
+                        }
+                        lifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                     }
                     val uiState by appStore.state.collectAsState()
                     LaunchedEffect(assetStore, uiState.offlineMode) {

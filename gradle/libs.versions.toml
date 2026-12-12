@@ -8,6 +8,7 @@ androidx-activity = "1.13.0"
 androidx-appcompat = "1.7.1"
 androidx-lifecycle = "2.11.1"
 androidx-testRunner = "1.7.0"
+androidx-work = "2.12.0"
 composeMultiplatform = "1.13.0"
 kotlin = "2.4.20"
 kotlinx-coroutines = "1.11.0"
@@ -26,6 +27,7 @@ compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "composeMul
 compose-components-resources = { module = "org.jetbrains.compose.components:components-resources", version.ref = "composeMultiplatform" }
 compose-uiToolingPreview = { module = "org.jetbrains.compose.ui:ui-tooling-preview", version.ref = "composeMultiplatform" }
 androidx-testRunner = { module = "androidx.test:runner", version.ref = "androidx-testRunner" }
+androidx-work-runtime = { module = "androidx.work:work-runtime", version.ref = "androidx-work" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
 androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "androidx-appcompat" }
 compose-uiTooling = { module = "org.jetbrains.compose.ui:ui-tooling", version.ref = "composeMultiplatform" }

@@ -95,6 +95,9 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -147,6 +150,7 @@ import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.WavePlaybackMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.ui.wave.OriginalVibeRenderer
 import com.yawave.app.ui.wave.VibePalette
@@ -481,6 +485,7 @@ fun WavePage(
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val wave = state.wave
+    val offlineWave = state.offlineMode || wave.playbackMode == WavePlaybackMode.Offline
     val selected = wave.selectedItem
     val currentTrack = state.player.currentTrack
     val isPlayingWave = state.player.isPlaying && currentTrack != null
@@ -521,6 +526,9 @@ fun WavePage(
         topHeaderLabel = topHeaderLabel,
     )
     var tuneOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(offlineWave) {
+        if (offlineWave) tuneOpen = false
+    }
     var volumeOpen by remember { mutableStateOf(false) }
     var volumeIconHovered by remember { mutableStateOf(false) }
     var volumePopupHovered by remember { mutableStateOf(false) }
@@ -555,15 +563,15 @@ fun WavePage(
     val clipsApi = remember(store.api) { ClipsApi(store.api.client) }
     var resolvedClipUrl by remember(currentTrack?.id, state.waveVideoClips) { mutableStateOf<String?>(null) }
     var nativeClipReady by remember(currentTrack?.id, state.waveVideoClips) { mutableStateOf(false) }
-    LaunchedEffect(currentTrack?.id, state.waveVideoClips) {
+    LaunchedEffect(currentTrack?.id, state.waveVideoClips, offlineWave) {
         nativeClipReady = false
-        if (!state.waveVideoClips || currentTrack == null) {
+        if (offlineWave || !state.waveVideoClips || currentTrack == null) {
             resolvedClipUrl = null
         } else {
             resolvedClipUrl = runCatching { clipsApi.resolveVideoUrl(store.api, currentTrack) }.getOrNull()
         }
     }
-    val activeClipUrl = if (state.waveVideoClips) resolvedClipUrl else null
+    val activeClipUrl = if (state.waveVideoClips && !offlineWave) resolvedClipUrl else null
     val clipFrame = rememberWaveClipFrame(
         videoUrl = activeClipUrl,
         playing = state.player.isPlaying && !state.player.fullscreenOpen,
@@ -1116,6 +1124,7 @@ fun WavePage(
                         Box {
                             WaveTunePill(
                                 badgeCount = wave.selectedSettings.size,
+                                enabled = !offlineWave,
                                 palette = stagePalette,
                                 onClick = {
                                     tuneOpen = !tuneOpen
@@ -1125,7 +1134,7 @@ fun WavePage(
                                 },
                             )
                             WaveTuneDropdown(
-                                expanded = tuneOpen,
+                                expanded = tuneOpen && !offlineWave,
                                 onDismiss = { tuneOpen = false },
                                 settingGroups = wave.settingGroups,
                                 selectedSettings = wave.selectedSettings,
@@ -1136,6 +1145,24 @@ fun WavePage(
                                 loading = wave.settingsLoading,
                                 error = wave.settingsError,
                                 onRetry = store::loadWaveSettings,
+                            )
+                        }
+                        if (offlineWave) {
+                            Text(
+                                text = strings.offlineWave,
+                                color = stagePalette.tuneTextTint,
+                                fontSize = typo.fontSizeLabelS,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
+                        wave.error?.let { error ->
+                            Text(
+                                text = error,
+                                color = colors.messageColorErrorTextEnabled,
+                                fontSize = typo.fontSizeLabelS,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(top = 8.dp),
                             )
                         }
                     }
@@ -1609,6 +1636,7 @@ fun WavePage(
                 ) {
                     WaveTunePill(
                         badgeCount = wave.selectedSettings.size,
+                        enabled = !offlineWave,
                         palette = stagePalette,
                         onClick = {
                             tuneOpen = !tuneOpen
@@ -1618,7 +1646,7 @@ fun WavePage(
                         },
                     )
                     WaveTuneDropdown(
-                        expanded = tuneOpen,
+                        expanded = tuneOpen && !offlineWave,
                         onDismiss = { tuneOpen = false },
                         settingGroups = wave.settingGroups,
                         selectedSettings = wave.selectedSettings,
@@ -1635,6 +1663,17 @@ fun WavePage(
                     )
                 }
 
+                if (offlineWave) {
+                    Text(
+                        text = strings.offlineWave,
+                        color = stagePalette.tuneTextTint,
+                        fontSize = typo.fontSizeLabelS,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = layout.tuneY + 46.dp),
+                    )
+                }
                 if (wave.error != null) {
                     Text(
                         text = wave.error,
@@ -1642,7 +1681,8 @@ fun WavePage(
                         fontSize = typo.fontSizeLabelS,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .offset(y = layout.tuneY + 42.dp),
+                            .offset(y = layout.tuneY + if (offlineWave) 70.dp else 46.dp)
+                            .padding(horizontal = 20.dp),
                     )
                 }
             }
@@ -3012,6 +3052,7 @@ private fun WaveTunePill(
     badgeCount: Int,
     onClick: () -> Unit,
     palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
+    enabled: Boolean = true,
 ) {
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
@@ -3019,17 +3060,19 @@ private fun WaveTunePill(
     val hovered by interaction.collectIsHoveredAsState()
 
     val bg by animateColorAsState(
-        targetValue = if (hovered) palette.controlHoverBg else palette.controlBg,
+        targetValue = if (enabled && hovered) palette.controlHoverBg else palette.controlBg,
         animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
         label = "waveTuneBg",
     )
     Row(
         modifier = Modifier
             .height(38.dp)
+            .alpha(if (enabled) 1f else 0.5f)
             .clip(RoundedCornerShape(19.dp))
             .background(bg)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+            .semantics { if (!enabled) stateDescription = strings.offlineWaveTuningUnavailable }
+            .clickable(enabled = enabled, role = Role.Button, interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),

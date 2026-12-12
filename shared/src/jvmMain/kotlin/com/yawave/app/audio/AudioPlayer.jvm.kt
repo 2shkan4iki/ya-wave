@@ -94,6 +94,8 @@ internal class MpvAudioPlayer : AudioPlayer {
     private val requestId = AtomicInteger(1)
     private val ipcSessionId = AtomicLong(0L)
     private val loadSeq = AtomicLong(0L)
+    @Volatile
+    private var pausedForCache = false
 
     @Volatile
     private var currentProcessSessionId: Long = 0L
@@ -191,6 +193,7 @@ internal class MpvAudioPlayer : AudioPlayer {
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
         if (released.get()) return
         val myLoadSeq = loadSeq.incrementAndGet()
+        pausedForCache = false
         desiredPlaying = autoPlay
         awaitingFileLoaded = true
         expectFlacForCurrent = expectFlac
@@ -203,16 +206,21 @@ internal class MpvAudioPlayer : AudioPlayer {
             positionSec = 0f,
             durationSec = 0f,
             audioCodec = "",
+            buffering = autoPlay,
+            playbackInstanceId = myLoadSeq,
         )
         commandExecutor.execute {
             if (released.get() || loadSeq.get() != myLoadSeq) return@execute
             if (!ensureStarted()) {
+                if (released.get() || loadSeq.get() != myLoadSeq) return@execute
                 _state.value = AudioPlaybackState(
                     status = PlaybackStatus.Error,
                     error = "Не удалось запустить аудиодвижок mpv",
+                    playbackInstanceId = myLoadSeq,
                 )
                 return@execute
             }
+            if (released.get() || loadSeq.get() != myLoadSeq) return@execute
             if (userAgent.isNotEmpty()) {
                 sendCommand("set_property", "user-agent", userAgent)
             }
@@ -236,6 +244,7 @@ internal class MpvAudioPlayer : AudioPlayer {
     ) {
         if (released.get()) return
         val myLoadSeq = loadSeq.incrementAndGet()
+        pausedForCache = false
         val fadeSec = durationSec.coerceIn(0.5f, 12f)
         // Immediately invalidate the outgoing mpv reader thread so it can no longer emit
         // stale time-pos or eof-reached events into _state while fading out.
@@ -252,6 +261,8 @@ internal class MpvAudioPlayer : AudioPlayer {
             positionSec = 0f,
             durationSec = 0f,
             audioCodec = "",
+            buffering = true,
+            playbackInstanceId = myLoadSeq,
         )
 
         commandExecutor.execute {
@@ -273,12 +284,15 @@ internal class MpvAudioPlayer : AudioPlayer {
             }
 
             if (!ensureStarted()) {
+                if (released.get() || loadSeq.get() != myLoadSeq) return@execute
                 _state.value = AudioPlaybackState(
                     status = PlaybackStatus.Error,
                     error = "Не удалось запустить mpv для воспроизведения",
+                    playbackInstanceId = myLoadSeq,
                 )
                 return@execute
             }
+            if (released.get() || loadSeq.get() != myLoadSeq) return@execute
             if (userAgent.isNotEmpty()) {
                 sendCommand("set_property", "user-agent", userAgent)
             }
@@ -395,7 +409,7 @@ internal class MpvAudioPlayer : AudioPlayer {
             sendCommand("set_property", "pause", false)
             _state.update { cur ->
                 if (cur.status == PlaybackStatus.Paused || cur.status == PlaybackStatus.Ended) {
-                    cur.copy(status = PlaybackStatus.Playing)
+                    cur.copy(status = PlaybackStatus.Playing, buffering = pausedForCache || awaitingFileLoaded)
                 } else {
                     cur
                 }
@@ -413,8 +427,8 @@ internal class MpvAudioPlayer : AudioPlayer {
             if (writer == null) return@execute
             sendCommand("set_property", "pause", true)
             _state.update { cur ->
-                if (cur.status == PlaybackStatus.Playing) {
-                    cur.copy(status = PlaybackStatus.Paused)
+                if (cur.status == PlaybackStatus.Playing || cur.status == PlaybackStatus.Loading) {
+                    cur.copy(status = PlaybackStatus.Paused, buffering = false)
                 } else {
                     cur
                 }
@@ -430,7 +444,7 @@ internal class MpvAudioPlayer : AudioPlayer {
         beatResetPending.set(true)
         beatTimeline.reset()
         BassMeterBus.reset()
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle)
+        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = myLoadSeq)
         commandExecutor.execute {
             if (released.get() || loadSeq.get() != myLoadSeq) return@execute
             if (writer != null) {
@@ -714,6 +728,9 @@ internal class MpvAudioPlayer : AudioPlayer {
         sendCommand("observe_property", 3, "pause")
         sendCommand("observe_property", 4, "eof-reached")
         sendCommand("observe_property", 5, "audio-codec-name")
+        sendCommand("observe_property", 6, "paused-for-cache")
+        sendCommand("observe_property", 7, "cache-buffering-state")
+        sendCommand("observe_property", 8, "demuxer-cache-time")
         applyGainLocked()
         applyEqLocked()
         return true
@@ -742,7 +759,7 @@ internal class MpvAudioPlayer : AudioPlayer {
             "start-file" -> {
                 if (_state.value.status == PlaybackStatus.Idle) return
                 awaitingFileLoaded = true
-                _state.update { it.copy(status = PlaybackStatus.Loading, positionSec = 0f, error = null) }
+                _state.update { it.copy(status = PlaybackStatus.Loading, positionSec = 0f, error = null, buffering = desiredPlaying) }
             }
 
             "file-loaded" -> {
@@ -750,7 +767,7 @@ internal class MpvAudioPlayer : AudioPlayer {
                 awaitingFileLoaded = false
                 if (!expectFlacForCurrent || flacVerified) {
                     val nextStatus = if (desiredPlaying && !mpvPaused) PlaybackStatus.Playing else if (desiredPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused
-                    _state.update { it.copy(status = nextStatus, error = null) }
+                    _state.update { it.copy(status = nextStatus, error = null, buffering = desiredPlaying && pausedForCache) }
                 }
             }
 
@@ -758,6 +775,27 @@ internal class MpvAudioPlayer : AudioPlayer {
                 val name = obj["name"]?.jsonPrimitive?.content ?: return
                 val data = obj["data"]
                 when (name) {
+                    "paused-for-cache" -> {
+                        pausedForCache = data?.jsonPrimitive?.booleanOrNull ?: return
+                        _state.update { cur ->
+                            if (cur.status == PlaybackStatus.Idle || cur.status == PlaybackStatus.Ended || cur.status == PlaybackStatus.Error) cur
+                            else cur.copy(buffering = desiredPlaying && (pausedForCache || awaitingFileLoaded))
+                        }
+                    }
+
+                    "cache-buffering-state" -> {
+                        data?.jsonPrimitive?.doubleOrNull ?: return
+                        _state.update { cur ->
+                            if (cur.status == PlaybackStatus.Idle || cur.status == PlaybackStatus.Ended || cur.status == PlaybackStatus.Error) cur
+                            else cur.copy(buffering = desiredPlaying && (awaitingFileLoaded || pausedForCache))
+                        }
+                    }
+
+                    "demuxer-cache-time" -> {
+                        val seconds = data?.jsonPrimitive?.doubleOrNull?.toFloat() ?: return
+                        if (seconds.isFinite() && seconds >= 0f) _state.update { it.copy(bufferedPositionSec = seconds) }
+                    }
+
                     "audio-codec-name" -> {
                         if (_state.value.status == PlaybackStatus.Idle) return
                         val codec = data?.jsonPrimitive?.content?.trim().orEmpty()
@@ -792,6 +830,7 @@ internal class MpvAudioPlayer : AudioPlayer {
                                     status = PlaybackStatus.Error,
                                     audioCodec = codec,
                                     error = "Вместо FLAC получен кодек $codec",
+                                    playbackInstanceId = loadSeq.get(),
                                 )
                             }
                         } else {
@@ -838,7 +877,10 @@ internal class MpvAudioPlayer : AudioPlayer {
                             if (cur.status == PlaybackStatus.Ended || cur.status == PlaybackStatus.Idle || cur.status == PlaybackStatus.Error) {
                                 cur
                             } else {
-                                cur.copy(status = if (paused) PlaybackStatus.Paused else PlaybackStatus.Playing)
+                                cur.copy(
+                                    status = if (paused && !desiredPlaying) PlaybackStatus.Paused else PlaybackStatus.Playing,
+                                    buffering = desiredPlaying && pausedForCache,
+                                )
                             }
                         }
                     }
@@ -855,6 +897,7 @@ internal class MpvAudioPlayer : AudioPlayer {
                                 } else {
                                     cur.copy(
                                         status = PlaybackStatus.Ended,
+                                        buffering = false,
                                         positionSec = if (cur.durationSec > 0f) cur.durationSec else cur.positionSec,
                                     )
                                 }
@@ -879,7 +922,7 @@ internal class MpvAudioPlayer : AudioPlayer {
                     "error" -> {
                         awaitingFileLoaded = false
                         val fileError = obj["file_error"]?.jsonPrimitive?.content ?: "Ошибка воспроизведения"
-                        _state.update { it.copy(status = PlaybackStatus.Error, error = fileError) }
+                        _state.update { it.copy(status = PlaybackStatus.Error, error = fileError, buffering = false) }
                     }
                     "eof" -> {
                         if (!awaitingFileLoaded) {
@@ -889,6 +932,7 @@ internal class MpvAudioPlayer : AudioPlayer {
                                 } else {
                                     cur.copy(
                                         status = PlaybackStatus.Ended,
+                                        buffering = false,
                                         positionSec = if (cur.durationSec > 0f) cur.durationSec else cur.positionSec,
                                     )
                                 }
@@ -1054,13 +1098,17 @@ internal class FfmpegAudioPlayer : AudioPlayer {
             activeLine?.stop()
         }
         BassMeterBus.reset()
-        _state.update { if (it.status == PlaybackStatus.Playing) it.copy(status = PlaybackStatus.Paused) else it }
+        _state.update {
+            if (it.status == PlaybackStatus.Playing || it.status == PlaybackStatus.Loading) {
+                it.copy(status = PlaybackStatus.Paused, buffering = false)
+            } else it
+        }
     }
 
     override fun stop() {
         generation.incrementAndGet()
         teardownActive()
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle)
+        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = generation.get())
     }
 
     override fun seekTo(positionSec: Float) {
@@ -1110,6 +1158,8 @@ internal class FfmpegAudioPlayer : AudioPlayer {
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
             positionSec = startSec,
+            buffering = autoPlay,
+            playbackInstanceId = gen,
         )
 
         val thread = Thread({
@@ -1189,11 +1239,15 @@ internal class FfmpegAudioPlayer : AudioPlayer {
 
                 val read = input.read(buffer)
                 if (read <= 0) break
+                if (generation.get() != gen || released.get()) break
 
                 if (!started) {
                     started = true
                     _state.update {
-                        it.copy(status = if (paused) PlaybackStatus.Paused else PlaybackStatus.Playing)
+                        if (it.playbackInstanceId != gen) it else it.copy(
+                            status = if (paused) PlaybackStatus.Paused else PlaybackStatus.Playing,
+                            buffering = false,
+                        )
                     }
                 }
 
@@ -1227,7 +1281,7 @@ internal class FfmpegAudioPlayer : AudioPlayer {
                 if (now - lastPosEmit >= 200L) {
                     lastPosEmit = now
                     val pos = startSec + (totalBytesWritten.toFloat() / (sampleRate * bytesPerFrame))
-                    _state.update { it.copy(positionSec = pos) }
+                    _state.update { if (it.playbackInstanceId != gen) it else it.copy(positionSec = pos, bufferedPositionSec = pos) }
                 }
             }
 
@@ -1236,15 +1290,15 @@ internal class FfmpegAudioPlayer : AudioPlayer {
                 BassMeterBus.reset()
                 val exitCode = runCatching { proc.waitFor() }.getOrDefault(0)
                 if (totalBytesWritten == 0L && exitCode != 0) {
-                    _state.update { it.copy(status = PlaybackStatus.Error, error = "Ошибка декодирования аудио") }
+                    _state.update { if (it.playbackInstanceId != gen) it else it.copy(status = PlaybackStatus.Error, error = "Ошибка декодирования аудио", buffering = false) }
                 } else {
                     val endPos = startSec + (totalBytesWritten.toFloat() / (sampleRate * bytesPerFrame))
-                    _state.update { it.copy(status = PlaybackStatus.Ended, positionSec = endPos) }
+                    _state.update { if (it.playbackInstanceId != gen) it else it.copy(status = PlaybackStatus.Ended, positionSec = endPos, buffering = false) }
                 }
             }
         } catch (e: Exception) {
             if (generation.get() == gen && !released.get()) {
-                _state.update { it.copy(status = PlaybackStatus.Error, error = e.message ?: "Ошибка аудиоплеера") }
+                _state.update { if (it.playbackInstanceId != gen) it else it.copy(status = PlaybackStatus.Error, error = e.message ?: "Ошибка аудиоплеера", buffering = false) }
             }
         } finally {
             runCatching { line?.stop() }
@@ -1313,18 +1367,20 @@ internal class FfmpegAudioPlayer : AudioPlayer {
 private class UnavailableAudioPlayer : AudioPlayer {
     private val _state = MutableStateFlow(AudioPlaybackState())
     override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
+    private var playbackInstanceId = 0L
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Error,
             error = "Не найден системный аудиодвижок mpv или ffmpeg",
+            playbackInstanceId = ++playbackInstanceId,
         )
     }
 
     override fun play() = Unit
     override fun pause() = Unit
     override fun stop() {
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle)
+        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = playbackInstanceId)
     }
     override fun seekTo(positionSec: Float) = Unit
     override fun setVolume(volume: Float) = Unit

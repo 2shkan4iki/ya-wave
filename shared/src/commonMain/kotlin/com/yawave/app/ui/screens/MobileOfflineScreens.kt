@@ -1833,8 +1833,8 @@ private fun filterOfflineMetas(
     metas: List<OfflineTrackMeta>,
     filter: OfflineTrackFilter,
 ): List<OfflineTrackMeta> = when (filter) {
-    OfflineTrackFilter.Mine -> metas.filter { !it.isAutoDownloaded }
-    OfflineTrackFilter.Auto -> metas.filter { it.isAutoDownloaded }
+    OfflineTrackFilter.Mine -> metas.filter { it.hasManualOwnership }
+    OfflineTrackFilter.Auto -> metas.filter { it.hasAutomaticOwnership }
     OfflineTrackFilter.All -> metas
 }
 

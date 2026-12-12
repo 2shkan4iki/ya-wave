@@ -62,11 +62,25 @@ import com.yawave.app.network.trackFullInfo
 import com.yawave.app.network.tracks
 import com.yawave.app.network.trailer
 import com.yawave.app.network.wheel
+import com.yawave.app.offline.OfflineWaveStore
+import com.yawave.app.offline.createOfflineWaveStore
+import com.yawave.app.offline.OfflineWaveFeedback
+import com.yawave.app.offline.OfflineWaveFeedbackType
+import com.yawave.app.offline.OfflineReserveRuntime
+import com.yawave.app.offline.reactions.OfflineReactionStorage
+import com.yawave.app.offline.reactions.OfflineReactions
+import com.yawave.app.offline.reactions.createOfflineReactionStorage
 import com.yawave.app.ui.components.isLikesTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
+import kotlin.time.TimeSource
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -84,15 +98,22 @@ const val TRAILER_PREVIEW_LIMIT_MS = 30_000L
 
 class AppStore(
     val api: YaMusicApi,
-    internal val scope: CoroutineScope,
+    scope: CoroutineScope,
     initialAccount: AccountStatusResult? = null,
     internal val audioPlayer: AudioPlayer? = null,
     private val settingsStorage: AppSettingsStorage? = null,
     initialNetworkAvailable: Boolean = true,
     private val ynisonFetcher: (suspend () -> YnisonPlaying?)? = null,
     private val urlOpener: (String) -> Boolean = ::openBrowserUrl,
+    internal val offlineWaveStorage: OfflineWaveStore = createOfflineWaveStore(),
+    offlineReactionStorage: OfflineReactionStorage = createOfflineReactionStorage(),
+    internal val offlineWaveCandidates: (() -> List<Track>)? = null,
     internal val onReloadApp: () -> Unit = {},
+    internal val offlineWaveDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Default,
 ) {
+    internal val scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+    private var released = false
+    internal var reactionEditGeneration = 0L
     private val router = AppRouter(AppRoute.Wave)
 
     private val initialSettings: PersistedSettings =
@@ -187,12 +208,24 @@ class AppStore(
             ),
             wave = WaveUiState(
                 activeStation = if (initialSettings.lastIsWaveQueue) initialSettings.lastWaveStation else "",
+                playbackMode = if (initialSettings.lastWaveOffline) WavePlaybackMode.Offline else WavePlaybackMode.Online,
             ),
         ),
     )
     val state: StateFlow<AppUiState> = _state.asStateFlow()
     internal val strings: com.yawave.app.ui.i18n.AppStrings
         get() = com.yawave.app.ui.i18n.stringsForLang(_state.value.lang)
+    internal val offlineReactions: OfflineReactions? = _state.value.uid.takeIf { it.isNotBlank() }
+        ?.let { OfflineReactions(offlineReactionStorage, it) }
+    internal val offlineReserve = _state.value.uid.takeIf { it.isNotBlank() }?.let { uid ->
+        OfflineReserveRuntime(uid, api, this.scope, offlineWaveStorage,
+            canRun = { !released && !_state.value.offlineMode && activeDownloadJobs.isEmpty() && offlineDownloadQueue.isEmpty() },
+            isAccountActive = { !released && _state.value.uid == uid },
+            onCatalogChanged = { refreshOfflineDownloads() },
+            onSettings = { settings -> _state.update { it.copy(offlineWaveSettings = settings) } },
+            speedLimitKbps = { _state.value.downloadSpeedLimitKbps },
+        )
+    }
 
     private val settingsController = SettingsController(this)
     private val waveController = WaveController(this)
@@ -208,6 +241,17 @@ class AppStore(
     private var settingsSaveJob: Job? = null
 
     private var playbackGeneration: Long = 0L
+    internal var playbackPauseGeneration: Long = 0L
+    private var feedbackSequence = 0L
+    private var startedFeedbackGeneration = -1L
+    private var terminalFeedbackGeneration = -1L
+    private var listenedMs = 0L
+    private var listeningSince: kotlin.time.TimeMark? = null
+    private var expectedAudioInstance = 0L
+    private var playbackWatchdog: Job? = null
+    private var activePlaybackFile: String? = null
+    private val outgoingPlaybackFiles = mutableSetOf<String>()
+    private var playbackFileReleaseJob: Job? = null
     internal var waveGeneration: Long = 0L
     internal var activeWaveSessionId: String = ""
     internal var activeWaveStation: String =
@@ -264,6 +308,11 @@ class AppStore(
     }
 
     fun release() {
+        released = true
+        offlineReserve?.close()
+        waveGeneration++
+        wavePlayJob?.cancel()
+        waveSettingsJob?.cancel()
         tickerJob?.cancel()
         sleepTimerJob?.cancel()
         streamLoadJob?.cancel()
@@ -277,6 +326,8 @@ class AppStore(
         notifyOfflineDownloadBridge(isActive = false, force = true)
         persistSettingsNow()
         audioPlayer?.stop()
+        releasePlaybackFiles()
+        scope.cancel()
     }
 
     private fun currentPersistedSettings(): PersistedSettings {
@@ -349,6 +400,7 @@ class AppStore(
             lastSourceTarget = p.sourceTarget,
             lastIsWaveQueue = p.isWaveQueue,
             lastWaveStation = if (p.isWaveQueue) activeWaveStation.ifBlank { st.wave.activeStation } else "",
+            lastWaveOffline = p.isWaveQueue && st.wave.playbackMode == WavePlaybackMode.Offline,
             lastQueue = savedQueue,
             lastQueueIndex = savedQueueIndex,
             hotkeys = serializeHotkeyBindings(st.hotkeys),
@@ -375,8 +427,25 @@ class AppStore(
     }
 
     fun bootstrap() {
+        if (released) return
+        OfflineMusicStore.bindLegacy(_state.value.uid)
+        OfflineCollectionsStore.bindLegacy(_state.value.uid)
         refreshOfflineDownloads()
         resumePendingOfflineDownloads()
+        offlineReserve?.start()
+        val restoreReactionGeneration = reactionEditGeneration
+        scope.launch {
+            offlineReactions?.snapshot()?.let { snapshot ->
+                if (restoreReactionGeneration == reactionEditGeneration) {
+                    _state.update { it.copy(likedTrackIds = snapshot.likedIds, dislikedTrackIds = snapshot.dislikedIds, dislikedArtistIds = snapshot.dislikedArtistIds) }
+                }
+                rebuildDownloadedPlaylistsForLikes()
+            }
+        }
+        if (_state.value.offlineMode) {
+            loadWave()
+            return
+        }
         scope.launch {
             api.about().onSuccess { (name, avatar) ->
                 _state.update {
@@ -395,15 +464,20 @@ class AppStore(
         val uid = _state.value.uid
         if (uid.isNotEmpty()) {
             scope.launch {
-                api.likedIds(uid).onSuccess { ids ->
-                    _state.update { it.copy(likedTrackIds = ids.toSet()) }
-                    rebuildDownloadedPlaylistsForLikes()
+                val (likes, dislikes) = coroutineScope {
+                    val liked = async { api.likedIds(uid).getOrNull()?.toSet() }
+                    val disliked = async { api.dislikedIds(uid).getOrNull()?.toSet() }
+                    liked.await() to disliked.await()
                 }
-            }
-            scope.launch {
-                api.dislikedIds(uid).onSuccess { ids ->
-                    _state.update { it.copy(dislikedTrackIds = ids.toSet()) }
-                }
+                val mergeGeneration = reactionEditGeneration
+                val merged = offlineReactions?.merge(likes, dislikes)
+                if (mergeGeneration == reactionEditGeneration) _state.update { st -> st.copy(
+                    likedTrackIds = merged?.likedIds ?: likes ?: st.likedTrackIds,
+                    dislikedTrackIds = merged?.dislikedIds ?: dislikes ?: st.dislikedTrackIds,
+                ) }
+                rebuildDownloadedPlaylistsForLikes()
+                offlineReserve?.offerLikes(_state.value.likedTrackIds)
+                offlineReactions?.sync(api)
             }
             scope.launch {
                 api.likesCover(uid)?.let { cover ->
@@ -427,7 +501,9 @@ class AppStore(
             }
             scope.launch {
                 api.dislikedArtists(uid).onSuccess { artists ->
-                    _state.update { it.copy(dislikedArtistIds = artists.mapTo(mutableSetOf()) { a -> a.id }) }
+                    val ids = artists.mapTo(mutableSetOf()) { a -> a.id }
+                    offlineReactions?.merge(serverDislikedArtistIds = ids)
+                    _state.update { it.copy(dislikedArtistIds = ids) }
                 }
             }
             refreshUserPlaylists()
@@ -438,6 +514,10 @@ class AppStore(
     }
 
     private fun restoreLastPlayedFromServer() {
+        if (_state.value.offlineMode || _state.value.wave.playbackMode == WavePlaybackMode.Offline) return
+        val restoreWaveGeneration = waveGeneration
+        fun mayRestore() = playbackGeneration == 0L && waveGeneration == restoreWaveGeneration &&
+            !_state.value.player.isPlaying && _state.value.wave.playbackMode != WavePlaybackMode.Offline
         scope.launch {
             var restoredFromYnison = false
             val ynison = if (ynisonFetcher != null) {
@@ -459,7 +539,7 @@ class AppStore(
                 val windowIds = ynison.trackIds.subList(windowStart, windowEnd)
                 val targetId = ynison.trackIds[ynison.index]
                 val fetched = api.tracks(windowIds).getOrNull().orEmpty()
-                if (fetched.isNotEmpty() && playbackGeneration == 0L && !_state.value.player.isPlaying) {
+                if (fetched.isNotEmpty() && mayRestore()) {
                     val idx = fetched.indexOfFirst { it.id == targetId }.takeIf { it >= 0 } ?: 0
                     val current = fetched[idx]
                     val durSec = current.durationMs / 1000f
@@ -519,6 +599,7 @@ class AppStore(
                             restoredSourceTitle = current.artists
                         }
                     }
+                    if (!mayRestore()) return@launch
                     if (restoredIsWave) {
                         activeWaveStation = restoredStation
                     }
@@ -562,7 +643,7 @@ class AppStore(
                     ?.groups
                     ?.firstOrNull { it.tracks.isNotEmpty() }
                 val tracks = latestGroup?.tracks.orEmpty()
-                if (tracks.isNotEmpty() && _state.value.player.currentTrack == null && playbackGeneration == 0L && !_state.value.player.isPlaying) {
+                if (tracks.isNotEmpty() && _state.value.player.currentTrack == null && mayRestore()) {
                     val current = tracks.first()
                     val isWaveHistory = latestGroup?.kind == com.yawave.app.network.model.HistoryKind.Wave
                     val station = if (isWaveHistory) latestGroup.target.ifBlank { WAVE } else ""
@@ -989,6 +1070,7 @@ class AppStore(
         val playerState = before.player
         val trackToReload = playerState.currentTrack.takeIf { enabled && !before.offlineMode }
         settingsController.setOfflineMode(enabled)
+        if (_state.value.offlineMode) offlineReserve?.pause() else offlineReserve?.resume()
         checkCurrentTrackSlopless()
         if (trackToReload != null) {
             startTrackPlayback(trackToReload, startPositionSec = playerState.positionSec)
@@ -1003,6 +1085,7 @@ class AppStore(
         _state.update { it.copy(manualOfflineMode = enabled, offlineMode = effectiveOffline) }
         api.offlineMode = effectiveOffline
         persistSettingsNow()
+        com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
     }
 
     fun updateNetworkAvailability(available: Boolean) {
@@ -1012,14 +1095,19 @@ class AppStore(
         val isOffline = current.manualOfflineMode || !available
         _state.update { it.copy(networkAvailable = available, offlineMode = isOffline) }
         api.offlineMode = isOffline
+        com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
+        if (isOffline) offlineReserve?.pause() else offlineReserve?.resume()
         if (wasOffline && !isOffline) onConnectivityRestored()
     }
 
     private fun onConnectivityRestored() {
         bootstrap()
+        waveController.reconnect()
         pagesController.refreshCurrentRouteAfterReconnect()
     }
-
+    fun setAutoWaveDownloads(enabled: Boolean) = settingsController.setAutoWaveDownloads(enabled)
+    fun setAutoLikedDownloads(enabled: Boolean) = settingsController.setAutoLikedDownloads(enabled)
+    fun setOfflineReserveQuota(bytes: Long) = settingsController.setOfflineReserveQuota(bytes)
     fun toggleTheme() = settingsController.toggleTheme()
     fun setDarkTheme(dark: Boolean) = settingsController.setDarkTheme(dark)
     fun setThemeMode(mode: ThemeMode) = settingsController.setThemeMode(mode)
@@ -1373,6 +1461,9 @@ class AppStore(
             return
         }
         if (p.isPlaying) {
+            playbackPauseGeneration++
+            playbackWatchdog?.cancel()
+            updateListenedTime(false)
             _state.update { it.copy(player = it.player.copy(isPlaying = false)) }
             if (audioPlayer != null) {
                 audioPlayer.pause()
@@ -1407,6 +1498,7 @@ class AppStore(
                     else -> {
                         _state.update { it.copy(player = it.player.copy(isPlaying = true)) }
                         audioPlayer.play()
+                        armPlaybackWatchdog()
                     }
                 }
             } else {
@@ -1475,12 +1567,12 @@ class AppStore(
         if (index !in p.queue.indices) return
         val prevTrack = p.currentTrack
         val track = p.queue[index]
+        if (!waveController.validateOfflineSelection(track)) return
         if (p.isWaveQueue) {
             if (recordFeedback && prevTrack != null && index != p.index) {
                 val finished = p.durationSec > 0f && p.positionSec >= (p.durationSec - 2f).coerceAtLeast(0f)
                 recordWaveFeedback(if (finished) "trackFinished" else "skip", prevTrack, p.positionSec)
             }
-            recordWaveFeedback("trackStarted", track)
         }
         if (p.shuffle && (shuffleOrder.size != p.queue.size || index !in shuffleOrder)) {
             shuffleOrder = buildShuffleOrder(p.queue.size, index)
@@ -1518,6 +1610,8 @@ class AppStore(
 
     fun seekToPosition(sec: Float) {
         if (!sec.isFinite()) return
+        updateListenedTime(false)
+        playbackWatchdog?.cancel()
         val p = _state.value.player
         val maxSec = if (p.trailerMode) {
             val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
@@ -1538,6 +1632,7 @@ class AppStore(
         }
         lastPlayedAtMs = currentEpochMillis()
         persistSettingsDebounced()
+        armPlaybackWatchdog()
     }
 
     fun setVolume(volume: Float) {
@@ -1774,6 +1869,11 @@ class AppStore(
         crossfadeSec: Float = 0f,
         djMode: Boolean = false,
     ) {
+        if (!waveController.validateOfflineSelection(track)) return
+        listenedMs = 0L
+        listeningSince = null
+        playbackWatchdog?.cancel()
+        expectedAudioInstance = 0L
         val gen = ++playbackGeneration
         trackEndedHandledForGen = -1L
         crossfadeTriggeredForGen = -1L
@@ -1784,6 +1884,16 @@ class AppStore(
         streamLoadJob?.cancel()
         if (crossfadeSec <= 0f) {
             audioPlayer?.stop()
+            releasePlaybackFiles()
+        } else {
+            activePlaybackFile?.let(outgoingPlaybackFiles::add)
+            activePlaybackFile = null
+            playbackFileReleaseJob?.cancel()
+            playbackFileReleaseJob = scope.launch {
+                delay((crossfadeSec * 1000).toLong() + 1000L)
+                outgoingPlaybackFiles.toList().forEach(OfflineMusicStore::releaseTrack)
+                outgoingPlaybackFiles.clear()
+            }
         }
         lastPlayedAtMs = currentEpochMillis()
         lastPeriodicPersistAtMs = lastPlayedAtMs
@@ -1792,10 +1902,14 @@ class AppStore(
             startTicker()
         }
         checkTrackSlopless(track, gen)
+        armPlaybackWatchdog()
         streamLoadJob = scope.launch {
-            val offlinePath = OfflineMusicStore.localFilePath(track.id)
+            val offlinePath = OfflineMusicStore.acquireTrack(track.id, _state.value.uid)
             val localReplacementPath = com.yawave.app.network.LocalAudioReplacements.localAudioPath(track.id)
-            if (offlinePath != null && (_state.value.offlineMode || localReplacementPath == null)) {
+            if (offlinePath != null && (_state.value.offlineMode ||
+                    (_state.value.player.isWaveQueue && _state.value.wave.playbackMode == WavePlaybackMode.Offline) ||
+                    localReplacementPath == null)) {
+                activePlaybackFile = offlinePath
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(formatLabel = "OFFLINE")) }
                 }
@@ -1813,10 +1927,13 @@ class AppStore(
                     } else {
                         audioPlayer.load(offlinePath, api.userAgent(), shouldPlay, expectFlac = false)
                     }
+                    expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
                 }
                 return@launch
             }
+            offlinePath?.let(OfflineMusicStore::releaseTrack)
             if (_state.value.offlineMode && localReplacementPath == null) {
+                if (waveController.playbackUnavailable(track)) return@launch
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(isPlaying = false, formatLabel = "")) }
                 }
@@ -1860,11 +1977,14 @@ class AppStore(
                             expectFlac = false,
                         )
                     }
+                    expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
                 }
                 return@launch
             }
 
-            api.streamUrl(track.id).onSuccess { stream ->
+            val streamResult = withTimeoutOrNull(10_000L) { api.streamUrl(track.id) }
+                ?: Result.failure(IllegalStateException(strings.audioLoadFailed))
+            streamResult.onSuccess { stream ->
                 if (gen != playbackGeneration) return@onSuccess
                 val expectsFlac = stream.expectsFlac()
                 currentStreamExpectsFlac = expectsFlac
@@ -1890,11 +2010,15 @@ class AppStore(
                             expectFlac = expectsFlac,
                         )
                     }
+                    expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
                 }
             }.onFailure { err ->
                 if (gen != playbackGeneration) return@onFailure
-                val offlinePath = OfflineMusicStore.localFilePath(track.id)
+                if (!_state.value.player.isPlaying) return@onFailure
+                if (waveController.playbackUnavailable(track)) return@onFailure
+                val offlinePath = OfflineMusicStore.acquireTrack(track.id, _state.value.uid)
                 if (offlinePath != null) {
+                    activePlaybackFile = offlinePath
                     if (_state.value.player.currentTrack?.id == track.id) {
                         _state.update { it.copy(player = it.player.copy(formatLabel = "OFFLINE")) }
                     }
@@ -1917,6 +2041,7 @@ class AppStore(
                                 expectFlac = false,
                             )
                         }
+                        expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
                     }
                     return@onFailure
                 }
@@ -1949,6 +2074,7 @@ class AppStore(
                         autoPlay = shouldPlay,
                         expectFlac = false,
                     )
+                    expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
                 }
             }.onFailure { err ->
                 if (gen != playbackGeneration) return@onFailure
@@ -1960,7 +2086,16 @@ class AppStore(
 
     private fun onAudioStateChanged(audio: AudioPlaybackState) {
         if (activeAudioGen != playbackGeneration) return
+        if (expectedAudioInstance != 0L && audio.playbackInstanceId != expectedAudioInstance) return
         val gen = playbackGeneration
+        val audible = audio.status == PlaybackStatus.Playing && !audio.buffering
+        updateListenedTime(audible)
+        if (audio.buffering || audio.status == PlaybackStatus.Loading) armPlaybackWatchdog()
+        else playbackWatchdog?.cancel()
+        if (audible && startedFeedbackGeneration != gen) {
+            startedFeedbackGeneration = gen
+            recordWaveFeedback("trackStarted", _state.value.player.currentTrack)
+        }
         if (currentStreamExpectsFlac &&
             audio.audioCodec.isNotEmpty() &&
             !audio.audioCodec.equals("flac", ignoreCase = true) &&
@@ -2046,6 +2181,7 @@ class AppStore(
             }
 
             PlaybackStatus.Error -> {
+                if (waveController.playbackUnavailable(_state.value.player.currentTrack)) return
                 if (currentStreamExpectsFlac && flacFallbackAttemptedForGen != gen) {
                     fallbackFromFlacToMp3(gen)
                     return
@@ -2058,6 +2194,71 @@ class AppStore(
             }
 
             PlaybackStatus.Idle, PlaybackStatus.Loading -> Unit
+        }
+    }
+
+    private fun updateListenedTime(playing: Boolean) {
+        listeningSince?.let { previous ->
+            listenedMs += previous.elapsedNow().inWholeMilliseconds.coerceAtLeast(0L)
+        }
+        listeningSince = if (playing) TimeSource.Monotonic.markNow() else null
+    }
+
+    internal fun recordLocalWaveFeedback(kind: String, track: Track?) {
+        val uid = _state.value.uid.takeIf { it.isNotBlank() } ?: return
+        track ?: return
+        val type = when (kind) {
+            "trackStarted" -> OfflineWaveFeedbackType.Started
+            "trackFinished" -> OfflineWaveFeedbackType.Finished
+            "skip" -> OfflineWaveFeedbackType.Skipped
+            "like" -> OfflineWaveFeedbackType.Liked
+            "dislike" -> OfflineWaveFeedbackType.Disliked
+            "unlike" -> OfflineWaveFeedbackType.Unliked
+            "undislike" -> OfflineWaveFeedbackType.Undisliked
+            else -> return
+        }
+        if (type == OfflineWaveFeedbackType.Finished || type == OfflineWaveFeedbackType.Skipped) {
+            if (terminalFeedbackGeneration == playbackGeneration) return
+            terminalFeedbackGeneration = playbackGeneration
+        }
+        updateListenedTime(listeningSince != null)
+        val duration = if (track.id == _state.value.player.currentTrack?.id && type in setOf(OfflineWaveFeedbackType.Finished, OfflineWaveFeedbackType.Skipped, OfflineWaveFeedbackType.Disliked)) listenedMs else 0L
+        val now = currentEpochMillis()
+        val event = OfflineWaveFeedback("$now-${++feedbackSequence}", now / 1000L, track.id, type, duration / 1000f, totalPlayedMs = duration)
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try { withContext(NonCancellable) { offlineWaveStorage.update(uid) { it.withFeedback(event) } } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { showToast(error.message ?: strings.loadingError) }
+        }
+    }
+
+    private fun releasePlaybackFiles() {
+        playbackFileReleaseJob?.cancel()
+        activePlaybackFile?.let(OfflineMusicStore::releaseTrack)
+        activePlaybackFile = null
+        outgoingPlaybackFiles.toList().forEach(OfflineMusicStore::releaseTrack)
+        outgoingPlaybackFiles.clear()
+    }
+
+    internal fun stopUnavailablePlayback() {
+        playbackWatchdog?.cancel()
+        tickerJob?.cancel()
+        updateListenedTime(false)
+        audioPlayer?.stop()
+        releasePlaybackFiles()
+    }
+
+    private fun armPlaybackWatchdog() {
+        if (playbackWatchdog?.isActive == true || !_state.value.player.isPlaying ||
+            !_state.value.player.isWaveQueue || activeWaveStation != WAVE) return
+        val generation = playbackGeneration
+        val instance = expectedAudioInstance
+        playbackWatchdog = scope.launch {
+            delay(10_000L)
+            if (generation != playbackGeneration || !_state.value.player.isPlaying ||
+                (instance != 0L && expectedAudioInstance != instance)) return@launch
+            playbackWatchdog = null
+            waveController.playbackUnavailable(_state.value.player.currentTrack)
         }
     }
 
@@ -2256,7 +2457,7 @@ class AppStore(
     }
 
     private suspend fun loadLyricsForTrack(track: Track): Lyrics? {
-        val offlineMeta = OfflineMusicStore.loadIndex().firstOrNull { it.id == track.id }
+        val offlineMeta = OfflineMusicStore.loadIndex(_state.value.uid).firstOrNull { it.id == track.id }
         offlineMeta?.lyrics?.toLyrics()?.takeIf { lyrics ->
             lyrics.synced.any { it.text.isNotBlank() } || lyrics.text.any { it.isNotBlank() }
         }?.let { return it }
@@ -2463,8 +2664,8 @@ class AppStore(
     // ---------- Offline Downloads ----------
 
     fun refreshOfflineDownloads() {
-        val entries = OfflineMusicStore.loadIndex()
-        val collections = OfflineCollectionsStore.load()
+        val entries = OfflineMusicStore.loadIndex(_state.value.uid)
+        val collections = OfflineCollectionsStore.load(_state.value.uid)
         val tracks = entries.map(OfflineTrackMeta::toTrack)
         val ids = entries.mapTo(LinkedHashSet()) { it.id }
         val totalBytes = entries.sumOf { it.sizeBytes.coerceAtLeast(0L) }
@@ -2507,7 +2708,7 @@ class AppStore(
     internal fun rebuildDownloadedPlaylistsForLikes() {
         val current = _state.value
         if (current.downloadedTrackMetas.isEmpty()) return
-        val savedPlaylists = OfflineCollectionsStore.load().playlists
+        val savedPlaylists = OfflineCollectionsStore.load(_state.value.uid).playlists
         val likesTitle = strings.likesTitle
         _state.update { st ->
             if (st.downloadedTrackMetas.isEmpty()) return@update st
@@ -2680,7 +2881,7 @@ class AppStore(
         }
         if (promoted.isNotEmpty()) persistPendingDownloadQueue()
         OfflineMusicStore.loadIndex().filter { it.id in trackIds && it.isAutoDownloaded }.forEach {
-            OfflineMusicStore.updateTrackMetadata(it.copy(isAutoDownloaded = false))
+            OfflineMusicStore.addOwner(it.id, com.yawave.app.network.OfflineTrackOwner.Manual, it.accountUid)
         }
     }
 
@@ -2690,7 +2891,8 @@ class AppStore(
         val trackId = track.id
         if (trackId.isBlank()) return
         if (!automatic) markDownloadsManual(setOf(trackId))
-        if (OfflineMusicStore.isDownloaded(trackId)) {
+        if (OfflineMusicStore.isDownloaded(trackId, _state.value.uid)) {
+            if (!automatic) OfflineMusicStore.addOwner(trackId, com.yawave.app.network.OfflineTrackOwner.Manual, _state.value.uid)
             refreshOfflineDownloads()
             if (!automatic) showToast(strings.offlineSavedToast)
             return
@@ -2712,15 +2914,20 @@ class AppStore(
         val nowMs = currentEpochMillis()
         if (playlistMeta != null) {
             OfflineCollectionsStore.upsertPlaylist(
-                playlistMeta.copy(savedAtMs = if (playlistMeta.savedAtMs > 0L) playlistMeta.savedAtMs else nowMs),
+                playlistMeta.copy(savedAtMs = if (playlistMeta.savedAtMs > 0L) playlistMeta.savedAtMs else nowMs), _state.value.uid,
             )
         }
         if (albumMeta != null) {
             OfflineCollectionsStore.upsertAlbum(
-                albumMeta.copy(savedAtMs = if (albumMeta.savedAtMs > 0L) albumMeta.savedAtMs else nowMs),
+                albumMeta.copy(savedAtMs = if (albumMeta.savedAtMs > 0L) albumMeta.savedAtMs else nowMs), _state.value.uid,
             )
         }
         markDownloadsManual(tracks.mapTo(HashSet()) { it.id })
+        tracks.forEach { track ->
+            if (OfflineMusicStore.isDownloaded(track.id, _state.value.uid)) {
+                OfflineMusicStore.addOwner(track.id, com.yawave.app.network.OfflineTrackOwner.Manual, _state.value.uid)
+            }
+        }
         val alreadyQueued = offlineDownloadQueue.mapTo(HashSet()) { it.track.id }
         val pending = tracks.filter { t ->
             t.id.isNotBlank() &&
@@ -2752,7 +2959,8 @@ class AppStore(
                 val track = request.track
                 if (request.automatic && (!_state.value.autoDownloadListened || _state.value.offlineMode || !_state.value.networkAvailable)) continue
                 if (track.id.isBlank() || track.id in activeDownloadJobs) continue
-                if (OfflineMusicStore.isDownloaded(track.id)) {
+                if (OfflineMusicStore.isDownloaded(track.id, _state.value.uid)) {
+                    OfflineMusicStore.addOwner(track.id, com.yawave.app.network.OfflineTrackOwner.Manual, _state.value.uid)
                     refreshOfflineDownloads()
                     continue
                 }
@@ -2818,7 +3026,7 @@ class AppStore(
                     downloadProgressByTrackId = updatedProgress,
                 )
             }
-            if (!wasCancelled) {
+            if (!wasCancelled && !released) {
                 pumpOfflineDownloads()
             }
         }
@@ -2884,6 +3092,7 @@ class AppStore(
 
     fun removeDownloadedTrack(trackId: String) {
         if (trackId.isBlank()) return
+        offlineReserve?.removePending(trackId)
         val removedFromQueue = offlineDownloadQueue.removeAll { it.track.id == trackId }
         val cancelledJob = activeDownloadJobs.remove(trackId)?.also { it.cancel() } != null
         activeDownloadRequests.remove(trackId)
@@ -2903,7 +3112,7 @@ class AppStore(
                 notifyOfflineDownloadBridge(isActive = false, force = true)
             }
         }
-        val removed = OfflineMusicStore.removeTrack(trackId)
+        val removed = OfflineMusicStore.removeTrack(trackId, _state.value.uid)
         refreshOfflineDownloads()
         if (removed) {
             showToast(strings.offlineRemovedToast)
@@ -2914,6 +3123,7 @@ class AppStore(
     }
 
     fun clearOfflineDownloads() {
+        offlineReserve?.clearPending()
         val jobsToCancel = activeDownloadJobs.values.toList()
         activeDownloadJobs.clear()
         activeDownloadRequests.clear()
@@ -2931,8 +3141,8 @@ class AppStore(
             )
         }
         notifyOfflineDownloadBridge(isActive = false, force = true)
-        val cleared = OfflineMusicStore.clearAll()
-        OfflineCollectionsStore.clear()
+        val cleared = OfflineMusicStore.clearAccount(_state.value.uid)
+        OfflineCollectionsStore.clear(_state.value.uid)
         refreshOfflineDownloads()
         if (cleared) {
             showToast(strings.offlineClearedToast)
@@ -3021,7 +3231,8 @@ class AppStore(
             isAutoDownloaded = request.automatic,
             lyrics = lyrics,
         )
-        val localPath = OfflineMusicStore.saveTrack(meta, bytes).getOrThrow()
+        currentCoroutineContext().ensureActive()
+        val localPath = OfflineMusicStore.saveTrack(meta.copy(accountUid = _state.value.uid), bytes).getOrThrow()
         coverBytes?.let { OfflineMusicStore.saveArtwork(OfflineArtwork.trackKey(track.id), it) }
         artistBytes.forEach { (artistId, artwork) ->
             artwork?.let { OfflineMusicStore.saveArtwork(OfflineArtwork.artistKey(artistId), it) }

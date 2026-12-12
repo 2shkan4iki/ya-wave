@@ -23,8 +23,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 
@@ -32,15 +36,19 @@ import kotlinx.serialization.json.Json
 class WaveAndPlaylistFixesTest {
 
     private fun mockApi(
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
         onRequest: (String) -> Pair<HttpStatusCode, String>,
     ): YaMusicApi {
-        val engine = MockEngine { req ->
-            val (status, body) = onRequest(req.url.encodedPath)
-            respond(
-                content = body,
-                status = status,
-                headers = headersOf(HttpHeaders.ContentType, "application/json"),
-            )
+        val engine = MockEngine.create {
+            this.dispatcher = dispatcher
+            addHandler { req ->
+                val (status, body) = onRequest(req.url.encodedPath)
+                respond(
+                    content = body,
+                    status = status,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            }
         }
         return YaMusicApi(HttpClient(engine))
     }
@@ -424,7 +432,7 @@ class WaveAndPlaylistFixesTest {
     fun playWaveReplenishesQueueFromRotorSessionAndAdvances() = runTest {
         val paths = mutableListOf<String>()
         var nextCalls = 0
-        val api = mockApi { path ->
+        val api = mockApi(StandardTestDispatcher(testScheduler)) { path ->
             paths += path
             when {
                 path.endsWith("/rotor/session/new") -> HttpStatusCode.OK to """
@@ -456,19 +464,28 @@ class WaveAndPlaylistFixesTest {
         }
         val store = AppStore(api = api, scope = backgroundScope)
 
-        store.playWave(listOf("user:onyourwave"))
-        val initial = store.state.first { it.player.queue.size == 4 && it.player.isWaveQueue }
-        assertEquals(0, initial.player.index)
-        assertEquals(0, nextCalls, "Should not fetch next batch while >2 tracks remain")
+        try {
+            store.playWave(listOf("user:onyourwave"))
+            runCurrent()
+            val initial = store.state.value
+            assertEquals(4, initial.player.queue.size)
+            assertTrue(initial.player.isWaveQueue)
+            assertEquals(0, initial.player.index)
+            assertEquals(0, nextCalls, "Should not fetch next batch while >2 tracks remain")
 
-        // Advance to index 1 -> remaining tracks = 2 -> triggers /rotor/session/sess-42/tracks
-        store.nextTrack()
-        val replenished = store.state.first { it.player.queue.size == 6 }
-        assertEquals(1, nextCalls)
-        assertTrue(paths.any { it.endsWith("/rotor/session/sess-42/tracks") })
-        assertEquals(listOf("t1", "t2", "t3", "t4", "t5", "t6"), replenished.player.queue.map { it.id })
-        assertEquals(1, replenished.player.index)
-        api.close()
+            // Advance to index 1 -> remaining tracks = 2 -> triggers /rotor/session/sess-42/tracks
+            store.nextTrack()
+            runCurrent()
+            val replenished = store.state.value
+            assertEquals(6, replenished.player.queue.size)
+            assertEquals(1, nextCalls)
+            assertTrue(paths.any { it.endsWith("/rotor/session/sess-42/tracks") })
+            assertEquals(listOf("t1", "t2", "t3", "t4", "t5", "t6"), replenished.player.queue.map { it.id })
+            assertEquals(1, replenished.player.index)
+        } finally {
+            store.release()
+            api.close()
+        }
     }
 
     @Test
