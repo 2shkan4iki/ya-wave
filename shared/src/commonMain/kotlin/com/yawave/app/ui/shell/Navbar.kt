@@ -622,32 +622,27 @@ fun MobileNavbar(
             ).forEach { section ->
                 val selected = currentRoute == section.route
 
-                val iconTint by animateColorAsState(
-                    targetValue = when {
-                        selected && section.route == AppRoute.Wave -> colors.controlsColorPrimaryDefaultEnabled
-                        selected -> if (isDark) Color.White else Color.Black
-                        else -> colors.controlsColorPrimaryTextEnabled
-                    },
-                    animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                )
-
-                val iconScale by animateFloatAsState(
-                    targetValue = if (selected) 1.06f else 1f,
-                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                )
+                val iconTint = when {
+                    selected && section.route == AppRoute.Wave -> colors.controlsColorPrimaryDefaultEnabled
+                    selected -> if (isDark) Color.White else Color.Black
+                    else -> colors.controlsColorPrimaryTextEnabled
+                }
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(10.dp))
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable { onSelectRoute(section.route) }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onSelectRoute(section.route) }
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (section.route == AppRoute.Wave) {
                         Box(
-                            modifier = Modifier.size(26.4.dp).scale(iconScale)
+                            modifier = Modifier.size(26.4.dp)
                                 .semantics { contentDescription = section.label },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -662,7 +657,6 @@ fun MobileNavbar(
                             icon = if (selected) section.selectedIcon else section.icon,
                             size = 26.4.dp,
                             tint = iconTint,
-                            modifier = Modifier.scale(iconScale),
                             contentDescription = section.label,
                         )
                     }
