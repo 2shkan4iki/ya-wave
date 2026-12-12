@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -128,13 +129,16 @@ fun MobileCollectionContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = store.formatOfflineSubtitle(state.downloadedTracks.size, state.offlineSizeBytes),
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val offlineDurationMs = state.downloadedTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
+                    if (offlineDurationMs > 0L) {
+                        Text(
+                            text = strings.offlineDurationFormatted(offlineDurationMs),
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 YaIcon(
                     icon = YaIconId.ArrowRightSmall,
@@ -331,10 +335,13 @@ fun MobileCollectionContent(
                         onClick = { store.openNonMusicPodcasts() },
                         modifier = Modifier.weight(1f),
                     )
+                    val offlineDurationMs = remember(state.downloadedTracks) {
+                        state.downloadedTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
+                    }
                     CollectionTileItem(
                         title = strings.offlineDownloads,
-                        subtitle = if (state.downloadedTracks.isNotEmpty()) {
-                            strings.tracksCountFormatted(state.downloadedTracks.size)
+                        subtitle = if (offlineDurationMs > 0L) {
+                            strings.offlineDurationFormatted(offlineDurationMs)
                         } else {
                             ""
                         },

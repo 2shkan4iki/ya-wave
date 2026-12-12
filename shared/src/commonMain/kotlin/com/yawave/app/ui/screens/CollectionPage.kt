@@ -109,58 +109,6 @@ fun CollectionPage(
             }
         }
 
-        // Offline downloaded tracks entry (always available, even without network!)
-        item(key = "offline_downloads_entry") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (narrow) 16.dp else 24.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(colors.controlsColorSecondaryDefaultEnabled)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { store.navigate(AppRoute.Offline(OfflineSection.Hub)) }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    YaIcon(
-                        icon = YaIconId.DownloadSmall,
-                        size = 20.dp,
-                        tint = colors.controlsColorPrimaryDefaultEnabled,
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = strings.offlineHubTitle,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = typo.fontSizeLabelL,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = store.formatOfflineSubtitle(state.downloadedTracks.size, state.offlineSizeBytes),
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = typo.fontSizeLabelS,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                YaIcon(
-                    icon = YaIconId.ArrowRightSmall,
-                    size = 18.dp,
-                    tint = colors.controlsColorPrimaryTextEnabled,
-                )
-            }
-        }
-
         if (col.loading && data == null) {
             item {
                 Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
@@ -171,6 +119,59 @@ fun CollectionPage(
         }
 
         if (data == null) {
+            val offlineDurationMs = state.downloadedTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
+            item(key = "offline_downloads_fallback") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = if (narrow) 16.dp else 24.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.controlsColorSecondaryDefaultEnabled)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable { store.navigate(AppRoute.Offline(OfflineSection.Hub)) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        YaIcon(
+                            icon = YaIconId.DownloadSmall,
+                            size = 20.dp,
+                            tint = colors.controlsColorPrimaryDefaultEnabled,
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.offlineHubTitle,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                            fontSize = typo.fontSizeLabelL,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (offlineDurationMs > 0L) {
+                            Text(
+                                text = strings.offlineDurationFormatted(offlineDurationMs),
+                                color = colors.controlsColorPrimaryTextEnabled,
+                                fontSize = typo.fontSizeLabelS,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    YaIcon(
+                        icon = YaIconId.ArrowRightSmall,
+                        size = 18.dp,
+                        tint = colors.controlsColorPrimaryTextEnabled,
+                    )
+                }
+            }
             item {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     Text(
@@ -668,6 +669,35 @@ fun CollectionPage(
                     )
                     Spacer(Modifier.width(6.dp))
                     YaIcon(icon = YaIconId.ArrowRightSmall, size = 18.dp, tint = colors.controlsColorPrimaryTextEnabled)
+                }
+                val offlineDurationMs = remember(state.downloadedTracks) {
+                    state.downloadedTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable { store.navigate(AppRoute.Offline(OfflineSection.Hub)) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = strings.offlineHubTitle,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = typo.fontSizeHeadlineXs,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    YaIcon(icon = YaIconId.ArrowRightSmall, size = 18.dp, tint = colors.controlsColorPrimaryTextEnabled)
+                    if (offlineDurationMs > 0L) {
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = strings.offlineDurationFormatted(offlineDurationMs),
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = typo.fontSizeLabelM,
+                        )
+                    }
                 }
             }
         }

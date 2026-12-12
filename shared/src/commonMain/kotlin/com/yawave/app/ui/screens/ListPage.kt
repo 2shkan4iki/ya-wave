@@ -1,6 +1,11 @@
 package com.yawave.app.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -26,8 +33,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -41,6 +53,7 @@ import com.yawave.app.network.Fmt
 import com.yawave.app.network.OfflineAlbumMeta
 import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.AlbumTrackRow
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.LikesCover
@@ -971,10 +984,12 @@ fun ListPage(
                                         onDeletePlaylist = {},
                                     )
                                 }
-                                YaCircleButton(
-                                    icon = YaIconId.DownloadSmall,
-                                    onClick = onDownload,
-                                    contentDescription = strings.download,
+                                DesktopCollectionDownloadButton(
+                                    isDownloading = isCollectionDownloading,
+                                    isDownloaded = isCollectionDownloaded,
+                                    progress = collectionDownloadProgress,
+                                    onDownload = onDownload,
+                                    onCancel = { store.cancelDownloadsForTracks(pageTrackIds) },
                                 )
                             }
 
@@ -1040,6 +1055,13 @@ fun ListPage(
                                         onDeletePlaylist = { page.playlist?.let { store.deleteUserPlaylist(it.uid, it.kind) } },
                                     )
                                 }
+                                DesktopCollectionDownloadButton(
+                                    isDownloading = isCollectionDownloading,
+                                    isDownloaded = isCollectionDownloaded,
+                                    progress = collectionDownloadProgress,
+                                    onDownload = onDownload,
+                                    onCancel = { store.cancelDownloadsForTracks(pageTrackIds) },
+                                )
                             }
 
                             ListEntityKind.Album -> {
@@ -1101,6 +1123,13 @@ fun ListPage(
                                         onDeletePlaylist = {},
                                     )
                                 }
+                                DesktopCollectionDownloadButton(
+                                    isDownloading = isCollectionDownloading,
+                                    isDownloaded = isCollectionDownloaded,
+                                    progress = collectionDownloadProgress,
+                                    onDownload = onDownload,
+                                    onCancel = { store.cancelDownloadsForTracks(pageTrackIds) },
+                                )
                             }
 
                             null -> {
@@ -1235,5 +1264,92 @@ fun ListPage(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DesktopCollectionDownloadButton(
+    isDownloading: Boolean,
+    isDownloaded: Boolean,
+    progress: Float,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val strings = LocalStrings.current
+    if (isDownloading) {
+        val animatedProgress by animateFloatAsState(
+            targetValue = progress.coerceIn(0f, 1f),
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "desktopDownloadProgress",
+        )
+        val accentColor = colors.controlsColorPrimaryDefaultEnabled
+        val trackColor = colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.22f)
+        val iconColor = colors.controlsColorPrimaryTextEnabledVariant
+        Row(
+            modifier = Modifier
+                .height(40.dp)
+                .clip(CircleShape)
+                .background(colors.controlsColorSecondaryDefaultEnabled)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(onClick = onCancel)
+                .padding(start = 8.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier.size(26.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 2.5.dp.toPx()
+                    drawCircle(
+                        color = trackColor,
+                        style = Stroke(width = strokePx),
+                    )
+                    drawArc(
+                        color = accentColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * animatedProgress,
+                        useCenter = false,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(iconColor),
+                )
+            }
+            Text(
+                text = "${(animatedProgress * 100f).toInt()}%",
+                color = iconColor,
+                fontSize = YaWaveTheme.typography.fontSizeLabelM,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    } else if (isDownloaded) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(colors.controlsColorSecondaryDefaultEnabled)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(onClick = onDownload),
+            contentAlignment = Alignment.Center,
+        ) {
+            YaIcon(
+                icon = YaIconId.DownloadSmall,
+                size = 18.dp,
+                tint = colors.messageColorSuccessfulTextEnabled,
+            )
+        }
+    } else {
+        YaCircleButton(
+            icon = YaIconId.DownloadSmall,
+            onClick = onDownload,
+            contentDescription = strings.download,
+        )
     }
 }
