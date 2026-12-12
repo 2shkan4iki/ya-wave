@@ -2383,7 +2383,7 @@ private fun WaveBackgroundLayers(
  * My Vibe animation powered by the procedural vibe renderer.
  */
 @Composable
-private fun OriginalWaveVibeCanvas(
+internal fun OriginalWaveVibeCanvas(
     accentRgb: ApiRgbColor?,
     isPlaying: Boolean,
     likePulseCount: Int,

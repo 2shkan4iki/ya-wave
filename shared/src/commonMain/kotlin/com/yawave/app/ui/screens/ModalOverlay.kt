@@ -328,6 +328,23 @@ fun ModalOverlay(
                             store.closeModal()
                             store.openTrackInfoPanel(t)
                         }
+                        val isDownloaded = t.id in state.downloadedTrackIds
+                        val isDownloading = t.id in state.downloadingTrackIds
+                        MenuItemRow(
+                            label = when {
+                                isDownloading -> strings.offlineDownloading
+                                isDownloaded -> strings.offlineRemoveTrack
+                                else -> strings.offlineDownloadTrack
+                            },
+                            icon = if (isDownloaded) YaIconId.BucketSmall else YaIconId.DownloadSmall,
+                        ) {
+                            store.closeModal()
+                            if (isDownloaded) {
+                                store.removeDownloadedTrack(t.id)
+                            } else if (!isDownloading) {
+                                store.downloadTrack(t)
+                            }
+                        }
                     }
                 }
 
@@ -847,6 +864,16 @@ private fun MobileTrackMenuModalSheet(
                 }
             },
             onOpenTrackAbout = { (menuCallbacks?.onOpenTrackAbout ?: store::openTrackInfoPanel)(track) },
+            isDownloaded = track.id in (menuCallbacks?.downloadedTrackIds ?: state.downloadedTrackIds),
+            isDownloading = track.id in (menuCallbacks?.downloadingTrackIds ?: state.downloadingTrackIds),
+            onDownloadTrack = { (menuCallbacks?.onDownloadTrack ?: store::downloadTrack)(track) },
+            onRemoveDownloadedTrack = {
+                if (menuCallbacks != null) {
+                    menuCallbacks.onRemoveDownloadedTrack(track)
+                } else {
+                    store.removeDownloadedTrack(track.id)
+                }
+            },
             onReplaceTrackAudio = { (menuCallbacks?.onReplaceTrackAudio ?: store::replaceTrackAudio)(track) },
             onRemoveLocalAudio = { (menuCallbacks?.onRemoveLocalAudio ?: store::removeLocalTrackAudio)(track) },
         )

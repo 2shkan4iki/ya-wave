@@ -87,12 +87,60 @@ fun MobileCollectionContent(
     }
 
     if (data == null && col.error != null) {
-        Box(
+        Column(
             modifier = modifier
                 .fillMaxSize()
-                .padding(top = topOverlay, bottom = bottomOverlay, start = 24.dp, end = 24.dp),
-            contentAlignment = Alignment.Center,
+                .padding(top = topOverlay + 16.dp, bottom = bottomOverlay, start = 16.dp, end = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.controlsColorSecondaryDefaultEnabled)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable { store.openTarget("offline", strings.offlineDownloads) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YaIcon(
+                        icon = YaIconId.DownloadSmall,
+                        size = 20.dp,
+                        tint = colors.controlsColorPrimaryDefaultEnabled,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.offlineDownloads,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = store.formatOfflineSubtitle(state.downloadedTracks.size, state.offlineSizeBytes),
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                YaIcon(
+                    icon = YaIconId.ArrowRightSmall,
+                    size = 18.dp,
+                    tint = colors.controlsColorPrimaryTextEnabled,
+                )
+            }
             Text(
                 text = col.error,
                 color = colors.controlsColorPrimaryTextEnabled,
@@ -109,6 +157,58 @@ fun MobileCollectionContent(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = topOverlay + 8.dp, bottom = bottomOverlay + 20.dp),
     ) {
+        // 0. Offline downloaded tracks row
+        item(key = "offline_downloads_mobile") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.controlsColorSecondaryDefaultEnabled)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable { store.openTarget("offline", strings.offlineDownloads) }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YaIcon(
+                        icon = YaIconId.DownloadSmall,
+                        size = 18.dp,
+                        tint = colors.controlsColorPrimaryDefaultEnabled,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.offlineDownloads,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = store.formatOfflineSubtitle(state.downloadedTracks.size, state.offlineSizeBytes),
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                YaIcon(
+                    icon = YaIconId.ArrowRightSmall,
+                    size = 18.dp,
+                    tint = colors.controlsColorPrimaryTextEnabled,
+                )
+            }
+        }
+
         // 1. "Мне нравится >" header
         item(key = "likes_head") {
             Row(

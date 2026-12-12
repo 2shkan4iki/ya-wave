@@ -381,7 +381,13 @@ internal fun isWaveLandingBlock(def: BlockDef, card: LCard): Boolean =
             card.target.startsWith("wave:")
 
 internal fun isNewReleaseLandingBlock(def: BlockDef): Boolean =
-    def.kind == "NEW_RELEASES" || def.kind == "EDITORIAL_NEW_RELEASES"
+    def.kind == "NEW_RELEASES" ||
+        def.kind == "EDITORIAL_NEW_RELEASES" ||
+        def.kind.contains("NEW_RELEASE", ignoreCase = true) ||
+        def.uri?.contains("new-release", ignoreCase = true) == true ||
+        def.uri?.contains("new_release", ignoreCase = true) == true ||
+        def.title.equals("Новые релизы", ignoreCase = true) ||
+        def.title.equals("New releases", ignoreCase = true)
 
 internal fun isMixLandingBlock(def: BlockDef): Boolean =
     def.kind.contains("mix", ignoreCase = true)

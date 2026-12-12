@@ -10,6 +10,9 @@ import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.auth.openBrowserUrl
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.LandingParser
+import com.yawave.app.network.OfflineIndexCodec
+import com.yawave.app.network.OfflineMusicStore
+import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.YnisonApi
 import com.yawave.app.network.YnisonPlaying
@@ -56,6 +59,7 @@ import com.yawave.app.network.model.WaveSession
 import com.yawave.app.network.pin
 import com.yawave.app.network.pins
 import com.yawave.app.network.playlist
+import com.yawave.app.network.playlistByUuid
 import com.yawave.app.network.playlists
 import com.yawave.app.network.search
 import com.yawave.app.network.searchHistory
@@ -354,6 +358,7 @@ class AppStore(
     }
 
     fun bootstrap() {
+        refreshOfflineDownloads()
         scope.launch {
             api.about().onSuccess { (name, avatar) ->
                 _state.update {
@@ -649,11 +654,19 @@ class AppStore(
     fun openTarget(target: String, title: String = "") {
         val t = target.trim()
         if (t.isEmpty()) return
-        if (t.startsWith("url:") || t.startsWith("http://") || t.startsWith("https://")) {
+        if (
+            t.startsWith("url:") ||
+            t.startsWith("http://", ignoreCase = true) ||
+            t.startsWith("https://", ignoreCase = true) ||
+            t.startsWith("yandexmusic://", ignoreCase = true) ||
+            t.startsWith("music.yandex.", ignoreCase = true) ||
+            t.startsWith("www.music.yandex.", ignoreCase = true) ||
+            t.startsWith("m.music.yandex.", ignoreCase = true)
+        ) {
             val rawUrl = t.removePrefix("url:").trim()
             if (rawUrl.isEmpty()) return
             val mapped = LandingParser.webTarget(rawUrl)
-            if (!mapped.startsWith("url:") && mapped != t) {
+            if (mapped.isNotEmpty() && !mapped.startsWith("url:") && mapped != t) {
                 openTarget(mapped, title)
                 return
             }
@@ -753,6 +766,45 @@ class AppStore(
                                 sourceTitle = title.ifBlank { pl.title },
                                 sourceHeader = strings.playlist,
                                 sourceTarget = t,
+                            )
+                        } else {
+                            showToast(strings.playlistEmpty)
+                        }
+                    }.onFailure { err ->
+                        showToast(err.message ?: strings.playlistLoadFailed)
+                    }
+                }
+            }
+            t == "offline" -> {
+                refreshOfflineDownloads()
+                val tracks = _state.value.downloadedTracks
+                if (tracks.isNotEmpty()) {
+                    playQueue(
+                        tracks = tracks,
+                        startIndex = 0,
+                        sourceTitle = title.ifBlank { strings.offlineDownloads },
+                        sourceHeader = strings.offlineDownloads,
+                        sourceTarget = "offline",
+                    )
+                } else {
+                    showToast(strings.offlineEmpty)
+                }
+            }
+            t.startsWith("playlist-uuid:") -> {
+                val uuid = t.removePrefix("playlist-uuid:").trim()
+                if (uuid.isEmpty()) {
+                    openTarget(t, title)
+                    return
+                }
+                scope.launch {
+                    api.playlistByUuid(uuid).onSuccess { (pl, tracks) ->
+                        if (tracks.isNotEmpty()) {
+                            playQueue(
+                                tracks = tracks,
+                                startIndex = 0,
+                                sourceTitle = title.ifBlank { pl.title },
+                                sourceHeader = strings.playlist,
+                                sourceTarget = if (pl.uid.isNotBlank() && pl.kind.isNotBlank()) ApiTarget.playlist(pl.uid, pl.kind) else t,
                             )
                         } else {
                             showToast(strings.playlistEmpty)
@@ -1653,19 +1705,25 @@ class AppStore(
         checkTrackSlopless(track, gen)
         streamLoadJob = scope.launch {
             val localPath = com.yawave.app.network.LocalAudioReplacements.localAudioPath(track.id)
-            val uncensoredUrl = if (localPath != null) {
-                localPath
-            } else if (_state.value.uncensoredTracks) {
-                runCatching { com.yawave.app.network.FckCensorService.ensureLoaded() }
-                com.yawave.app.network.FckCensorService.replacementUrl(track.id)
-            } else {
-                null
+            val offlinePath = if (localPath == null) OfflineMusicStore.localFilePath(track.id) else null
+            val uncensoredUrl = when {
+                localPath != null -> localPath
+                offlinePath != null -> offlinePath
+                _state.value.uncensoredTracks -> {
+                    runCatching { com.yawave.app.network.FckCensorService.ensureLoaded() }
+                    com.yawave.app.network.FckCensorService.replacementUrl(track.id)
+                }
+                else -> null
             }
             if (gen != playbackGeneration) return@launch
 
             if (uncensoredUrl != null) {
                 if (_state.value.player.currentTrack?.id == track.id) {
-                    val label = if (localPath != null) "LOCAL" else "UNCENSORED"
+                    val label = when {
+                        localPath != null -> "LOCAL"
+                        offlinePath != null -> "OFFLINE"
+                        else -> "UNCENSORED"
+                    }
                     _state.update { it.copy(player = it.player.copy(formatLabel = label)) }
                 }
                 if (audioPlayer != null) {
@@ -2225,4 +2283,130 @@ class AppStore(
     internal fun loadChart() = pagesController.loadChart()
     internal fun loadHistory() = pagesController.loadHistory()
     fun selectHistoryDay(index: Int) = pagesController.selectHistoryDay(index)
+
+    // ---------- Offline Downloads ----------
+
+    fun refreshOfflineDownloads() {
+        val entries = OfflineMusicStore.loadIndex()
+        val tracks = entries.map(OfflineTrackMeta::toTrack)
+        val ids = entries.mapTo(LinkedHashSet()) { it.id }
+        val totalBytes = entries.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+        _state.update { st ->
+            val updatedListPage = if (st.listPage.target == "offline") {
+                st.listPage.copy(
+                    title = strings.offlineDownloads,
+                    subtitle = formatOfflineSubtitle(tracks.size, totalBytes),
+                    tracks = tracks,
+                    loading = false,
+                    error = null,
+                )
+            } else {
+                st.listPage
+            }
+            st.copy(
+                downloadedTracks = tracks,
+                downloadedTrackIds = ids,
+                offlineSizeBytes = totalBytes,
+                listPage = updatedListPage,
+            )
+        }
+    }
+
+    internal fun formatOfflineSubtitle(trackCount: Int, totalBytes: Long): String {
+        val countText = strings.tracksCount(trackCount)
+        if (totalBytes <= 0L) return countText
+        val mbTenths = ((totalBytes * 10L) / (1024L * 1024L)).coerceAtLeast(1L)
+        val mbText = "${mbTenths / 10}.${mbTenths % 10} MB"
+        return "$countText • $mbText"
+    }
+
+    fun downloadTrack(track: Track) {
+        val trackId = track.id
+        if (trackId.isBlank()) return
+        if (trackId in _state.value.downloadingTrackIds) return
+        if (OfflineMusicStore.isDownloaded(trackId)) {
+            refreshOfflineDownloads()
+            showToast(strings.offlineSavedToast)
+            return
+        }
+        _state.update { it.copy(downloadingTrackIds = it.downloadingTrackIds + trackId) }
+        scope.launch {
+            val result = downloadSingleTrackInternal(track)
+            _state.update { it.copy(downloadingTrackIds = it.downloadingTrackIds - trackId) }
+            if (result.isSuccess) {
+                refreshOfflineDownloads()
+                showToast(strings.offlineSavedToast)
+            } else {
+                showToast(result.exceptionOrNull()?.message ?: strings.offlineDownloadFailed)
+            }
+        }
+    }
+
+    fun downloadTracks(tracks: List<Track>) {
+        val pending = tracks.filter { t ->
+            t.id.isNotBlank() &&
+                t.id !in _state.value.downloadedTrackIds &&
+                t.id !in _state.value.downloadingTrackIds
+        }.distinctBy { it.id }
+        if (pending.isEmpty()) {
+            showToast(strings.offlineSavedToast)
+            return
+        }
+        showToast(strings.offlineBatchStarted(pending.size))
+        _state.update { it.copy(downloadingTrackIds = it.downloadingTrackIds + pending.map { t -> t.id }) }
+        scope.launch {
+            var saved = 0
+            for (track in pending) {
+                val res = downloadSingleTrackInternal(track)
+                _state.update { it.copy(downloadingTrackIds = it.downloadingTrackIds - track.id) }
+                if (res.isSuccess) {
+                    saved++
+                    refreshOfflineDownloads()
+                }
+            }
+            if (saved > 0) {
+                showToast(strings.offlineBatchDone(saved))
+            } else {
+                showToast(strings.offlineDownloadFailed)
+            }
+        }
+    }
+
+    fun removeDownloadedTrack(trackId: String) {
+        if (trackId.isBlank()) return
+        val removed = OfflineMusicStore.removeTrack(trackId)
+        refreshOfflineDownloads()
+        if (removed) {
+            showToast(strings.offlineRemovedToast)
+        }
+    }
+
+    fun clearOfflineDownloads() {
+        val cleared = OfflineMusicStore.clearAll()
+        refreshOfflineDownloads()
+        if (cleared) {
+            showToast(strings.offlineClearedToast)
+        }
+    }
+
+    private suspend fun downloadSingleTrackInternal(track: Track): Result<String> = runCatching {
+        val stream = api.streamUrl(track.id).getOrThrow()
+        val bytes = api.fetchBytes(stream.url).getOrThrow()
+        if (bytes.isEmpty()) error(strings.offlineDownloadFailed)
+        val detected = com.yawave.app.audio.detectAudioFormatFromMagic(bytes)
+        val ext = detected?.extension ?: when {
+            stream.format.contains("flac", ignoreCase = true) -> "flac"
+            stream.format.contains("aac", ignoreCase = true) || stream.format.contains("m4a", ignoreCase = true) -> "m4a"
+            else -> "mp3"
+        }
+        val fileName = "${OfflineIndexCodec.sanitizeTrackId(track.id)}.$ext"
+        val meta = OfflineTrackMeta.fromTrack(
+            track = track,
+            fileName = fileName,
+            formatLabel = stream.format.ifBlank { "OFFLINE" },
+            sizeBytes = bytes.size.toLong(),
+            savedAtMs = currentEpochMillis(),
+        )
+        OfflineMusicStore.saveTrack(meta, bytes).getOrThrow()
+    }
 }

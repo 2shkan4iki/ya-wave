@@ -1,6 +1,7 @@
 package com.yawave.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
@@ -16,6 +17,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.yawave.app.audio.AndroidAudioVisualizerPermission
 import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.ui.assets.PlatformAssetStorage
+import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
 
@@ -80,8 +82,22 @@ class MainActivity : ComponentActivity() {
             },
         )
 
+        handleIncomingIntent(intent)
+
         setContent {
             App()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            intent.dataString?.let { DeepLinkBus.emit(it) }
         }
     }
 

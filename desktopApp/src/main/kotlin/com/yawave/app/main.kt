@@ -10,12 +10,30 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
 import java.awt.Color as AwtColor
+import java.awt.Desktop
 import javax.imageio.ImageIO
 
-fun main() = application {
+fun main(args: Array<String>) {
+    args.firstOrNull { arg ->
+        arg.startsWith("https://", ignoreCase = true) ||
+            arg.startsWith("http://", ignoreCase = true) ||
+            arg.startsWith("yandexmusic://", ignoreCase = true) ||
+            arg.startsWith("music.yandex.", ignoreCase = true)
+    }?.let { DeepLinkBus.emit(it) }
+
+    runCatching {
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_OPEN_URI)) {
+            Desktop.getDesktop().setOpenURIHandler { event ->
+                event.uri?.toString()?.let { DeepLinkBus.emit(it) }
+            }
+        }
+    }
+
+    application {
     val initialSettings = createAppSettingsStorage().load()
     val initialWindowBg = when (initialSettings.parsedThemeMode()) {
         ThemeMode.Light -> AwtColor.WHITE
@@ -50,5 +68,6 @@ fun main() = application {
             window.contentPane.background = initialWindowBg
         }
         App()
+    }
     }
 }

@@ -87,6 +87,10 @@ class AuthController(
                         _state.value = AuthUiState.LoggedOut(
                             error = "Сессия истекла, войдите снова",
                         )
+                    } else if (com.yawave.app.network.OfflineMusicStore.loadIndex().isNotEmpty()) {
+                        currentSession = saved
+                        api.setToken(saved.accessToken)
+                        _state.value = AuthUiState.Authenticated(AccountStatusResult())
                     } else {
                         currentSession = saved
                         _state.value = AuthUiState.LoggedOut(

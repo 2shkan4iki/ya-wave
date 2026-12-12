@@ -109,6 +109,58 @@ fun CollectionPage(
             }
         }
 
+        // Offline downloaded tracks entry (always available, even without network!)
+        item(key = "offline_downloads_entry") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (narrow) 16.dp else 24.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.controlsColorSecondaryDefaultEnabled)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable { store.openTarget("offline", strings.offlineDownloads) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YaIcon(
+                        icon = YaIconId.DownloadSmall,
+                        size = 20.dp,
+                        tint = colors.controlsColorPrimaryDefaultEnabled,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.offlineDownloads,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = typo.fontSizeLabelL,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = store.formatOfflineSubtitle(state.downloadedTracks.size, state.offlineSizeBytes),
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelS,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                YaIcon(
+                    icon = YaIconId.ArrowRightSmall,
+                    size = 18.dp,
+                    tint = colors.controlsColorPrimaryTextEnabled,
+                )
+            }
+        }
+
         if (col.loading && data == null) {
             item {
                 Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {

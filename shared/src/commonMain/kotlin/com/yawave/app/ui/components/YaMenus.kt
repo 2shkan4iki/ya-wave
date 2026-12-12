@@ -77,6 +77,8 @@ import com.yawave.app.ui.theme.YaWaveTheme
 data class TrackMenuCallbacks(
     val likedTrackIds: Set<String>,
     val dislikedTrackIds: Set<String> = emptySet(),
+    val downloadedTrackIds: Set<String> = emptySet(),
+    val downloadingTrackIds: Set<String> = emptySet(),
     val currentTrackId: String? = null,
     val ownPlaylists: List<Playlist> = emptyList(),
     val onToggleLike: (Track) -> Unit,
@@ -93,6 +95,8 @@ data class TrackMenuCallbacks(
     val onOpenAlbum: (String, String) -> Unit,
     val onOpenArtist: (String) -> Unit,
     val onOpenTrackAbout: (Track) -> Unit,
+    val onDownloadTrack: (Track) -> Unit = {},
+    val onRemoveDownloadedTrack: (Track) -> Unit = {},
     val onReplaceTrackAudio: (Track) -> Unit = {},
     val onRemoveLocalAudio: (Track) -> Unit = {},
     val onTrackTitleClick: (Track) -> Unit = {},
@@ -161,6 +165,10 @@ fun TrackDropdownMenu(
                 },
                 onOpenArtist = callbacks.onOpenArtist,
                 onOpenTrackAbout = { callbacks.onOpenTrackAbout(track) },
+                isDownloaded = track.id in callbacks.downloadedTrackIds,
+                isDownloading = track.id in callbacks.downloadingTrackIds,
+                onDownloadTrack = { callbacks.onDownloadTrack(track) },
+                onRemoveDownloadedTrack = { callbacks.onRemoveDownloadedTrack(track) },
                 onReplaceTrackAudio = { callbacks.onReplaceTrackAudio(track) },
                 onRemoveLocalAudio = { callbacks.onRemoveLocalAudio(track) },
             )
@@ -364,6 +372,25 @@ fun TrackDropdownMenu(
             onClick = {
                 onDismiss()
                 callbacks.onOpenTrackAbout(track)
+            },
+        )
+
+        val isDownloaded = track.id in callbacks.downloadedTrackIds
+        val isDownloading = track.id in callbacks.downloadingTrackIds
+        YaDropdownMenuItem(
+            text = when {
+                isDownloading -> strings.offlineDownloading
+                isDownloaded -> strings.offlineRemoveTrack
+                else -> strings.offlineDownloadTrack
+            },
+            icon = if (isDownloaded) YaIconId.BucketSmall else YaIconId.DownloadSmall,
+            onClick = {
+                onDismiss()
+                if (isDownloaded) {
+                    callbacks.onRemoveDownloadedTrack(track)
+                } else if (!isDownloading) {
+                    callbacks.onDownloadTrack(track)
+                }
             },
         )
 
@@ -2242,6 +2269,10 @@ fun MobileTrackMenuSheetContent(
     onOpenAlbum: (() -> Unit)? = null,
     onOpenArtist: (String) -> Unit,
     onOpenTrackAbout: (() -> Unit)? = null,
+    isDownloaded: Boolean = false,
+    isDownloading: Boolean = false,
+    onDownloadTrack: (() -> Unit)? = null,
+    onRemoveDownloadedTrack: (() -> Unit)? = null,
     onReplaceTrackAudio: (() -> Unit)? = null,
     onRemoveLocalAudio: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
@@ -2545,6 +2576,24 @@ fun MobileTrackMenuSheetContent(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (onDownloadTrack != null || onRemoveDownloadedTrack != null) {
+                YaDropdownMenuItem(
+                    text = when {
+                        isDownloading -> strings.offlineDownloading
+                        isDownloaded -> strings.offlineRemoveTrack
+                        else -> strings.offlineDownloadTrack
+                    },
+                    icon = if (isDownloaded) YaIconId.BucketSmall else YaIconId.DownloadSmall,
+                    onClick = {
+                        onDismiss()
+                        if (isDownloaded) {
+                            onRemoveDownloadedTrack?.invoke()
+                        } else if (!isDownloading) {
+                            onDownloadTrack?.invoke()
+                        }
+                    },
+                )
+            }
             MenuSubmenuItem(
                 text = strings.addToPlaylist,
                 icon = YaIconId.AddToPlaylist,

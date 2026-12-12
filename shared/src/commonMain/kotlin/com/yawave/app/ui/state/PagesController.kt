@@ -60,6 +60,7 @@ import com.yawave.app.network.model.WaveSession
 import com.yawave.app.network.pin
 import com.yawave.app.network.pins
 import com.yawave.app.network.playlist
+import com.yawave.app.network.playlistByUuid
 import com.yawave.app.network.playlists
 import com.yawave.app.network.search
 import com.yawave.app.network.searchHistory
@@ -198,9 +199,25 @@ internal class PagesController(
     }
 
     fun updateSearchQuery(query: String) {
+        val trimmed = query.trim()
+        if (
+            trimmed.startsWith("https://music.yandex.", ignoreCase = true) ||
+            trimmed.startsWith("http://music.yandex.", ignoreCase = true) ||
+            trimmed.startsWith("https://www.music.yandex.", ignoreCase = true) ||
+            trimmed.startsWith("https://m.music.yandex.", ignoreCase = true) ||
+            trimmed.startsWith("yandexmusic://", ignoreCase = true) ||
+            trimmed.startsWith("music.yandex.", ignoreCase = true)
+        ) {
+            val mapped = LandingParser.webTarget(trimmed)
+            if (mapped.isNotEmpty() && !mapped.startsWith("url:")) {
+                searchJob?.cancel()
+                store._state.update { it.copy(search = it.search.copy(query = "", result = null, suggestions = emptyList(), loading = false)) }
+                store.openTarget(mapped)
+                return
+            }
+        }
         store._state.update { it.copy(search = it.search.copy(query = query)) }
         searchJob?.cancel()
-        val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             store._state.update { it.copy(search = it.search.copy(result = null, suggestions = emptyList(), loading = false)) }
             return
@@ -250,6 +267,25 @@ internal class PagesController(
         val uid = store._state.value.uid
         listJob = store.scope.launch {
             when {
+                target == "offline" -> {
+                    store.refreshOfflineDownloads()
+                    val st = store._state.value
+                    val loaded = ListPageUiState(
+                        target = "offline",
+                        title = store.strings.offlineDownloads,
+                        subtitle = store.formatOfflineSubtitle(st.downloadedTracks.size, st.offlineSizeBytes),
+                        tracks = st.downloadedTracks,
+                        loading = false,
+                        error = null,
+                    )
+                    store._state.update {
+                        it.copy(
+                            listPage = loaded.copy(filterQuery = it.listPage.filterQuery),
+                            cachedListPages = it.cachedListPages.putBounded("offline", loaded),
+                        )
+                    }
+                }
+
                 target == "likes" -> {
                     if (uid.isEmpty()) {
                         setListError(store.strings.authRequired, target)
@@ -376,6 +412,39 @@ internal class PagesController(
                                     },
                                     listPage = loaded.copy(filterQuery = it.listPage.filterQuery),
                                     cachedListPages = it.cachedListPages.putBounded(target, loaded),
+                                )
+                            }
+                        }.onFailure { setListError(it.message, target) }
+                    } else {
+                        setListError(store.strings.invalidPlaylistAddress(target), target)
+                    }
+                }
+
+                target.startsWith("playlist-uuid:") -> {
+                    val uuid = target.removePrefix("playlist-uuid:").trim()
+                    if (uuid.isNotBlank()) {
+                        store.api.playlistByUuid(uuid).onSuccess { (pl, tracks) ->
+                            if (store._state.value.listPage.target != target) return@onSuccess
+                            val resolvedTarget = if (pl.uid.isNotBlank() && pl.kind.isNotBlank()) {
+                                ApiTarget.playlist(pl.uid, pl.kind)
+                            } else {
+                                target
+                            }
+                            store._state.update {
+                                val loaded = ListPageUiState(
+                                    target = resolvedTarget,
+                                    title = pl.title,
+                                    subtitle = pl.description.ifEmpty { pl.owner },
+                                    covers = pl.covers,
+                                    tracks = tracks,
+                                    playlist = pl,
+                                    isOwnPlaylist = pl.uid == uid && !pl.generated && pl.kind != "3",
+                                )
+                                it.copy(
+                                    listPage = loaded.copy(filterQuery = it.listPage.filterQuery),
+                                    cachedListPages = it.cachedListPages
+                                        .putBounded(target, loaded)
+                                        .putBounded(resolvedTarget, loaded),
                                 )
                             }
                         }.onFailure { setListError(it.message, target) }
@@ -803,7 +872,7 @@ internal class PagesController(
         val existing = store._state.value.collectionSection
         if (existing.block == block && existing.loading) return
         val resolvedTitle = if (block == "new-releases") title.ifBlank { "Новые релизы" } else title
-        val isCustomSection = block == "liked-clips" || block == "new-releases"
+        val isCustomSection = block == "liked-clips" || block == "new-releases" || block.startsWith("block:")
         val cached = store._state.value.cachedCollectionSections[block]?.takeIf {
             it.tabs.isNotEmpty() || isCustomSection
         }
@@ -880,7 +949,25 @@ internal class PagesController(
                         if (cards.isEmpty()) emptyList() else listOf(resolvedTitle to cards)
                     }
                 }
-                else -> store.api.collectionTabs(block)
+                else -> if (block.startsWith("block:")) {
+                    val blockId = block.removePrefix("block:")
+                    store.api.landingBlockEntities("DEFAULT", blockId).map { lblock ->
+                        val cards = lblock.cards.map { c ->
+                            Card(
+                                title = c.title,
+                                subtitle = c.subtitle,
+                                covers = c.covers,
+                                round = c.round,
+                                explicit = c.explicit,
+                                target = c.target,
+                                kind = c.kind,
+                            )
+                        }
+                        if (cards.isEmpty()) emptyList() else listOf(resolvedTitle to cards)
+                    }
+                } else {
+                    store.api.collectionTabs(block)
+                }
             }
             result.onSuccess { loadedTabs ->
                 store._state.update { st ->

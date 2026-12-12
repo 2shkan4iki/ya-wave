@@ -215,7 +215,14 @@ internal fun TracksLandingBlock(
     val safePage = pageIndex.coerceIn(0, totalPages - 1)
     val startOffset = safePage * pageSize
     val pageTracks = block.tracks.drop(startOffset).take(pageSize)
-    val openTarget = def.moreTarget?.takeIf { it.isNotBlank() } ?: block.target?.takeIf { it.isNotBlank() }
+    val rawMoreTarget = def.moreTarget?.takeIf { it.isNotBlank() }
+    val internalBlockTarget = block.target?.takeIf { it.isNotBlank() && !it.startsWith("url:") }
+    val openTarget = when {
+        !rawMoreTarget.isNullOrBlank() && !rawMoreTarget.startsWith("url:") -> rawMoreTarget
+        !internalBlockTarget.isNullOrBlank() -> internalBlockTarget
+        block.playlist != null -> com.yawave.app.network.ApiTarget.playlist(block.playlist.uid, block.playlist.kind)
+        else -> null
+    }
 
     if (narrow) {
         Column(modifier = Modifier.fillMaxWidth()) {

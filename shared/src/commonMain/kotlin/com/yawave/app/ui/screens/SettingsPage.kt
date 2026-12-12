@@ -59,7 +59,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yawave.app.Platform
 import com.yawave.app.getPlatform
+import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSwitch
@@ -325,6 +327,11 @@ private fun AppearanceSettingsContent(
         }
     }
 
+    WaveAppearancePreview(
+        state = state,
+        store = store,
+    )
+
     SettingSectionGroup(title = strings.settingsColorsGroup) {
         SettingItemRow(
             title = strings.settingsTrackColor,
@@ -420,6 +427,125 @@ private fun AppearanceSettingsContent(
             checked = state.waveTrackCover,
             onClick = { store.setWaveTrackCover(!state.waveTrackCover) },
         )
+    }
+}
+
+@Composable
+private fun WaveAppearancePreview(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val accentColor = colors.controlsColorPrimaryDefaultEnabled
+    val previewRgb = remember(
+        state.trackColorAccent,
+        state.accentColorHex,
+        state.player.currentTrack?.color,
+        accentColor,
+    ) {
+        if (state.trackColorAccent) {
+            state.player.currentTrack?.color ?: state.activeWaveColor ?: RgbColor(
+                r = (accentColor.red * 255f).toInt().coerceIn(0, 255),
+                g = (accentColor.green * 255f).toInt().coerceIn(0, 255),
+                b = (accentColor.blue * 255f).toInt().coerceIn(0, 255),
+            )
+        } else {
+            RgbColor(
+                r = (accentColor.red * 255f).toInt().coerceIn(0, 255),
+                g = (accentColor.green * 255f).toInt().coerceIn(0, 255),
+                b = (accentColor.blue * 255f).toInt().coerceIn(0, 255),
+            )
+        }
+    }
+    val showCover = state.waveTrackCover && !state.player.currentTrack?.cover.isNullOrBlank()
+    val previewBg = if (YaWaveTheme.isDark) Color(0xFF0A0A0C) else Color(0xFF141418)
+    val shape = RoundedCornerShape(16.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(168.dp)
+            .clip(shape)
+            .background(previewBg)
+            .border(1.dp, colors.outlineColorPrimaryDisabled, shape),
+    ) {
+        if (showCover) {
+            CoverImage(
+                url = state.player.currentTrack?.cover,
+                size = 360.dp,
+                cornerRadius = 0.dp,
+                requestPx = 400,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.48f)),
+            )
+        } else {
+            OriginalWaveVibeCanvas(
+                accentRgb = previewRgb,
+                isPlaying = true,
+                likePulseCount = 0,
+                beatSharpnessPercent = state.playerPulseSharpness,
+                beatReactive = state.waveAuraPulse || state.playerBeatPulse,
+                centerXFraction = 0.5f,
+                centerYFraction = 0.52f,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // Subtle label badge in top-left corner
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(12.dp)
+                .clip(RoundedCornerShape(100.dp))
+                .background(Color.Black.copy(alpha = 0.42f))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        ) {
+            Text(
+                text = strings.wavePreviewLabel,
+                color = Color.White.copy(alpha = 0.86f),
+                fontSize = typo.fontSizeLabelXs,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+
+        // Center "My Wave" preview emblem
+        Row(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .clip(RoundedCornerShape(100.dp))
+                .background(Color.Black.copy(alpha = 0.28f))
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable {
+                    if (state.player.currentTrack != null) {
+                        store.togglePlayPause()
+                    } else {
+                        store.playWave()
+                    }
+                }
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            YaIcon(
+                icon = if (state.player.isPlaying) YaIconId.PauseSmall else YaIconId.PlaySmall,
+                size = 18.dp,
+                tint = Color.White,
+            )
+            Text(
+                text = strings.myWave,
+                fontFamily = typo.headlineFontFamily,
+                color = Color.White,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
     }
 }
 

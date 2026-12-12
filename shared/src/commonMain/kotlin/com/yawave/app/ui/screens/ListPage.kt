@@ -268,7 +268,7 @@ fun ListPage(
         store.navigate(AppRoute.Wave)
     }
     val onDownload = {
-        store.showToast(strings.downloadUnavailable)
+        store.downloadTracks(page.tracks)
     }
     val entityRgb = if (isLikes) null else page.album?.color ?: page.playlist?.color
         ?: if (isAlbum) page.tracks.firstNotNullOfOrNull { it.color } else null
@@ -1027,7 +1027,14 @@ fun ListPage(
                             }
 
                             null -> {
-                                if (isArtistTracks && artistTracksId.isNotBlank()) {
+                                if (page.target == "offline" && page.tracks.isNotEmpty()) {
+                                    YaPillButton(
+                                        text = strings.offlineClearAll,
+                                        icon = YaIconId.BucketSmall,
+                                        primary = false,
+                                        onClick = store::clearOfflineDownloads,
+                                    )
+                                } else if (isArtistTracks && artistTracksId.isNotBlank()) {
                                     YaCircleButton(
                                         icon = if (isPinned) YaIconId.PinFilledSmall else YaIconId.PinSmall,
                                         onClick = { store.togglePin(pinTarget) },

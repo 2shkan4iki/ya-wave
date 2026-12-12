@@ -81,6 +81,14 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
                 t == "collection" -> AppRoute.Collection
                 t == "liked-clips" -> AppRoute.CollectionSection(block = "liked-clips", title = title)
                 t == "new-releases" -> AppRoute.CollectionSection(block = "new-releases", title = title)
+                t.startsWith("collection-section:") -> AppRoute.CollectionSection(
+                    block = t.removePrefix("collection-section:"),
+                    title = title,
+                )
+                t.startsWith("block-entities:") -> AppRoute.CollectionSection(
+                    block = "block:${t.removePrefix("block-entities:")}",
+                    title = title,
+                )
                 t == "artists" -> AppRoute.Artists
                 t == "chart" -> AppRoute.Chart
                 t == "history" -> AppRoute.History
@@ -91,8 +99,10 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
                 t.startsWith("nm-category:") -> AppRoute.Landing(t, title)
                 t.startsWith("album:") ||
                     t.startsWith("playlist:") ||
+                    t.startsWith("playlist-uuid:") ||
                     t == "likes" ||
                     t == "dislikes" ||
+                    t == "offline" ||
                     t.startsWith("artist-tracks:") ||
                     t.startsWith("artist-familiar:") -> AppRoute.ListPage(t, title)
                 else -> AppRoute.ListPage(t, title)

@@ -41,7 +41,9 @@ object LandingParser {
                 desc = strOf(d, "description"),
                 uri = d.pointer("/source/uri").asStr(),
                 more = d.asObj()?.containsKey("viewAllAction") == true,
-                moreTarget = d.pointer("/viewAllAction/weblink").asStr()?.let(::webTarget),
+                moreTarget = (d.pointer("/viewAllAction/weblink").asStr()
+                    ?: d.pointer("/viewAllAction/deeplink").asStr())
+                    ?.let(::webTarget),
                 text = strOf(d, "message"),
                 lines = d.asObj()?.get("visibleLines").asLong()?.toInt() ?: 0,
             )
@@ -225,7 +227,11 @@ object LandingParser {
                 target = d.pointer("/action/weblink").asStr()?.let(::webTarget) ?: "",
             )
             "menu_item" -> {
-                val link = d.pointer("/viewAllAction/weblink").asStr() ?: return null
+                val link = d.pointer("/viewAllAction/weblink").asStr()
+                    ?: d.pointer("/viewAllAction/deeplink").asStr()
+                    ?: d.pointer("/action/weblink").asStr()
+                    ?: d.pointer("/action/deeplink").asStr()
+                    ?: return null
                 LCard(title = strOf(d, "title"), target = webTarget(link))
             }
             "concert_item", "concert" -> {
@@ -569,54 +575,153 @@ object LandingParser {
         )
     }
 
-    /** Resolve a block link into an internal target or web URL. */
+    /** Resolve a block link or external Yandex Music URL into an internal target or web URL. */
     fun webTarget(link: String): String {
+        val raw = link.trim()
+        if (raw.isEmpty()) return ""
+
+        // Handle yandexmusic:// deep link scheme
+        if (raw.startsWith("yandexmusic://", ignoreCase = true)) {
+            val rest = raw.substring("yandexmusic://".length).trimStart('/')
+            if (rest.isEmpty()) return "trends"
+            return webTarget("/$rest")
+        }
+
         val withoutScheme = when {
-            link.startsWith("https://") -> link.removePrefix("https://")
-            link.startsWith("http://") -> link.removePrefix("http://")
+            raw.startsWith("https://", ignoreCase = true) -> raw.substring(8)
+            raw.startsWith("http://", ignoreCase = true) -> raw.substring(7)
+            raw.startsWith("music.yandex.", ignoreCase = true) ||
+                raw.startsWith("www.music.yandex.", ignoreCase = true) ||
+                raw.startsWith("m.music.yandex.", ignoreCase = true) -> raw
             else -> null
         }
-        val site = withoutScheme?.removePrefix("www.")
-        if (site != null && site.startsWith("music.yandex.")) {
-            val afterPrefix = site.removePrefix("music.yandex.")
+        val site = withoutScheme
+            ?.removePrefix("www.")
+            ?.removePrefix("m.")
+        if (site != null && site.startsWith("music.yandex.", ignoreCase = true)) {
+            val afterPrefix = site.substring("music.yandex.".length)
             val slash = afterPrefix.indexOf('/')
-            if (slash > 0) {
-                val zone = afterPrefix.substring(0, slash)
-                val path = afterPrefix.substring(slash)
-                if (zone in setOf("ru", "com", "by", "kz", "uz")) {
-                    return webTarget(path)
+            val zone = if (slash > 0) afterPrefix.substring(0, slash).lowercase() else afterPrefix.substringBefore('?').substringBefore('#').lowercase()
+            if (zone in setOf("ru", "com", "by", "kz", "uz", "net")) {
+                val path = if (slash > 0) afterPrefix.substring(slash) else "/"
+                return webTarget(path)
+            }
+        }
+
+        fun q(name: String): String? {
+            val query = raw.substringAfter('?', missingDelimiterValue = "").substringBefore('#')
+            if (query.isEmpty()) return null
+            return query.split('&').firstNotNullOfOrNull { p ->
+                if (p.startsWith("$name=")) p.removePrefix("$name=").takeIf { it.isNotEmpty() } else null
+            }
+        }
+
+        val cleanPath = raw.substringBefore('?').substringBefore('#').trimEnd('/')
+        val lowerPath = cleanPath.lowercase()
+
+        // /webview?url=... — if the inner URL is a Yandex Music link, resolve it in-app!
+        if (lowerPath == "/webview" || lowerPath.startsWith("/webview/")) {
+            val inner = webviewUrl(raw)
+            val innerLower = inner.lowercase()
+            if (innerLower.contains("music.yandex.") || innerLower.startsWith("yandexmusic://")) {
+                val resolved = webTarget(inner)
+                if (!resolved.startsWith("url:")) return resolved
+            }
+            return "url:$inner"
+        }
+
+        // Tracks: /track/<id> or /album/<albumId>/track/<trackId>
+        if (lowerPath.startsWith("/track/")) {
+            val id = cleanPath.substring("/track/".length).substringBefore('/')
+            if (id.isNotEmpty()) return "track:$id"
+        }
+        if (lowerPath == "/track") {
+            val id = q("trackId") ?: q("id")
+            if (!id.isNullOrEmpty()) return "track:$id"
+        }
+        if (lowerPath.startsWith("/album/")) {
+            val segs = cleanPath.removePrefix("/album/").split('/').filter { it.isNotEmpty() }
+            if (segs.size >= 3 && segs[1].equals("track", ignoreCase = true) && segs[2].isNotEmpty()) {
+                return "track:${segs[2]}"
+            }
+            if (segs.isNotEmpty()) return ApiTarget.album(segs[0])
+        }
+        if (lowerPath == "/album") {
+            val trackId = q("trackId")
+            if (!trackId.isNullOrEmpty()) return "track:$trackId"
+            val id = q("albumId") ?: q("id")
+            if (!id.isNullOrEmpty()) return ApiTarget.album(id)
+        }
+
+        // Playlists: /users/<uid>/playlists/<kind>, /playlists/<uuid>, /playlist/<uuid>, /playlist/<uid>/<kind>
+        if (lowerPath.startsWith("/users/")) {
+            val parts = cleanPath.substring("/users/".length).split('/').filter { it.isNotEmpty() }
+            if (parts.size >= 3 && parts[1].equals("playlists", ignoreCase = true) && parts[0].isNotEmpty() && parts[2].isNotEmpty()) {
+                return ApiTarget.playlist(parts[0], parts[2])
+            }
+            if (parts.size >= 2 && parts[1].equals("likes", ignoreCase = true)) {
+                return "likes"
+            }
+        }
+        if (lowerPath.startsWith("/playlists/") || lowerPath.startsWith("/playlist/")) {
+            val rest = if (lowerPath.startsWith("/playlists/")) {
+                cleanPath.substring("/playlists/".length)
+            } else {
+                cleanPath.substring("/playlist/".length)
+            }
+            val segs = rest.split('/').filter { it.isNotEmpty() }
+            if (segs.size >= 2 && segs[0].isNotEmpty() && segs[1].isNotEmpty()) {
+                return ApiTarget.playlist(segs[0], segs[1])
+            }
+            if (segs.size == 1 && segs[0].isNotEmpty()) {
+                return "playlist-uuid:${segs[0]}"
+            }
+        }
+        if (lowerPath == "/playlist" || lowerPath == "/playlists") {
+            val uuid = q("playlistUuid") ?: q("uuid") ?: q("id")
+            if (!uuid.isNullOrEmpty()) return "playlist-uuid:$uuid"
+            val owner = q("owner") ?: q("uid")
+            val kind = q("kinds") ?: q("kind")
+            if (!owner.isNullOrEmpty() && !kind.isNullOrEmpty()) return ApiTarget.playlist(owner, kind)
+        }
+
+        // Artists: /artist/<id>, /artist/<id>/tracks, /artist/<id>/familiar
+        if (lowerPath.startsWith("/artist/")) {
+            val segs = cleanPath.substring("/artist/".length).split('/').filter { it.isNotEmpty() }
+            if (segs.isNotEmpty()) {
+                val id = segs[0]
+                return when (segs.getOrNull(1)?.lowercase()) {
+                    "tracks" -> "artist-tracks:$id"
+                    "familiar" -> "artist-familiar:$id"
+                    else -> ApiTarget.artist(id)
                 }
             }
         }
-
-        fun q(name: String): String? =
-            link.split('?', '&').firstNotNullOfOrNull { p ->
-                if (p.startsWith("$name=")) p.removePrefix("$name=") else null
-            }
-
-        if (link.startsWith("/album")) {
-            val id = q("albumId")
-                ?: if (link.startsWith("/album/")) link.removePrefix("/album/").substringBefore('/').substringBefore('?') else null
-            if (!id.isNullOrEmpty()) return ApiTarget.album(id)
-        }
-        if (link.startsWith("/users/")) {
-            val parts = link.removePrefix("/users/").split('/', '?', '#')
-            if (parts.size >= 3 && parts[1] == "playlists" && parts[0].isNotEmpty() && parts[2].isNotEmpty()) {
-                return ApiTarget.playlist(parts[0], parts[2])
-            }
-        }
-        if (link.startsWith("/artist")) {
-            val id = q("artistId")
-                ?: if (link.startsWith("/artist/")) link.removePrefix("/artist/").substringBefore('/').substringBefore('?') else null
+        if (lowerPath == "/artist") {
+            val id = q("artistId") ?: q("id")
             if (!id.isNullOrEmpty()) return ApiTarget.artist(id)
         }
 
-        val cleanPath = link.substringBefore('?').substringBefore('#').trimEnd('/')
-        val lowerPath = cleanPath.lowercase()
+        // Core sections & landings
         when (lowerPath) {
+            "", "/", "/home", "/main", "/trends" -> return "trends"
+            "/wave", "/radio", "/my-wave" -> return "wave"
+            "/search", "/search/history" -> return "search"
+            "/settings" -> return "settings"
+            "/concerts" -> return "concerts"
+            "/non-music", "/non_music" -> return "nonmusic"
+            "/music-history", "/history" -> return "history"
+            "/collection", "/mymusic" -> return "collection"
+            "/mymusic/favorite_tracks", "/collection/likes", "/likes" -> return "likes"
+            "/collection/dislikes", "/dislikes" -> return "dislikes"
+            "/collection/artists" -> return "artists"
+            "/collection/clips" -> return "liked-clips"
+            "/collection/albums" -> return "collection-section:albums-liked-and-albums-presaved"
+            "/collection/playlists" -> return "collection-section:playlists-liked-and-playlists-created"
             "/chart", "/chart/tracks" -> return "chart"
-            "/non-music/bookshelf" -> return "shelf"
+            "/non-music/bookshelf", "/collection/shelf" -> return "shelf"
             "/non-music/bookshelf/new-episodes" -> return "new-episodes"
+            "/mixes" -> return "landing:mixes"
             "/new-releases",
             "/new_releases",
             "/editorial-new-releases",
@@ -635,7 +740,9 @@ object LandingParser {
                     lowerPath.contains("/new-releases/") ||
                     lowerPath.contains("/new_releases/") ||
                     lowerPath.contains("editorial-new-releases") ||
-                    lowerPath.contains("editorial_new_releases")
+                    lowerPath.contains("editorial_new_releases") ||
+                    lowerPath.contains("new-releases") ||
+                    lowerPath.contains("new_releases")
                 ) {
                     return "new-releases"
                 }
@@ -645,26 +752,51 @@ object LandingParser {
                         return "nm-category:$id"
                     }
                 }
+                if (lowerPath.startsWith("/non-music/category/")) {
+                    val id = cleanPath.substring("/non-music/category/".length).substringBefore('/')
+                    if (id.isNotEmpty()) return "nm-category:$id"
+                }
+                if (lowerPath.startsWith("/radio/") || lowerPath.startsWith("/station/")) {
+                    val segs = cleanPath.split('/').filter { it.isNotEmpty() }.drop(1)
+                    if (segs.size >= 2) return "station:${segs[0]}:${segs[1]}"
+                    if (segs.size == 1) return "station:${segs[0]}"
+                }
+                if (lowerPath == "/entities" || lowerPath.startsWith("/block/")) {
+                    val blockId = if (lowerPath.startsWith("/block/")) {
+                        cleanPath.substring("/block/".length).substringBefore('/')
+                    } else {
+                        q("blockId") ?: q("id")
+                    }
+                    if (!blockId.isNullOrEmpty()) {
+                        if (blockId.contains("new-release", ignoreCase = true) || blockId.contains("new_release", ignoreCase = true)) {
+                            return "new-releases"
+                        }
+                        return "block-entities:$blockId"
+                    }
+                }
             }
         }
 
-        if (link.startsWith("/webview")) {
-            return "url:${webviewUrl(link)}"
-        }
-        if (link.startsWith("/post/")) {
-            val id = link.removePrefix("/post/").substringBefore('/').substringBefore('?').substringBefore('#')
+        if (lowerPath.startsWith("/post/")) {
+            val id = cleanPath.substring("/post/".length).substringBefore('/')
             if (id.isNotEmpty()) return "post:$id"
         }
-        for ((prefix, kind) in listOf("/tag/" to "tag", "/landing/" to "landing")) {
-            if (link.startsWith(prefix)) {
-                val id = link.removePrefix(prefix).substringBefore('/').substringBefore('?').substringBefore('#')
+        for ((prefix, kind) in listOf(
+            "/tag/" to "tag",
+            "/metatag/" to "tag",
+            "/genre/" to "tag",
+            "/landing/" to "landing",
+            "/mixes/" to "tag",
+        )) {
+            if (lowerPath.startsWith(prefix)) {
+                val id = cleanPath.substring(prefix.length).substringBefore('/')
                 if (id.isNotEmpty()) return "$kind:$id"
             }
         }
-        if (link.startsWith('/')) {
-            return "url:https://music.yandex.ru$link"
+        if (raw.startsWith('/')) {
+            return "url:https://music.yandex.ru$raw"
         }
-        return "url:$link"
+        return "url:$raw"
     }
 
     /** Extract the target URL from a `/webview?url=...` path. */

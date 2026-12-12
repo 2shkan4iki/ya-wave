@@ -422,6 +422,23 @@ interface AppStrings {
     val openedInBrowser: String
     fun unknownList(target: String): String
     fun invalidPlaylistAddress(target: String): String
+
+    // Offline downloads & Wave preview
+    val offlineDownloads: String
+    val offlineDownloadTrack: String
+    val offlineDownloading: String
+    val offlineRemoveTrack: String
+    val offlineDownloadAll: String
+    val offlineDownloaded: String
+    val offlineClearAll: String
+    val offlineEmpty: String
+    val offlineSavedToast: String
+    val offlineRemovedToast: String
+    val offlineClearedToast: String
+    val offlineDownloadFailed: String
+    fun offlineBatchStarted(count: Int): String
+    fun offlineBatchDone(count: Int): String
+    val wavePreviewLabel: String
 }
 
 fun stringsForLang(lang: String): AppStrings =

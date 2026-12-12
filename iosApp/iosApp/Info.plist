@@ -10,5 +10,16 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.yawave.app.deeplink</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>yandexmusic</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

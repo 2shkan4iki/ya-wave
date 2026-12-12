@@ -370,8 +370,7 @@ suspend fun YaMusicApi.dislikedIds(uid: String): Result<List<String>> = runCatch
     v.pointer("/library/tracks").asArr().orEmpty().mapNotNull { s(it.asObj()?.get("id")) }
 }
 
-suspend fun YaMusicApi.playlist(uid: String, kind: String): Result<Pair<Playlist, List<Track>>> = runCatching {
-    val v = get("/users/$uid/playlists/$kind")
+private suspend fun YaMusicApi.parsePlaylistWithTracks(v: JsonElement): Pair<Playlist, List<Track>> {
     val pl = parsePlaylist(v) ?: error("нет данных о плейлисте")
     val items = v.asObj()?.get("tracks").asArr().orEmpty()
     val revision = v.asObj()?.get("revision").asLong()
@@ -388,7 +387,21 @@ suspend fun YaMusicApi.playlist(uid: String, kind: String): Result<Pair<Playlist
             playlistEntryTrack(item, t, revision, index)
         }
     }
-    pl to tracks
+    return pl to tracks
+}
+
+suspend fun YaMusicApi.playlist(uid: String, kind: String): Result<Pair<Playlist, List<Track>>> = runCatching {
+    val v = get("/users/$uid/playlists/$kind")
+    parsePlaylistWithTracks(v)
+}
+
+/** Load a playlist by its modern share UUID (e.g. `lk.xxxx` from `https://music.yandex.ru/playlists/<uuid>`). */
+suspend fun YaMusicApi.playlistByUuid(uuid: String): Result<Pair<Playlist, List<Track>>> = runCatching {
+    val cleanUuid = uuid.trim()
+    val v = runCatching { get("/playlist/$cleanUuid") }.getOrElse {
+        getRaw("/playlist/$cleanUuid")
+    }
+    parsePlaylistWithTracks(v)
 }
 
 suspend fun YaMusicApi.playlists(uid: String): Result<List<Playlist>> = runCatching {

@@ -202,6 +202,8 @@ fun AppShell(
     val trackMenuCallbacks = remember(
         state.likedTrackIds,
         state.dislikedTrackIds,
+        state.downloadedTrackIds,
+        state.downloadingTrackIds,
         state.player.currentTrack?.id,
         ownPlaylists,
         store,
@@ -211,6 +213,8 @@ fun AppShell(
         TrackMenuCallbacks(
             likedTrackIds = state.likedTrackIds,
             dislikedTrackIds = state.dislikedTrackIds,
+            downloadedTrackIds = state.downloadedTrackIds,
+            downloadingTrackIds = state.downloadingTrackIds,
             currentTrackId = state.player.currentTrack?.id,
             ownPlaylists = ownPlaylists,
             onToggleLike = store::toggleLike,
@@ -238,6 +242,8 @@ fun AppShell(
             onOpenAlbum = { target, title -> store.openTarget(target, title) },
             onOpenArtist = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
             onOpenTrackAbout = { track -> store.openTrackInfoPanel(track) },
+            onDownloadTrack = { track -> store.downloadTrack(track) },
+            onRemoveDownloadedTrack = { track -> store.removeDownloadedTrack(track.id) },
             onReplaceTrackAudio = { track -> store.replaceTrackAudio(track) },
             onRemoveLocalAudio = { track -> store.removeLocalTrackAudio(track) },
             onTrackTitleClick = { track -> store.onTrackTitleClick(track) },

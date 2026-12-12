@@ -61,6 +61,7 @@ import com.yawave.app.ui.state.AppSettingsStorage
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.Bypass451Mode
+import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.PersistedSettings
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
@@ -379,6 +380,13 @@ fun App() {
                         }
                     }
                     val uiState by appStore.state.collectAsState()
+                    val pendingDeepLink by DeepLinkBus.pendingUrl.collectAsState()
+                    LaunchedEffect(appStore, pendingDeepLink) {
+                        val url = pendingDeepLink ?: return@LaunchedEffect
+                        if (DeepLinkBus.consume(url) != null) {
+                            appStore.openTarget(url)
+                        }
+                    }
 
                     val effectiveDark = when (uiState.themeMode) {
                         ThemeMode.Dark -> true
