@@ -350,7 +350,7 @@ class YaMusicApiTest {
                 )
                 "/pin/album" -> {
                     assertEquals(HttpMethod.Put, req.method)
-                    assertEquals("50", req.url.parameters["id"])
+                    assertEquals("""{"id":50}""", (req.body as TextContent).text)
                     respondJson("{}")
                 }
                 "/music-history" -> respondJson(

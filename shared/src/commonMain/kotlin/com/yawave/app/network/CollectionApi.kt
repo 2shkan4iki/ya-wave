@@ -30,7 +30,6 @@ import com.yawave.app.network.model.UserCollection
 import com.yawave.app.network.model.VibeRoom
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.header
-import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -138,33 +137,29 @@ suspend fun YaMusicApi.collectionPlaylists(): Result<List<Pair<String, List<Play
 suspend fun YaMusicApi.pin(target: String, pin: Boolean): Result<Unit> = runCatching {
     val method = if (pin) HttpMethod.Put else HttpMethod.Delete
     val path: String
-    val query: List<Pair<String, String>>
     val body: JsonObject
+    fun id(value: String): JsonPrimitive = value.toLongOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(value)
 
     if (target.startsWith("station:")) {
         val st = target.removePrefix("station:")
         path = "/pin/wave"
-        query = listOf("seeds" to st)
-        body = buildJsonObject { put("seeds", buildJsonArray { add(JsonPrimitive(st)) }) }
+        body = buildJsonObject { put("seeds", st) }
     } else {
         val parts = target.split(':')
         when {
             parts.size == 2 && parts[0] == "album" -> {
                 path = "/pin/album"
-                query = listOf("id" to parts[1])
-                body = buildJsonObject { put("id", parts[1]) }
+                body = buildJsonObject { put("id", id(parts[1])) }
             }
             parts.size == 2 && parts[0] == "artist" -> {
                 path = "/pin/artist"
-                query = listOf("id" to parts[1])
-                body = buildJsonObject { put("id", parts[1]) }
+                body = buildJsonObject { put("id", id(parts[1])) }
             }
             parts.size == 3 && parts[0] == "playlist" -> {
                 path = "/pin/playlist"
-                query = listOf("uid" to parts[1], "kind" to parts[2])
                 body = buildJsonObject {
-                    put("uid", parts[1])
-                    put("kind", parts[2])
+                    put("uid", id(parts[1]))
+                    put("kind", id(parts[2]))
                 }
             }
             else -> error("нельзя закрепить $target")
@@ -172,7 +167,6 @@ suspend fun YaMusicApi.pin(target: String, pin: Boolean): Result<Unit> = runCatc
     }
 
     val (status, text) = executeText(method, path, desktop = true) {
-        for ((k, v) in query) parameter(k, v)
         contentType(ContentType.Application.Json)
         setBody(HttpClientFactory.json.encodeToString(JsonElement.serializer(), body))
     }
