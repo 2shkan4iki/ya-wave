@@ -102,6 +102,7 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
                 t == "chart" -> AppRoute.Chart
                 t == "history" -> AppRoute.History
                 t == "settings" -> AppRoute.Settings
+                t == "offline" -> AppRoute.Offline(OfflineSection.Hub)
                 t.startsWith("artist:") -> AppRoute.Artist(t.removePrefix("artist:"))
                 t.startsWith("landing:") -> AppRoute.Landing(t.removePrefix("landing:"), title)
                 t.startsWith("tag:") -> AppRoute.Landing(t, title)
@@ -111,7 +112,6 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
                     t.startsWith("playlist-uuid:") ||
                     t == "likes" ||
                     t == "dislikes" ||
-                    t == "offline" ||
                     t.startsWith("artist-tracks:") ||
                     t.startsWith("artist-familiar:") -> AppRoute.ListPage(t, title)
                 else -> AppRoute.ListPage(t, title)

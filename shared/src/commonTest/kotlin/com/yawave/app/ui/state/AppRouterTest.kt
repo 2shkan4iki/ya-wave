@@ -45,7 +45,7 @@ class AppRouterTest {
         assertEquals(AppRoute.History, AppRouter.routeForTarget("history"))
         assertEquals(AppRoute.Artists, AppRouter.routeForTarget("artists"))
         assertEquals(AppRoute.Landing("trends", "Тренды"), AppRouter.routeForTarget("landing:trends", "Тренды"))
-        assertEquals(AppRoute.ListPage("offline", "Скачанное"), AppRouter.routeForTarget("offline", "Скачанное"))
+        assertEquals(AppRoute.Offline(OfflineSection.Hub), AppRouter.routeForTarget("offline", "Скачанное"))
     }
 
     @Test

@@ -91,7 +91,7 @@ class LinksOfflineAndWavePreviewTest {
             AppRouter.routeForTarget("playlist-uuid:lk.abc", "My Playlist"),
         )
         assertEquals(
-            AppRoute.ListPage("offline", "Скачанные треки"),
+            AppRoute.Offline(OfflineSection.Hub),
             AppRouter.routeForTarget("offline", "Скачанные треки"),
         )
         assertEquals(

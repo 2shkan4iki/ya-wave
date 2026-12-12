@@ -498,15 +498,6 @@ private fun RenderRoute(
         AppRoute.History -> HistoryPage(uiState, appStore, narrow)
         is AppRoute.ArtistFamiliar -> MobileArtistFamiliarScreen(uiState, appStore)
         is AppRoute.Landing -> LandingPage(route.skeletonId, route.title.ifEmpty { strings.navSectionFallback }, uiState, appStore, narrow)
-        is AppRoute.Offline -> if (narrow) {
-            MobileOfflineScreen(route.section, uiState, appStore)
-        } else {
-            LaunchedEffect(Unit) {
-                if (uiState.listPage.target != "offline") {
-                    appStore.loadListPage("offline", strings.offlineDownloads)
-                }
-            }
-            ListPage(uiState, appStore, narrow)
-        }
+        is AppRoute.Offline -> MobileOfflineScreen(route.section, uiState, appStore, narrow = narrow)
     }
 }
