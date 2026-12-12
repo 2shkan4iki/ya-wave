@@ -244,7 +244,7 @@ fun OnboardingOverlay(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = "${idx + 1}. ${sectionTitle(section)}",
+                                text = sectionTitle(section),
                                 color = pillTextColor,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
