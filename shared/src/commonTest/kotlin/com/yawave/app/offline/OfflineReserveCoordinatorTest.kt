@@ -57,6 +57,38 @@ class OfflineReserveCoordinatorTest {
     }
 
     @Test
+    fun foregroundAndBackgroundCoordinatorsTransferEachJobOnlyOnce() = runTest {
+        val store = InMemoryOfflineWaveStore()
+        enable(store)
+        val catalog = Catalog()
+        val release = CompletableDeferred<Unit>()
+        var downloads = 0
+        val download: suspend (Track, OfflineTrackOwner) -> OfflineReserveDownload = { track, _ ->
+            downloads++
+            release.await()
+            OfflineReserveDownload(meta(track.id), "stage")
+        }
+        val foreground = OfflineReserveCoordinator(
+            uid = "42", store = store, catalog = catalog, downloader = download,
+        )
+        val background = OfflineReserveCoordinator(
+            uid = "42", store = store, catalog = catalog, downloader = download,
+        )
+        foreground.offerTracks(listOf(Track(id = "one", title = "One")), OfflineTrackOwner.AutoWave)
+        val first = async { foreground.runPending() }
+        runCurrent()
+        val second = async { background.runPending() }
+        runCurrent()
+        val startedBeforeRelease = downloads
+        release.complete(Unit)
+        val completed = first.await().completed + second.await().completed
+        assertEquals(1, startedBeforeRelease, "UI and OS workers must share a transfer lock")
+        assertEquals(1, downloads)
+        assertEquals(1, completed)
+        assertTrue(store.load("42").downloadJobs.isEmpty())
+    }
+
+    @Test
     fun autoDownloadRequiresSeparateOptInAndDeduplicatesDurableJobs() = runTest {
         val store = InMemoryOfflineWaveStore()
         val catalog = Catalog()

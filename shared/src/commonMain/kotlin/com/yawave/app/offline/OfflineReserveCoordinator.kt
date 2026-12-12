@@ -49,6 +49,10 @@ data class OfflineReserveRunResult(
     val likesQuotaReached: Boolean = false,
 )
 
+// All process entry points share the catalog and staging directory. Keep transfer, publication
+// and eviction together, including when UI and an OS worker construct separate coordinators.
+private val offlineReserveRunner = Mutex()
+
 /** Durable automatic reserve scheduler shared by UI and platform background entry points. */
 class OfflineReserveCoordinator(
     private val uid: String,
@@ -59,7 +63,6 @@ class OfflineReserveCoordinator(
     private val isAccountActive: () -> Boolean = { true },
     private val canRun: () -> Boolean = { true },
 ) {
-    private val runner = Mutex()
     @Volatile private var generation = 0L
     @Volatile private var activeTransfer: Deferred<OfflineReserveDownload>? = null
 
@@ -96,7 +99,7 @@ class OfflineReserveCoordinator(
     }
 
     /** Applies a smaller user quota even when no new recommendation needs downloading. */
-    suspend fun trimToQuota(): Int = runner.withLock {
+    suspend fun trimToQuota(): Int = offlineReserveRunner.withLock {
         if (!isAccountActive()) return@withLock 0
         val currentGeneration = generation
         val victims = evictionCandidates(0L, store.load(uid).settings.quotaBytes)
@@ -112,7 +115,7 @@ class OfflineReserveCoordinator(
         removed.size
     }
 
-    suspend fun runPending(): OfflineReserveRunResult = runner.withLock {
+    suspend fun runPending(): OfflineReserveRunResult = offlineReserveRunner.withLock {
         val currentGeneration = generation
         var result = OfflineReserveRunResult()
         val attempted = mutableSetOf<Pair<String, OfflineTrackOwner>>()
@@ -132,6 +135,7 @@ class OfflineReserveCoordinator(
                 val existing = indexed?.takeIf { it.visibleTo(uid) }
                 val victims: List<OfflineTrackMeta>
                 if (existing != null && catalog.isDownloaded(job.trackId)) {
+                    if (!valid(currentGeneration)) return@withLock result.copy(cancelled = true)
                     check(catalog.addOwner(job.trackId, job.owner)) { "Cannot retain downloaded track" }
                     victims = evictionCandidates(0L, store.load(uid).settings.quotaBytes)
                 } else {
@@ -177,6 +181,7 @@ class OfflineReserveCoordinator(
                 }
                 // Reconcile quota on retries too, after an earlier import succeeded but eviction failed.
                 for (victim in victims) {
+                    if (!valid(currentGeneration)) return@withLock result.copy(cancelled = true)
                     check(catalog.removeAutomaticOwners(victim.id) || !catalog.isDownloaded(victim.id)) {
                         "Cannot rotate automatic reserve"
                     }
