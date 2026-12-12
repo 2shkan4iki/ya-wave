@@ -321,7 +321,8 @@ class UiAndPlaybackFixesTest {
             lastPlayedAtMs = 5000L,
             lastSourceTitle = "Локальный плейлист",
         )
-        val api1 = mockApi { path -> if (path.contains("/tracks")) tracksResponse else """{"result":{}}""" }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val api1 = mockApi(dispatcher = dispatcher) { path -> if (path.contains("/tracks")) tracksResponse else """{"result":{}}""" }
         val store1 = AppStore(
             api = api1,
             scope = backgroundScope,
@@ -337,7 +338,7 @@ class UiAndPlaybackFixesTest {
 
         // Case 2: Ynison track is NEWER (timestampMs = 9000 > local 5000) -> adopt Ynison track & clear stale sourceTitle!
         val newerYnison = parsed.copy(timestampMs = 9000L)
-        val api2 = mockApi { path -> if (path.contains("/tracks")) tracksResponse else """{"result":{}}""" }
+        val api2 = mockApi(dispatcher = dispatcher) { path -> if (path.contains("/tracks")) tracksResponse else """{"result":{}}""" }
         val store2 = AppStore(
             api = api2,
             scope = backgroundScope,
