@@ -610,7 +610,11 @@ fun MobileNavbar(
                 val selected = currentRoute == section.route
 
                 val iconTint by animateColorAsState(
-                    targetValue = if (selected) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorPrimaryTextEnabled,
+                    targetValue = when {
+                        selected && section.route == AppRoute.Wave -> colors.controlsColorPrimaryDefaultEnabled
+                        selected -> if (isDark) Color.White else Color.Black
+                        else -> colors.controlsColorPrimaryTextEnabled
+                    },
                     animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
                 )
 
