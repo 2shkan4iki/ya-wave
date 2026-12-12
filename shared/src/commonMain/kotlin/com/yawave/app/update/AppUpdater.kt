@@ -6,9 +6,14 @@ import com.yawave.app.network.HttpClientFactory
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
+import io.ktor.http.contentLength
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.readAvailable
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +25,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+
+internal const val UPDATE_IO_BUFFER_SIZE: Int = 64 * 1024
+
+internal fun updateUserAgent(): String = "YaWave/${AppBuildInfo.VERSION_NAME}"
 
 @Serializable
 data class UpdateAsset(
@@ -82,6 +91,12 @@ sealed interface UpdateUiState {
     data class PermissionRequired(val info: UpdateInfo) : UpdateUiState
     data class Error(val message: String) : UpdateUiState
 }
+
+val UpdateUiState.canCheckNow: Boolean
+    get() = this is UpdateUiState.Idle || this is UpdateUiState.Error || this is UpdateUiState.UpToDate
+
+fun UpdateUiState.Downloading.progressPercent(): Int? =
+    progress?.let { (it * 100f).roundToInt().coerceIn(0, 100) }
 
 internal data class SemVer(
     val major: Int,
@@ -148,6 +163,52 @@ fun isNewerVersion(candidate: String, current: String = AppBuildInfo.VERSION_NAM
     return candidate.trim().removePrefix("v") != current.trim().removePrefix("v")
 }
 
+/**
+ * Streams an update asset via Ktor with a 64 KB buffer and throttled progress callbacks
+ * (emitting only when the integer percentage changes or for indeterminate downloads once).
+ */
+internal suspend fun downloadUpdateAssetStream(
+    client: HttpClient,
+    asset: UpdateAsset,
+    writeChunk: (buffer: ByteArray, count: Int) -> Unit,
+    onProgress: (Float?) -> Unit,
+) {
+    client.prepareGet(asset.url) {
+        header(HttpHeaders.UserAgent, updateUserAgent())
+    }.execute { response ->
+        if (!response.status.isSuccess()) {
+            error("HTTP ${response.status.value}")
+        }
+        val total = response.contentLength() ?: asset.size.takeIf { it > 0L }
+        val channel = response.bodyAsChannel()
+        val buffer = ByteArray(UPDATE_IO_BUFFER_SIZE)
+        var downloaded = 0L
+        var lastReportedPct = -1
+        var indeterminateReported = false
+
+        while (true) {
+            val read = channel.readAvailable(buffer, 0, buffer.size)
+            if (read < 0) break
+            if (read == 0) continue
+
+            writeChunk(buffer, read)
+            downloaded += read
+
+            if (total != null && total > 0L) {
+                val fraction = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
+                if (pct != lastReportedPct) {
+                    lastReportedPct = pct
+                    onProgress(fraction)
+                }
+            } else if (!indeterminateReported) {
+                indeterminateReported = true
+                onProgress(null)
+            }
+        }
+    }
+}
+
 expect object PlatformUpdateInstaller {
     fun preferredAssetKeys(): List<String>
     fun canDirectInstall(): Boolean
@@ -187,10 +248,10 @@ object AppUpdateManager {
                     repo = repo,
                     includePrereleases = includePrereleases,
                 )
-                if (info != null && isNewerVersion(info.version, currentVersion)) {
-                    _state.value = UpdateUiState.Available(info)
+                _state.value = if (info != null && isNewerVersion(info.version, currentVersion)) {
+                    UpdateUiState.Available(info)
                 } else {
-                    _state.value = UpdateUiState.UpToDate
+                    UpdateUiState.UpToDate
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -205,8 +266,7 @@ object AppUpdateManager {
         activeJob?.cancel()
         activeJob = scope.launch {
             if (!PlatformUpdateInstaller.canDirectInstall() || info.asset == null) {
-                val url = info.releaseUrl.ifBlank { "https://github.com/${AppBuildInfo.GITHUB_REPO}/releases" }
-                openBrowserUrl(url)
+                openReleasePage(info)
                 return@launch
             }
             _state.value = UpdateUiState.Downloading(info, progress = null)
@@ -219,9 +279,10 @@ object AppUpdateManager {
                     },
                 )
                 _state.value = when (result) {
-                    UpdateInstallResult.Launched -> UpdateUiState.Available(info)
+                    UpdateInstallResult.Launched,
+                    UpdateInstallResult.OpenedReleasePage,
+                    -> UpdateUiState.Available(info)
                     is UpdateInstallResult.DownloadedTo -> UpdateUiState.Downloaded(info, result.path)
-                    UpdateInstallResult.OpenedReleasePage -> UpdateUiState.Available(info)
                     UpdateInstallResult.PermissionRequired -> UpdateUiState.PermissionRequired(info)
                     is UpdateInstallResult.Failed -> UpdateUiState.Error(result.message)
                 }
@@ -235,9 +296,15 @@ object AppUpdateManager {
 
     fun openReleasePage(info: UpdateInfo? = null) {
         val url = info?.releaseUrl?.takeIf { it.isNotBlank() }
-            ?: "https://github.com/${AppBuildInfo.GITHUB_REPO}/releases"
+            ?: releasesPageUrl(AppBuildInfo.GITHUB_REPO)
         openBrowserUrl(url)
     }
+
+    private fun releasesPageUrl(repo: String): String =
+        "https://github.com/$repo/releases"
+
+    private fun releaseTagUrl(repo: String, tag: String): String =
+        "https://github.com/$repo/releases/tag/$tag"
 
     private suspend fun fetchLatestUpdate(
         client: HttpClient,
@@ -251,12 +318,11 @@ object AppUpdateManager {
                 url = "https://github.com/$repo/releases/latest/download/manifest.json",
             )
             if (directManifest != null) {
+                val resolvedTag = directManifest.tag.ifBlank { "v${directManifest.version}" }
                 return UpdateInfo(
                     version = directManifest.version,
-                    tag = directManifest.tag.ifBlank { "v${directManifest.version}" },
-                    releaseUrl = directManifest.releaseUrl.ifBlank {
-                        "https://github.com/$repo/releases/tag/${directManifest.tag}"
-                    },
+                    tag = resolvedTag,
+                    releaseUrl = directManifest.releaseUrl.ifBlank { releaseTagUrl(repo, resolvedTag) },
                     notes = "",
                     isPrerelease = directManifest.version.contains('-'),
                     asset = selectAsset(directManifest.assets),
@@ -267,7 +333,7 @@ object AppUpdateManager {
         // For beta/prerelease builds (or when no stable release exists yet), query GitHub Releases list.
         val response = client.get("https://api.github.com/repos/$repo/releases?per_page=10") {
             header(HttpHeaders.Accept, "application/vnd.github+json")
-            header(HttpHeaders.UserAgent, "YaWave/${AppBuildInfo.VERSION_NAME}")
+            header(HttpHeaders.UserAgent, updateUserAgent())
         }
         if (!response.status.isSuccess()) {
             error("GitHub HTTP ${response.status.value}")
@@ -295,51 +361,54 @@ object AppUpdateManager {
         return UpdateInfo(
             version = version,
             tag = chosen.tagName,
-            releaseUrl = chosen.htmlUrl.ifBlank { "https://github.com/$repo/releases/tag/${chosen.tagName}" },
+            releaseUrl = chosen.htmlUrl.ifBlank { releaseTagUrl(repo, chosen.tagName) },
             notes = chosen.body.trim(),
             isPrerelease = chosen.prerelease || version.contains('-'),
             asset = selectAsset(assetsMap),
         )
     }
 
-    private suspend fun fetchManifestFromUrl(client: HttpClient, url: String): UpdateManifest? {
-        return runCatching {
+    private suspend fun fetchManifestFromUrl(client: HttpClient, url: String): UpdateManifest? =
+        try {
             val response = client.get(url) {
-                header(HttpHeaders.UserAgent, "YaWave/${AppBuildInfo.VERSION_NAME}")
+                header(HttpHeaders.UserAgent, updateUserAgent())
             }
-            if (!response.status.isSuccess()) return null
-            HttpClientFactory.json.decodeFromString<UpdateManifest>(response.bodyAsText())
-        }.getOrNull()
-    }
-
-    private fun selectAsset(assets: Map<String, UpdateAsset>): UpdateAsset? {
-        for (key in PlatformUpdateInstaller.preferredAssetKeys()) {
-            assets[key]?.let { return it }
+            if (!response.status.isSuccess()) {
+                null
+            } else {
+                HttpClientFactory.json.decodeFromString<UpdateManifest>(response.bodyAsText())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
         }
-        return null
-    }
+
+    private fun selectAsset(assets: Map<String, UpdateAsset>): UpdateAsset? =
+        PlatformUpdateInstaller.preferredAssetKeys().firstNotNullOfOrNull { assets[it] }
 
     private fun mapReleaseAssets(assets: List<GitHubReleaseAssetDto>): Map<String, UpdateAsset> {
         val result = LinkedHashMap<String, UpdateAsset>()
         for (item in assets) {
-            val name = item.name
-            val key = when {
-                name.endsWith(".apk") -> "android_apk"
-                name.endsWith(".ipa") -> "ios_ipa"
-                name.endsWith(".msi") -> "windows_msi"
-                name.endsWith(".exe") -> "windows_exe"
-                name.endsWith(".AppImage") -> "linux_appimage"
-                name.endsWith(".pkg.tar.zst") -> "linux_arch"
-                name.endsWith(".deb") -> "linux_deb"
-                name.endsWith(".rpm") -> "linux_rpm"
-                else -> continue
-            }
+            val key = assetKeyForFilename(item.name) ?: continue
             result[key] = UpdateAsset(
-                name = name,
+                name = item.name,
                 url = item.downloadUrl,
                 size = item.size,
             )
         }
         return result
+    }
+
+    private fun assetKeyForFilename(name: String): String? = when {
+        name.endsWith(".apk") -> "android_apk"
+        name.endsWith(".ipa") -> "ios_ipa"
+        name.endsWith(".msi") -> "windows_msi"
+        name.endsWith(".exe") -> "windows_exe"
+        name.endsWith(".AppImage") -> "linux_appimage"
+        name.endsWith(".pkg.tar.zst") -> "linux_arch"
+        name.endsWith(".deb") -> "linux_deb"
+        name.endsWith(".rpm") -> "linux_rpm"
+        else -> null
     }
 }

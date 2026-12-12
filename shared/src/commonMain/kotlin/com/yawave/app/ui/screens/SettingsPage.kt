@@ -61,8 +61,6 @@ import androidx.compose.ui.unit.sp
 import com.yawave.app.AppBuildInfo
 import com.yawave.app.Platform
 import com.yawave.app.getPlatform
-import com.yawave.app.update.AppUpdateManager
-import com.yawave.app.update.UpdateUiState
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
@@ -70,6 +68,9 @@ import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.YaTextField
+import com.yawave.app.ui.components.summaryText
+import com.yawave.app.update.AppUpdateManager
+import com.yawave.app.update.canCheckNow
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
@@ -190,21 +191,11 @@ fun SettingsPage(
         )
 
         val updateState by AppUpdateManager.state.collectAsState()
-        val updateSubtitle = when (val st = updateState) {
-            UpdateUiState.Idle -> "v${AppBuildInfo.VERSION_NAME}"
-            UpdateUiState.Checking -> strings.updateChecking
-            UpdateUiState.UpToDate -> "${strings.updateUpToDate} · v${AppBuildInfo.VERSION_NAME}"
-            is UpdateUiState.Available -> strings.updateAvailable(st.info.version)
-            is UpdateUiState.Downloading -> strings.updateDownloading(st.progress?.times(100)?.roundToInt())
-            is UpdateUiState.Downloaded -> strings.updateDownloadedTo(st.path)
-            is UpdateUiState.PermissionRequired -> strings.updatePermissionRequired
-            is UpdateUiState.Error -> strings.updateError(st.message)
-        }
         SettingItemRow(
             title = strings.updatesTitle,
-            description = updateSubtitle,
+            description = updateState.summaryText(strings),
             onClick = {
-                if (updateState is UpdateUiState.Idle || updateState is UpdateUiState.Error || updateState is UpdateUiState.UpToDate) {
+                if (updateState.canCheckNow) {
                     AppUpdateManager.checkForUpdates(store.api.client)
                 }
                 store.openModal(ActiveModal.About)

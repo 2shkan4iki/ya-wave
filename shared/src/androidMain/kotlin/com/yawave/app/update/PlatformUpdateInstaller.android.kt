@@ -5,24 +5,19 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
-import com.yawave.app.AppBuildInfo
 import com.yawave.app.auth.openBrowserUrl
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import io.ktor.client.HttpClient
-import io.ktor.client.request.header
-import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.http.HttpHeaders
-import io.ktor.http.contentLength
-import io.ktor.http.isSuccess
-import io.ktor.utils.io.readAvailable
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 actual object PlatformUpdateInstaller {
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
+
     actual fun preferredAssetKeys(): List<String> = listOf("android_apk")
 
     actual fun canDirectInstall(): Boolean = true
@@ -55,30 +50,13 @@ actual object PlatformUpdateInstaller {
         val apkFile = File(updatesDir, asset.name)
 
         try {
-            client.prepareGet(asset.url) {
-                header(HttpHeaders.UserAgent, "YaWave/${AppBuildInfo.VERSION_NAME}")
-            }.execute { response ->
-                if (!response.status.isSuccess()) {
-                    error("HTTP ${response.status.value}")
-                }
-                val total = response.contentLength() ?: asset.size.takeIf { it > 0L }
-                val channel = response.bodyAsChannel()
-                val buffer = ByteArray(16 * 1024)
-                var downloaded = 0L
-                FileOutputStream(tempFile).use { out ->
-                    while (true) {
-                        val read = channel.readAvailable(buffer, 0, buffer.size)
-                        if (read < 0) break
-                        if (read == 0) continue
-                        out.write(buffer, 0, read)
-                        downloaded += read
-                        if (total != null && total > 0L) {
-                            onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
-                        } else {
-                            onProgress(null)
-                        }
-                    }
-                }
+            FileOutputStream(tempFile).use { out ->
+                downloadUpdateAssetStream(
+                    client = client,
+                    asset = asset,
+                    writeChunk = { buf, len -> out.write(buf, 0, len) },
+                    onProgress = onProgress,
+                )
             }
 
             if (asset.sha256.isNotBlank()) {
@@ -93,6 +71,9 @@ actual object PlatformUpdateInstaller {
                 tempFile.copyTo(apkFile, overwrite = true)
                 tempFile.delete()
             }
+        } catch (e: CancellationException) {
+            tempFile.delete()
+            throw e
         } catch (e: Throwable) {
             tempFile.delete()
             return@withContext UpdateInstallResult.Failed(e.message ?: "Download failed")
@@ -119,13 +100,20 @@ actual object PlatformUpdateInstaller {
     private fun sha256Hex(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
-            val buf = ByteArray(16 * 1024)
+            val buf = ByteArray(UPDATE_IO_BUFFER_SIZE)
             while (true) {
                 val n = input.read(buf)
                 if (n < 0) break
                 if (n > 0) digest.update(buf, 0, n)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        val bytes = digest.digest()
+        val hex = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            hex[i * 2] = HEX_CHARS[v ushr 4]
+            hex[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(hex)
     }
 }
