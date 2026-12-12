@@ -1240,13 +1240,17 @@ internal fun SyncedLyricsPanel(
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
     val synced = lyrics?.synced.orEmpty()
+    val plain = lyrics?.text.orEmpty()
     val hasSynced = hasSyncedLyrics(lyrics)
     val listState = rememberLazyListState()
+    LaunchedEffect(trackId, hasSynced) {
+        if (!hasSynced) listState.scrollToItem(0)
+    }
 
     var userScrolled by remember(trackId) { mutableStateOf(false) }
     var scrollResetEpoch by remember(trackId) { mutableIntStateOf(0) }
     LaunchedEffect(scrollResetEpoch, trackId) {
-        if (scrollResetEpoch > 0 && synced.isNotEmpty()) {
+        if (scrollResetEpoch > 0 && hasSynced) {
             userScrolled = true
             delay(3000)
             userScrolled = false
@@ -1254,8 +1258,8 @@ internal fun SyncedLyricsPanel(
     }
 
     // Pause auto-scroll when user drags the list manually (touch/mobile)
-    LaunchedEffect(listState.interactionSource, trackId, synced.isNotEmpty()) {
-        if (synced.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(listState.interactionSource, trackId, hasSynced) {
+        if (!hasSynced) return@LaunchedEffect
         listState.interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Start || interaction is DragInteraction.Stop) {
                 scrollResetEpoch++
@@ -1269,8 +1273,8 @@ internal fun SyncedLyricsPanel(
 
     BoxWithConstraints(
         modifier = modifier
-            .pointerInput(trackId, synced.isNotEmpty()) {
-                if (synced.isNotEmpty()) {
+            .pointerInput(trackId, hasSynced) {
+                if (hasSynced) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -1295,7 +1299,7 @@ internal fun SyncedLyricsPanel(
 
         // Scroll to active line's vertical center whenever sync target changes and user isn't manually browsing
         LaunchedEffect(syncState.phase, syncState.targetIndex, userScrolled, trackId, synced.size, fallbackLinePx) {
-            if (synced.isEmpty() || userScrolled) return@LaunchedEffect
+            if (!hasSynced || userScrolled) return@LaunchedEffect
 
             val itemIndex = when (syncState.phase) {
                 LyricsPhase.Waiting, LyricsPhase.Countdown -> 0
@@ -1321,7 +1325,7 @@ internal fun SyncedLyricsPanel(
                 }
             }
 
-            !hasSynced -> {
+            !hasSynced && plain.none { it.isNotBlank() } -> {
                 Box(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
                     contentAlignment = Alignment.Center,
@@ -1348,7 +1352,7 @@ internal fun SyncedLyricsPanel(
                     // Item 0: intro loader / countdown before first lyric line
                     item(key = "intro") {
                         when {
-                            !userScrolled && syncState.phase == LyricsPhase.Waiting -> {
+                            hasSynced && !userScrolled && syncState.phase == LyricsPhase.Waiting -> {
                                 Box(
                                     modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
                                     contentAlignment = Alignment.Center,
@@ -1357,7 +1361,7 @@ internal fun SyncedLyricsPanel(
                                 }
                             }
 
-                            !userScrolled && syncState.phase == LyricsPhase.Countdown -> {
+                            hasSynced && !userScrolled && syncState.phase == LyricsPhase.Countdown -> {
                                 Text(
                                     text = syncState.countdownSec.toString(),
                                     fontFamily = typo.headlineFontFamily,
@@ -1370,6 +1374,25 @@ internal fun SyncedLyricsPanel(
                             }
 
                             else -> Spacer(Modifier.height(1.dp))
+                        }
+                    }
+
+                    if (!hasSynced) {
+                        itemsIndexed(plain, key = { i, _ -> "plain:$i" }) { _, line ->
+                            if (line.isBlank()) {
+                                Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
+                            } else {
+                                Text(
+                                    text = line,
+                                    fontFamily = typo.headlineFontFamily,
+                                    fontSize = lyricFontSize,
+                                    lineHeight = lyricLineHeight,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFF2F2F2).copy(alpha = 0.88f),
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(0.90f).padding(vertical = 2.dp),
+                                )
+                            }
                         }
                     }
 

@@ -492,7 +492,7 @@ private fun WaveAppearancePreview(
                 isPlaying = true,
                 likePulseCount = 0,
                 beatSharpnessPercent = state.playerPulseSharpness,
-                beatReactive = state.waveAuraPulse || state.playerBeatPulse,
+                beatReactive = state.waveAuraPulse,
                 centerXFraction = 0.5f,
                 centerYFraction = 0.52f,
                 modifier = Modifier.fillMaxSize(),
@@ -809,6 +809,13 @@ internal fun NetworkSettingsContent(
         exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            SettingItemRow(
+                title = strings.settingsAutoDownloadListened,
+                description = strings.settingsAutoDownloadListenedDesc,
+                toggle = true,
+                checked = state.autoDownloadListened,
+                onClick = { store.setAutoDownloadListened(!state.autoDownloadListened) },
+            )
             SettingChipRow(
                 title = strings.settingsDownloadSpeedLimit,
                 description = strings.settingsDownloadSpeedLimitDesc,

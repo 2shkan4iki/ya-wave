@@ -350,7 +350,7 @@ class YaMusicApiTest {
                 )
                 "/pin/album" -> {
                     assertEquals(HttpMethod.Put, req.method)
-                    assertEquals("50", req.url.parameters["id"])
+                    assertEquals("""{"id":50}""", (req.body as TextContent).text)
                     respondJson("{}")
                 }
                 "/music-history" -> respondJson(
@@ -414,6 +414,52 @@ class YaMusicApiTest {
         val lyrics = api.lyricsFor(Track(id = "77", title = "Test", artists = "Artist", durationMs = 180_000L)).getOrThrow()
         assertEquals("LRCLIB", lyrics.source)
         assertEquals("Hello world", lyrics.synced.single().text)
+    }
+
+    @Test
+    fun lrclibKeepsPlainLyricsAndPrefersSyncedSearchResults() = runTest {
+        val plainJson = """{"trackName":"Plain","artistName":"Artist","duration":180.0,"plainLyrics":"First line\n\nSecond line"}"""
+        val syncedJson = """{"trackName":"Synced","artistName":"Artist","duration":180.0,"syncedLyrics":"[00:01.00] Synced line"}"""
+        val unrelatedSyncedJson = """{"trackName":"Other title","artistName":"Other artist","duration":220.0,"syncedLyrics":"[00:01.00] Wrong lyrics"}"""
+        var requests = 0
+        val api = mockApi { req ->
+            requests++
+            when {
+                req.url.encodedPath.endsWith("/get") -> {
+                    if (req.url.parameters["track_name"] == "Plain") {
+                        respondJson(plainJson)
+                    } else {
+                        respondJson("{}", HttpStatusCode.NotFound)
+                    }
+                }
+                req.url.encodedPath.endsWith("/search") -> {
+                    when {
+                        req.url.parameters["track_name"] == "Synced" -> respondJson("[$plainJson,$syncedJson]")
+                        req.url.parameters["track_name"] == "Plain" ||
+                            req.url.parameters["q"] == "Artist Plain" -> respondJson("[$unrelatedSyncedJson]")
+                        else -> respondJson("[$plainJson]")
+                    }
+                }
+                else -> error("unexpected: ${req.url}")
+            }
+        }
+        api.setHasPlus(false)
+        val track = Track(id = "plain", title = "Plain", artists = "Artist", durationMs = 180_000L)
+
+        val plainLyrics = api.lyricsFor(track).getOrThrow()
+        assertEquals("LRCLIB", plainLyrics.source)
+        assertEquals(listOf("First line", "", "Second line"), plainLyrics.text)
+        assertTrue(plainLyrics.synced.isEmpty())
+        val searchLyrics = api.lyricsFor(track.copy(id = "search", title = "Search")).getOrThrow()
+        assertEquals(plainLyrics, searchLyrics)
+        val syncedLyrics = api.lyricsFor(track.copy(id = "synced", title = "Synced")).getOrThrow()
+        assertEquals("Synced line", syncedLyrics.synced.single().text)
+
+        val requestsBeforeDisabling = requests
+        api.lrclib.enabled = false
+        assertNull(api.lrclib.fetch(track.id, track.title, track.artists, "", track.durationMs))
+        assertTrue(api.lyricsFor(track).getOrThrow().text.isEmpty())
+        assertEquals(requestsBeforeDisabling, requests)
     }
 
     @Test

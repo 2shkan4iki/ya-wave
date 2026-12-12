@@ -223,11 +223,13 @@ object JsonParsers {
         return candidate
     }
 
-    fun parseTrack(v: JsonElement): Track? {
+    fun parseTrack(v: JsonElement): Track? = parseTrack(v, includeUnavailable = false)
+
+    internal fun parseTrack(v: JsonElement, includeUnavailable: Boolean): Track? {
         val obj = v.asObj() ?: return null
         val id = s(obj["id"]) ?: return null
         val censorOv = FckCensorService.trackOverride(id)
-        if (obj["available"].asBool() == false && censorOv?.hasAudio != true) return null
+        if (!includeUnavailable && obj["available"].asBool() == false && censorOv?.hasAudio != true) return null
         val title = censorOv?.title ?: obj["title"].asStr() ?: return null
         val album = obj["albums"].asArr()?.firstOrNull()
         val albumId = album?.let { s(it.asObj()?.get("id")) }
