@@ -1,0 +1,64 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
+
+package com.yawave.app.offline
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import platform.Foundation.NSApplicationSupportDirectory
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSSearchPathForDirectoriesInDomains
+import platform.Foundation.NSString
+import platform.Foundation.NSUTF8StringEncoding
+import platform.Foundation.NSUserDomainMask
+import platform.Foundation.create
+import platform.Foundation.stringWithContentsOfFile
+import platform.Foundation.writeToFile
+
+private class IosOfflineWaveStore : OfflineWaveStore {
+    private val directory: String by lazy {
+        val support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, true)
+            .firstOrNull() as? String ?: error("Application Support directory is unavailable")
+        "$support/ya-wave/offline-wave"
+    }
+
+    private val delegate = JsonOfflineWaveStore(
+        read = { key ->
+            withContext(Dispatchers.Default) {
+                val path = "$directory/$key.json"
+                if (NSFileManager.defaultManager.fileExistsAtPath(path)) {
+                    NSString.stringWithContentsOfFile(path, encoding = NSUTF8StringEncoding, error = null)
+                        ?: error("Cannot read offline wave state")
+                } else null
+            }
+        },
+        write = { key, payload ->
+            withContext(Dispatchers.Default) {
+                check(NSFileManager.defaultManager.createDirectoryAtPath(
+                    path = directory,
+                    withIntermediateDirectories = true,
+                    attributes = null,
+                    error = null,
+                )) { "Cannot create offline wave storage" }
+                check(NSString.create(string = payload).writeToFile(
+                    "$directory/$key.json",
+                    atomically = true,
+                    encoding = NSUTF8StringEncoding,
+                    error = null,
+                )) { "Cannot publish offline wave state" }
+            }
+        },
+    )
+
+    override suspend fun load(uid: String): OfflineWaveSnapshot = delegate.load(uid)
+    override suspend fun save(uid: String, snapshot: OfflineWaveSnapshot) = delegate.save(uid, snapshot)
+    override suspend fun update(uid: String, transform: (OfflineWaveSnapshot) -> OfflineWaveSnapshot): OfflineWaveSnapshot =
+        delegate.update(uid, transform)
+}
+
+private val iosOfflineWaveStore: OfflineWaveStore by lazy { IosOfflineWaveStore() }
+
+actual fun createOfflineWaveStore(): OfflineWaveStore = iosOfflineWaveStore
+
+internal actual fun deleteOfflineReserveStagedFile(path: String) {
+    NSFileManager.defaultManager.removeItemAtPath(path, error = null)
+}
