@@ -2224,7 +2224,9 @@ class AppStore(
 
     private suspend fun loadLyricsForTrack(track: Track): Lyrics? {
         val offlineMeta = OfflineMusicStore.loadIndex().firstOrNull { it.id == track.id }
-        offlineMeta?.lyrics?.let { return it.toLyrics() }
+        offlineMeta?.lyrics?.toLyrics()?.takeIf { lyrics ->
+            lyrics.synced.any { it.text.isNotBlank() } || lyrics.text.any { it.isNotBlank() }
+        }?.let { return it }
         val lyrics = api.lyricsFor(track).getOrNull() ?: return null
         if (offlineMeta != null) {
             OfflineMusicStore.updateTrackMetadata(offlineMeta.copy(lyrics = OfflineLyricsData.fromLyrics(lyrics)))
@@ -2872,7 +2874,13 @@ class AppStore(
         }
         val fileName = "${OfflineIndexCodec.sanitizeTrackId(track.id)}.$ext"
         val (lyrics, coverBytes, artistBytes) = coroutineScope {
-            val lyricsDeferred = async { api.lyricsFor(track).getOrNull() }
+            val lyricsDeferred = async {
+                val player = _state.value.player
+                val loaded = player.lyrics?.takeIf { lyrics ->
+                    lyrics.synced.any { it.text.isNotBlank() } || lyrics.text.any { it.isNotBlank() }
+                }
+                if (player.currentTrack?.id == track.id && loaded != null) loaded else loadLyricsForTrack(track)
+            }
             val coverUrl = track.cover?.takeIf { it.isNotBlank() }?.let { pic(it, 400) }
             val coverDeferred = async { coverUrl?.let { api.fetchBytes(it).getOrNull() } }
             val artistArtwork = track.artistList

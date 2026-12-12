@@ -419,7 +419,8 @@ class YaMusicApiTest {
     @Test
     fun lrclibKeepsPlainLyricsAndPrefersSyncedSearchResults() = runTest {
         val plainJson = """{"trackName":"Plain","artistName":"Artist","duration":180.0,"plainLyrics":"First line\n\nSecond line"}"""
-        val syncedJson = """{"trackName":"Other title","artistName":"Other artist","duration":220.0,"syncedLyrics":"[00:01.00] Synced line"}"""
+        val syncedJson = """{"trackName":"Synced","artistName":"Artist","duration":180.0,"syncedLyrics":"[00:01.00] Synced line"}"""
+        val unrelatedSyncedJson = """{"trackName":"Other title","artistName":"Other artist","duration":220.0,"syncedLyrics":"[00:01.00] Wrong lyrics"}"""
         var requests = 0
         val api = mockApi { req ->
             requests++
@@ -435,7 +436,7 @@ class YaMusicApiTest {
                     when {
                         req.url.parameters["track_name"] == "Synced" -> respondJson("[$plainJson,$syncedJson]")
                         req.url.parameters["track_name"] == "Plain" ||
-                            req.url.parameters["q"] == "Artist Plain" -> respondJson("[]")
+                            req.url.parameters["q"] == "Artist Plain" -> respondJson("[$unrelatedSyncedJson]")
                         else -> respondJson("[$plainJson]")
                     }
                 }

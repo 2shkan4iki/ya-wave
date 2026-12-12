@@ -94,7 +94,7 @@ class LrclibApi(
     ): LrclibItem? = items
         .map { it to scoreCandidate(it, title, primaryArtist, durationSecs) }
         .filter { it.second > Int.MIN_VALUE }
-        .maxWithOrNull(compareBy<Pair<LrclibItem, Int>> { !it.first.syncedLyrics.isNullOrBlank() }.thenBy { it.second })
+        .maxWithOrNull(compareBy<Pair<LrclibItem, Int>> { it.second }.thenBy { !it.first.syncedLyrics.isNullOrBlank() })
         ?.first
 
     private suspend fun getWithFallback(
@@ -183,12 +183,12 @@ class LrclibApi(
                 primaryArtist,
                 durationDouble,
             )
-            if (found == null || !searched?.syncedLyrics.isNullOrBlank()) found = searched
+            found = pickBest(listOfNotNull(found, searched), cleanTitle, primaryArtist, durationDouble)
         }
         if (found?.syncedLyrics.isNullOrBlank()) {
             val q = if (primaryArtist.isEmpty()) cleanTitle else "$primaryArtist $cleanTitle"
             val searched = querySearch(listOf("q" to q), cleanTitle, primaryArtist, durationDouble)
-            if (found == null || !searched?.syncedLyrics.isNullOrBlank()) found = searched
+            found = pickBest(listOfNotNull(found, searched), cleanTitle, primaryArtist, durationDouble)
         }
 
         val entry = if (found != null) {
