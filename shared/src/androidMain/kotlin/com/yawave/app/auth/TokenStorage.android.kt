@@ -3,12 +3,14 @@ package com.yawave.app.auth
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import java.security.MessageDigest
 import java.security.SecureRandom
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private class AndroidTokenStorage : TokenStorage {
-    private var cachedSession: AuthSession? = null
     private var cachedDeviceId: String? = null
 
     private fun prefs() = PlatformAssetStorage.contextOrNull()
@@ -31,20 +33,24 @@ private class AndroidTokenStorage : TokenStorage {
     }
 
     override fun loadSession(): AuthSession? {
-        cachedSession?.let { return it }
-        val p = prefs() ?: return null
-        val accessToken = p.getString(KEY_ACCESS_TOKEN, null)?.takeIf { it.isNotBlank() } ?: return null
-        val refreshToken = p.getString(KEY_REFRESH_TOKEN, null)?.takeIf { it.isNotBlank() }
-        val expiresAt = if (p.contains(KEY_EXPIRES_AT)) p.getLong(KEY_EXPIRES_AT, 0L) else null
+        // A Worker and the UI use independent storage instances in the same process.
+        // Read preferences each time so logout/account replacement is visible to both.
+        val values = prefs()?.all ?: return null
+        val accessToken = (values[KEY_ACCESS_TOKEN] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val refreshToken = (values[KEY_REFRESH_TOKEN] as? String)?.takeIf { it.isNotBlank() }
+        val expiresAt = values[KEY_EXPIRES_AT] as? Long
+        val accountStatus = (values[KEY_ACCOUNT_STATUS] as? String)?.let { raw ->
+            runCatching { json.decodeFromString<AccountStatusResult>(raw) }.getOrNull()
+        }
         return AuthSession(
             accessToken = accessToken,
             refreshToken = refreshToken,
             expiresAtEpochSec = expiresAt,
-        ).also { cachedSession = it }
+            accountStatus = accountStatus,
+        )
     }
 
     override fun saveSession(session: AuthSession) {
-        cachedSession = session
         runCatching {
             val editor = prefs()?.edit() ?: return
             editor.putString(KEY_ACCESS_TOKEN, session.accessToken)
@@ -58,17 +64,22 @@ private class AndroidTokenStorage : TokenStorage {
             } else {
                 editor.remove(KEY_EXPIRES_AT)
             }
+            if (session.accountStatus != null) {
+                editor.putString(KEY_ACCOUNT_STATUS, json.encodeToString(session.accountStatus))
+            } else {
+                editor.remove(KEY_ACCOUNT_STATUS)
+            }
             editor.apply()
         }
     }
 
     override fun clearSession() {
-        cachedSession = null
         runCatching {
             prefs()?.edit()
                 ?.remove(KEY_ACCESS_TOKEN)
                 ?.remove(KEY_REFRESH_TOKEN)
                 ?.remove(KEY_EXPIRES_AT)
+                ?.remove(KEY_ACCOUNT_STATUS)
                 ?.apply()
         }
     }
@@ -79,6 +90,8 @@ private class AndroidTokenStorage : TokenStorage {
         const val KEY_ACCESS_TOKEN = "access_token"
         const val KEY_REFRESH_TOKEN = "refresh_token"
         const val KEY_EXPIRES_AT = "expires_at"
+        const val KEY_ACCOUNT_STATUS = "account_status"
+        val json = Json { ignoreUnknownKeys = true }
     }
 }
 
