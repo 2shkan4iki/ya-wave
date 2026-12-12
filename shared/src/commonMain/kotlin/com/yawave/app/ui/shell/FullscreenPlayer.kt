@@ -1547,6 +1547,7 @@ internal fun PosterRoundButton(
     tint: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    showBackground: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -1560,7 +1561,7 @@ internal fun PosterRoundButton(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(bg)
+            .then(if (showBackground) Modifier.background(bg) else Modifier)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick),

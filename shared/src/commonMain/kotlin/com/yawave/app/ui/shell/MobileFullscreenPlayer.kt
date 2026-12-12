@@ -769,6 +769,7 @@ internal fun MobileFullscreenPlayerView(
                                 }
 
                                 PosterRoundButton(
+                                    showBackground = false,
                                     icon = YaIconId.Share,
                                     size = 38.dp,
                                     iconSize = 20.dp,
@@ -777,6 +778,7 @@ internal fun MobileFullscreenPlayerView(
                                 )
                                 Box {
                                     PosterRoundButton(
+                                        showBackground = false,
                                         icon = YaIconId.More,
                                         size = 38.dp,
                                         iconSize = 20.dp,
@@ -820,6 +822,7 @@ internal fun MobileFullscreenPlayerView(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 PosterRoundButton(
+                                    showBackground = false,
                                     icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
                                     size = 44.dp,
                                     iconSize = 22.dp,
@@ -827,6 +830,7 @@ internal fun MobileFullscreenPlayerView(
                                     onClick = { track?.let(onToggleDislike) },
                                 )
                                 PosterRoundButton(
+                                    showBackground = false,
                                     icon = YaIconId.PrevSmall,
                                     size = 46.dp,
                                     iconSize = 24.dp,
@@ -871,6 +875,7 @@ internal fun MobileFullscreenPlayerView(
                                     }
                                 }
                                 PosterRoundButton(
+                                    showBackground = false,
                                     icon = YaIconId.NextSmall,
                                     size = 46.dp,
                                     iconSize = 24.dp,
@@ -878,6 +883,7 @@ internal fun MobileFullscreenPlayerView(
                                     onClick = onNext,
                                 )
                                 PosterRoundButton(
+                                    showBackground = false,
                                     icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
                                     size = 44.dp,
                                     iconSize = 22.dp,
