@@ -877,21 +877,33 @@ class YaMusicApi(
             val contentLength = resp.contentLength() ?: -1L
             val channel = resp.bodyAsChannel()
             val chunks = mutableListOf<ByteArray>()
+            // Normal audio downloads fit in one destination buffer. Limit eager allocation
+            // so a bogus or unusually large header cannot immediately exhaust the heap.
+            val expected = contentLength.takeIf { it in 1L..64L * 1024L * 1024L }
+                ?.let { ByteArray(it.toInt()) }
             var totalRead = 0L
-            val chunk = ByteArray(16 * 1024)
+            var chunk: ByteArray? = null
             while (true) {
-                val n = channel.readAvailable(chunk, 0, chunk.size)
+                val inExpected = expected != null && totalRead < expected.size
+                val destination = if (inExpected) expected else chunk ?: ByteArray(16 * 1024).also { chunk = it }
+                val offset = if (inExpected) totalRead.toInt() else 0
+                val n = channel.readAvailable(destination, offset, minOf(16 * 1024, destination.size - offset))
                 if (n < 0) break
                 if (n == 0) {
                     if (channel.isClosedForRead) break
                     continue
                 }
-                chunks.add(chunk.copyOf(n))
+                check(totalRead + n <= Int.MAX_VALUE) { "Audio download is too large" }
+                if (!inExpected) chunks.add(destination.copyOf(n))
                 totalRead += n
                 onChunkRead(n, totalRead, contentLength)
             }
+            if (expected != null && chunks.isEmpty()) {
+                return@execute if (totalRead == expected.size.toLong()) expected else expected.copyOf(totalRead.toInt())
+            }
             val out = ByteArray(totalRead.toInt())
-            var offset = 0
+            expected?.copyInto(out)
+            var offset = expected?.size ?: 0
             for (c in chunks) {
                 c.copyInto(out, destinationOffset = offset)
                 offset += c.size
