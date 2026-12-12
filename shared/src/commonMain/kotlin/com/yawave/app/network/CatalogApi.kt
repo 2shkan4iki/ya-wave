@@ -424,11 +424,14 @@ suspend fun YaMusicApi.artistBrief(id: String): Result<Pair<Artist, Long?>> = ru
     a to info.pointer("/stats/lastMonthListeners").asLong()
 }
 
-suspend fun YaMusicApi.tracks(ids: List<String>): Result<List<Track>> = runCatching {
+suspend fun YaMusicApi.tracks(
+    ids: List<String>,
+    includeUnavailable: Boolean = false,
+): Result<List<Track>> = runCatching {
     val out = mutableListOf<Track>()
     for (chunk in ids.chunked(250)) {
         val v = send(HttpMethod.Post, "/tracks", form = listOf("track-ids" to chunk.joinToString(",")))
-        out.addAll(v.asArr().orEmpty().mapNotNull(::parseTrack))
+        out.addAll(v.asArr().orEmpty().mapNotNull { parseTrack(it, includeUnavailable) })
     }
     out
 }

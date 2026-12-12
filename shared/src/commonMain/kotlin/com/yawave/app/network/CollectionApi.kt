@@ -333,7 +333,7 @@ suspend fun YaMusicApi.likedIds(uid: String): Result<List<String>> = runCatching
 
 suspend fun YaMusicApi.likedTracks(uid: String): Result<List<Track>> = runCatching {
     val ids = likedIds(uid).getOrThrow()
-    val list = tracks(ids).getOrThrow()
+    val list = tracks(ids, includeUnavailable = true).getOrThrow()
     val pos = ids.withIndex().associate { (i, id) -> id to i }
     list.sortedBy { pos[it.id] ?: Int.MAX_VALUE }
 }
