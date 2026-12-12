@@ -1,20 +1,43 @@
 package com.yawave.app.network
 
 import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.api.SendingRequest
+import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
+import kotlin.concurrent.Volatile
 
 object HttpClientFactory {
+    @Volatile
+    var offlineMode: Boolean = false
+
+    private val OfflineRequestGuard = createClientPlugin("OfflineRequestGuard") {
+        on(SendingRequest) { _, _ ->
+            check(!offlineMode) { "Офлайн режим" }
+        }
+    }
+
     val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
         explicitNulls = false
     }
 
-    fun create(): HttpClient = HttpClient {
+    fun create(): HttpClient = HttpClient { configureBase() }
+
+    fun create(configure: HttpClientConfig<*>.() -> Unit): HttpClient = HttpClient {
+        configureBase()
+        configure()
+    }
+
+    fun create(engine: io.ktor.client.engine.HttpClientEngine): HttpClient = HttpClient(engine) { configureBase() }
+
+    private fun io.ktor.client.HttpClientConfig<*>.configureBase() {
+        install(OfflineRequestGuard)
         install(ContentNegotiation) {
             json(json)
         }

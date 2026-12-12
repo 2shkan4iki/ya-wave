@@ -153,6 +153,17 @@ class YaMusicApi(
     @Volatile
     private var _plusState: Int = 0
 
+    var offlineMode: Boolean
+        get() = HttpClientFactory.offlineMode
+        set(value) {
+            HttpClientFactory.offlineMode = value
+            lrclib.enabled = !value
+        }
+
+    private fun ensureNetworkAllowed() {
+        check(!offlineMode) { "Офлайн режим" }
+    }
+
     /** Audio quality: 0 = superb, 1 = optimal, 2 = data saver. */
     @Volatile
     var quality: Int = 0
@@ -316,6 +327,7 @@ class YaMusicApi(
         configure: HttpRequestBuilder.() -> Unit = {},
     ): Pair<HttpStatusCode, String> {
         suspend fun sendOnce(url: String): Pair<HttpStatusCode, String> {
+            ensureNetworkAllowed()
             val resp = client.request(url) {
                 method = httpMethod
                 when {
@@ -509,7 +521,10 @@ class YaMusicApi(
             tokenOverride = cleanToken,
         )
         if (!status.isSuccess()) {
-            error("Ошибка API (${status.value}): токен недействителен или истёк")
+            if (status.value == 401 || status.value == 403) {
+                error("Ошибка API (${status.value}): токен недействителен или истёк")
+            }
+            error("Ошибка API (${status.value}): сервер временно недоступен")
         }
 
         val rawJson = HttpClientFactory.json.parseToJsonElement(text)
@@ -572,6 +587,7 @@ class YaMusicApi(
         deviceId: String,
         deviceName: String = "YaWave",
     ): Result<DeviceCodeResponse> = runCatching {
+        ensureNetworkAllowed()
         val response = client.submitForm(
             url = "$OAUTH_BASE/device/code",
             formParameters = parameters {
@@ -589,6 +605,7 @@ class YaMusicApi(
 
     suspend fun pollDeviceToken(deviceCode: String): DevicePollResult {
         return try {
+            ensureNetworkAllowed()
             val response = client.submitForm(
                 url = "$OAUTH_BASE/token",
                 formParameters = parameters {
@@ -619,6 +636,7 @@ class YaMusicApi(
     }
 
     suspend fun refreshToken(refreshToken: String): Result<TokenPair> = runCatching {
+        ensureNetworkAllowed()
         val response = client.submitForm(
             url = "$OAUTH_BASE/token",
             formParameters = parameters {
@@ -639,6 +657,7 @@ class YaMusicApi(
     }
 
     suspend fun revokeToken(accessToken: String): Result<Unit> = runCatching {
+        ensureNetworkAllowed()
         client.submitForm(
             url = "$OAUTH_BASE/revoke_token",
             formParameters = parameters {
@@ -812,6 +831,7 @@ class YaMusicApi(
 
     /** Open an audio stream starting at byte offset `from`. */
     suspend fun openFrom(url: String, from: Long = 0L): Result<HttpResponse> = runCatching {
+        ensureNetworkAllowed()
         val resp = client.get(url) {
             header(HttpHeaders.UserAgent, userAgent())
             header(HttpHeaders.AcceptEncoding, "identity")
@@ -833,6 +853,7 @@ class YaMusicApi(
     }
 
     suspend fun fetchBytes(url: String): Result<ByteArray> = runCatching {
+        ensureNetworkAllowed()
         val resp = client.get(url) {
             header(HttpHeaders.UserAgent, userAgent())
         }
@@ -846,6 +867,7 @@ class YaMusicApi(
         url: String,
         onChunkRead: suspend (chunkBytes: Int, totalRead: Long, contentLength: Long) -> Unit = { _, _, _ -> },
     ): Result<ByteArray> = runCatching {
+        ensureNetworkAllowed()
         client.prepareGet(url) {
             header(HttpHeaders.UserAgent, userAgent())
         }.execute { resp ->

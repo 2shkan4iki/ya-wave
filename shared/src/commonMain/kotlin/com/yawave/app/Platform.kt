@@ -8,3 +8,5 @@ interface Platform {
 }
 
 expect fun getPlatform(): Platform
+
+expect fun applyPlatformTheme(mode: com.yawave.app.ui.state.ThemeMode)

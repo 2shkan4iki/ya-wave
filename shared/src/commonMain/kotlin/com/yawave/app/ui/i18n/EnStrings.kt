@@ -357,6 +357,9 @@ object EnStrings : AppStrings {
     override val settingsAutostartDesc: String = "Open the app automatically when you sign in"
     override val settingsInterfaceLanguage: String = "Interface language"
     override val settingsClearCache: String = "Clear cache"
+    override val settingsStorage: String = "Storage"
+    override val settingsOfflineMode: String = "Offline mode"
+    override val settingsOfflineModeDesc: String = "Listen to downloaded music without using the network"
     override val cacheCleared: String = "Cache cleared"
 
     override fun hotkeyLabel(action: HotkeyAction): String = when (action) {

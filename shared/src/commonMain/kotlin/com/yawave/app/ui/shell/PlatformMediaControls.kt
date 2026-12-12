@@ -8,6 +8,7 @@ import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToLong
 import kotlin.time.TimeSource
 import kotlinx.coroutines.flow.StateFlow
@@ -82,6 +83,36 @@ internal data class PlatformMediaMetadata(
     val canGoPrevious: Boolean,
     val isLiked: Boolean = false,
 )
+
+internal data class ArtworkAspectFillRect(
+    val left: Double,
+    val top: Double,
+    val right: Double,
+    val bottom: Double,
+) {
+    val width: Double get() = right - left
+    val height: Double get() = bottom - top
+}
+
+internal fun calculateArtworkAspectFillRect(
+    sourceWidth: Double,
+    sourceHeight: Double,
+    targetWidth: Double,
+    targetHeight: Double,
+): ArtworkAspectFillRect? {
+    if (listOf(sourceWidth, sourceHeight, targetWidth, targetHeight).any { !it.isFinite() || it <= 0.0 }) {
+        return null
+    }
+
+    val scale = max(targetWidth / sourceWidth, targetHeight / sourceHeight)
+    val scaledWidth = sourceWidth * scale
+    val scaledHeight = sourceHeight * scale
+    if (!scaledWidth.isFinite() || !scaledHeight.isFinite()) return null
+
+    val left = (targetWidth - scaledWidth) / 2.0
+    val top = (targetHeight - scaledHeight) / 2.0
+    return ArtworkAspectFillRect(left, top, left + scaledWidth, top + scaledHeight)
+}
 
 internal fun buildPlatformMediaMetadata(
     player: PlayerUiState,

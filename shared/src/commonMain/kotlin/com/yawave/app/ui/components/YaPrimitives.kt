@@ -813,7 +813,9 @@ fun YaMobileBottomSheetOverlay(
         properties = mobileBottomSheetPopupProperties(),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val sheetMaxHeight = (maxHeight * effectiveMaxHeightFraction).coerceAtLeast(240.dp)
+            val sheetMaxHeight = (maxHeight * effectiveMaxHeightFraction)
+                .coerceAtLeast(240.dp)
+                .coerceAtMost((maxHeight - 96.dp).coerceAtLeast(160.dp))
             val progress = progressAnim.value.coerceIn(0f, 1f)
             val dragOffsetPx = dragOffsetAnim.value.coerceAtLeast(0f)
             val slideBasePx = if (sheetHeightPx > 1f) sheetHeightPx else fallbackSlidePx
@@ -892,6 +894,7 @@ fun YaMobileBottomSheetOverlay(
                                 },
                             )
                         }
+                        .heightIn(min = 44.dp)
                         .padding(top = 10.dp, bottom = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {

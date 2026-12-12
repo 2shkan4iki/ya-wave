@@ -23,9 +23,11 @@ import com.yawave.app.network.likedClips
 import com.yawave.app.network.likedTracks
 import com.yawave.app.network.likesCover
 import com.yawave.app.network.model.Album
+import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.LandingTab
 import com.yawave.app.network.model.Playlist
+import com.yawave.app.network.model.SearchResult
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.newReleases
 import com.yawave.app.network.playlist
@@ -60,6 +62,8 @@ internal fun <K, V> Map<K, V>.putBounded(key: K, value: V, maxEntries: Int = 8):
 internal class PagesController(
     private val store: AppStore,
 ) {
+    private var searchLandingBeforeOffline: com.yawave.app.network.model.SearchLanding? = null
+    private var chartBeforeOffline: List<com.yawave.app.network.model.ChartTrack>? = null
     private var searchJob: Job? = null
     private var lastSearchFeedbackJob: Job? = null
     private var listJob: Job? = null
@@ -68,6 +72,25 @@ internal class PagesController(
     private var pendingNonMusicTabQuery: String? = null
 
     fun loadSearchLanding() {
+        if (store._state.value.offlineMode) {
+            searchLandingBeforeOffline = searchLandingBeforeOffline ?: store._state.value.search.landing
+            store._state.update { st ->
+                val downloadedIds = st.downloadedTracks.mapTo(HashSet()) { it.id }
+                st.copy(
+                    search = st.search.copy(
+                        landing = st.search.landing?.copy(chart = st.search.landing.chart.filter { it.track.id in downloadedIds }),
+                        historyTracks = st.search.historyTracks.filter { it.id in downloadedIds },
+                        result = st.search.result?.copy(tracks = st.search.result.tracks.filter { it.id in downloadedIds }),
+                        suggestions = emptyList(),
+                        loading = false,
+                        historyLoading = false,
+                        error = null,
+                    ),
+                )
+            }
+            loadSearchHistory()
+            return
+        }
         store._state.update { it.copy(search = it.search.copy(loading = true, error = null)) }
         store.scope.launch {
             store.api.searchLanding().onSuccess { landing ->
@@ -80,6 +103,16 @@ internal class PagesController(
     }
 
     fun loadSearchHistory() {
+        if (store._state.value.offlineMode) {
+            store._state.update { st ->
+                val downloadedIds = st.downloadedTracks.mapTo(HashSet()) { it.id }
+                st.copy(search = st.search.copy(
+                    historyTracks = st.search.historyTracks.filter { it.id in downloadedIds },
+                    historyLoading = false,
+                ))
+            }
+            return
+        }
         val uid = store._state.value.uid
         if (uid.isEmpty()) return
         store._state.update { it.copy(search = it.search.copy(historyLoading = true)) }
@@ -98,6 +131,41 @@ internal class PagesController(
             }.onFailure {
                 store._state.update { it.copy(search = it.search.copy(historyLoading = false)) }
             }
+        }
+    }
+
+    fun refreshCurrentRouteAfterReconnect() {
+        store._state.update { st ->
+            st.copy(
+                search = st.search.copy(landing = searchLandingBeforeOffline ?: st.search.landing),
+                chart = st.chart.copy(tracks = chartBeforeOffline ?: st.chart.tracks),
+            )
+        }
+        searchLandingBeforeOffline = null
+        chartBeforeOffline = null
+        when (val route = store._state.value.route) {
+            AppRoute.Wave -> Unit // AppStore.bootstrap refreshes the wheel and wave settings.
+            AppRoute.Search -> {
+                loadSearchLanding()
+                store._state.value.search.query.takeIf { it.isNotBlank() }?.let(::updateSearchQuery)
+            }
+            AppRoute.Trends -> loadLanding("main", forceRefresh = true)
+            AppRoute.Concerts -> loadLanding("concerts", forceRefresh = true)
+            AppRoute.NonMusic -> loadLanding("non_music", forceRefresh = true)
+            AppRoute.Collection -> store.loadCollection()
+            is AppRoute.CollectionSection -> store.loadCollectionSection(route.block, route.title)
+            is AppRoute.ListPage -> loadListPage(route.target, route.title)
+            is AppRoute.Artist -> loadArtist(route.id)
+            is AppRoute.ArtistFamiliar -> loadArtistFamiliar(route.artistId, route.artistName)
+            AppRoute.Artists -> {
+                store.loadCollection()
+                loadMyArtists()
+            }
+            AppRoute.Chart -> loadChart(forceRefresh = true)
+            AppRoute.History -> loadHistory()
+            is AppRoute.Landing -> loadLanding(route.skeletonId, forceRefresh = true)
+            is AppRoute.Offline -> store.refreshOfflineDownloads()
+            AppRoute.Settings, is AppRoute.SettingsDetail, is AppRoute.Grid -> Unit
         }
     }
 
@@ -129,7 +197,7 @@ internal class PagesController(
                 st.copy(search = cur.copy(historyTracks = nextTracks, historyCards = nextCards))
             }
         }
-        if (rawId.isNotBlank() && query.isNotBlank()) {
+        if (rawId.isNotBlank() && query.isNotBlank() && !store._state.value.offlineMode) {
             val entityId = if (rawId.startsWith("$blockType:")) rawId else "$blockType:$rawId"
             lastSearchFeedbackJob = store.scope.launch {
                 store.api.sendSearchFeedback(
@@ -176,6 +244,25 @@ internal class PagesController(
             store._state.update { it.copy(search = it.search.copy(result = null, suggestions = emptyList(), loading = false)) }
             return
         }
+        if (store._state.value.offlineMode) {
+            store._state.update { st ->
+                val query = trimmed.lowercase()
+                val downloadedMatches = st.downloadedTracks.filter { track ->
+                    track.title.contains(query, ignoreCase = true) ||
+                        track.artists.contains(query, ignoreCase = true) ||
+                        track.albumTitle.contains(query, ignoreCase = true)
+                }
+                st.copy(
+                    search = st.search.copy(
+                        result = SearchResult(tracks = downloadedMatches),
+                        suggestions = emptyList(),
+                        loading = false,
+                        error = null,
+                    ),
+                )
+            }
+            return
+        }
         searchJob = store.scope.launch {
             delay(250L)
             store.api.searchSuggest(trimmed).onSuccess { (_, suggests) ->
@@ -198,11 +285,13 @@ internal class PagesController(
 
     fun loadListPage(target: String, fallbackTitle: String) {
         listJob?.cancel()
-        val cached = store._state.value.cachedListPages[target]
+        val state = store._state.value
+        val cached = state.cachedListPages[target]
+        val isOffline = state.offlineMode
         val isLikes = isLikesTarget(target)
-        val initialCovers = if (isLikes) listOfNotNull(store._state.value.resolvedLikesCover) else emptyList()
+        val initialCovers = if (isLikes) listOfNotNull(state.resolvedLikesCover) else emptyList()
         store._state.update {
-            if (cached != null) {
+            if (cached != null && !isOffline) {
                 it.copy(
                     listPage = cached.copy(loading = false, error = null, filterQuery = ""),
                     cachedListPages = it.cachedListPages.putBounded(target, cached),
@@ -217,6 +306,10 @@ internal class PagesController(
                     ),
                 )
             }
+        }
+        if (isOffline) {
+            listJob = store.scope.launch { loadOfflineListPage(target, fallbackTitle, cached) }
+            return
         }
         val uid = store._state.value.uid
         listJob = store.scope.launch {
@@ -485,6 +578,71 @@ internal class PagesController(
         }
     }
 
+    private fun loadOfflineListPage(target: String, fallbackTitle: String, cached: ListPageUiState?) {
+        store.refreshOfflineDownloads()
+        val loaded = when {
+            target == "offline" -> {
+                val st = store._state.value
+                val page = ListPageUiState(
+                    target = target,
+                    title = store.strings.offlineDownloads,
+                    subtitle = store.formatOfflineSubtitle(st.downloadedTracks.size, st.offlineSizeBytes),
+                    tracks = st.downloadedTracks,
+                )
+                store._state.update {
+                    it.copy(
+                        listPage = page.copy(filterQuery = it.listPage.filterQuery),
+                        cachedListPages = it.cachedListPages.putBounded(target, page),
+                    )
+                }
+                true
+            }
+            target == "likes" -> tryLoadOfflineLikesListPage(target)
+            target.startsWith("album:") -> tryLoadOfflineAlbumListPage(
+                target,
+                target.removePrefix("album:"),
+                fallbackTitle,
+            )
+            target.startsWith("playlist:") -> {
+                val parts = target.removePrefix("playlist:").split(":")
+                parts.size >= 2 && parts[0].isNotBlank() && parts[1].isNotBlank() &&
+                    tryLoadOfflinePlaylistListPage(target, parts[0], parts[1], fallbackTitle, store._state.value.uid)
+            }
+            target.startsWith("playlist-uuid:") -> {
+                val saved = store._state.value.downloadedPlaylists.firstOrNull { it.target == target }
+                saved != null && saved.uid.isNotBlank() && saved.kind.isNotBlank() &&
+                    tryLoadOfflinePlaylistListPage(target, saved.uid, saved.kind, fallbackTitle, store._state.value.uid)
+            }
+            else -> false
+        }
+        if (!loaded && cached != null) {
+            if (tryLoadCachedOfflineListPage(target, cached)) return
+        }
+        if (!loaded) setListError(store.strings.loadingError, target)
+    }
+
+    private fun tryLoadCachedOfflineListPage(target: String, cached: ListPageUiState): Boolean {
+        val st = store._state.value
+        val downloadedIds = st.downloadedTracks.mapTo(HashSet()) { it.id }
+        val tracks = cached.tracks.filter { it.id in downloadedIds }
+        if (tracks.isEmpty()) return false
+        val loaded = cached.copy(
+            target = target,
+            tracks = tracks,
+            dislikedArtists = emptyList(),
+            loading = false,
+            error = null,
+        )
+        store._state.update {
+            if (it.listPage.target != target) return@update it
+            it.copy(
+                listPage = loaded.copy(filterQuery = it.listPage.filterQuery),
+                cachedListPages = it.cachedListPages.putBounded(target, loaded),
+            )
+        }
+        return true
+    }
+
     private fun tryLoadOfflineLikesListPage(target: String): Boolean {
         val st = store._state.value
         val byId = st.downloadedTracks.associateBy { it.id }
@@ -621,8 +779,25 @@ internal class PagesController(
 
     // ---------- Artist & MyArtists ----------
 
+    private fun offlineArtistTracks(state: AppUiState, artistId: String): List<Track> {
+        val artist = state.downloadedArtists.firstOrNull { it.id == artistId } ?: return emptyList()
+        val tracksById = state.downloadedTracks.associateBy { it.id }
+        return artist.trackIds.mapNotNull(tracksById::get)
+    }
+
     fun playArtist(artistId: String, artistName: String = "") {
         if (artistId.isBlank()) return
+        val state = store._state.value
+        if (state.offlineMode) {
+            val tracks = offlineArtistTracks(state, artistId)
+            if (tracks.isNotEmpty()) {
+                val name = artistName.ifBlank { state.downloadedArtists.firstOrNull { it.id == artistId }?.name.orEmpty() }
+                store.playQueue(tracks, 0, name.ifBlank { store.strings.artist })
+            } else {
+                store.showToast(store.strings.artistTracksNotFound)
+            }
+            return
+        }
         store.scope.launch {
             store.api.artistTracks(artistId).onSuccess { tracks ->
                 if (tracks.isNotEmpty()) {
@@ -638,7 +813,38 @@ internal class PagesController(
 
     fun loadArtist(id: String) {
         artistJob?.cancel()
-        val cached = store._state.value.cachedArtistPages[id]?.takeIf { it.data != null }
+        val current = store._state.value
+        val downloadedArtist = current.downloadedArtists.firstOrNull { it.id == id }
+        val downloadedTracks = offlineArtistTracks(current, id)
+        val cached = current.cachedArtistPages[id]?.takeIf { it.data != null }
+            ?: current.artistPage.takeIf { it.id == id && it.data != null }
+            ?: downloadedArtist?.let { artist ->
+                ArtistPageUiState(
+                    id = id,
+                    data = ArtistFull(
+                        id = id,
+                        name = artist.name,
+                        cover = artist.fallbackCover.takeIf { it.isNotBlank() },
+                        popular = downloadedTracks,
+                    ),
+                )
+            }
+        if (current.offlineMode) {
+            val downloadedIds = current.downloadedTracks.mapTo(HashSet()) { it.id }
+            val page = cached?.copy(
+                data = cached.data?.copy(popular = cached.data.popular.filter { it.id in downloadedIds }),
+                loading = false,
+                error = null,
+            )
+                ?: ArtistPageUiState(id = id, error = store.strings.loadingError)
+            store._state.update { st ->
+                st.copy(
+                    artistPage = page,
+                    cachedArtistPages = if (cached != null) st.cachedArtistPages.putBounded(id, page) else st.cachedArtistPages,
+                )
+            }
+            return
+        }
         store._state.update {
             if (cached != null) {
                 it.copy(
@@ -675,8 +881,41 @@ internal class PagesController(
 
     fun loadArtistFamiliar(artistId: String, artistName: String = "") {
         artistFamiliarJob?.cancel()
-        val cached = store._state.value.cachedArtistFamiliar[artistId]
+        val current = store._state.value
+        val downloadedArtist = current.downloadedArtists.firstOrNull { it.id == artistId }
+        val downloadedTracks = offlineArtistTracks(current, artistId)
+        val cached = current.cachedArtistFamiliar[artistId] ?: current.artistFamiliar.takeIf {
+            it.artistId == artistId && (it.collectionTracks.isNotEmpty() || it.collectionAlbums.isNotEmpty() || it.waveTracks.isNotEmpty())
+        } ?: downloadedArtist?.takeIf { downloadedTracks.isNotEmpty() }?.let { artist ->
+            ArtistFamiliarUiState(
+                artistId = artistId,
+                artistName = artist.name,
+                collectionTracks = downloadedTracks,
+            )
+        }
         val resolvedName = artistName.ifBlank { cached?.artistName.orEmpty() }
+        if (current.offlineMode) {
+            val downloadedIds = current.downloadedTracks.mapTo(HashSet()) { it.id }
+            val page = cached?.copy(
+                artistName = resolvedName,
+                collectionTracks = cached.collectionTracks.filter { it.id in downloadedIds },
+                waveTracks = cached.waveTracks.filter { it.id in downloadedIds },
+                loading = false,
+                error = null,
+            )
+                ?: ArtistFamiliarUiState(
+                    artistId = artistId,
+                    artistName = resolvedName,
+                    error = store.strings.loadingError,
+                )
+            store._state.update { st ->
+                st.copy(
+                    artistFamiliar = page,
+                    cachedArtistFamiliar = if (cached != null) st.cachedArtistFamiliar.putBounded(artistId, page) else st.cachedArtistFamiliar,
+                )
+            }
+            return
+        }
         store._state.update {
             if (cached != null) {
                 val hydrated = cached.copy(artistName = resolvedName, loading = false, error = null)
@@ -732,6 +971,19 @@ internal class PagesController(
     }
 
     fun loadMyArtists() {
+        if (store._state.value.offlineMode) {
+            store._state.update { st ->
+                val artists = st.downloadedArtists.map { summary ->
+                    com.yawave.app.network.model.Artist(
+                        id = summary.id,
+                        name = summary.name,
+                        cover = summary.fallbackCover.takeIf { it.isNotBlank() },
+                    )
+                }
+                st.copy(myArtists = st.myArtists.copy(artists = artists, loading = false, error = null))
+            }
+            return
+        }
         val uid = store._state.value.uid
         if (uid.isEmpty()) return
         store._state.update { it.copy(myArtists = it.myArtists.copy(loading = true, error = null)) }
@@ -746,9 +998,21 @@ internal class PagesController(
 
     // ---------- Landings, Chart, History ----------
 
-    fun loadLanding(skeletonId: String) {
+    fun loadLanding(skeletonId: String, forceRefresh: Boolean = false) {
         val existing = store._state.value.landings[skeletonId]
-        if (existing?.skeleton != null || existing?.loading == true) return
+        if (store._state.value.offlineMode) {
+            val hasCachedContent = existing?.skeleton != null || !existing?.blocks.isNullOrEmpty()
+            val page = existing?.copy(
+                loading = false,
+                error = if (hasCachedContent) null else store.strings.loadingError,
+            ) ?: LandingPageUiState(
+                skeletonId = skeletonId,
+                error = store.strings.loadingError,
+            )
+            store._state.update { st -> st.copy(landings = st.landings + (skeletonId to page)) }
+            return
+        }
+        if ((!forceRefresh && existing?.skeleton != null) || (!forceRefresh && existing?.loading == true)) return
         store._state.update {
             it.copy(landings = it.landings + (skeletonId to LandingPageUiState(skeletonId = skeletonId, loading = true)))
         }
@@ -958,7 +1222,7 @@ internal class PagesController(
 
     fun loadCollectionSection(block: String, title: String) {
         val existing = store._state.value.collectionSection
-        if (existing.block == block && existing.loading) return
+        if (existing.block == block && existing.loading && !store._state.value.offlineMode) return
         val resolvedTitle = if (block == "new-releases") title.ifBlank { "Новые релизы" } else title
         val isCustomSection = block == "liked-clips" || block == "new-releases" || block.startsWith("block:")
         val cached = store._state.value.cachedCollectionSections[block]?.takeIf {
@@ -1019,6 +1283,23 @@ internal class PagesController(
                     ),
                 )
             }
+        }
+        if (store._state.value.offlineMode) {
+            store._state.update { st ->
+                if (st.collectionSection.block != block) return@update st
+                val section = st.collectionSection
+                val loaded = section.copy(
+                    loading = false,
+                    error = if (cached == null && section.tabs.isEmpty()) store.strings.loadingError else null,
+                )
+                val nextCached = if (cached != null || section.tabs.isNotEmpty()) {
+                    st.cachedCollectionSections.putBounded(block, loaded)
+                } else {
+                    st.cachedCollectionSections
+                }
+                st.copy(collectionSection = loaded, cachedCollectionSections = nextCached)
+            }
+            return
         }
         store.scope.launch {
             val result = when (block) {
@@ -1090,9 +1371,25 @@ internal class PagesController(
         }
     }
 
-    fun loadChart() {
-        if (store._state.value.chart.tracks.size > 15 || store._state.value.chart.loading) return
-        val cached = store._state.value.search.landing?.chart.orEmpty()
+    fun loadChart(forceRefresh: Boolean = false) {
+        val current = store._state.value
+        val cached = current.search.landing?.chart.orEmpty()
+        if (current.offlineMode) {
+            chartBeforeOffline = chartBeforeOffline ?: current.chart.tracks
+            val downloadedIds = current.downloadedTracks.mapTo(HashSet()) { it.id }
+            val tracks = (current.chart.tracks.ifEmpty { cached }).filter { it.track.id in downloadedIds }
+            store._state.update { st ->
+                st.copy(
+                    chart = st.chart.copy(
+                        tracks = tracks,
+                        loading = false,
+                        error = if (tracks.isEmpty()) store.strings.chartLoadFailed else null,
+                    ),
+                )
+            }
+            return
+        }
+        if ((!forceRefresh && current.chart.tracks.size > 15) || (!forceRefresh && current.chart.loading)) return
         store._state.update {
             it.copy(
                 chart = it.chart.copy(
@@ -1118,6 +1415,23 @@ internal class PagesController(
     }
 
     fun loadHistory() {
+        if (store._state.value.offlineMode) {
+            store._state.update { st ->
+                val downloadedIds = st.downloadedTracks.mapTo(HashSet()) { it.id }
+                st.copy(
+                    history = st.history.copy(
+                        days = st.history.days.map { day ->
+                            day.copy(groups = day.groups.map { group ->
+                                group.copy(tracks = group.tracks.filter { it.id in downloadedIds })
+                            })
+                        },
+                        loading = false,
+                        error = if (st.history.days.isEmpty()) store.strings.loadingError else null,
+                    ),
+                )
+            }
+            return
+        }
         store._state.update { it.copy(history = it.history.copy(loading = true, error = null)) }
         store.scope.launch {
             store.api.history().onSuccess { days ->

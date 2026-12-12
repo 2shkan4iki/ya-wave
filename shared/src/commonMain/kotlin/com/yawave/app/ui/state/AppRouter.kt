@@ -40,6 +40,9 @@ sealed interface AppRoute {
     data class Offline(val section: OfflineSection = OfflineSection.Hub) : AppRoute
 }
 
+internal fun AppRoute.isSettingsDestination(): Boolean =
+    this == AppRoute.Settings || this is AppRoute.SettingsDetail
+
 class AppRouter(initial: AppRoute = AppRoute.Wave) {
     private val history = mutableListOf(initial)
     private var cursor = 0

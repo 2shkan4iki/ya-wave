@@ -593,7 +593,12 @@ fun MobileNavbar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(barBg),
+            .background(barBg)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            ),
     ) {
     Column(
         modifier = Modifier

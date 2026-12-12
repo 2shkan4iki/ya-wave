@@ -118,6 +118,7 @@ data class PersistedSettings(
     val bypass451CustomUrl: String = "",
     val lang: String = "ru",
     val downloadSpeedLimitKbps: Int = 0,
+    val offlineMode: Boolean = false,
     val sidebarCollapsed: Boolean = false,
     val onboardingCompleted: Boolean = false,
     val lastTrack: PersistedTrack? = null,

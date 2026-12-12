@@ -157,6 +157,11 @@ fun MobileTopBar(
         modifier = modifier
             .fillMaxWidth()
             .background(bgBrush)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
     ) {
         Row(

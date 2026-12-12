@@ -2535,15 +2535,24 @@ fun MobileTrackMenuSheetContent(
                     },
                 )
             }
-            if (onReplaceTrackAudio != null) {
+            if (onDownloadTrack != null || onRemoveDownloadedTrack != null) {
                 MobileTrackSheetQuickAction(
-                    icon = YaIconId.DownloadSmall,
+                    icon = if (isDownloaded) YaIconId.BucketSmall else YaIconId.DownloadSmall,
                     iconTint = primaryInk,
-                    label = strings.replaceTrackAudio,
+                    label = when {
+                        isDownloading -> strings.offlineDownloading
+                        isDownloaded -> strings.offlineRemoveTrack
+                        else -> strings.offlineDownloadTrack
+                    },
                     modifier = Modifier.weight(1f),
+                    enabled = !isDownloading,
                     onClick = {
                         onDismiss()
-                        onReplaceTrackAudio()
+                        if (isDownloaded) {
+                            onRemoveDownloadedTrack?.invoke()
+                        } else {
+                            onDownloadTrack?.invoke()
+                        }
                     },
                 )
             }
@@ -2567,21 +2576,13 @@ fun MobileTrackMenuSheetContent(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (onDownloadTrack != null || onRemoveDownloadedTrack != null) {
+            if (onReplaceTrackAudio != null) {
                 YaDropdownMenuItem(
-                    text = when {
-                        isDownloading -> strings.offlineDownloading
-                        isDownloaded -> strings.offlineRemoveTrack
-                        else -> strings.offlineDownloadTrack
-                    },
-                    icon = if (isDownloaded) YaIconId.BucketSmall else YaIconId.DownloadSmall,
+                    text = strings.replaceTrackAudio,
+                    icon = YaIconId.DownloadSmall,
                     onClick = {
                         onDismiss()
-                        if (isDownloaded) {
-                            onRemoveDownloadedTrack?.invoke()
-                        } else if (!isDownloading) {
-                            onDownloadTrack?.invoke()
-                        }
+                        onReplaceTrackAudio()
                     },
                 )
             }
@@ -2695,6 +2696,7 @@ private fun MobileTrackSheetQuickAction(
     iconTint: Color,
     label: String,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val colors = YaWaveTheme.colors
@@ -2706,7 +2708,7 @@ private fun MobileTrackSheetQuickAction(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

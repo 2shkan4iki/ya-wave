@@ -12,6 +12,8 @@ import com.yawave.app.network.LandingParser
 import com.yawave.app.network.OfflineAlbumMeta
 import com.yawave.app.network.OfflineCollectionsStore
 import com.yawave.app.network.OfflineDownloadBridge
+import com.yawave.app.network.OfflineArtwork
+import com.yawave.app.network.OfflineLyricsData
 import com.yawave.app.network.OfflineIndexCodec
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.OfflinePlaylistMeta
@@ -43,6 +45,8 @@ import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.Pin
 import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.Track
+import com.yawave.app.network.model.Lyrics
+import com.yawave.app.network.model.pic
 import com.yawave.app.network.model.VibeRoom
 import com.yawave.app.network.model.WAVE
 import com.yawave.app.network.pin
@@ -71,6 +75,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.JsonElement
 
@@ -82,6 +87,7 @@ class AppStore(
     initialAccount: AccountStatusResult? = null,
     internal val audioPlayer: AudioPlayer? = null,
     private val settingsStorage: AppSettingsStorage? = null,
+    initialNetworkAvailable: Boolean = true,
     private val ynisonFetcher: (suspend () -> YnisonPlaying?)? = null,
     private val urlOpener: (String) -> Boolean = ::openBrowserUrl,
     internal val onReloadApp: () -> Unit = {},
@@ -144,6 +150,9 @@ class AppStore(
             bypass451CustomUrl = initialSettings.bypass451CustomUrl,
             lang = initialSettings.lang,
             downloadSpeedLimitKbps = initialSettings.downloadSpeedLimitKbps,
+            offlineMode = initialSettings.offlineMode || !initialNetworkAvailable,
+            manualOfflineMode = initialSettings.offlineMode,
+            networkAvailable = initialNetworkAvailable,
             audioQuality = initialSettings.audioQuality,
             logVolume = initialSettings.logVolume,
             eq = initialSettings.eq,
@@ -214,6 +223,7 @@ class AppStore(
     internal var shuffleOrder: List<Int> = emptyList()
 
     init {
+        api.offlineMode = _state.value.offlineMode
         api.quality = initialSettings.audioQuality
         api.setLang(initialSettings.lang)
         api.addToEnd = initialSettings.addToEnd
@@ -230,7 +240,7 @@ class AppStore(
                 persistSettingsNow()
             }
         }
-        if (initialSettings.uncensoredTracks) {
+        if (initialSettings.uncensoredTracks && !_state.value.offlineMode) {
             preloadFckCensorCatalog()
         }
         if (initialAccount != null) {
@@ -323,6 +333,7 @@ class AppStore(
             bypass451CustomUrl = st.bypass451CustomUrl,
             lang = st.lang,
             downloadSpeedLimitKbps = st.downloadSpeedLimitKbps,
+            offlineMode = st.manualOfflineMode,
             sidebarCollapsed = st.sidebarCollapsed,
             onboardingCompleted = !st.showOnboarding,
             lastTrack = p.currentTrack?.let(PersistedTrack::fromTrack),
@@ -951,6 +962,41 @@ class AppStore(
     // ---------- UI Preferences & Modals (delegated to SettingsController) ----------
 
     fun toggleSidebar() = settingsController.toggleSidebar()
+    fun setOfflineMode(enabled: Boolean) {
+        val before = _state.value
+        val playerState = before.player
+        val trackToReload = playerState.currentTrack.takeIf { enabled && !before.offlineMode }
+        settingsController.setOfflineMode(enabled)
+        checkCurrentTrackSlopless()
+        if (trackToReload != null) {
+            startTrackPlayback(trackToReload, startPositionSec = playerState.positionSec)
+        }
+        if (before.offlineMode && !_state.value.offlineMode) onConnectivityRestored()
+    }
+
+    internal fun setManualOfflineMode(enabled: Boolean) {
+        val current = _state.value
+        if (current.manualOfflineMode == enabled) return
+        val effectiveOffline = enabled || !current.networkAvailable
+        _state.update { it.copy(manualOfflineMode = enabled, offlineMode = effectiveOffline) }
+        api.offlineMode = effectiveOffline
+        persistSettingsNow()
+    }
+
+    fun updateNetworkAvailability(available: Boolean) {
+        val current = _state.value
+        if (current.networkAvailable == available) return
+        val wasOffline = current.offlineMode
+        val isOffline = current.manualOfflineMode || !available
+        _state.update { it.copy(networkAvailable = available, offlineMode = isOffline) }
+        api.offlineMode = isOffline
+        if (wasOffline && !isOffline) onConnectivityRestored()
+    }
+
+    private fun onConnectivityRestored() {
+        bootstrap()
+        pagesController.refreshCurrentRouteAfterReconnect()
+    }
     fun toggleTheme() = settingsController.toggleTheme()
     fun setDarkTheme(dark: Boolean) = settingsController.setDarkTheme(dark)
     fun setThemeMode(mode: ThemeMode) = settingsController.setThemeMode(mode)
@@ -1542,7 +1588,7 @@ class AppStore(
         shouldFetchLyrics?.let { track ->
             scope.launch {
                 _state.update { it.copy(player = it.player.copy(lyricsLoading = true)) }
-                val lyrics = api.lyricsFor(track).getOrNull()
+                val lyrics = loadLyricsForTrack(track)
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(lyrics = lyrics, lyricsLoading = false)) }
                 }
@@ -1635,20 +1681,27 @@ class AppStore(
     }
 
     internal fun preloadFckCensorCatalog() {
+        if (_state.value.offlineMode) return
         scope.launch {
-            runCatching { com.yawave.app.network.FckCensorService.ensureLoaded() }
+            if (!_state.value.offlineMode) {
+                runCatching { com.yawave.app.network.FckCensorService.ensureLoaded() }
+            }
         }
     }
 
     internal fun checkCurrentTrackSlopless() {
+        sloplessCheckJob?.cancel()
+        sloplessCheckJob = null
+        if (_state.value.offlineMode) return
         val track = _state.value.player.currentTrack ?: return
         checkTrackSlopless(track, playbackGeneration)
     }
 
     private fun checkTrackSlopless(track: Track, gen: Long) {
         sloplessCheckJob?.cancel()
+        sloplessCheckJob = null
         val st = _state.value
-        if (!st.sloplessEnabled) return
+        if (!st.sloplessEnabled || st.offlineMode) return
         val artistIds = track.artistList.map { it.id }.filter { it.isNotBlank() }
         val mode = st.sloplessMode
         val threshold = st.sloplessArtistThreshold
@@ -1707,7 +1760,38 @@ class AppStore(
         }
         checkTrackSlopless(track, gen)
         streamLoadJob = scope.launch {
-            val localPath = com.yawave.app.network.LocalAudioReplacements.localAudioPath(track.id)
+            val offlinePath = OfflineMusicStore.localFilePath(track.id)
+            val localReplacementPath = com.yawave.app.network.LocalAudioReplacements.localAudioPath(track.id)
+            if (offlinePath != null && (_state.value.offlineMode || localReplacementPath == null)) {
+                if (_state.value.player.currentTrack?.id == track.id) {
+                    _state.update { it.copy(player = it.player.copy(formatLabel = "OFFLINE")) }
+                }
+                if (audioPlayer != null) {
+                    activeAudioGen = gen
+                    val shouldPlay = _state.value.player.isPlaying
+                    if (crossfadeSec > 0f && shouldPlay) {
+                        audioPlayer.crossfadeTo(
+                            url = offlinePath,
+                            userAgent = api.userAgent(),
+                            expectFlac = false,
+                            durationSec = crossfadeSec,
+                            djMode = djMode,
+                        )
+                    } else {
+                        audioPlayer.load(offlinePath, api.userAgent(), shouldPlay, expectFlac = false)
+                    }
+                }
+                return@launch
+            }
+            if (_state.value.offlineMode && localReplacementPath == null) {
+                if (_state.value.player.currentTrack?.id == track.id) {
+                    _state.update { it.copy(player = it.player.copy(isPlaying = false, formatLabel = "")) }
+                }
+                audioPlayer?.stop()
+                showToast(strings.loadingError)
+                return@launch
+            }
+            val localPath = localReplacementPath
             val uncensoredUrl = when {
                 localPath != null -> localPath
                 _state.value.uncensoredTracks -> {
@@ -2031,7 +2115,7 @@ class AppStore(
     private fun loadTrackMetadata(track: Track) {
         scope.launch {
             _state.update { it.copy(player = it.player.copy(lyricsLoading = true)) }
-            val lyrics = api.lyricsFor(track).getOrNull()
+            val lyrics = loadLyricsForTrack(track)
             if (_state.value.player.currentTrack?.id == track.id) {
                 _state.update { it.copy(player = it.player.copy(lyrics = lyrics, lyricsLoading = false)) }
             }
@@ -2096,7 +2180,7 @@ class AppStore(
             }
             val lyricsDeferred = async {
                 val cur = _state.value.player
-                if (cur.currentTrack?.id == track.id && cur.lyrics != null) cur.lyrics else api.lyricsFor(track).getOrNull()
+                if (cur.currentTrack?.id == track.id && cur.lyrics != null) cur.lyrics else loadLyricsForTrack(track)
             }
             val similarDeferred = async {
                 val cur = _state.value.player
@@ -2130,6 +2214,16 @@ class AppStore(
                 }
             }
         }
+    }
+
+    private suspend fun loadLyricsForTrack(track: Track): Lyrics? {
+        val offlineMeta = OfflineMusicStore.loadIndex().firstOrNull { it.id == track.id }
+        offlineMeta?.lyrics?.let { return it.toLyrics() }
+        val lyrics = api.lyricsFor(track).getOrNull() ?: return null
+        if (offlineMeta != null) {
+            OfflineMusicStore.updateTrackMetadata(offlineMeta.copy(lyrics = OfflineLyricsData.fromLyrics(lyrics)))
+        }
+        return lyrics
     }
 
     internal fun loadTrackAbout(track: Track) {
@@ -2259,6 +2353,7 @@ class AppStore(
 
     suspend fun fetchArtistBrief(artistId: String): ArtistFull? {
         if (artistId.isBlank()) return null
+        if (_state.value.offlineMode) return artistBriefCache[artistId]
         artistBriefCache[artistId]?.let { return it }
         val loaded = runCatching {
             api.artistBrief(artistId).getOrNull()?.let { (artist, listeners) ->
@@ -2736,14 +2831,36 @@ class AppStore(
             else -> "mp3"
         }
         val fileName = "${OfflineIndexCodec.sanitizeTrackId(track.id)}.$ext"
+        val (lyrics, coverBytes, artistBytes) = coroutineScope {
+            val lyricsDeferred = async { api.lyricsFor(track).getOrNull() }
+            val coverUrl = track.cover?.takeIf { it.isNotBlank() }?.let { pic(it, 400) }
+            val coverDeferred = async { coverUrl?.let { api.fetchBytes(it).getOrNull() } }
+            val artistArtwork = track.artistList
+                .asSequence()
+                .filter { it.id.isNotBlank() && !it.cover.isNullOrBlank() }
+                .take(4)
+                .map { artist ->
+                    async {
+                        artist.id to api.fetchBytes(pic(artist.cover!!, 200)).getOrNull()
+                    }
+                }
+                .toList()
+            Triple(lyricsDeferred.await(), coverDeferred.await(), artistArtwork.map { it.await() })
+        }
         val meta = OfflineTrackMeta.fromTrack(
             track = track,
             fileName = fileName,
             formatLabel = stream.format.ifBlank { "OFFLINE" },
             sizeBytes = bytes.size.toLong(),
             savedAtMs = currentEpochMillis(),
+            lyrics = lyrics,
         )
-        OfflineMusicStore.saveTrack(meta, bytes).getOrThrow()
+        val localPath = OfflineMusicStore.saveTrack(meta, bytes).getOrThrow()
+        coverBytes?.let { OfflineMusicStore.saveArtwork(OfflineArtwork.trackKey(track.id), it) }
+        artistBytes.forEach { (artistId, artwork) ->
+            artwork?.let { OfflineMusicStore.saveArtwork(OfflineArtwork.artistKey(artistId), it) }
+        }
+        localPath
     }.onFailure {
         if (it is CancellationException) throw it
     }

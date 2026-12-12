@@ -1,10 +1,139 @@
 package com.yawave.app
 
 import platform.UIKit.UIDevice
+import platform.UIKit.UIUserInterfaceStyle
+import platform.UIKit.UIViewController
+import com.yawave.app.ui.state.ThemeMode
+import kotlinx.cinterop.ExperimentalForeignApi
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.darwin.Darwin
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.head
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import platform.Network.nw_path_get_status
+import platform.Network.nw_path_monitor_cancel
+import platform.Network.nw_path_monitor_create
+import platform.Network.nw_path_monitor_set_queue
+import platform.Network.nw_path_monitor_set_update_handler
+import platform.Network.nw_path_monitor_start
+import platform.Network.nw_path_status_satisfied
+import platform.darwin.dispatch_get_main_queue
 
-class IOSPlatform: Platform {
+class IOSPlatform : Platform {
     override val name: String = UIDevice.currentDevice.systemName() + " " + UIDevice.currentDevice.systemVersion
     override val isIos: Boolean = true
 }
 
+internal object IosPlatformAppearance {
+    var rootController: UIViewController? = null
+}
+
 actual fun getPlatform(): Platform = IOSPlatform()
+
+@OptIn(ExperimentalForeignApi::class)
+actual fun createPlatformConnectivityMonitor(): PlatformConnectivityMonitor = IosConnectivityMonitor()
+
+@OptIn(ExperimentalForeignApi::class)
+private class IosConnectivityMonitor : PlatformConnectivityMonitor {
+    private companion object {
+        const val INTERNET_PROBE_URL = "https://api.music.yandex.net/"
+        const val INTERNET_PROBE_TIMEOUT_SECONDS = 4.0
+        const val INTERNET_PROBE_INTERVAL_MS = 20_000L
+    }
+
+    private var monitorGeneration = 0
+    private var monitor = createMonitor()
+    private var probeClient: HttpClient? = null
+    private val _networkAvailable = MutableStateFlow(false)
+    override val networkAvailable = _networkAvailable.asStateFlow()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var started = false
+    private var pathHasRoute = false
+    private var probeJob: Job? = null
+
+    override fun start() {
+        if (started) return
+        started = true
+        probeClient = createProbeClient()
+        nw_path_monitor_start(monitor)
+    }
+
+    override fun stop() {
+        if (!started) return
+        started = false
+        pathHasRoute = false
+        probeJob?.cancel()
+        probeJob = null
+        _networkAvailable.value = false
+        nw_path_monitor_cancel(monitor)
+        monitor = createMonitor()
+        probeClient?.close()
+        probeClient = null
+    }
+
+    private fun updateNetworkPath(hasRoute: Boolean) {
+        if (!started) return
+        pathHasRoute = hasRoute
+        if (!hasRoute) {
+            probeJob?.cancel()
+            probeJob = null
+            _networkAvailable.value = false
+            return
+        }
+        if (probeJob?.isActive == true) return
+
+        probeJob = scope.launch {
+            while (pathHasRoute) {
+                _networkAvailable.value = canReachInternet()
+                if (pathHasRoute) delay(INTERNET_PROBE_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun createMonitor() = nw_path_monitor_create().also { newMonitor ->
+        val generation = ++monitorGeneration
+        nw_path_monitor_set_update_handler(newMonitor) { path ->
+            if (generation == monitorGeneration) {
+                updateNetworkPath(nw_path_get_status(path) == nw_path_status_satisfied)
+            }
+        }
+        nw_path_monitor_set_queue(newMonitor, dispatch_get_main_queue())
+    }
+
+    private fun createProbeClient() = HttpClient(Darwin) {
+        followRedirects = false
+        install(HttpTimeout) {
+            requestTimeoutMillis = (INTERNET_PROBE_TIMEOUT_SECONDS * 1_000).toLong()
+            connectTimeoutMillis = (INTERNET_PROBE_TIMEOUT_SECONDS * 1_000).toLong()
+            socketTimeoutMillis = (INTERNET_PROBE_TIMEOUT_SECONDS * 1_000).toLong()
+        }
+    }
+
+    private suspend fun canReachInternet(): Boolean {
+        val client = probeClient ?: return false
+        return try {
+            client.head(INTERNET_PROBE_URL)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+}
+
+actual fun applyPlatformTheme(mode: ThemeMode) {
+    IosPlatformAppearance.rootController?.overrideUserInterfaceStyle = when (mode) {
+        ThemeMode.System -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
+        ThemeMode.Light -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
+        ThemeMode.Dark -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
+    }
+}

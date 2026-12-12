@@ -17,6 +17,8 @@ actual object OfflineMusicStore {
 
     private fun tracksDir(): File = File(baseDir(), "tracks").apply { mkdirs() }
 
+    private fun artworkDir(): File = File(baseDir(), "artwork")
+
     private fun indexFile(): File = File(baseDir(), INDEX_FILE)
 
     private fun collectionsFile(): File = File(baseDir(), COLLECTIONS_FILE)
@@ -77,7 +79,14 @@ actual object OfflineMusicStore {
     actual fun saveTrack(meta: OfflineTrackMeta, bytes: ByteArray): Result<String> = runCatching {
         ensureLoaded()
         val tDir = tracksDir()
-        val safeName = meta.fileName.ifBlank { "${OfflineIndexCodec.sanitizeTrackId(meta.id)}.mp3" }
+        val requestedName = meta.fileName.ifBlank { OfflineIndexCodec.sanitizeTrackId(meta.id) + ".mp3" }
+        var safeName = requestedName
+        if (metaById[meta.id]?.fileName == requestedName) {
+            var version = 1
+            do {
+                safeName = OfflineIndexCodec.replacementFileName(requestedName, meta.savedAtMs, version++)
+            } while (File(tDir, safeName).exists())
+        }
         val target = File(tDir, safeName)
         val tmp = File(tDir, "$safeName.tmp")
         tmp.writeBytes(bytes)
@@ -88,12 +97,51 @@ actual object OfflineMusicStore {
         val updatedMeta = meta.copy(fileName = safeName, sizeBytes = bytes.size.toLong())
         synchronized(lock) {
             val prev = metaById.put(meta.id, updatedMeta)
+            try {
+                persistIndexLocked()
+            } catch (error: Throwable) {
+                if (prev == null) metaById.remove(meta.id) else metaById[meta.id] = prev
+                runCatching { target.delete() }
+                throw error
+            }
             if (prev != null && prev.fileName != safeName) {
                 runCatching { File(tDir, prev.fileName).delete() }
             }
-            persistIndexLocked()
         }
         target.absolutePath
+    }
+
+    actual fun updateTrackMetadata(meta: OfflineTrackMeta): Boolean = synchronized(lock) {
+        ensureLoaded()
+        val existing = metaById[meta.id] ?: return@synchronized false
+        if (!File(tracksDir(), existing.fileName).isFile) return@synchronized false
+        metaById[meta.id] = meta.copy(fileName = existing.fileName, sizeBytes = existing.sizeBytes)
+        runCatching { persistIndexLocked(); true }.getOrElse {
+            metaById[meta.id] = existing
+            false
+        }
+    }
+
+    actual fun saveArtwork(key: String, bytes: ByteArray): Boolean {
+        if (key.isBlank() || bytes.isEmpty()) return false
+        return runCatching {
+            val safeName = "${OfflineIndexCodec.sanitizeTrackId(key)}.img"
+            val dir = artworkDir().apply { mkdirs() }
+            val target = File(dir, safeName)
+            val tmp = File(target.parentFile, "${target.name}.part")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(target)) {
+                target.writeBytes(bytes)
+                tmp.delete()
+            }
+            target.isFile && target.length() == bytes.size.toLong()
+        }.getOrDefault(false)
+    }
+
+    actual fun artworkUri(key: String): String? {
+        if (key.isBlank()) return null
+        val file = File(artworkDir(), "${OfflineIndexCodec.sanitizeTrackId(key)}.img")
+        return if (file.isFile && file.canRead()) file.toURI().toString() else null
     }
 
     actual fun removeTrack(trackId: String): Boolean {
@@ -121,6 +169,7 @@ actual object OfflineMusicStore {
             runCatching { persistIndexLocked() }
             runCatching { colTmp.delete() }
             runCatching { colFile.delete() }
+            runCatching { artworkDir().deleteRecursively() }
             hadAny
         }
     }

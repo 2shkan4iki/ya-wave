@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="YaWaveTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/yawave_splash_background</item>
+        <item name="android:windowSplashScreenBackground">@color/yawave_splash_background</item>
+    </style>
+</resources>

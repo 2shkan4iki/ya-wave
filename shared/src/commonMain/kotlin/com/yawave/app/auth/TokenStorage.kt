@@ -7,6 +7,7 @@ data class AuthSession(
     val accessToken: String,
     val refreshToken: String? = null,
     val expiresAtEpochSec: Long? = null,
+    val accountStatus: com.yawave.app.network.model.AccountStatusResult? = null,
 )
 
 interface TokenStorage {

@@ -357,6 +357,9 @@ object RuStrings : AppStrings {
     override val settingsAutostartDesc: String = "Приложение откроется при входе в систему"
     override val settingsInterfaceLanguage: String = "Язык интерфейса"
     override val settingsClearCache: String = "Очистить память"
+    override val settingsStorage: String = "Хранилище"
+    override val settingsOfflineMode: String = "Офлайн-режим"
+    override val settingsOfflineModeDesc: String = "Слушать скачанную музыку без обращений к сети"
     override val cacheCleared: String = "Кэш очищен"
 
     override fun hotkeyLabel(action: HotkeyAction): String = when (action) {

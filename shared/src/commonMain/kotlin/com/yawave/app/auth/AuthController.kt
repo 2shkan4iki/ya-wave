@@ -50,6 +50,12 @@ class AuthController(
                 return@launch
             }
 
+            api.setToken(saved.accessToken)
+            val cachedStatus = saved.accountStatus
+            currentSession = saved
+            _state.value = AuthUiState.Authenticated(cachedStatus ?: AccountStatusResult())
+            if (api.offlineMode) return@launch
+
             val now = currentEpochSeconds()
             val needsRefresh = saved.expiresAtEpochSec != null && now >= saved.expiresAtEpochSec - 60
 
@@ -64,7 +70,9 @@ class AuthController(
             val statusResult = api.getAccountStatus(saved.accessToken)
             statusResult.fold(
                 onSuccess = { status ->
-                    currentSession = saved
+                    val updatedSession = saved.copy(accountStatus = status)
+                    currentSession = updatedSession
+                    storage.saveSession(updatedSession)
                     _state.value = AuthUiState.Authenticated(status)
                 },
                 onFailure = { err ->
@@ -77,25 +85,16 @@ class AuthController(
                         }
                     }
                     val msg = err.message.orEmpty()
-                    val isAuthInvalid = msg.contains("401") ||
-                        msg.contains("403") ||
-                        msg.contains("недействителен", ignoreCase = true) ||
-                        msg.contains("не авторизован", ignoreCase = true)
-                    if (isAuthInvalid) {
+                    if (isAuthenticationFailure(err)) {
                         storage.clearSession()
                         currentSession = null
                         _state.value = AuthUiState.LoggedOut(
                             error = "Сессия истекла, войдите снова",
                         )
-                    } else if (com.yawave.app.network.OfflineMusicStore.loadIndex().isNotEmpty()) {
-                        currentSession = saved
-                        api.setToken(saved.accessToken)
-                        _state.value = AuthUiState.Authenticated(AccountStatusResult())
                     } else {
                         currentSession = saved
-                        _state.value = AuthUiState.LoggedOut(
-                            error = msg.ifBlank { "Нет связи с сервером, попробуйте снова" },
-                        )
+                        api.setToken(saved.accessToken)
+                        _state.value = AuthUiState.Authenticated(cachedStatus ?: AccountStatusResult())
                     }
                 },
             )
@@ -169,6 +168,14 @@ class AuthController(
         }
     }
 
+    private fun isAuthenticationFailure(error: Throwable): Boolean {
+        val message = error.message.orEmpty()
+        return message.contains("401") ||
+            message.contains("403") ||
+            message.contains("недействителен", ignoreCase = true) ||
+            message.contains("не авторизован", ignoreCase = true)
+    }
+
     private suspend fun tryRefresh(refreshToken: String): AuthSession? {
         return api.refreshToken(refreshToken).getOrNull()?.toAuthSession()
     }
@@ -177,19 +184,25 @@ class AuthController(
         val result = api.getAccountStatus(session.accessToken)
         result.fold(
             onSuccess = { status ->
+                val updatedSession = session.copy(accountStatus = status)
                 if (saveOnSuccess) {
-                    storage.saveSession(session)
+                    storage.saveSession(updatedSession)
                 }
-                currentSession = session
+                currentSession = updatedSession
                 _state.value = AuthUiState.Authenticated(status)
             },
             onFailure = { err ->
-                if (!saveOnSuccess) {
-                    storage.clearSession()
+                val previous = currentSession
+                if (previous != null && !isAuthenticationFailure(err)) {
+                    api.setToken(previous.accessToken)
+                    _state.value = AuthUiState.Authenticated(previous.accountStatus ?: AccountStatusResult())
+                } else {
+                    if (previous != null || !saveOnSuccess) storage.clearSession()
+                    currentSession = null
+                    _state.value = AuthUiState.LoggedOut(
+                        error = err.message ?: "Не удалось выполнить вход",
+                    )
                 }
-                _state.value = AuthUiState.LoggedOut(
-                    error = err.message ?: "Не удалось выполнить вход",
-                )
             },
         )
     }

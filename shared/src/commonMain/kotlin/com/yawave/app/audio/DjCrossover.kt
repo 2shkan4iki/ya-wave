@@ -54,6 +54,18 @@ object DjCrossover {
             else -> Triple(1f, 1f, 1f)
         }
     }
+
+    /** Weighted whole-track fallback for platforms without a band EQ on the player. */
+    fun outgoingWeightedGain(p: Float): Float {
+        val (low, mid, high) = outgoingGains(p)
+        return 0.35f * low + 0.35f * mid + 0.30f * high
+    }
+
+    /** Weighted whole-track fallback for platforms without a band EQ on the player. */
+    fun incomingWeightedGain(p: Float): Float {
+        val (low, mid, high) = incomingGains(p)
+        return 0.35f * low + 0.35f * mid + 0.30f * high
+    }
 }
 
 private class Biquad2(
@@ -123,6 +135,6 @@ class ThreeBandCrossover(
         val rest = hpLow[ch].process(sample)
         val mid = lpHigh[ch].process(rest)
         val high = hpHigh[ch].process(rest)
-        return low * lowGain - (mid * midGain - high * highGain)
+        return low * lowGain + mid * midGain + high * highGain
     }
 }

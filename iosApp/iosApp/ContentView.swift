@@ -12,10 +12,7 @@ struct ComposeView: UIViewControllerRepresentable {
 
 struct ContentView: View {
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            ComposeView()
-                .ignoresSafeArea()
-        }
+        ComposeView()
+            .ignoresSafeArea()
     }
 }

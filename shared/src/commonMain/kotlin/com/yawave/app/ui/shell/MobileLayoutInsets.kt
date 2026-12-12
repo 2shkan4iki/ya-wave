@@ -64,7 +64,9 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
         get() = activeRegistration?.lightIconsOnTransparent ?: false
 
     val searchConfig: MobileTopBarSearchConfig?
-        get() = activeRegistration?.searchConfig
+        get() = activeRegistration?.searchConfig?.let { config ->
+            config.copy(onQueryChange = ::updateSearchQuery)
+        }
 
     val waveContextPill: (@Composable () -> Unit)?
         get() = activeRegistration?.waveContextPill
@@ -84,6 +86,14 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
 
     fun openSearchExpanded() {
         searchExpanded = true
+    }
+
+    private fun updateSearchQuery(query: String) {
+        val registration = activeRegistration ?: return
+        val config = registration.searchConfig ?: return
+        val token = registrations.entries.firstOrNull { it.value === registration }?.key ?: return
+        registrations[token] = registration.copy(searchConfig = config.copy(query = query))
+        config.onQueryChange(query)
     }
 
     fun update(

@@ -44,7 +44,7 @@ object SloplessService {
 
     private val artistCache = HashMap<String, ArtistVerdict>()
     private val trackCache = HashMap<String, TrackVerdict>()
-    private val plainClient by lazy { HttpClient() }
+    private val plainClient by lazy { HttpClientFactory.create() }
 
     private fun evaluate(
         mode: SloplessMode,
@@ -73,6 +73,9 @@ object SloplessService {
         thresholdPercent: Int,
         client: HttpClient = plainClient,
     ): Boolean {
+        if (HttpClientFactory.offlineMode) {
+            return cachedIsAi(trackId, artistIds, mode, thresholdPercent) == true
+        }
         val cleanTrackId = trackId.trim()
         if (cleanTrackId.isEmpty()) return false
         val cleanArtistIds = artistIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()

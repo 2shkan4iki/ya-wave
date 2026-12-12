@@ -718,8 +718,17 @@ internal fun NetworkSettingsContent(
     var proxyInput by remember(state.bypass451CustomUrl) {
         mutableStateOf(state.bypass451CustomUrl)
     }
+    var storageExpanded by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        SettingItemRow(
+            title = strings.settingsOfflineMode,
+            description = strings.settingsOfflineModeDesc,
+            toggle = true,
+            checked = state.manualOfflineMode,
+            onClick = { store.setOfflineMode(!state.manualOfflineMode) },
+        )
+
         SettingItemRow(
             title = strings.settingsNetworkBypass451,
             description = strings.settingsNetworkBypass451Desc,
@@ -804,16 +813,35 @@ internal fun NetworkSettingsContent(
         }
     }
 
-    val selectedSpeedLimitIndex = DownloadSpeedLimitPresets.indexOf(state.downloadSpeedLimitKbps)
-    SettingChipRow(
-        title = strings.settingsDownloadSpeedLimit,
-        description = strings.settingsDownloadSpeedLimitDesc,
-        options = DownloadSpeedLimitPresets.map(strings::formatDownloadSpeedLimit),
-        selectedIndex = selectedSpeedLimitIndex,
-        onSelect = { idx ->
-            DownloadSpeedLimitPresets.getOrNull(idx)?.let(store::setDownloadSpeedLimitKbps)
-        },
+    SettingItemRow(
+        title = strings.settingsStorage,
+        description = store.formatOfflineSubtitle(state.downloadedTracks.size, state.offlineSizeBytes),
+        onClick = { storageExpanded = !storageExpanded },
     )
+
+    AnimatedVisibility(
+        visible = storageExpanded,
+        enter = expandVertically(tween(220)) + fadeIn(tween(220)),
+        exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            SettingChipRow(
+                title = strings.settingsDownloadSpeedLimit,
+                description = strings.settingsDownloadSpeedLimitDesc,
+                options = DownloadSpeedLimitPresets.map(strings::formatDownloadSpeedLimit),
+                selectedIndex = DownloadSpeedLimitPresets.indexOf(state.downloadSpeedLimitKbps),
+                onSelect = { idx ->
+                    DownloadSpeedLimitPresets.getOrNull(idx)?.let(store::setDownloadSpeedLimitKbps)
+                },
+            )
+            SettingItemRow(
+                title = strings.offlineClearAll,
+                enabled = state.downloadedTracks.isNotEmpty() ||
+                    state.downloadingTrackIds.isNotEmpty() || state.queuedDownloadTrackIds.isNotEmpty(),
+                onClick = store::clearOfflineDownloads,
+            )
+        }
+    }
 
     SettingItemRow(
         title = strings.settingsNetworkErrorLogs,

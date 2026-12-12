@@ -137,13 +137,15 @@ class AnimationsAndLyricsFixesTest {
                         requestedTextFormat = true
                         respond("""{"error":"should-not-request-text"}""", HttpStatusCode.BadRequest, headersOf(HttpHeaders.ContentType, "application/json"))
                     }
-                    req.url.host == "lrclib.net" && req.url.encodedPath == "/api/get" ->
+                    (req.url.host == "lrclib.net" && req.url.encodedPath == "/api/get") ||
+                        (req.url.host == "censor.kajitsy.xyz" && req.url.encodedPath == "/lrclib/get") ->
                         respond(
                             """{"trackName":"Test","artistName":"Artist","duration":180.0,"instrumental":false,"syncedLyrics":null,"plainLyrics":"Unsynced plain only"}""",
                             HttpStatusCode.OK,
                             headersOf(HttpHeaders.ContentType, "application/json"),
                         )
-                    req.url.host == "lrclib.net" && req.url.encodedPath == "/api/search" ->
+                    (req.url.host == "lrclib.net" && req.url.encodedPath == "/api/search") ||
+                        (req.url.host == "censor.kajitsy.xyz" && req.url.encodedPath == "/lrclib/search") ->
                         respond(
                             """[{"trackName":"Test","artistName":"Artist","duration":180.0,"instrumental":false,"syncedLyrics":"[00:05.00] Synced from LRCLIB"}]""",
                             HttpStatusCode.OK,

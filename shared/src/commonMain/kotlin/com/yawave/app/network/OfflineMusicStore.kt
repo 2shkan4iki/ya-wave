@@ -1,6 +1,8 @@
 package com.yawave.app.network
 
 import com.yawave.app.network.model.Named
+import com.yawave.app.network.model.Lyrics
+import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.Track
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -13,6 +15,7 @@ data class OfflineTrackMeta(
     val artists: String = "",
     val artistIds: List<String> = emptyList(),
     val artistNames: List<String> = emptyList(),
+    val artistCovers: List<String?> = emptyList(),
     val albumId: String? = null,
     val albumTitle: String = "",
     val cover: String? = null,
@@ -24,17 +27,23 @@ data class OfflineTrackMeta(
     val savedAtMs: Long = 0L,
     val year: Int? = null,
     val isAutoDownloaded: Boolean = false,
+    val lyrics: OfflineLyricsData? = null,
 ) {
     fun toTrack(): Track = Track(
         id = id,
         title = title,
         artists = artists,
         artistList = artistIds.mapIndexed { idx, aId ->
-            Named(id = aId, name = artistNames.getOrNull(idx).orEmpty())
+            Named(
+                id = aId,
+                name = artistNames.getOrNull(idx).orEmpty(),
+                cover = OfflineMusicStore.artworkUri(OfflineArtwork.artistKey(aId))
+                    ?: artistCovers.getOrNull(idx),
+            )
         },
         albumId = albumId,
         albumTitle = albumTitle,
-        cover = cover,
+        cover = OfflineMusicStore.artworkUri(OfflineArtwork.trackKey(id)) ?: cover,
         durationMs = durationMs,
         explicit = explicit,
         year = year,
@@ -48,12 +57,14 @@ data class OfflineTrackMeta(
             sizeBytes: Long,
             savedAtMs: Long,
             isAutoDownloaded: Boolean = false,
+            lyrics: Lyrics? = null,
         ): OfflineTrackMeta = OfflineTrackMeta(
             id = track.id,
             title = track.title,
             artists = track.artists,
             artistIds = track.artistList.map { it.id },
             artistNames = track.artistList.map { it.name },
+            artistCovers = track.artistList.map { it.cover },
             albumId = track.albumId,
             albumTitle = track.albumTitle,
             cover = track.cover,
@@ -65,8 +76,45 @@ data class OfflineTrackMeta(
             savedAtMs = savedAtMs,
             year = track.year,
             isAutoDownloaded = isAutoDownloaded,
+            lyrics = lyrics?.let(OfflineLyricsData::fromLyrics),
         )
     }
+}
+
+@Serializable
+data class OfflineLyricsData(
+    val synced: List<OfflineSyncedLine> = emptyList(),
+    val source: String = "",
+    val text: List<String> = emptyList(),
+    val writers: String = "",
+) {
+    fun toLyrics(): Lyrics = Lyrics(
+        synced = synced.map { SyncLine(from = it.from, to = it.to, text = it.text) },
+        source = source,
+        text = text,
+        writers = writers,
+    )
+
+    companion object {
+        fun fromLyrics(lyrics: Lyrics): OfflineLyricsData = OfflineLyricsData(
+            synced = lyrics.synced.map { OfflineSyncedLine(from = it.from, to = it.to, text = it.text) },
+            source = lyrics.source,
+            text = lyrics.text,
+            writers = lyrics.writers,
+        )
+    }
+}
+
+@Serializable
+data class OfflineSyncedLine(
+    val from: Float,
+    val to: Float?,
+    val text: String,
+)
+
+object OfflineArtwork {
+    fun trackKey(trackId: String): String = "track-cover-${OfflineIndexCodec.sanitizeTrackId(trackId)}"
+    fun artistKey(artistId: String): String = "artist-avatar-${OfflineIndexCodec.sanitizeTrackId(artistId)}"
 }
 
 @Serializable
@@ -329,6 +377,12 @@ internal object OfflineIndexCodec {
 
     fun sanitizeTrackId(trackId: String): String =
         trackId.trim().replace(SAFE_TRACK_ID_REGEX, "_")
+
+    fun replacementFileName(fileName: String, savedAtMs: Long, version: Int = 1): String {
+        val dot = fileName.lastIndexOf('.').takeIf { it > 0 } ?: fileName.length
+        val suffix = if (version <= 1) "-$savedAtMs" else "-$savedAtMs-$version"
+        return fileName.substring(0, dot) + suffix + fileName.substring(dot)
+    }
 }
 
 /**
@@ -339,6 +393,9 @@ expect object OfflineMusicStore {
     fun localFilePath(trackId: String): String?
     fun isDownloaded(trackId: String): Boolean
     fun saveTrack(meta: OfflineTrackMeta, bytes: ByteArray): Result<String>
+    fun updateTrackMetadata(meta: OfflineTrackMeta): Boolean
+    fun saveArtwork(key: String, bytes: ByteArray): Boolean
+    fun artworkUri(key: String): String?
     fun removeTrack(trackId: String): Boolean
     fun clearAll(): Boolean
     fun totalSizeBytes(): Long

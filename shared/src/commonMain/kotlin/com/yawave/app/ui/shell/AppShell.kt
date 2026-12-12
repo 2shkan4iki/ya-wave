@@ -74,6 +74,7 @@ import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.screens.MobileTrailerSheet
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
+import com.yawave.app.ui.state.isSettingsDestination
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.HotkeyAction
@@ -394,7 +395,7 @@ fun AppShell(
             val mobileTopBarController = remember { MobileTopBarController(initialRoute = state.route) }
             mobileTopBarController.syncRoute(state.route)
             val safePadding = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
-            val showBottomBar = state.route != AppRoute.Settings
+            val showBottomBar = !state.route.isSettingsDestination()
             val showMiniPlayer = showBottomBar && state.route !is AppRoute.Wave
             val topOverlayPadding = MOBILE_TOP_BAR_HEIGHT + safePadding.calculateTopPadding()
             val bottomOverlayPadding = (if (showBottomBar) 60.dp else 0.dp) +

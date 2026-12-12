@@ -12,6 +12,7 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.SystemMediaAction
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -24,6 +25,8 @@ import kotlinx.coroutines.withContext
 import platform.Foundation.NSData
 import platform.Foundation.NSURL
 import platform.Foundation.dataWithContentsOfURL
+import platform.CoreGraphics.CGRectMake
+import platform.CoreGraphics.CGSizeMake
 import platform.MediaPlayer.MPChangePlaybackPositionCommandEvent
 import platform.MediaPlayer.MPMediaItemArtwork
 import platform.MediaPlayer.MPMediaItemPropertyAlbumTitle
@@ -41,6 +44,9 @@ import platform.MediaPlayer.MPRemoteCommandCenter
 import platform.MediaPlayer.MPRemoteCommandHandlerStatusCommandFailed
 import platform.MediaPlayer.MPRemoteCommandHandlerStatusSuccess
 import platform.UIKit.UIImage
+import platform.UIKit.UIGraphicsBeginImageContextWithOptions
+import platform.UIKit.UIGraphicsEndImageContext
+import platform.UIKit.UIGraphicsGetImageFromCurrentImageContext
 
 @OptIn(ExperimentalForeignApi::class)
 @Composable
@@ -240,7 +246,29 @@ private class IosNowPlayingController {
                             val nsUrl = NSURL.URLWithString(url) ?: return@runCatching null
                             val data = NSData.dataWithContentsOfURL(nsUrl) ?: return@runCatching null
                             val image = UIImage.imageWithData(data) ?: return@runCatching null
-                            val artwork = MPMediaItemArtwork(boundsSize = image.size) { _ -> image }
+                            val sourceSize = image.size.useContents {
+                                width.toDouble() to height.toDouble()
+                            }
+                            val artworkBound = maxOf(sourceSize.first, sourceSize.second)
+                            val artwork = MPMediaItemArtwork(boundsSize = CGSizeMake(artworkBound, artworkBound)) { requestedSize ->
+                                val targetSize = requestedSize.useContents {
+                                    width.toDouble() to height.toDouble()
+                                }
+                                val rect = calculateArtworkAspectFillRect(
+                                    sourceWidth = sourceSize.first,
+                                    sourceHeight = sourceSize.second,
+                                    targetWidth = targetSize.first,
+                                    targetHeight = targetSize.second,
+                                ) ?: return@MPMediaItemArtwork image
+
+                                UIGraphicsBeginImageContextWithOptions(requestedSize, false, 0.0)
+                                image.drawInRect(
+                                    CGRectMake(rect.left, rect.top, rect.width, rect.height),
+                                )
+                                val resized = UIGraphicsGetImageFromCurrentImageContext()
+                                UIGraphicsEndImageContext()
+                                resized ?: image
+                            }
                             Triple(url, image, artwork)
                         }.getOrNull()
                     }

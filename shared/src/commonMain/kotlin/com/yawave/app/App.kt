@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -86,6 +87,7 @@ private fun applyInitialNetworkSettings(
     settingsStorage: AppSettingsStorage,
     settings: PersistedSettings,
 ) {
+    api.offlineMode = settings.offlineMode
     if (settings.bypass451) {
         when (settings.parsedBypass451Mode()) {
             Bypass451Mode.BuiltIn -> api.setBypass451(true)
@@ -120,6 +122,8 @@ private object AndroidProcessRuntime {
         private set
     lateinit var settingsStorage: AppSettingsStorage
         private set
+    private lateinit var connectivityMonitor: PlatformConnectivityMonitor
+    private var connectivityJob: Job? = null
     lateinit var assetStore: AssetStore
         private set
     lateinit var authController: AuthController
@@ -137,7 +141,16 @@ private object AndroidProcessRuntime {
         audioPlayer = createAudioPlayer()
         storage = createTokenStorage()
         settingsStorage = createAppSettingsStorage()
-        applyInitialNetworkSettings(api, settingsStorage, settingsStorage.load())
+        val initialSettings = settingsStorage.load()
+        connectivityMonitor = createPlatformConnectivityMonitor()
+        connectivityMonitor.start()
+        applyInitialNetworkSettings(api, settingsStorage, initialSettings)
+        api.offlineMode = initialSettings.offlineMode || !connectivityMonitor.networkAvailable.value
+        connectivityJob = scope.launch {
+            connectivityMonitor.networkAvailable.collect { available ->
+                currentStore?.updateNetworkAvailability(available)
+            }
+        }
         assetStore = AssetStore(api.client)
         authController = AuthController(
             api = api,
@@ -169,6 +182,7 @@ private object AndroidProcessRuntime {
             initialAccount = accountStatus,
             audioPlayer = audioPlayer,
             settingsStorage = settingsStorage,
+            initialNetworkAvailable = connectivityMonitor.networkAvailable.value,
             onReloadApp = { onReloadCallback?.invoke() },
         )
         currentStore = store
@@ -245,6 +259,16 @@ fun App() {
     val platform = remember { getPlatform() }
     val isAndroid = platform.isAndroid
     val composeScope = rememberCoroutineScope()
+    val connectivityMonitor = remember(isAndroid) {
+        if (isAndroid) null else createPlatformConnectivityMonitor()
+    }
+
+    if (!isAndroid) {
+        DisposableEffect(connectivityMonitor) {
+            connectivityMonitor?.start()
+            onDispose { connectivityMonitor?.stop() }
+        }
+    }
 
     if (isAndroid) {
         remember { AndroidProcessRuntime.ensureInitialized(platform.name); Unit }
@@ -255,6 +279,13 @@ fun App() {
     val audioPlayer = if (isAndroid) AndroidProcessRuntime.audioPlayer else remember { createAudioPlayer() }
     val storage = if (isAndroid) AndroidProcessRuntime.storage else remember { createTokenStorage() }
     val settingsStorage = if (isAndroid) AndroidProcessRuntime.settingsStorage else remember { createAppSettingsStorage() }
+    if (!isAndroid) {
+        LaunchedEffect(api, settingsStorage, connectivityMonitor) {
+            connectivityMonitor?.networkAvailable?.collect { available ->
+                api.offlineMode = settingsStorage.load().offlineMode || !available
+            }
+        }
+    }
     val assetStore = if (isAndroid) AndroidProcessRuntime.assetStore else remember(api) { AssetStore(api.client) }
     val sprite by assetStore.sprite.collectAsState()
     val fonts by assetStore.fonts.collectAsState()
@@ -275,6 +306,9 @@ fun App() {
     } else {
         remember(scope) {
             applyInitialNetworkSettings(api, settingsStorage, settingsStorage.load())
+            connectivityMonitor?.let { monitor ->
+                api.offlineMode = settingsStorage.load().offlineMode || !monitor.networkAvailable.value
+            }
             AuthController(
                 api = api,
                 storage = storage,
@@ -303,6 +337,10 @@ fun App() {
             ThemeMode.Light -> false
             ThemeMode.System -> systemDark
         }
+    }
+
+    SideEffect {
+        applyPlatformTheme(initialSettings.parsedThemeMode())
     }
 
     SplashScreenHost(
@@ -373,6 +411,7 @@ fun App() {
                                 initialAccount = state.accountStatus,
                                 audioPlayer = audioPlayer,
                                 settingsStorage = settingsStorage,
+                                initialNetworkAvailable = connectivityMonitor?.networkAvailable?.value ?: true,
                                 onReloadApp = { reloadNonce++ },
                             )
                         }
@@ -380,6 +419,9 @@ fun App() {
                     if (!isAndroid) {
                         DisposableEffect(appStore) {
                             onDispose { appStore.release() }
+                        }
+                        LaunchedEffect(appStore, connectivityMonitor) {
+                            connectivityMonitor?.networkAvailable?.collect(appStore::updateNetworkAvailability)
                         }
                         LaunchedEffect(appStore) {
                             appStore.bootstrap()
@@ -398,6 +440,9 @@ fun App() {
                         ThemeMode.Dark -> true
                         ThemeMode.Light -> false
                         ThemeMode.System -> systemDark
+                    }
+                    SideEffect {
+                        applyPlatformTheme(uiState.themeMode)
                     }
 
                     val strings = remember(uiState.lang) { stringsForLang(uiState.lang) }

@@ -44,7 +44,7 @@ object FckCensorService {
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
     private val plainClient by lazy {
-        HttpClient {
+        HttpClientFactory.create {
             install(HttpTimeout) {
                 connectTimeoutMillis = 5_000L
                 requestTimeoutMillis = 8_000L
@@ -95,12 +95,13 @@ object FckCensorService {
     private var mirrorAvailable: Boolean = true
 
     suspend fun ensureLoaded(client: HttpClient = plainClient) {
-        if (!enabled) return
+        if (!enabled || HttpClientFactory.offlineMode) return
         val now = currentEpochMillis()
         if (lastLoadedAtMs > 0L && now - lastLoadedAtMs < REFRESH_INTERVAL_MS) return
         if (lastErrorAtMs > 0L && now - lastErrorAtMs < ERROR_COOLDOWN_MS) return
 
         mutex.withLock {
+            if (!enabled || HttpClientFactory.offlineMode) return
             val now2 = currentEpochMillis()
             if (lastLoadedAtMs > 0L && now2 - lastLoadedAtMs < REFRESH_INTERVAL_MS) return
             if (lastErrorAtMs > 0L && now2 - lastErrorAtMs < ERROR_COOLDOWN_MS) return

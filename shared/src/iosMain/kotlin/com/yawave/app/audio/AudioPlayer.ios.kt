@@ -23,9 +23,11 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.set
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +41,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.time.TimeSource
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionCategoryPlayback
 import platform.AVFAudio.AVAudioSessionInterruptionNotification
@@ -122,6 +125,13 @@ internal class IosAudioPlayer : AudioPlayer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val httpClient by lazy { HttpClient() }
     private var player: AVPlayer? = null
+    private var outgoingPlayer: AVPlayer? = null
+    private var fadeJob: Job? = null
+    private var fadeDurationMs = 0L
+    private var fadeElapsedMs = 0L
+    private var fadeDjMode = false
+    private var incomingGain = 1f
+    private var outgoingGain = 1f
     private var endObserver: NSObjectProtocol? = null
     private var failedObserver: NSObjectProtocol? = null
     private var interruptionObserver: NSObjectProtocol? = null
@@ -129,9 +139,17 @@ internal class IosAudioPlayer : AudioPlayer {
     private var positionJob: Job? = null
     private var prepareJob: Job? = null
     private var loadGeneration: Long = 0L
+    private var playbackStartedGen: Long = -1L
     private var audioTapAttachedGen: Long = -1L
-    private var audioTapAttachAttempts: Int = 0
+    private var audioTapAttemptedGen: Long = -1L
     private var activeTapState: IosBeatTapState? = null
+    private var incomingTapState: IosBeatTapState? = null
+    private var outgoingTapState: IosBeatTapState? = null
+    private var outgoingLoadUrl: String? = null
+    private var outgoingUserAgent: String = ""
+    private var outgoingExpectFlac: Boolean = false
+    private var outgoingDetectedFormat: DetectedAudioFormat? = null
+    private var outgoingFallbackDownloadAttempted: Boolean = false
     private var currentLoadUrl: String? = null
     private var currentUserAgent: String = ""
     private var currentExpectFlac: Boolean = false
@@ -166,13 +184,64 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
+        beginLoad(url, userAgent, autoPlay, expectFlac, preserveOutgoing = false)
+    }
+
+    override fun crossfadeTo(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        durationSec: Float,
+        djMode: Boolean,
+    ) {
+        val current = player
+        if (current == null || _state.value.status != PlaybackStatus.Playing ||
+            !durationSec.isFinite() || durationSec <= 0f
+        ) {
+            load(url, userAgent, autoPlay = true, expectFlac = expectFlac)
+            return
+        }
+        finishCrossfade()
+        outgoingPlayer = current
+        outgoingTapState = activeTapState
+        if (djMode && outgoingTapState == null) {
+            current.currentItem?.let(::attachBeatAudioTap)
+        }
+        incomingTapState = null
+        outgoingLoadUrl = currentLoadUrl
+        outgoingUserAgent = currentUserAgent
+        outgoingExpectFlac = currentExpectFlac
+        outgoingDetectedFormat = currentDetectedFormat
+        outgoingFallbackDownloadAttempted = fallbackDownloadAttempted
+        fadeDurationMs = (durationSec.coerceIn(0.5f, 12f) * 1000f).toLong()
+        fadeElapsedMs = 0L
+        fadeDjMode = djMode
+        incomingGain = 0f
+        outgoingGain = 1f
+        player = null
+        beginLoad(url, userAgent, autoPlay = true, expectFlac = expectFlac, preserveOutgoing = true)
+    }
+
+    private fun beginLoad(
+        url: String,
+        userAgent: String,
+        autoPlay: Boolean,
+        expectFlac: Boolean,
+        preserveOutgoing: Boolean,
+    ) {
+        if (!preserveOutgoing) finishCrossfade()
         val gen = ++loadGeneration
+        playbackStartedGen = -1L
         prepareJob?.cancel()
         prepareJob = null
         clearItemObservers()
-        activeTapState?.isActive = false
-        activeTapState = null
-        BassMeterBus.reset()
+        if (!preserveOutgoing) {
+            activeTapState?.isActive = false
+            activeTapState = null
+            incomingTapState = null
+            outgoingTapState = null
+            BassMeterBus.reset()
+        }
         wasPlayingBeforeInterruption = false
         desiredPlaying = autoPlay
         currentLoadUrl = url
@@ -188,7 +257,7 @@ internal class IosAudioPlayer : AudioPlayer {
             NSURL.URLWithString(url)
         }
         if (nsUrl == null) {
-            _state.value = AudioPlaybackState(status = PlaybackStatus.Error, error = "Некорректная ссылка на аудио")
+            reportError("Некорректная ссылка на аудио")
             return
         }
 
@@ -255,46 +324,14 @@ internal class IosAudioPlayer : AudioPlayer {
             it.allowsExternalPlayback = true
             player = it
         }
+        avPlayer.pause()
         avPlayer.replaceCurrentItemWithPlayerItem(item)
-        avPlayer.volume = loudness.gainFor(volume)
+        avPlayer.volume = loudness.gainFor(volume) * incomingGain
         avPlayer.muted = muted
 
-        endObserver = NSNotificationCenter.defaultCenter.addObserverForName(
-            name = AVPlayerItemDidPlayToEndTimeNotification,
-            `object` = item,
-            queue = NSOperationQueue.mainQueue,
-        ) { _ ->
-            if (gen != loadGeneration) return@addObserverForName
-            desiredPlaying = false
-            positionJob?.cancel()
-            activeTapState?.isActive = false
-            BassMeterBus.reset()
-            _state.update { cur ->
-                cur.copy(
-                    status = PlaybackStatus.Ended,
-                    positionSec = if (cur.durationSec > 0f) cur.durationSec else cur.positionSec,
-                )
-            }
-        }
+        observePlayerItem(item, gen)
 
-        failedObserver = NSNotificationCenter.defaultCenter.addObserverForName(
-            name = AVPlayerItemFailedToPlayToEndTimeNotification,
-            `object` = item,
-            queue = NSOperationQueue.mainQueue,
-        ) { notification ->
-            if (gen != loadGeneration) return@addObserverForName
-            val nsError = notification?.userInfo?.get(AVPlayerItemFailedToPlayToEndTimeErrorKey) as? NSError
-            val errMsg = nsError?.localizedDescription ?: "Ошибка воспроизведения аудио"
-            if (!tryFallbackDownload(gen, errMsg)) {
-                reportError(errMsg)
-            }
-        }
-
-        if (autoPlay) {
-            avPlayer.play()
-        } else {
-            avPlayer.pause()
-        }
+        if (!autoPlay) avPlayer.pause()
         startPolling(gen)
     }
 
@@ -342,7 +379,18 @@ internal class IosAudioPlayer : AudioPlayer {
         }
 
         fallbackDownloadAttempted = true
+        if (outgoingPlayer != null) {
+            fadeJob?.cancel()
+            fadeJob = null
+            fadeElapsedMs = 0L
+            applyCrossfadeProgress(0f)
+        }
         clearItemObservers()
+        incomingTapState?.let {
+            it.disableDjBands()
+            it.isActive = false
+        }
+        incomingTapState = null
         activeTapState?.isActive = false
         activeTapState = null
         BassMeterBus.reset()
@@ -414,6 +462,73 @@ internal class IosAudioPlayer : AudioPlayer {
         return targetPath
     }
 
+    private fun startCrossfade() {
+        val incoming = player ?: return
+        val outgoing = outgoingPlayer ?: return
+        if (fadeJob?.isActive == true) return
+        fadeJob?.cancel()
+        val elapsedBeforeStart = fadeElapsedMs
+        val startedAt = TimeSource.Monotonic.markNow()
+        fadeJob = scope.launch {
+            while (isActive && player === incoming && outgoingPlayer === outgoing) {
+                fadeElapsedMs = elapsedBeforeStart + startedAt.elapsedNow().inWholeMilliseconds
+                val progress = (fadeElapsedMs.toFloat() / fadeDurationMs).coerceIn(0f, 1f)
+                applyCrossfadeProgress(progress)
+                if (progress >= 1f) {
+                    finishCrossfade()
+                    return@launch
+                }
+                delay(25L)
+            }
+        }
+    }
+
+    private fun applyCrossfadeProgress(progress: Float) {
+        val incoming = player ?: return
+        val outgoing = outgoingPlayer ?: return
+        if (!fadeDjMode) {
+            incomingGain = progress
+            outgoingGain = 1f - progress
+        } else {
+            val incomingBands = DjCrossover.incomingGains(progress)
+            val outgoingBands = DjCrossover.outgoingGains(progress)
+            incomingGain = DjCrossover.incomingWeightedGain(progress)
+            outgoingGain = DjCrossover.outgoingWeightedGain(progress)
+            incomingTapState?.setDjBandGains(incomingBands.first, incomingBands.second, incomingBands.third)
+            outgoingTapState?.setDjBandGains(outgoingBands.first, outgoingBands.second, outgoingBands.third)
+        }
+        val baseVolume = loudness.gainFor(volume)
+        val incomingPlayerGain = if (fadeDjMode && incomingTapState?.canProcessDjBands == true) 1f else incomingGain
+        val outgoingPlayerGain = if (fadeDjMode && outgoingTapState?.canProcessDjBands == true) 1f else outgoingGain
+        incoming.volume = baseVolume * incomingPlayerGain
+        outgoing.volume = baseVolume * outgoingPlayerGain
+    }
+
+    private fun currentCrossfadeProgress(): Float =
+        if (fadeDurationMs <= 0L) 0f else (fadeElapsedMs.toFloat() / fadeDurationMs).coerceIn(0f, 1f)
+
+    private fun finishCrossfade() {
+        fadeJob?.cancel()
+        fadeJob = null
+        incomingTapState?.disableDjBands()
+        outgoingTapState?.disableDjBands()
+        outgoingTapState?.isActive = false
+        if (outgoingTapState != null && activeTapState === outgoingTapState) {
+            activeTapState = incomingTapState
+        }
+        incomingTapState = null
+        outgoingTapState = null
+        outgoingLoadUrl = null
+        outgoingDetectedFormat = null
+        val outgoing = outgoingPlayer
+        outgoingPlayer = null
+        outgoing?.pause()
+        outgoing?.replaceCurrentItemWithPlayerItem(null)
+        incomingGain = 1f
+        outgoingGain = 1f
+        player?.volume = loudness.gainFor(volume)
+    }
+
     override fun play() {
         val avPlayer = player
         val item = avPlayer?.currentItem
@@ -432,12 +547,19 @@ internal class IosAudioPlayer : AudioPlayer {
         wasPlayingBeforeInterruption = false
         desiredPlaying = true
         configureAudioSession()
+        outgoingPlayer?.play()
         if (_state.value.status == PlaybackStatus.Ended) {
             avPlayer.seekToTime(CMTimeMakeWithSeconds(0.0, 1000))
         }
-        avPlayer.play()
-        activeTapState?.isActive = true
-        val nextStatus = if (item.status == AVPlayerItemStatusReadyToPlay) {
+        val itemReady = item.status == AVPlayerItemStatusReadyToPlay
+        if (itemReady) {
+            tryAttachOptionalAudioTap(item, loadGeneration)
+            avPlayer.play()
+            playbackStartedGen = loadGeneration
+            activeTapState?.isActive = BassMeterBus.captureEnabled
+            startCrossfade()
+        }
+        val nextStatus = if (itemReady) {
             PlaybackStatus.Playing
         } else {
             PlaybackStatus.Loading
@@ -450,6 +572,9 @@ internal class IosAudioPlayer : AudioPlayer {
         wasPlayingBeforeInterruption = false
         desiredPlaying = false
         player?.pause()
+        fadeJob?.cancel()
+        fadeJob = null
+        outgoingPlayer?.pause()
         positionJob?.cancel()
         activeTapState?.isActive = false
         BassMeterBus.reset()
@@ -459,6 +584,7 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun stop() {
+        finishCrossfade()
         loadGeneration++
         prepareJob?.cancel()
         prepareJob = null
@@ -475,6 +601,7 @@ internal class IosAudioPlayer : AudioPlayer {
 
     override fun seekTo(positionSec: Float) {
         if (!positionSec.isFinite()) return
+        finishCrossfade()
         val clamped = positionSec.coerceAtLeast(0f)
         _state.update { cur ->
             val nextStatus = if (cur.status == PlaybackStatus.Ended && (cur.durationSec <= 0f || clamped < cur.durationSec)) {
@@ -489,20 +616,30 @@ internal class IosAudioPlayer : AudioPlayer {
 
     override fun setVolume(volume: Float) {
         this.volume = volume.coerceIn(0f, 1f)
-        player?.volume = loudness.gainFor(this.volume)
+        if (outgoingPlayer != null) {
+            applyCrossfadeProgress(currentCrossfadeProgress())
+        } else {
+            player?.volume = loudness.gainFor(this.volume)
+        }
     }
 
     override fun setLoudness(loudness: AudioLoudness) {
         this.loudness = loudness
-        player?.volume = loudness.gainFor(this.volume)
+        if (outgoingPlayer != null) {
+            applyCrossfadeProgress(currentCrossfadeProgress())
+        } else {
+            player?.volume = loudness.gainFor(this.volume)
+        }
     }
 
     override fun setMuted(muted: Boolean) {
         this.muted = muted
         player?.muted = muted
+        outgoingPlayer?.muted = muted
     }
 
     override fun release() {
+        finishCrossfade()
         loadGeneration++
         prepareJob?.cancel()
         prepareJob = null
@@ -569,6 +706,9 @@ internal class IosAudioPlayer : AudioPlayer {
                     if (wasActive) {
                         desiredPlaying = false
                         player?.pause()
+                        fadeJob?.cancel()
+                        fadeJob = null
+                        outgoingPlayer?.pause()
                         positionJob?.cancel()
                         BassMeterBus.reset()
                         _state.update { it.copy(status = PlaybackStatus.Paused) }
@@ -605,6 +745,8 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     private fun reportError(message: String) {
+        if (restoreOutgoingAfterIncomingFailure(message)) return
+        finishCrossfade()
         desiredPlaying = false
         wasPlayingBeforeInterruption = false
         positionJob?.cancel()
@@ -616,11 +758,95 @@ internal class IosAudioPlayer : AudioPlayer {
         }
     }
 
+    private fun restoreOutgoingAfterIncomingFailure(message: String): Boolean {
+        val outgoing = outgoingPlayer ?: return false
+        val outgoingItem = outgoing.currentItem ?: return false
+        val failedIncoming = player
+
+        fadeJob?.cancel()
+        fadeJob = null
+        clearItemObservers()
+        failedIncoming?.pause()
+        failedIncoming?.replaceCurrentItemWithPlayerItem(null)
+        player = outgoing
+        outgoingPlayer = null
+        incomingTapState?.let {
+            it.disableDjBands()
+            it.isActive = false
+        }
+        activeTapState = outgoingTapState?.also { it.isActive = desiredPlaying }
+        outgoingTapState?.disableDjBands()
+        incomingTapState = null
+        outgoingTapState = null
+        fadeDjMode = false
+        fadeDurationMs = 0L
+        fadeElapsedMs = 0L
+        incomingGain = 1f
+        outgoingGain = 1f
+        currentLoadUrl = outgoingLoadUrl
+        currentUserAgent = outgoingUserAgent
+        currentExpectFlac = outgoingExpectFlac
+        currentDetectedFormat = outgoingDetectedFormat
+        fallbackDownloadAttempted = outgoingFallbackDownloadAttempted
+        outgoingLoadUrl = null
+        outgoingDetectedFormat = null
+        outgoing.volume = loudness.gainFor(volume)
+        outgoing.muted = muted
+        if (desiredPlaying) outgoing.play() else outgoing.pause()
+        audioTapAttachedGen = loadGeneration
+        audioTapAttemptedGen = loadGeneration
+        observePlayerItem(outgoingItem, loadGeneration)
+        startPolling(loadGeneration)
+        BassMeterBus.reset()
+        val position = CMTimeGetSeconds(outgoing.currentTime())
+        val duration = CMTimeGetSeconds(outgoingItem.duration)
+        _state.value = AudioPlaybackState(
+            status = if (desiredPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused,
+            positionSec = if (position.isFinite() && position >= 0.0) position.toFloat() else 0f,
+            durationSec = if (duration.isFinite() && duration > 0.0) duration.toFloat() else 0f,
+            error = message,
+        )
+        return true
+    }
+
+    private fun observePlayerItem(item: AVPlayerItem, gen: Long) {
+        endObserver = NSNotificationCenter.defaultCenter.addObserverForName(
+            name = AVPlayerItemDidPlayToEndTimeNotification,
+            `object` = item,
+            queue = NSOperationQueue.mainQueue,
+        ) { _ ->
+            if (gen != loadGeneration) return@addObserverForName
+            finishCrossfade()
+            desiredPlaying = false
+            positionJob?.cancel()
+            activeTapState?.isActive = false
+            BassMeterBus.reset()
+            _state.update { cur ->
+                cur.copy(
+                    status = PlaybackStatus.Ended,
+                    positionSec = if (cur.durationSec > 0f) cur.durationSec else cur.positionSec,
+                )
+            }
+        }
+        failedObserver = NSNotificationCenter.defaultCenter.addObserverForName(
+            name = AVPlayerItemFailedToPlayToEndTimeNotification,
+            `object` = item,
+            queue = NSOperationQueue.mainQueue,
+        ) { notification ->
+            if (gen != loadGeneration) return@addObserverForName
+            val nsError = notification?.userInfo?.get(AVPlayerItemFailedToPlayToEndTimeErrorKey) as? NSError
+            val errMsg = nsError?.localizedDescription ?: "Ошибка воспроизведения аудио"
+            if (!tryFallbackDownload(gen, errMsg)) {
+                reportError(errMsg)
+            }
+        }
+    }
+
     private fun startPolling(gen: Long) {
         positionJob?.cancel()
         positionJob = scope.launch {
             while (isActive && gen == loadGeneration) {
-                delay(250L)
+                delay(if (playbackStartedGen == gen) 250L else 50L)
                 if (gen != loadGeneration) break
                 val avPlayer = player ?: break
                 val item = avPlayer.currentItem ?: break
@@ -641,13 +867,18 @@ internal class IosAudioPlayer : AudioPlayer {
                 val safeDur = if (dur.isFinite() && dur > 0.0) dur.toFloat() else _state.value.durationSec
 
                 if (item.status == AVPlayerItemStatusReadyToPlay) {
-                    if (audioTapAttachedGen != gen && audioTapAttachAttempts < 12) {
-                        audioTapAttachAttempts++
-                        if (attachBeatAudioTap(item)) {
-                            audioTapAttachedGen = gen
-                        }
+                    if (desiredPlaying && playbackStartedGen != gen) {
+                        tryAttachOptionalAudioTap(item, gen)
+                        avPlayer.play()
+                        playbackStartedGen = gen
+                        activeTapState?.isActive = BassMeterBus.captureEnabled
+                        startCrossfade()
                     }
-                    val nextStatus = if (desiredPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused
+                    val nextStatus = when {
+                        !desiredPlaying -> PlaybackStatus.Paused
+                        playbackStartedGen == gen -> PlaybackStatus.Playing
+                        else -> PlaybackStatus.Loading
+                    }
                     _state.update {
                         it.copy(
                             status = nextStatus,
@@ -675,7 +906,7 @@ internal class IosAudioPlayer : AudioPlayer {
         failedObserver?.let { center.removeObserver(it) }
         failedObserver = null
         audioTapAttachedGen = -1L
-        audioTapAttachAttempts = 0
+        audioTapAttemptedGen = -1L
     }
 
     private fun attachBeatAudioTap(item: AVPlayerItem): Boolean {
@@ -688,7 +919,9 @@ internal class IosAudioPlayer : AudioPlayer {
             null
         }
         val audioTrack = assetTrack ?: itemTrack ?: return false
-        val tapState = IosBeatTapState().apply { isActive = desiredPlaying }
+        val tapState = IosBeatTapState().apply {
+            isActive = BassMeterBus.captureEnabled && desiredPlaying
+        }
         val tapStateRef = StableRef.create(tapState)
         var tapRef: MTAudioProcessingTapRef? = null
         val created = memScoped {
@@ -760,9 +993,31 @@ internal class IosAudioPlayer : AudioPlayer {
         val mix = AVMutableAudioMix.audioMix()
         mix.setInputParameters(listOf(params))
         item.audioMix = mix
-        activeTapState?.isActive = false
-        activeTapState = tapState
+        val isOutgoingTap = item === outgoingPlayer?.currentItem
+        val isIncomingTap = outgoingPlayer != null && item === player?.currentItem
+        if (isOutgoingTap) {
+            outgoingTapState = tapState
+            tapState.isActive = false
+        } else {
+            activeTapState?.isActive = false
+            activeTapState = tapState
+            if (isIncomingTap) incomingTapState = tapState
+        }
+        if (isIncomingTap || isOutgoingTap) {
+            if (fadeDjMode) {
+                applyCrossfadeProgress(currentCrossfadeProgress())
+            } else {
+                tapState.disableDjBands()
+            }
+        }
         return true
+    }
+
+    private fun tryAttachOptionalAudioTap(item: AVPlayerItem, gen: Long) {
+        val needsTap = BassMeterBus.captureEnabled || (fadeDjMode && outgoingPlayer != null)
+        if (!needsTap || audioTapAttemptedGen == gen) return
+        audioTapAttemptedGen = gen
+        if (attachBeatAudioTap(item)) audioTapAttachedGen = gen
     }
 
     private fun clearSessionObservers() {
@@ -797,6 +1052,18 @@ private class IosBeatTapState {
     private var isNonInterleaved: Boolean = true
     private var isSignedInt16: Boolean = false
     private var bassMeter: BassMeter = BassMeter(sampleRate = 44_100f, channels = 2)
+    @kotlin.concurrent.Volatile
+    private var djBandsEnabled: Boolean = false
+    @kotlin.concurrent.Volatile
+    var canProcessDjBands: Boolean = false
+        private set
+    @kotlin.concurrent.Volatile
+    private var lowGain: Float = 1f
+    @kotlin.concurrent.Volatile
+    private var midGain: Float = 1f
+    @kotlin.concurrent.Volatile
+    private var highGain: Float = 1f
+    private var crossover: ThreeBandCrossover = ThreeBandCrossover()
     private var ch0Scratch: FloatArray = FloatArray(2048)
     private var ch1Scratch: FloatArray = FloatArray(2048)
     private var interleavedScratch: FloatArray = FloatArray(4096)
@@ -805,25 +1072,56 @@ private class IosBeatTapState {
         val sr = if (sampleRate < 8_000.0) 44_100.0 else sampleRate
         this.sampleRate = sr
         this.channels = channels.coerceAtLeast(1)
-        this.isFloat = (formatFlags and kAudioFormatFlagIsFloat) != 0u
+        this.isFloat = (formatFlags and kAudioFormatFlagIsFloat) != 0u && bitsPerChannel == 32
         this.isNonInterleaved = (formatFlags and kAudioFormatFlagIsNonInterleaved) != 0u
         this.isSignedInt16 = (formatFlags and kAudioFormatFlagIsSignedInteger) != 0u && bitsPerChannel == 16
         this.bassMeter = BassMeter(sampleRate = sr.toFloat(), channels = this.channels)
+        this.crossover = ThreeBandCrossover(sampleRate = sr, channels = this.channels)
+        this.canProcessDjBands = this.isFloat || this.isSignedInt16
     }
 
     fun onUnprepare() {
-        BassMeterBus.reset()
+        if (isActive) BassMeterBus.reset()
+    }
+
+    fun setDjBandGains(low: Float, mid: Float, high: Float) {
+        lowGain = low
+        midGain = mid
+        highGain = high
+        djBandsEnabled = true
+    }
+
+    fun disableDjBands() {
+        djBandsEnabled = false
+        lowGain = 1f
+        midGain = 1f
+        highGain = 1f
     }
 
     fun processAudioBuffers(bufferListPtr: CPointer<AudioBufferList>, frames: Int) {
-        if (!isActive) return
+        val meterActive = isActive && BassMeterBus.captureEnabled
+        val processDjBands = djBandsEnabled && canProcessDjBands
+        if (!meterActive && !processDjBands) return
         val list = bufferListPtr.pointed
         val numBuffers = list.mNumberBuffers.toInt()
         if (numBuffers <= 0 || frames <= 0) return
+        val filter = crossover
+        val bandLow = lowGain
+        val bandMid = midGain
+        val bandHigh = highGain
 
         if (isFloat) {
             if (isNonInterleaved) {
                 val ptr0 = list.mBuffers[0].mData?.reinterpret<FloatVar>() ?: return
+                if (processDjBands) {
+                    for (channel in 0 until minOf(numBuffers, channels)) {
+                        val channelPtr = list.mBuffers[channel].mData?.reinterpret<FloatVar>() ?: continue
+                        for (i in 0 until frames) {
+                            channelPtr[i] = filter.process(channel, channelPtr[i], bandLow, bandMid, bandHigh)
+                        }
+                    }
+                }
+                if (!meterActive) return
                 if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
                 for (i in 0 until frames) {
                     ch0Scratch[i] = ptr0[i]
@@ -847,6 +1145,13 @@ private class IosBeatTapState {
                 val chCount = list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels)
                 val totalSamples = frames * chCount
                 val ptr = list.mBuffers[0].mData?.reinterpret<FloatVar>() ?: return
+                if (processDjBands) {
+                    for (i in 0 until totalSamples) {
+                        val channel = i % chCount
+                        ptr[i] = filter.process(channel, ptr[i], bandLow, bandMid, bandHigh)
+                    }
+                }
+                if (!meterActive) return
                 if (interleavedScratch.size < totalSamples) {
                     interleavedScratch = FloatArray(totalSamples)
                 }
@@ -858,6 +1163,29 @@ private class IosBeatTapState {
         } else if (isSignedInt16) {
             val chCount = if (isNonInterleaved) 1 else list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels)
             val ptr0 = list.mBuffers[0].mData?.reinterpret<ShortVar>() ?: return
+            if (processDjBands) {
+                if (isNonInterleaved) {
+                    for (channel in 0 until minOf(numBuffers, channels)) {
+                        val channelPtr = list.mBuffers[channel].mData?.reinterpret<ShortVar>() ?: continue
+                        for (i in 0 until frames) {
+                            val sample = channelPtr[i] / 32768f
+                            val processed = filter.process(channel, sample, bandLow, bandMid, bandHigh)
+                            channelPtr[i] = (processed.coerceIn(-1f, 1f) * 32768f).roundToInt()
+                                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                        }
+                    }
+                } else {
+                    val totalSamples = frames * chCount
+                    for (i in 0 until totalSamples) {
+                        val channel = i % chCount
+                        val sample = ptr0[i] / 32768f
+                        val processed = filter.process(channel, sample, bandLow, bandMid, bandHigh)
+                        ptr0[i] = (processed.coerceIn(-1f, 1f) * 32768f).roundToInt()
+                            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                    }
+                }
+            }
+            if (!meterActive) return
             if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
             if (isNonInterleaved) {
                 val ptr1 = if (numBuffers >= 2) list.mBuffers[1].mData?.reinterpret<ShortVar>() else null

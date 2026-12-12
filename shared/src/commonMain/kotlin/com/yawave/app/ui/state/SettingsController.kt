@@ -22,6 +22,10 @@ internal class SettingsController(
         val HEX_COLOR_REGEX = Regex("^#[0-9A-F]{6}$")
     }
 
+    fun setOfflineMode(enabled: Boolean) {
+        store.setManualOfflineMode(enabled)
+    }
+
     fun toggleSidebar() {
         store._state.update { it.copy(sidebarCollapsed = !it.sidebarCollapsed) }
         store.persistSettingsNow()

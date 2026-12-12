@@ -71,4 +71,14 @@ class AppRouterTest {
 
         assertEquals(AppRoute.Offline(OfflineSection.Hub), router.forward())
     }
+
+    @Test
+    fun everySettingsDestinationHidesMobileBottomChrome() {
+        assertTrue(AppRoute.Settings.isSettingsDestination())
+        SettingsSection.values().forEach { section ->
+            assertTrue(AppRoute.SettingsDetail(section).isSettingsDestination())
+        }
+        assertFalse(AppRoute.Wave.isSettingsDestination())
+        assertFalse(AppRoute.Offline(OfflineSection.Hub).isSettingsDestination())
+    }
 }

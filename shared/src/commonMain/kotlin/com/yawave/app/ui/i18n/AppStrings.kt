@@ -325,6 +325,9 @@ interface AppStrings {
     val settingsAutostartDesc: String
     val settingsInterfaceLanguage: String
     val settingsClearCache: String
+    val settingsStorage: String
+    val settingsOfflineMode: String
+    val settingsOfflineModeDesc: String
     val cacheCleared: String
     val settingsDownloadSpeedLimit: String
     val settingsDownloadSpeedLimitDesc: String
