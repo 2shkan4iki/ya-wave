@@ -139,7 +139,7 @@ class AppStoreAndLandingTest {
     @Test
     fun openTargetWithWaveSeedStartsWaveSessionWithThatSeed() = runTest {
         val requestedPaths = mutableListOf<String>()
-        val api = mockApi { path ->
+        val api = mockApi(dispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)) { path ->
             requestedPaths += path
             """{"result":{"radioSessionId":"sess-1","sequence":[]}}"""
         }
