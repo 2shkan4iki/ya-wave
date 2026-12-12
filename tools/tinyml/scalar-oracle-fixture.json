@@ -1,0 +1,628 @@
+{
+  "executable_sha256": "527a7a16292345aaa7ffb8a452f302dbd033428ec97c2d3700b251531c7f48bd",
+  "kotlin_reference": "shared/src/commonTest/kotlin/com/yawave/app/offline/tinyml/TinyMlScalarTest.kt",
+  "scope": "Explicit expectations mirror scalar tests plus Float32 subnormal and conversion boundaries; no ROM/model fixture",
+  "cases": [
+    {
+      "name": "wrapping-add",
+      "opcode": 1,
+      "operands": [
+        2147483647,
+        1
+      ],
+      "expected": {
+        "status": "word",
+        "word": -2147483648
+      }
+    },
+    {
+      "name": "wrapping-subtract",
+      "opcode": 3,
+      "operands": [
+        -2147483648,
+        1
+      ],
+      "expected": {
+        "status": "word",
+        "word": 2147483647
+      }
+    },
+    {
+      "name": "wrapping-multiply",
+      "opcode": 5,
+      "operands": [
+        2147483647,
+        2
+      ],
+      "expected": {
+        "status": "word",
+        "word": -2
+      }
+    },
+    {
+      "name": "signed-division",
+      "opcode": 7,
+      "operands": [
+        -7,
+        3
+      ],
+      "expected": {
+        "status": "word",
+        "word": -2
+      }
+    },
+    {
+      "name": "signed-remainder",
+      "opcode": 9,
+      "operands": [
+        -7,
+        3
+      ],
+      "expected": {
+        "status": "word",
+        "word": -1
+      }
+    },
+    {
+      "name": "division-zero",
+      "opcode": 7,
+      "operands": [
+        1,
+        0
+      ],
+      "expected": {
+        "status": "trap",
+        "address": "0x102c5ab58"
+      }
+    },
+    {
+      "name": "division-overflow",
+      "opcode": 7,
+      "operands": [
+        -2147483648,
+        -1
+      ],
+      "expected": {
+        "status": "trap",
+        "address": "0x102c5abb8"
+      }
+    },
+    {
+      "name": "remainder-zero",
+      "opcode": 9,
+      "operands": [
+        1,
+        0
+      ],
+      "expected": {
+        "status": "trap",
+        "address": "0x102c5ab5c"
+      }
+    },
+    {
+      "name": "remainder-overflow",
+      "opcode": 9,
+      "operands": [
+        -2147483648,
+        -1
+      ],
+      "expected": {
+        "status": "trap",
+        "address": "0x102c5abbc"
+      }
+    },
+    {
+      "name": "float-add",
+      "opcode": 2,
+      "operands": [
+        1069547520,
+        1073741824
+      ],
+      "expected": {
+        "status": "word",
+        "word": 1080033280
+      }
+    },
+    {
+      "name": "float-subtract",
+      "opcode": 4,
+      "operands": [
+        1069547520,
+        1073741824
+      ],
+      "expected": {
+        "status": "word",
+        "word": -1090519040
+      }
+    },
+    {
+      "name": "float-multiply",
+      "opcode": 6,
+      "operands": [
+        1069547520,
+        1073741824
+      ],
+      "expected": {
+        "status": "word",
+        "word": 1077936128
+      }
+    },
+    {
+      "name": "float-divide-infinity",
+      "opcode": 8,
+      "operands": [
+        1065353216,
+        0
+      ],
+      "expected": {
+        "status": "word",
+        "word": 2139095040
+      }
+    },
+    {
+      "name": "float-divide-negative-zero",
+      "opcode": 8,
+      "operands": [
+        -2147483648,
+        1065353216
+      ],
+      "expected": {
+        "status": "word",
+        "word": -2147483648
+      }
+    },
+    {
+      "name": "float-add-subnormal",
+      "opcode": 2,
+      "operands": [
+        1,
+        1
+      ],
+      "expected": {
+        "status": "word",
+        "word": 2
+      }
+    },
+    {
+      "name": "float-rounding-before-add",
+      "opcode": 2,
+      "operands": [
+        1266679808,
+        1065353216
+      ],
+      "expected": {
+        "status": "word",
+        "word": 1266679808
+      }
+    },
+    {
+      "name": "float-to-int-truncate",
+      "opcode": 10,
+      "operands": [
+        -1051826586
+      ],
+      "expected": {
+        "status": "word",
+        "word": -12
+      }
+    },
+    {
+      "name": "float-to-int-minimum",
+      "opcode": 10,
+      "operands": [
+        -822083584
+      ],
+      "expected": {
+        "status": "word",
+        "word": -2147483648
+      }
+    },
+    {
+      "name": "float-to-int-below-minimum",
+      "opcode": 10,
+      "operands": [
+        -822083583
+      ],
+      "expected": {
+        "status": "trap",
+        "address": "0x102c5ab64"
+      }
+    },
+    {
+      "name": "float-to-int-upper-bound",
+      "opcode": 10,
+      "operands": [
+        1325400064
+      ],
+      "expected": {
+        "status": "trap",
+        "address": "0x102c5ab6c"
+      }
+    },
+    {
+      "name": "float-to-int-nan",
+      "opcode": 10,
+      "operands": [
+        2143294004
+      ],
+      "expected": {
+        "status": "trap",
+        "address": "0x102c5ab50"
+      }
+    },
+    {
+      "name": "float-to-int-infinity",
+      "opcode": 10,
+      "operands": [
+        2139095040
+      ],
+      "expected": {
+        "status": "trap",
+        "address": "0x102c5ab50"
+      }
+    },
+    {
+      "name": "int-to-float-rounding",
+      "opcode": 11,
+      "operands": [
+        16777217
+      ],
+      "expected": {
+        "status": "word",
+        "word": 1266679808
+      }
+    },
+    {
+      "name": "signed-greater",
+      "opcode": 12,
+      "operands": [
+        2,
+        1
+      ],
+      "expected": {
+        "status": "word",
+        "word": 1
+      }
+    },
+    {
+      "name": "signed-greater-negative",
+      "opcode": 12,
+      "operands": [
+        -2,
+        -1
+      ],
+      "expected": {
+        "status": "word",
+        "word": 0
+      }
+    },
+    {
+      "name": "signed-greater-equal",
+      "opcode": 14,
+      "operands": [
+        -1,
+        -1
+      ],
+      "expected": {
+        "status": "word",
+        "word": 1
+      }
+    },
+    {
+      "name": "integer-equal",
+      "opcode": 16,
+      "operands": [
+        7,
+        7
+      ],
+      "expected": {
+        "status": "word",
+        "word": 1
+      }
+    },
+    {
+      "name": "integer-not-equal",
+      "opcode": 18,
+      "operands": [
+        3,
+        4
+      ],
+      "expected": {
+        "status": "word",
+        "word": 1
+      }
+    },
+    {
+      "name": "nan-greater",
+      "opcode": 13,
+      "operands": [
+        2143294004,
+        0
+      ],
+      "expected": {
+        "status": "word",
+        "word": 0
+      }
+    },
+    {
+      "name": "nan-greater-equal",
+      "opcode": 15,
+      "operands": [
+        2143294004,
+        0
+      ],
+      "expected": {
+        "status": "word",
+        "word": 0
+      }
+    },
+    {
+      "name": "nan-equal",
+      "opcode": 17,
+      "operands": [
+        2143294004,
+        0
+      ],
+      "expected": {
+        "status": "word",
+        "word": 0
+      }
+    },
+    {
+      "name": "nan-not-equal",
+      "opcode": 19,
+      "operands": [
+        2143294004,
+        0
+      ],
+      "expected": {
+        "status": "word",
+        "word": 1
+      }
+    },
+    {
+      "name": "negative-zero-float-equal",
+      "opcode": 17,
+      "operands": [
+        -2147483648,
+        0
+      ],
+      "expected": {
+        "status": "word",
+        "word": 1
+      }
+    },
+    {
+      "name": "integer-and",
+      "opcode": 20,
+      "operands": [
+        48,
+        33
+      ],
+      "expected": {
+        "status": "word",
+        "word": 32
+      }
+    },
+    {
+      "name": "integer-or",
+      "opcode": 21,
+      "operands": [
+        48,
+        33
+      ],
+      "expected": {
+        "status": "word",
+        "word": 49
+      }
+    },
+    {
+      "name": "integer-not",
+      "opcode": 22,
+      "operands": [
+        0
+      ],
+      "expected": {
+        "status": "word",
+        "word": -1
+      }
+    },
+    {
+      "name": "raw-copy-preserves-nan",
+      "opcode": 25,
+      "operands": [
+        2143294004
+      ],
+      "expected": {
+        "status": "word",
+        "word": 2143294004
+      }
+    },
+    {
+      "name": "shift-left",
+      "opcode": 23,
+      "operands": [
+        2,
+        1
+      ],
+      "expected": {
+        "status": "word",
+        "word": 4
+      }
+    },
+    {
+      "name": "shift-left-negative-count",
+      "opcode": 23,
+      "operands": [
+        -8,
+        -2
+      ],
+      "expected": {
+        "status": "word",
+        "word": -2
+      }
+    },
+    {
+      "name": "shift-left-intmin-count",
+      "opcode": 23,
+      "operands": [
+        -8,
+        -2147483648
+      ],
+      "expected": {
+        "status": "word",
+        "word": -1
+      }
+    },
+    {
+      "name": "shift-left-32",
+      "opcode": 23,
+      "operands": [
+        -8,
+        32
+      ],
+      "expected": {
+        "status": "word",
+        "word": 0
+      }
+    },
+    {
+      "name": "shift-left-minus32",
+      "opcode": 23,
+      "operands": [
+        -8,
+        -32
+      ],
+      "expected": {
+        "status": "word",
+        "word": -1
+      }
+    },
+    {
+      "name": "shift-right",
+      "opcode": 24,
+      "operands": [
+        -8,
+        2
+      ],
+      "expected": {
+        "status": "word",
+        "word": -2
+      }
+    },
+    {
+      "name": "shift-right-32",
+      "opcode": 24,
+      "operands": [
+        -8,
+        32
+      ],
+      "expected": {
+        "status": "word",
+        "word": -1
+      }
+    },
+    {
+      "name": "shift-right-intmin-count",
+      "opcode": 24,
+      "operands": [
+        -8,
+        -2147483648
+      ],
+      "expected": {
+        "status": "word",
+        "word": 0
+      }
+    },
+    {
+      "name": "shift-right-negative-count",
+      "opcode": 24,
+      "operands": [
+        8,
+        -1
+      ],
+      "expected": {
+        "status": "word",
+        "word": 16
+      }
+    },
+    {
+      "name": "shift-right-minus32",
+      "opcode": 24,
+      "operands": [
+        -8,
+        -32
+      ],
+      "expected": {
+        "status": "word",
+        "word": 0
+      }
+    },
+    {
+      "name": "splitmix-seed0-1",
+      "opcode": 44,
+      "operands": [],
+      "expected": {
+        "status": "word",
+        "word": 2065550767,
+        "random_state": 11400714819323198485
+      },
+      "random_state": 0
+    },
+    {
+      "name": "splitmix-seed0-2",
+      "opcode": 44,
+      "operands": [],
+      "expected": {
+        "status": "word",
+        "word": 565798388,
+        "random_state": 4354685564936845354
+      },
+      "random_state": 11400714819323198485
+    },
+    {
+      "name": "splitmix-seed0-3",
+      "opcode": 44,
+      "operands": [],
+      "expected": {
+        "status": "word",
+        "word": 607567,
+        "random_state": 15755400384260043839
+      },
+      "random_state": 4354685564936845354
+    },
+    {
+      "name": "splitmix-seed0-4",
+      "opcode": 44,
+      "operands": [],
+      "expected": {
+        "status": "word",
+        "word": 1917616620,
+        "random_state": 8709371129873690708
+      },
+      "random_state": 15755400384260043839
+    },
+    {
+      "name": "seed-nonnegative",
+      "opcode": 45,
+      "operands": [
+        2147483647
+      ],
+      "expected": {
+        "status": "state",
+        "random_state": 2147483647
+      }
+    },
+    {
+      "name": "seed-negative",
+      "opcode": 45,
+      "operands": [
+        -1
+      ],
+      "expected": {
+        "status": "trap",
+        "address": "0x102c5ab60"
+      }
+    }
+  ]
+}
