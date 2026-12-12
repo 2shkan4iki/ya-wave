@@ -96,7 +96,9 @@ actual object OfflineMusicStore {
         metaById.values.sortedByDescending { it.savedAtMs }
     }
 
-    actual fun loadIndex(accountUid: String): List<OfflineTrackMeta> = loadIndex().filter { it.accountUid == accountUid }
+    actual fun loadIndex(accountUid: String): List<OfflineTrackMeta> = loadIndex().filter {
+        it.accountUid == accountUid && (accountUid.isNotBlank() || it.hasManualOwnership)
+    }
 
     actual fun bindLegacy(accountUid: String): Boolean = locked {
         if (accountUid.isBlank()) return@locked false
@@ -133,6 +135,7 @@ actual object OfflineMusicStore {
         ensureLoaded()
         val key = OfflineIndexCodec.storageKey(trackId, accountUid)
         val entry = metaById[key] ?: return@locked null
+        if (accountUid.isBlank() && !entry.hasManualOwnership) return@locked null
         val tDir = tracksPath() ?: return@locked null
         val path = "$tDir/${entry.fileName}"
         if (NSFileManager.defaultManager.fileExistsAtPath(path)) {

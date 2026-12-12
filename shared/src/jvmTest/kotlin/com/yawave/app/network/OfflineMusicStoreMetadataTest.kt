@@ -102,6 +102,54 @@ class OfflineMusicStoreMetadataTest {
     }
 
     @Test
+    fun blankAccountScopedReadsExcludeUnclaimedAutomaticAudioAndKeepLegacyManualAudio() {
+        val suffix = UUID.randomUUID().toString()
+        val automaticId = "unclaimed-automatic-$suffix"
+        val manualId = "legacy-manual-$suffix"
+        val accountId = "account-automatic-$suffix"
+        val uid = "owner-$suffix"
+        var manualLease: String? = null
+        var accountLease: String? = null
+        try {
+            val automaticPath = OfflineMusicStore.saveTrack(
+                OfflineTrackMeta(automaticId, "Unclaimed", isAutoDownloaded = true), byteArrayOf(1),
+            ).getOrThrow()
+            val manualPath = OfflineMusicStore.saveTrack(
+                OfflineTrackMeta(manualId, "Manual"), byteArrayOf(2),
+            ).getOrThrow()
+            val accountPath = OfflineMusicStore.saveTrack(
+                OfflineTrackMeta(accountId, "Account", isAutoDownloaded = true, accountUid = uid), byteArrayOf(3),
+            ).getOrThrow()
+
+            assertFalse(OfflineMusicStore.loadIndex("").any { it.id == automaticId || it.id == accountId })
+            assertEquals(null, OfflineMusicStore.localFilePath(automaticId, ""))
+            assertFalse(OfflineMusicStore.isDownloaded(automaticId, ""))
+            assertEquals(null, OfflineMusicStore.acquireTrack(automaticId, ""))
+            assertTrue(Files.isRegularFile(java.nio.file.Path.of(automaticPath)))
+            assertTrue(OfflineMusicStore.loadIndex().any { it.id == automaticId })
+
+            assertTrue(OfflineMusicStore.loadIndex("").any { it.id == manualId })
+            assertEquals(manualPath, OfflineMusicStore.localFilePath(manualId, ""))
+            assertTrue(OfflineMusicStore.isDownloaded(manualId, ""))
+            manualLease = assertNotNull(OfflineMusicStore.acquireTrack(manualId, ""))
+            assertEquals(manualPath, manualLease)
+
+            assertEquals(null, OfflineMusicStore.localFilePath(accountId, ""))
+            assertFalse(OfflineMusicStore.isDownloaded(accountId, ""))
+            assertEquals(null, OfflineMusicStore.acquireTrack(accountId, ""))
+            assertEquals(accountPath, OfflineMusicStore.localFilePath(accountId, uid))
+            accountLease = assertNotNull(OfflineMusicStore.acquireTrack(accountId, uid))
+            assertEquals(accountPath, accountLease)
+        } finally {
+            manualLease?.let(OfflineMusicStore::releaseTrack)
+            accountLease?.let(OfflineMusicStore::releaseTrack)
+            OfflineMusicStore.removeTrack(automaticId, "")
+            OfflineMusicStore.removeTrack(manualId, "")
+            OfflineMusicStore.removeTrack(accountId, uid)
+        }
+    }
+
+    @Test
     fun automaticEvictionPreservesManuallyPinnedAudioAndOtherOwners() {
         val id = "offline-owners-" + UUID.randomUUID()
         try {
