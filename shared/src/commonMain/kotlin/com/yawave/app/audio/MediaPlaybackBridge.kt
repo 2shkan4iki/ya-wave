@@ -15,6 +15,23 @@ data class MediaPlaybackSnapshot(
     val isLiked: Boolean = false,
 )
 
+/** Whether the media session's track description or artwork needs publishing. */
+fun MediaPlaybackSnapshot.needsMediaMetadataUpdate(
+    previous: MediaPlaybackSnapshot?,
+    artworkChanged: Boolean = false,
+): Boolean = artworkChanged || previous == null ||
+    trackId != previous.trackId || title != previous.title || artist != previous.artist ||
+    album != previous.album || coverUrl != previous.coverUrl || durationMs != previous.durationMs
+
+/** Whether the notification's visible content or controls need publishing. */
+fun MediaPlaybackSnapshot.needsMediaNotificationUpdate(
+    previous: MediaPlaybackSnapshot?,
+    artworkChanged: Boolean = false,
+): Boolean = artworkChanged || previous == null ||
+    trackId != previous.trackId || title != previous.title || artist != previous.artist ||
+    album != previous.album || coverUrl != previous.coverUrl ||
+    isPlaying != previous.isPlaying || isLiked != previous.isLiked
+
 /**
  * Callbacks invoked from system media controls (notification, lock screen, Bluetooth headset).
  */
