@@ -1,1 +1,72 @@
+<p align="center">
+  <img src="assets/branding/yawave-banner-header.png" alt="YaWave" width="100%">
+</p>
+
 # YaWave
+
+Неофициальный кроссплатформенный клиент Яндекс Музыки на Kotlin Multiplatform и Compose Multiplatform. Один общий код для Android, iOS и десктопа (Linux, Windows, macOS).
+
+## Возможности
+
+- Вход в аккаунт, главная, поиск, чарты, коллекция, история, «Моя волна»
+- Страницы артистов, альбомов и плейлистов, «Мои артисты», дизлайки
+- Плеер с эквалайзером, DJ-кроссовером и визуализацией баса
+- Офлайн-режим: скачивание треков и воспроизведение без сети
+- Material 3, локализация интерфейса, онбординг
+- Встроенная проверка и загрузка обновлений
+
+## Стек
+
+- Kotlin 2.4, Compose Multiplatform 1.13, Material 3
+- Ktor (HTTP и WebSocket), kotlinx.serialization, kotlinx.coroutines
+- Coil 3 для изображений
+- Gradle (Kotlin DSL), AGP 9
+
+## Структура
+
+| Путь | Назначение |
+| --- | --- |
+| `shared/` | Общий код: сеть, аудио, авторизация, UI, обновления |
+| `androidApp/` | Android-приложение (minSdk 26) |
+| `iosApp/` | iOS-приложение (Xcode) и виджет загрузок |
+| `desktopApp/` | Десктопное приложение (JVM) |
+| `packaging/` | Сборка AppImage, пакета Arch, установщика Windows (Inno Setup) |
+| `assets/branding/` | Логотипы и баннеры |
+| `tools/` | Скрипты генерации темы и палитры |
+
+## Сборка и запуск
+
+Требуется JDK 17+ (toolchain подтягивается автоматически). Для Android — Android SDK, для iOS — macOS и Xcode.
+
+```bash
+# Десктоп
+./gradlew :desktopApp:run
+
+# Android (debug APK)
+./gradlew :androidApp:assembleDebug
+
+# Тесты общего модуля
+./gradlew :shared:jvmTest
+```
+
+iOS: откройте `iosApp/iosApp.xcodeproj` в Xcode и запустите проект.
+
+### Пакеты для десктопа
+
+```bash
+./gradlew :desktopApp:packageDeb      # Debian/Ubuntu
+./gradlew :desktopApp:packageRpm      # Fedora/openSUSE
+./gradlew :desktopApp:packageDmg      # macOS
+./packaging/linux/build-appimage.sh   # AppImage
+./packaging/linux/build-arch-pkg.sh   # Arch Linux
+```
+
+Установщик для Windows собирается через Inno Setup из `packaging/windows/yawave.iss`.
+
+## Дисклеймер
+
+Проект не связан с Яндексом и не одобрен им. Используйте на свой риск и в соответствии с условиями сервиса.
+
+## Лицензия
+
+[MIT](LICENSE)
