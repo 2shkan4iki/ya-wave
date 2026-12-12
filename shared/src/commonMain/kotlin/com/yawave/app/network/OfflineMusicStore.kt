@@ -9,6 +9,9 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 @Serializable
+enum class OfflineTrackOwner { Manual, AutoLikes, AutoWave }
+
+@Serializable
 data class OfflineTrackMeta(
     val id: String,
     val title: String,
@@ -28,7 +31,31 @@ data class OfflineTrackMeta(
     val year: Int? = null,
     val isAutoDownloaded: Boolean = false,
     val lyrics: OfflineLyricsData? = null,
+    val owners: Set<OfflineTrackOwner> = setOf(
+        if (isAutoDownloaded) OfflineTrackOwner.AutoWave else OfflineTrackOwner.Manual,
+    ),
+    val accountUid: String = "",
+    val kind: String = "",
 ) {
+    val hasManualOwnership: Boolean get() = OfflineTrackOwner.Manual in owners
+    val hasAutomaticOwnership: Boolean get() = owners.any { it != OfflineTrackOwner.Manual }
+    val isAutomaticOnly: Boolean get() = hasAutomaticOwnership && !hasManualOwnership
+
+    fun visibleTo(uid: String): Boolean =
+        (accountUid.isBlank() && hasManualOwnership) || (uid.isNotBlank() && accountUid == uid)
+
+    internal fun withOwners(updatedOwners: Set<OfflineTrackOwner>): OfflineTrackMeta = copy(
+        owners = updatedOwners,
+        isAutoDownloaded = updatedOwners.isNotEmpty() && OfflineTrackOwner.Manual !in updatedOwners,
+    )
+
+    internal fun preservingOwners(previous: OfflineTrackMeta?): OfflineTrackMeta {
+        if (previous == null || (previous.accountUid.isNotBlank() && previous.accountUid != accountUid)) {
+            return withOwners(owners)
+        }
+        return withOwners(owners + previous.owners)
+    }
+
     fun toTrack(): Track = Track(
         id = id,
         title = title,
@@ -47,6 +74,7 @@ data class OfflineTrackMeta(
         durationMs = durationMs,
         explicit = explicit,
         year = year,
+        kind = kind,
     )
 
     companion object {
@@ -77,6 +105,7 @@ data class OfflineTrackMeta(
             year = track.year,
             isAutoDownloaded = isAutoDownloaded,
             lyrics = lyrics?.let(OfflineLyricsData::fromLyrics),
+            kind = track.kind,
         )
     }
 }
@@ -128,6 +157,7 @@ data class OfflinePlaylistMeta(
     val isCreatedByUser: Boolean = true,
     val trackIds: List<String> = emptyList(),
     val savedAtMs: Long = 0L,
+    val accountUid: String = "",
 )
 
 @Serializable
@@ -139,6 +169,7 @@ data class OfflineAlbumMeta(
     val cover: String = "",
     val trackIds: List<String> = emptyList(),
     val savedAtMs: Long = 0L,
+    val accountUid: String = "",
 )
 
 @Serializable
@@ -171,6 +202,14 @@ object OfflineCollectionsStore {
             .getOrDefault(OfflineCollectionsIndex())
     }
 
+    fun load(accountUid: String): OfflineCollectionsIndex {
+        val current = load()
+        return current.copy(
+            playlists = current.playlists.filter { it.accountUid == accountUid },
+            albums = current.albums.filter { it.accountUid == accountUid },
+        )
+    }
+
     fun save(index: OfflineCollectionsIndex) {
         runCatching {
             val encoded = json.encodeToString(index)
@@ -178,18 +217,44 @@ object OfflineCollectionsStore {
         }
     }
 
-    fun upsertPlaylist(meta: OfflinePlaylistMeta) {
+    fun upsertPlaylist(meta: OfflinePlaylistMeta, accountUid: String = meta.accountUid) {
         if (meta.target.isBlank()) return
         val current = load()
-        val updated = current.playlists.filterNot { it.target == meta.target } + meta
+        val updated = current.playlists.filterNot { it.target == meta.target && it.accountUid == accountUid } +
+            meta.copy(accountUid = accountUid)
         save(current.copy(playlists = updated))
     }
 
-    fun upsertAlbum(meta: OfflineAlbumMeta) {
+    fun upsertAlbum(meta: OfflineAlbumMeta, accountUid: String = meta.accountUid) {
         if (meta.id.isBlank()) return
         val current = load()
-        val updated = current.albums.filterNot { it.id == meta.id } + meta
+        val updated = current.albums.filterNot { it.id == meta.id && it.accountUid == accountUid } +
+            meta.copy(accountUid = accountUid)
         save(current.copy(albums = updated))
+    }
+
+    fun bindLegacy(accountUid: String) {
+        if (accountUid.isBlank()) return
+        val current = load()
+        val scopedPlaylists = current.playlists.filter { it.accountUid.isNotBlank() }
+        val scopedAlbums = current.albums.filter { it.accountUid.isNotBlank() }
+        val legacyPlaylists = current.playlists.filter { it.accountUid.isBlank() }
+        val legacyAlbums = current.albums.filter { it.accountUid.isBlank() }
+        if (legacyPlaylists.isEmpty() && legacyAlbums.isEmpty()) return
+        save(current.copy(
+            playlists = (scopedPlaylists + legacyPlaylists.map { it.copy(accountUid = accountUid) })
+                .distinctBy { OfflineIndexCodec.storageKey(it.target, it.accountUid) },
+            albums = (scopedAlbums + legacyAlbums.map { it.copy(accountUid = accountUid) })
+                .distinctBy { OfflineIndexCodec.storageKey(it.id, it.accountUid) },
+        ))
+    }
+
+    fun clear(accountUid: String) {
+        val current = load()
+        save(current.copy(
+            playlists = current.playlists.filterNot { it.accountUid == accountUid },
+            albums = current.albums.filterNot { it.accountUid == accountUid },
+        ))
     }
 
     fun clear() {
@@ -383,6 +448,29 @@ internal object OfflineIndexCodec {
         val suffix = if (version <= 1) "-$savedAtMs" else "-$savedAtMs-$version"
         return fileName.substring(0, dot) + suffix + fileName.substring(dot)
     }
+
+    fun fileName(meta: OfflineTrackMeta): String {
+        require(meta.id.isNotBlank()) { "Track ID is empty" }
+        val requested = meta.fileName.ifBlank { "${sanitizeTrackId(meta.id)}.mp3" }
+        return sanitizeTrackId(requested).also {
+            require(it.isNotBlank() && it != "." && it != "..") { "Invalid offline file name" }
+        }
+    }
+
+    fun storageKey(trackId: String, accountUid: String): String = "${accountUid.length}:$accountUid:$trackId"
+
+    fun bindLegacy(entries: List<OfflineTrackMeta>, accountUid: String): List<OfflineTrackMeta> {
+        require(accountUid.isNotBlank()) { "Account UID is empty" }
+        val migrated = entries.filterNot { it.accountUid.isBlank() && it.hasManualOwnership }
+            .associateBy { storageKey(it.id, it.accountUid) }.toMutableMap()
+        for (legacy in entries.filter { it.accountUid.isBlank() && it.hasManualOwnership }) {
+            val key = storageKey(legacy.id, accountUid)
+            val existing = migrated[key]
+            migrated[key] = if (existing == null) legacy.copy(accountUid = accountUid)
+            else existing.withOwners(existing.owners + legacy.owners)
+        }
+        return migrated.values.toList()
+    }
 }
 
 /**
@@ -390,15 +478,35 @@ internal object OfflineIndexCodec {
  */
 expect object OfflineMusicStore {
     fun loadIndex(): List<OfflineTrackMeta>
+    fun loadIndex(accountUid: String): List<OfflineTrackMeta>
+    /** Claims legacy manual files once, after the authenticated UID becomes known; blank UIDs are ignored. */
+    fun bindLegacy(accountUid: String): Boolean
     fun localFilePath(trackId: String): String?
+    fun localFilePath(trackId: String, accountUid: String): String?
+    /** Retains the audio file until releaseTrack is called, including during cache eviction. */
+    fun acquireTrack(trackId: String): String?
+    fun acquireTrack(trackId: String, accountUid: String): String?
+    fun releaseTrack(path: String)
     fun isDownloaded(trackId: String): Boolean
+    fun isDownloaded(trackId: String, accountUid: String): Boolean
     fun saveTrack(meta: OfflineTrackMeta, bytes: ByteArray): Result<String>
+    /** Copies a completed staging file without loading the complete audio into memory. */
+    fun importTrack(meta: OfflineTrackMeta, stagedFilePath: String): Result<String>
+    /** Updates track details while preserving the current ownership set and published audio file. */
     fun updateTrackMetadata(meta: OfflineTrackMeta): Boolean
+    fun addOwner(trackId: String, owner: OfflineTrackOwner): Boolean
+    fun addOwner(trackId: String, owner: OfflineTrackOwner, accountUid: String): Boolean
+    fun removeOwner(trackId: String, owner: OfflineTrackOwner): Boolean
+    fun removeOwner(trackId: String, owner: OfflineTrackOwner, accountUid: String): Boolean
+    fun removeAutomaticOwners(trackId: String, accountUid: String): Boolean
     fun saveArtwork(key: String, bytes: ByteArray): Boolean
     fun artworkUri(key: String): String?
     fun removeTrack(trackId: String): Boolean
+    fun removeTrack(trackId: String, accountUid: String): Boolean
     fun clearAll(): Boolean
+    fun clearAccount(accountUid: String): Boolean
     fun totalSizeBytes(): Long
+    fun totalSizeBytes(accountUid: String): Long
     fun readCollectionsJson(): String?
     fun writeCollectionsJson(raw: String): Boolean
     fun clearCollectionsJson(): Boolean
