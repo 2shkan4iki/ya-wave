@@ -25,7 +25,7 @@ class AppUpdaterTest {
         val sampleInfo = UpdateInfo(
             version = "1.0.1",
             tag = "v1.0.1",
-            releaseUrl = "https://github.com/yawave-app/yawave/releases/tag/v1.0.1",
+            releaseUrl = "https://github.com/2shkan4iki/ya-wave/releases/tag/v1.0.1",
             notes = "",
             isPrerelease = false,
             asset = null,

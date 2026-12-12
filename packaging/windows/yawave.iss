@@ -20,7 +20,7 @@
 
 #define AppName "YaWave"
 #define AppPublisher "YaWave"
-#define AppURL "https://github.com/yawave-app/ya-wave"
+#define AppURL "https://github.com/2shkan4iki/ya-wave"
 #define AppExeName "YaWave.exe"
 
 [Setup]
