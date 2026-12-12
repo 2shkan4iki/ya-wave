@@ -1,23 +1,20 @@
 package com.yawave.app
 
-import platform.UIKit.UIDevice
-import platform.UIKit.UIUserInterfaceStyle
-import platform.UIKit.UIViewController
 import com.yawave.app.ui.state.ThemeMode
-import kotlinx.cinterop.ExperimentalForeignApi
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.head
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import platform.Network.nw_path_get_status
 import platform.Network.nw_path_monitor_cancel
 import platform.Network.nw_path_monitor_create
@@ -25,6 +22,9 @@ import platform.Network.nw_path_monitor_set_queue
 import platform.Network.nw_path_monitor_set_update_handler
 import platform.Network.nw_path_monitor_start
 import platform.Network.nw_path_status_satisfied
+import platform.UIKit.UIDevice
+import platform.UIKit.UIUserInterfaceStyle
+import platform.UIKit.UIViewController
 import platform.darwin.dispatch_get_main_queue
 
 class IOSPlatform : Platform {

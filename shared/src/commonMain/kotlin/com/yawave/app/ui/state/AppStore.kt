@@ -10,22 +10,22 @@ import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.LandingParser
 import com.yawave.app.network.OfflineAlbumMeta
+import com.yawave.app.network.OfflineArtwork
 import com.yawave.app.network.OfflineCollectionsStore
 import com.yawave.app.network.OfflineDownloadBridge
-import com.yawave.app.network.OfflineArtwork
-import com.yawave.app.network.OfflineLyricsData
 import com.yawave.app.network.OfflineIndexCodec
+import com.yawave.app.network.OfflineLyricsData
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
-import com.yawave.app.network.buildDownloadedAlbums
-import com.yawave.app.network.buildDownloadedArtists
-import com.yawave.app.network.buildDownloadedPlaylists
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.YnisonApi
 import com.yawave.app.network.YnisonPlaying
 import com.yawave.app.network.album
 import com.yawave.app.network.artistBrief
+import com.yawave.app.network.buildDownloadedAlbums
+import com.yawave.app.network.buildDownloadedArtists
+import com.yawave.app.network.buildDownloadedPlaylists
 import com.yawave.app.network.collection
 import com.yawave.app.network.createVibeRoom
 import com.yawave.app.network.dislikedArtists
@@ -37,18 +37,19 @@ import com.yawave.app.network.likedIds
 import com.yawave.app.network.likedPlaylistKeys
 import com.yawave.app.network.likedTracks
 import com.yawave.app.network.likesCover
+import com.yawave.app.network.localArtistCoverUri
 import com.yawave.app.network.lyricsFor
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.Card
+import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.Pin
 import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.Track
-import com.yawave.app.network.model.Lyrics
-import com.yawave.app.network.model.pic
 import com.yawave.app.network.model.VibeRoom
 import com.yawave.app.network.model.WAVE
+import com.yawave.app.network.model.pic
 import com.yawave.app.network.pin
 import com.yawave.app.network.pins
 import com.yawave.app.network.playlist
@@ -67,6 +68,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -75,7 +77,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.JsonElement
 
@@ -2841,7 +2842,7 @@ class AppStore(
                 .take(4)
                 .map { artist ->
                     async {
-                        val bytes: ByteArray? = if (OfflineMusicStore.artworkUri(OfflineArtwork.artistKey(artist.id)) != null) {
+                        val bytes: ByteArray? = if (OfflineMusicStore.localArtistCoverUri(artist.id) != null) {
                             null
                         } else {
                             val coverUri = artist.cover?.takeIf { it.isNotBlank() }

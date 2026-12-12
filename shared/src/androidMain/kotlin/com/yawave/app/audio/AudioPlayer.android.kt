@@ -7,6 +7,8 @@ import android.media.audiofx.Visualizer
 import android.os.PowerManager
 import android.os.SystemClock
 import com.yawave.app.ui.assets.PlatformAssetStorage
+import kotlin.math.log10
+import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,8 +21,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.log10
-import kotlin.math.max
 
 actual fun createAudioPlayer(): AudioPlayer = AndroidAudioPlayer()
 

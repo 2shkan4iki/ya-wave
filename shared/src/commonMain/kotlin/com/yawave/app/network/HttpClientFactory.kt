@@ -8,8 +8,8 @@ import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.serialization.kotlinx.json.json
-import kotlinx.serialization.json.Json
 import kotlin.concurrent.Volatile
+import kotlinx.serialization.json.Json
 
 object HttpClientFactory {
     @Volatile

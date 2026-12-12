@@ -53,7 +53,6 @@ import com.yawave.app.network.Fmt
 import com.yawave.app.network.OfflineAlbumMeta
 import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.ui.assets.YaIconId
-import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.AlbumTrackRow
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.LikesCover
@@ -66,6 +65,7 @@ import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PlaylistCollage
 import com.yawave.app.ui.components.TrackRow
 import com.yawave.app.ui.components.YaCircleButton
+import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaTextField

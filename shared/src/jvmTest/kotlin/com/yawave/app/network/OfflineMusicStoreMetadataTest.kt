@@ -8,11 +8,11 @@ import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.createYaWaveImageLoader
+import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.util.UUID
 import javax.imageio.ImageIO
-import java.awt.image.BufferedImage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull

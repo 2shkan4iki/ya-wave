@@ -3,6 +3,7 @@ package com.yawave.app.ui.state
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.LandingParser
+import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.album
 import com.yawave.app.network.artistBrief
 import com.yawave.app.network.artistFamiliar
@@ -22,6 +23,7 @@ import com.yawave.app.network.likedArtists
 import com.yawave.app.network.likedClips
 import com.yawave.app.network.likedTracks
 import com.yawave.app.network.likesCover
+import com.yawave.app.network.localArtistCoverUri
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.Card
@@ -831,9 +833,7 @@ internal class PagesController(
             }
         if (current.offlineMode) {
             val downloadedIds = current.downloadedTracks.mapTo(HashSet()) { it.id }
-            val localArtistCover = com.yawave.app.network.OfflineMusicStore.artworkUri(
-                com.yawave.app.network.OfflineArtwork.artistKey(id),
-            )
+            val localArtistCover = OfflineMusicStore.localArtistCoverUri(id)
             val page = cached?.copy(
                 data = cached.data?.copy(
                     cover = localArtistCover ?: cached.data.cover ?: downloadedArtist?.fallbackCover?.takeIf { it.isNotBlank() },
@@ -980,11 +980,7 @@ internal class PagesController(
         if (store._state.value.offlineMode) {
             store._state.update { st ->
                 val artists = st.downloadedArtists.map { summary ->
-                    val localCover = summary.id.takeIf { it.isNotBlank() }?.let {
-                        com.yawave.app.network.OfflineMusicStore.artworkUri(
-                            com.yawave.app.network.OfflineArtwork.artistKey(it),
-                        )
-                    }
+                    val localCover = OfflineMusicStore.localArtistCoverUri(summary.id)
                     com.yawave.app.network.model.Artist(
                         id = summary.id,
                         name = summary.name,

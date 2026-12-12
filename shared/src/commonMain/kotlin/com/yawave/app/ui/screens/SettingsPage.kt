@@ -69,8 +69,6 @@ import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.components.summaryText
-import com.yawave.app.update.AppUpdateManager
-import com.yawave.app.update.canCheckNow
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
@@ -85,6 +83,8 @@ import com.yawave.app.ui.state.SloplessMode
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.YaWaveTheme
+import com.yawave.app.update.AppUpdateManager
+import com.yawave.app.update.canCheckNow
 import kotlin.math.roundToInt
 
 internal val AccentColorPresets: List<Pair<String, Color>> = listOf(
@@ -190,12 +190,9 @@ fun SettingsPage(
             onClick = onLogout,
         )
 
-        val updateState by AppUpdateManager.state.collectAsState()
-        SettingItemRow(
-            title = strings.updatesTitle,
-            description = updateState.summaryText(strings),
-            onClick = {
-                if (updateState.canCheckNow) {
+        UpdatesSettingsRow(
+            onClick = { canCheck ->
+                if (canCheck) {
                     AppUpdateManager.checkForUpdates(store.api.client)
                 }
                 store.openModal(ActiveModal.About)
@@ -208,6 +205,19 @@ fun SettingsPage(
             onClick = { store.openModal(ActiveModal.About) },
         )
     }
+}
+
+@Composable
+private fun UpdatesSettingsRow(
+    onClick: (canCheckNow: Boolean) -> Unit,
+) {
+    val strings = LocalStrings.current
+    val updateState by AppUpdateManager.state.collectAsState()
+    SettingItemRow(
+        title = strings.updatesTitle,
+        description = updateState.summaryText(strings),
+        onClick = { onClick(updateState.canCheckNow) },
+    )
 }
 
 @Composable

@@ -1,7 +1,7 @@
 package com.yawave.app.network
 
-import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.Lyrics
+import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.Track
 import kotlinx.serialization.Serializable
@@ -303,6 +303,12 @@ fun buildDownloadedPlaylists(
     return resultByTarget.values.sortedByDescending { it.savedAtMs }
 }
 
+fun OfflineMusicStore.localTrackCoverUri(trackId: String): String? =
+    trackId.takeIf { it.isNotBlank() }?.let { artworkUri(OfflineArtwork.trackKey(it)) }
+
+fun OfflineMusicStore.localArtistCoverUri(artistId: String): String? =
+    artistId.takeIf { it.isNotBlank() }?.let { artworkUri(OfflineArtwork.artistKey(it)) }
+
 fun buildDownloadedArtists(metas: List<OfflineTrackMeta>): List<OfflineArtistSummary> {
     if (metas.isEmpty()) return emptyList()
     class ArtistAcc(
@@ -327,13 +333,12 @@ fun buildDownloadedArtists(metas: List<OfflineTrackMeta>): List<OfflineArtistSum
             meta.artists.split(',')
                 .mapNotNull { part -> part.trim().takeIf { it.isNotEmpty() }?.let { "" to it } }
         }
-        val localTrackCover = OfflineMusicStore.artworkUri(OfflineArtwork.trackKey(meta.id))
+        val localTrackCover = OfflineMusicStore.localTrackCoverUri(meta.id)
         val trackCover = localTrackCover ?: meta.cover?.takeIf { it.isNotBlank() }.orEmpty()
         for ((idx, pair) in pairs.withIndex()) {
             val (rawId, rawName) = pair
             val key = if (rawId.isNotEmpty()) "id:$rawId" else "name:${rawName.lowercase()}"
-            val localArtistCover = rawId.takeIf { it.isNotEmpty() }
-                ?.let { OfflineMusicStore.artworkUri(OfflineArtwork.artistKey(it)) }
+            val localArtistCover = OfflineMusicStore.localArtistCoverUri(rawId)
             val resolvedCover = localArtistCover
                 ?: meta.artistCovers.getOrNull(idx)?.takeIf { it.isNotBlank() }
                 ?: trackCover

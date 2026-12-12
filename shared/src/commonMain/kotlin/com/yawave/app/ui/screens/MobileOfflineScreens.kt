@@ -52,11 +52,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yawave.app.network.OfflineAlbumMeta
-import com.yawave.app.network.OfflineArtwork
 import com.yawave.app.network.OfflineArtistSummary
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
+import com.yawave.app.network.localArtistCoverUri
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
@@ -1780,8 +1780,7 @@ private fun OfflineSortIcon(
 private fun rememberResolvedArtistCover(artist: OfflineArtistSummary): String? {
     val coverLoader = LocalArtistCoverLoader.current
     val localCover = remember(artist.id) {
-        artist.id.takeIf { it.isNotBlank() }
-            ?.let { OfflineMusicStore.artworkUri(OfflineArtwork.artistKey(it)) }
+        OfflineMusicStore.localArtistCoverUri(artist.id)
     }
     var resolved by remember(artist.id, artist.fallbackCover, localCover) {
         mutableStateOf(localCover ?: artist.fallbackCover.takeIf { it.isNotBlank() })

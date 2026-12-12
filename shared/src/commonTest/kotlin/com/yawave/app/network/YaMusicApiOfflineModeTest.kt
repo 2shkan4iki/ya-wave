@@ -1,8 +1,8 @@
 package com.yawave.app.network
 
-import io.ktor.client.request.get
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.get
 import io.ktor.http.HttpStatusCode
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -1,5 +1,13 @@
 package com.yawave.app.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,7 +27,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +48,8 @@ import com.yawave.app.update.AppUpdateManager
 import com.yawave.app.update.PlatformUpdateInstaller
 import com.yawave.app.update.UpdateUiState
 import com.yawave.app.update.progressPercent
+import com.yawave.app.update.shouldShowUpdateBanner
+import com.yawave.app.update.updateInfoOrNull
 import io.ktor.client.HttpClient
 
 /**
@@ -297,6 +310,11 @@ fun AppUpdateNotificationBanner(
 
         if (updateState is UpdateUiState.Downloading) {
             val progress = updateState.progress
+            val animatedProgress by animateFloatAsState(
+                targetValue = progress?.coerceIn(0f, 1f) ?: 1f,
+                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                label = "updateBannerProgress",
+            )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -305,7 +323,7 @@ fun AppUpdateNotificationBanner(
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress?.coerceIn(0f, 1f) ?: 1f)
+                        .fillMaxWidth(animatedProgress)
                         .height(3.dp)
                         .background(
                             if (progress != null) {
@@ -316,6 +334,59 @@ fun AppUpdateNotificationBanner(
                         ),
                 )
             }
+        }
+    }
+}
+
+/**
+ * Self-contained overlay host for [AppUpdateNotificationBanner].
+ * Isolates [AppUpdateManager] state collection so download progress ticks do not recompose the entire shell.
+ */
+@Composable
+fun AppUpdateBannerOverlay(
+    client: HttpClient,
+    visibleWhen: Boolean,
+    narrow: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val updateState by AppUpdateManager.state.collectAsState()
+    val dismissedUpdateVersion by AppUpdateManager.dismissedVersion.collectAsState()
+    val showUpdateBanner = visibleWhen && updateState.shouldShowUpdateBanner(dismissedUpdateVersion)
+    var lastBannerUpdateState by remember { mutableStateOf<UpdateUiState?>(null) }
+    if (updateState.updateInfoOrNull != null) {
+        lastBannerUpdateState = updateState
+    }
+
+    AnimatedVisibility(
+        visible = showUpdateBanner,
+        enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+            slideInVertically(tween(260, easing = FastOutSlowInEasing)) { -it },
+        exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+            slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { -it },
+        modifier = modifier
+            .statusBarsPadding()
+            .padding(
+                top = if (narrow) 12.dp else 16.dp,
+                start = 16.dp,
+                end = 16.dp,
+            ),
+    ) {
+        val renderedState = if (updateState.updateInfoOrNull != null) updateState else lastBannerUpdateState
+        if (renderedState != null) {
+            AppUpdateNotificationBanner(
+                updateState = renderedState,
+                onActionClick = {
+                    when (renderedState) {
+                        is UpdateUiState.Available -> AppUpdateManager.installUpdate(client, renderedState.info)
+                        is UpdateUiState.PermissionRequired -> AppUpdateManager.installUpdate(client, renderedState.info)
+                        is UpdateUiState.Downloaded -> AppUpdateManager.openReleasePage(renderedState.info)
+                        else -> Unit
+                    }
+                },
+                onDismiss = {
+                    renderedState.updateInfoOrNull?.let { AppUpdateManager.dismissNotification(it.version) }
+                },
+            )
         }
     }
 }
