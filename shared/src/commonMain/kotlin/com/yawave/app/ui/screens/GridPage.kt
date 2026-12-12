@@ -19,8 +19,10 @@ import com.yawave.app.ui.components.CardTile
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.PodcastBookCardMenuItems
+import com.yawave.app.ui.components.formatPlaylistSubtitle
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.isNonMusicAlbumCard
+import com.yawave.app.ui.components.resolvePlaylistAuthor
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.state.AppStore
@@ -73,9 +75,25 @@ fun GridPage(
                 val albumId = if (isNonMusicAlbum) card.target.removePrefix("album:") else ""
                 val isAlbumLiked = isNonMusicAlbum && albumId in state.likedAlbumIds
                 val isPinned = (isPlaylistCard || isNonMusicAlbum) && state.isTargetPinned(card.target)
+                val resolvedSubtitle = if (isPlaylistCard) {
+                    val author = resolvePlaylistAuthor(
+                        owner = card.subtitle,
+                        target = card.target,
+                        currentUid = state.uid,
+                        accountName = state.accountName,
+                        accountLogin = state.accountLogin,
+                    )
+                    formatPlaylistSubtitle(
+                        author = author,
+                        tracksLabel = card.lines.second,
+                    ).ifEmpty { card.year }
+                } else {
+                    card.subtitle.ifEmpty { card.year }
+                }
                 CardTile(
                     title = card.title,
-                    subtitle = card.subtitle.ifEmpty { card.year },
+                    subtitle = resolvedSubtitle,
+                    subtitleMaxLines = if (isPlaylistCard) 2 else 1,
                     covers = if (isLikesCard) {
                         listOfNotNull(card.covers.firstOrNull { it.isNotBlank() } ?: state.resolvedLikesCover)
                     } else {

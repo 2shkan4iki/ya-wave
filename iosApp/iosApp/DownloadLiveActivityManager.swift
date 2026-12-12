@@ -1,17 +1,46 @@
 import ActivityKit
+import AVFoundation
+import BackgroundTasks
 import Foundation
 import Shared
 import UIKit
 
 final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandler {
     static let shared = DownloadLiveActivityManager()
+    static let backgroundTaskIdentifier = "com.yawave.app.ya-wave.offline-download"
 
     private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
+    private var silentKeepAlivePlayer: AVAudioPlayer?
+    private var isDownloadActive: Bool = false
     private var currentActivityStorage: Any?
     private var pendingActivityTask: Task<Void, Never>?
+    private var bgTaskRegistered: Bool = false
 
     private override init() {
         super.init()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAudioInterruption(_:)),
+            name: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance()
+        )
+    }
+
+    func registerBackgroundTasks() {
+        guard !bgTaskRegistered else { return }
+        bgTaskRegistered = true
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: Self.backgroundTaskIdentifier,
+            using: nil
+        ) { [weak self] task in
+            self?.handleBackgroundProcessingTask(task)
+        }
     }
 
     @available(iOS 16.1, *)
@@ -29,10 +58,14 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
         currentTrackArtist: String,
         isActive: Bool
     ) {
+        isDownloadActive = isActive
         if isActive {
             beginBackgroundTaskIfNeeded()
+            startSilentAudioKeepAliveIfNeeded()
         } else {
+            stopSilentAudioKeepAlive()
             endBackgroundTaskIfNeeded()
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.backgroundTaskIdentifier)
         }
 
         if #available(iOS 16.1, *) {
@@ -48,6 +81,51 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
         }
     }
 
+    @objc private func handleDidEnterBackground() {
+        guard isDownloadActive else { return }
+        beginBackgroundTaskIfNeeded()
+        startSilentAudioKeepAliveIfNeeded()
+        scheduleBackgroundProcessingFallback()
+    }
+
+    @objc private func handleAudioInterruption(_ notification: Notification) {
+        guard isDownloadActive else { return }
+        guard let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: rawType) else {
+            return
+        }
+        if type == .ended {
+            startSilentAudioKeepAliveIfNeeded()
+        }
+    }
+
+    private func handleBackgroundProcessingTask(_ task: BGTask) {
+        if isDownloadActive {
+            scheduleBackgroundProcessingFallback()
+        }
+        task.expirationHandler = { [weak self] in
+            if self?.isDownloadActive == true {
+                self?.scheduleBackgroundProcessingFallback()
+            }
+            task.setTaskCompleted(success: false)
+        }
+        // Keep the BGProcessingTask open while active downloads continue, then complete.
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let deadline = Date().addingTimeInterval(25)
+            while self?.isDownloadActive == true && Date() < deadline {
+                Thread.sleep(forTimeInterval: 1.0)
+            }
+            task.setTaskCompleted(success: self?.isDownloadActive == false)
+        }
+    }
+
+    private func scheduleBackgroundProcessingFallback() {
+        let request = BGProcessingTaskRequest(identifier: Self.backgroundTaskIdentifier)
+        request.requiresNetworkConnectivity = true
+        request.requiresExternalPower = false
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
     private func beginBackgroundTaskIfNeeded() {
         guard backgroundTaskId == .invalid else { return }
         backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "ya-wave.offline-download") { [weak self] in
@@ -60,6 +138,72 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
         let taskId = backgroundTaskId
         backgroundTaskId = .invalid
         UIApplication.shared.endBackgroundTask(taskId)
+    }
+
+    private func startSilentAudioKeepAliveIfNeeded() {
+        if let existing = silentKeepAlivePlayer, existing.isPlaying {
+            return
+        }
+        let session = AVAudioSession.sharedInstance()
+        // Only configure .mixWithOthers if AudioPlayer hasn't already activated playback,
+        // so we never interrupt music playback in YaWave or in other apps.
+        if session.category != .playback {
+            try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        }
+        try? session.setActive(true, options: [])
+
+        if silentKeepAlivePlayer == nil {
+            let wavData = Self.makeSilentWavData()
+            if let player = try? AVAudioPlayer(data: wavData) {
+                player.numberOfLoops = -1
+                player.volume = 0.0
+                player.prepareToPlay()
+                silentKeepAlivePlayer = player
+            }
+        }
+        silentKeepAlivePlayer?.play()
+    }
+
+    private func stopSilentAudioKeepAlive() {
+        silentKeepAlivePlayer?.stop()
+        silentKeepAlivePlayer = nil
+    }
+
+    /// Generates a tiny 1-second 8 kHz 16-bit mono PCM silent WAV buffer in memory (~16 KB).
+    private static func makeSilentWavData() -> Data {
+        let sampleRate: UInt32 = 8000
+        let numChannels: UInt16 = 1
+        let bitsPerSample: UInt16 = 16
+        let dataSize: UInt32 = sampleRate * UInt32(numChannels) * UInt32(bitsPerSample / 8)
+        let chunkSize: UInt32 = 36 + dataSize
+        let byteRate: UInt32 = sampleRate * UInt32(numChannels) * UInt32(bitsPerSample / 8)
+        let blockAlign: UInt16 = numChannels * (bitsPerSample / 8)
+
+        var data = Data(capacity: Int(44 + dataSize))
+        data.append(contentsOf: [0x52, 0x49, 0x46, 0x46]) // "RIFF"
+        var leChunkSize = chunkSize.littleEndian
+        data.append(Data(bytes: &leChunkSize, count: 4))
+        data.append(contentsOf: [0x57, 0x41, 0x56, 0x45]) // "WAVE"
+        data.append(contentsOf: [0x66, 0x6D, 0x74, 0x20]) // "fmt "
+        var leSubchunk1: UInt32 = UInt32(16).littleEndian
+        data.append(Data(bytes: &leSubchunk1, count: 4))
+        var leAudioFormat: UInt16 = UInt16(1).littleEndian // PCM
+        data.append(Data(bytes: &leAudioFormat, count: 2))
+        var leChannels = numChannels.littleEndian
+        data.append(Data(bytes: &leChannels, count: 2))
+        var leSampleRate = sampleRate.littleEndian
+        data.append(Data(bytes: &leSampleRate, count: 4))
+        var leByteRate = byteRate.littleEndian
+        data.append(Data(bytes: &leByteRate, count: 4))
+        var leBlockAlign = blockAlign.littleEndian
+        data.append(Data(bytes: &leBlockAlign, count: 2))
+        var leBitsPerSample = bitsPerSample.littleEndian
+        data.append(Data(bytes: &leBitsPerSample, count: 2))
+        data.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // "data"
+        var leDataSize = dataSize.littleEndian
+        data.append(Data(bytes: &leDataSize, count: 4))
+        data.append(Data(count: Int(dataSize)))
+        return data
     }
 
     @available(iOS 16.1, *)

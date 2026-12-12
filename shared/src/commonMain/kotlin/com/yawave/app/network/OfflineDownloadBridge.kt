@@ -1,6 +1,8 @@
 package com.yawave.app.network
 
 expect object OfflineDownloadBridge {
+    fun bindCancelHandler(handler: (() -> Unit)?)
+
     fun updateProgress(
         activeCount: Int,
         completedCount: Int,

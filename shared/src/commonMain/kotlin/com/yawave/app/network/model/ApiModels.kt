@@ -239,6 +239,8 @@ data class WheelItem(
         }
         return seed
     }
+
+    fun isDefaultWave(): Boolean = seeds.isEmpty() || seeds == listOf(WAVE)
 }
 
 @Immutable

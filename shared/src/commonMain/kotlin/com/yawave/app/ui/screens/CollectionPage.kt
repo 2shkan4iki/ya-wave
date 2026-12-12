@@ -52,7 +52,9 @@ import com.yawave.app.ui.components.Shelf
 import com.yawave.app.ui.components.TrackRow
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.formatPlaylistSubtitle
 import com.yawave.app.ui.components.isLikesTarget
+import com.yawave.app.ui.components.resolvePlaylistAuthor
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
@@ -460,9 +462,19 @@ fun CollectionPage(
                         val target = ApiTarget.playlist(pl.uid, pl.kind)
                         val isLikesPl = isLikesTarget(target, pl.kind)
                         val isPinned = state.isTargetPinned(target)
+                        val trackCountText = if (pl.trackCount > 0) Fmt.tracksWord(pl.trackCount) else ""
+                        val author = resolvePlaylistAuthor(
+                            owner = pl.owner,
+                            target = target,
+                            currentUid = state.uid,
+                            accountName = state.accountName,
+                            accountLogin = state.accountLogin,
+                            playlistKind = pl.kind,
+                        )
                         CardTile(
                             title = pl.title,
-                            subtitle = if (pl.trackCount > 0) Fmt.tracksWord(pl.trackCount) else pl.owner,
+                            subtitle = formatPlaylistSubtitle(author = author, tracksLabel = trackCountText),
+                            subtitleMaxLines = 2,
                             covers = if (isLikesPl) {
                                 listOfNotNull(state.resolvedLikesCover ?: pl.covers.firstOrNull { it.isNotBlank() })
                             } else {

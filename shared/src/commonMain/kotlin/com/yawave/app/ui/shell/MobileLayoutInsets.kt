@@ -37,6 +37,7 @@ private data class MobileTopBarRegistration(
     val waveContextPill: (@Composable () -> Unit)?,
     val trailingAction: (@Composable (iconTint: Color, buttonBg: Color) -> Unit)? = null,
     val contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)?,
+    val onTitleClick: (() -> Unit)? = null,
 )
 
 class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
@@ -77,6 +78,9 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
     val contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)?
         get() = activeRegistration?.contextMenu
 
+    val onTitleClick: (() -> Unit)?
+        get() = activeRegistration?.onTitleClick
+
     fun syncRoute(route: AppRoute) {
         if (currentRoute != route) {
             currentRoute = route
@@ -106,6 +110,7 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
         waveContextPill: (@Composable () -> Unit)? = null,
         trailingAction: (@Composable (iconTint: Color, buttonBg: Color) -> Unit)? = null,
         contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)? = null,
+        onTitleClick: (() -> Unit)? = null,
     ) {
         val existingOrder = registrations[token]?.order ?: nextOrder++
         registrations[token] = MobileTopBarRegistration(
@@ -118,6 +123,7 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
             waveContextPill = waveContextPill,
             trailingAction = trailingAction,
             contextMenu = contextMenu,
+            onTitleClick = onTitleClick,
         )
         if (route == currentRoute && searchConfig == null && currentRoute != AppRoute.Search) {
             searchExpanded = false
@@ -153,6 +159,7 @@ fun RegisterMobileTopBar(
     waveContextPill: (@Composable () -> Unit)? = null,
     trailingAction: (@Composable (iconTint: Color, buttonBg: Color) -> Unit)? = null,
     contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)? = null,
+    onTitleClick: (() -> Unit)? = null,
 ) {
     if (LocalIsSwipeBackUnderlay.current) return
     val controller = LocalMobileTopBarController.current ?: return
@@ -171,6 +178,7 @@ fun RegisterMobileTopBar(
                 waveContextPill = waveContextPill,
                 trailingAction = trailingAction,
                 contextMenu = contextMenu,
+                onTitleClick = onTitleClick,
             )
         } else {
             controller.clear(token)

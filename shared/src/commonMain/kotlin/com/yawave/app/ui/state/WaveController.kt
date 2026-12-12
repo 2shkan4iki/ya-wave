@@ -61,20 +61,38 @@ internal class WaveController(
         seedOverride: List<String>? = null,
         titleOverride: String? = null,
         headerOverride: String? = null,
+        resetSettings: Boolean = false,
     ) {
         val item = store._state.value.wave.selectedItem
         val seeds = seedOverride?.takeIf { it.isNotEmpty() }
             ?: item?.seeds?.takeIf { it.isNotEmpty() }
             ?: listOf(WAVE)
         val stationKey = seeds.joinToString(",")
-        val settings = store._state.value.wave.selectedSettings
-            .filter { it.isNotEmpty() && !it.startsWith("activity:") }
-        val sessionMode = if (stationKey == WAVE && settings.isNotEmpty()) {
-            WaveSession.Tuned(settings)
+        val settings = if (resetSettings) {
+            emptyList()
+        } else {
+            store._state.value.wave.selectedSettings
+                .filter { it.isNotEmpty() && !it.startsWith("activity:") }
+        }
+        val sessionMode = if (stationKey == WAVE) {
+            if (resetSettings || settings.isNotEmpty() || store._state.value.wave.settingGroups.isNotEmpty()) {
+                WaveSession.Tuned(settings)
+            } else {
+                WaveSession.New
+            }
         } else {
             WaveSession.New
         }
-        store._state.update { it.copy(wave = it.wave.copy(loading = true, error = null, activeStation = stationKey)) }
+        store._state.update {
+            it.copy(
+                wave = it.wave.copy(
+                    loading = true,
+                    error = null,
+                    activeStation = stationKey,
+                    selectedSettings = if (resetSettings) emptySet() else it.wave.selectedSettings,
+                ),
+            )
+        }
         store.wavePlayJob?.cancel()
         store.waveMoreJob?.cancel()
         val reqGen = ++store.waveGeneration

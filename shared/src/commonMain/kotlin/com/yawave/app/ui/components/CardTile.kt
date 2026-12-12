@@ -257,6 +257,33 @@ fun PlaylistCardMenuItems(
     )
 }
 
+internal fun resolvePlaylistAuthor(
+    owner: String,
+    target: String,
+    currentUid: String,
+    accountName: String,
+    accountLogin: String = "",
+    playlistKind: String? = null,
+): String {
+    val trimmed = owner.trim()
+    if (trimmed.isNotEmpty()) return trimmed
+    val ownerUid = if (target.startsWith("playlist:")) {
+        target.removePrefix("playlist:").substringBefore(':')
+    } else {
+        ""
+    }
+    val isOwn = target == "likes" ||
+        (ownerUid.isNotEmpty() && currentUid.isNotEmpty() && ownerUid == currentUid)
+    return if (isOwn) accountName.trim().ifEmpty { accountLogin.trim() } else ""
+}
+
+internal fun formatPlaylistSubtitle(
+    author: String,
+    tracksLabel: String,
+): String = listOf(author.trim(), tracksLabel.trim())
+    .filter { it.isNotEmpty() }
+    .joinToString(" · ")
+
 @Composable
 fun CardTile(
     title: String,
@@ -273,6 +300,7 @@ fun CardTile(
     isLiked: Boolean = false,
     centerText: Boolean = round,
     titleMaxLines: Int = 1,
+    subtitleMaxLines: Int = 1,
     cardWidth: Dp = 186.dp,
     onClick: () -> Unit,
     onPlay: (() -> Unit)? = null,
@@ -519,7 +547,7 @@ fun CardTile(
                 color = colors.controlsColorPrimaryTextEnabled,
                 fontSize = typo.fontSizeLabelS,
                 lineHeight = typo.fontLineHeightLabelS,
-                maxLines = 1,
+                maxLines = subtitleMaxLines,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = if (round || centerText) TextAlign.Center else TextAlign.Start,
             )

@@ -434,6 +434,8 @@ object JsonParsers {
             obj["ogImage"].asStr()?.takeIf { it.isNotBlank() }?.let { covers.add(it) }
         }
         val ownerName = owner?.let { strOf(it, "name") }?.takeIf { it.isNotEmpty() }
+            ?: owner?.let { strOf(it, "displayName") }?.takeIf { it.isNotEmpty() }
+            ?: owner?.let { strOf(it, "fullName") }?.takeIf { it.isNotEmpty() }
             ?: owner?.let { strOf(it, "login") }
             ?: ""
         val login = owner?.let { strOf(it, "login") } ?: ""
@@ -519,6 +521,7 @@ object JsonParsers {
 
     fun playlistCard(p: Playlist): Card = Card(
         title = p.title,
+        subtitle = p.owner,
         covers = p.covers,
         target = ApiTarget.playlist(p.uid, p.kind),
         lines = p.description to trackCount(p.trackCount),

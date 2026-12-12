@@ -93,11 +93,55 @@ suspend fun YaMusicApi.collection(uid: String, count: Int = 8): Result<UserColle
         likesCover = likesCover,
         likesPreview = likesPreview,
         topArtists = top.asObj()?.get("artists").asArr().orEmpty().mapNotNull(::parseTopArtist),
-        playlistTabs = tabs(pls, "playlist", ::parsePlaylist),
+        playlistTabs = enrichPlaylistOwners(tabs(pls, "playlist", ::parsePlaylist)),
         albumTabs = tabs(albums, "album", ::parseAlbum),
         stash = stash,
         vibeRooms = vibeRooms().getOrDefault(emptyList()),
     )
+}
+
+private suspend fun YaMusicApi.enrichPlaylistOwners(
+    tabList: List<Pair<String, List<Playlist>>>,
+): List<Pair<String, List<Playlist>>> {
+    val missingIds = tabList.asSequence()
+        .flatMap { it.second.asSequence() }
+        .filter { it.owner.isBlank() && it.uid.isNotBlank() && it.kind.isNotBlank() }
+        .map { "${it.uid}:${it.kind}" }
+        .distinct()
+        .toList()
+    if (missingIds.isEmpty()) return tabList
+
+    val ownersByKey = mutableMapOf<String, Pair<String, String>>()
+    for (chunk in missingIds.chunked(50)) {
+        val resp = runCatching {
+            getRaw("/playlists?resumeStream=false&playlistIds=${chunk.joinToString(",")}")
+        }.getOrNull() ?: continue
+        val list = resp.asObj()?.get("playlists").asArr()
+            ?: resp.asArr()
+            ?: emptyList()
+        for (el in list) {
+            val parsed = parsePlaylist(el) ?: continue
+            if (parsed.owner.isNotBlank()) {
+                ownersByKey["${parsed.uid}:${parsed.kind}"] = parsed.owner to parsed.login
+            }
+        }
+    }
+    if (ownersByKey.isEmpty()) return tabList
+
+    return tabList.map { (tabTitle, pls) ->
+        tabTitle to pls.map { pl ->
+            if (pl.owner.isNotBlank()) {
+                pl
+            } else {
+                val resolved = ownersByKey["${pl.uid}:${pl.kind}"]
+                if (resolved != null) {
+                    pl.copy(owner = resolved.first, login = pl.login.ifBlank { resolved.second })
+                } else {
+                    pl
+                }
+            }
+        }
+    }
 }
 
 /** Active My Vibe for Two rooms. */
@@ -124,14 +168,14 @@ suspend fun YaMusicApi.collectionTabs(block: String): Result<List<Pair<String, L
     if (block.startsWith("albums")) {
         tabs(v, "album", ::parseAlbum).map { (t, a) -> t to a.map(::albumCard) }
     } else {
-        tabs(v, "playlist", ::parsePlaylist).map { (t, p) -> t to p.map(::playlistCard) }
+        enrichPlaylistOwners(tabs(v, "playlist", ::parsePlaylist)).map { (t, p) -> t to p.map(::playlistCard) }
     }
 }
 
 /** User playlist tabs as playlist objects. */
 suspend fun YaMusicApi.collectionPlaylists(): Result<List<Pair<String, List<Playlist>>>> = runCatching {
     val v = getRaw("/landing-blocks/collection/playlists-liked-and-playlists-created?count=500")
-    tabs(v, "playlist", ::parsePlaylist)
+    enrichPlaylistOwners(tabs(v, "playlist", ::parsePlaylist))
 }
 
 /** Pin or unpin an item by target key. */

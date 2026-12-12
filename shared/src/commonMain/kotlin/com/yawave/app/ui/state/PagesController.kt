@@ -1257,10 +1257,11 @@ internal class PagesController(
                         tabTitle to playlists.map { pl ->
                             Card(
                                 title = pl.title,
-                                subtitle = if (pl.trackCount > 0) com.yawave.app.network.Fmt.tracksWord(pl.trackCount) else pl.owner,
+                                subtitle = pl.owner,
                                 covers = pl.covers,
                                 target = ApiTarget.playlist(pl.uid, pl.kind),
                                 kind = "playlist",
+                                lines = pl.description to if (pl.trackCount > 0) com.yawave.app.network.Fmt.tracksWord(pl.trackCount) else "",
                             )
                         }
                     }

@@ -83,6 +83,42 @@ class MobileChromeInteractionTest {
         }
     }
 
+    @Test
+    fun topBarTitleTapInvokesScrollToTopWithoutTriggeringOnBackButton() {
+        var titleTaps = 0
+        var backTaps = 0
+        val route = AppRoute.ListPage(target = "likes", title = "Мне нравится")
+        val controller = MobileTopBarController(initialRoute = route)
+        controller.update(
+            token = "playlist",
+            route = route,
+            title = "Мне нравится",
+            transparentBackground = false,
+            onTitleClick = { titleTaps++ },
+        )
+        val scene = ImageComposeScene(width = 400, height = 80, density = Density(1f)) {
+            YaWaveTheme {
+                MobileTopBar(
+                    state = AppUiState(route = route),
+                    controller = controller,
+                    onBack = { backTaps++ },
+                    onOpenSearch = {},
+                )
+            }
+        }
+        try {
+            scene.render()
+            scene.tap(200f, 26f)
+            assertEquals(1, titleTaps, "Tapping the playlist title bar should invoke onTitleClick")
+            assertEquals(0, backTaps)
+            scene.tap(28f, 26f)
+            assertEquals(1, backTaps, "Back button should still handle its own click")
+            assertEquals(1, titleTaps, "Back button tap must not trigger onTitleClick")
+        } finally {
+            scene.close()
+        }
+    }
+
     private fun ImageComposeScene.tap(x: Float, y: Float) {
         sendPointerEvent(PointerEventType.Press, Offset(x, y))
         sendPointerEvent(PointerEventType.Release, Offset(x, y))

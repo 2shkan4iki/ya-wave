@@ -49,6 +49,18 @@ object IosDownloadLiveActivityBridge {
 }
 
 actual object OfflineDownloadBridge {
+    @Volatile
+    var isDownloadActive: Boolean = false
+        private set
+
+    @Volatile
+    var cancelHandler: (() -> Unit)? = null
+        private set
+
+    actual fun bindCancelHandler(handler: (() -> Unit)?) {
+        cancelHandler = handler
+    }
+
     actual fun updateProgress(
         activeCount: Int,
         completedCount: Int,
@@ -58,6 +70,7 @@ actual object OfflineDownloadBridge {
         currentTrackArtist: String,
         isActive: Boolean,
     ) {
+        isDownloadActive = isActive
         IosDownloadLiveActivityBridge.dispatchUpdate(
             activeCount = activeCount,
             completedCount = completedCount,

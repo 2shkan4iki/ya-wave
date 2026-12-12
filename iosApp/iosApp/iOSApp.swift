@@ -46,6 +46,7 @@ struct iOSApp: App {
 
     init() {
         IosAnimatedArtworkBridge.shared.register(handler: animatedArtworkAdapter)
+        DownloadLiveActivityManager.shared.registerBackgroundTasks()
         IosDownloadLiveActivityBridge.shared.register(handler: DownloadLiveActivityManager.shared)
     }
 

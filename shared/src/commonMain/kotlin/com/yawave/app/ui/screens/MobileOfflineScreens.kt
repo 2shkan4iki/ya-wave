@@ -33,6 +33,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,6 +62,7 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.LazyColumnScrollbar
 import com.yawave.app.ui.components.LikesCover
 import com.yawave.app.ui.components.LocalArtistCoverLoader
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
@@ -83,6 +85,7 @@ import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.OfflineSection
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlinx.coroutines.launch
 
 private enum class OfflineTrackFilter {
     Mine,
@@ -651,6 +654,7 @@ private fun MobileOfflineTracksScreen(
     var selectedSort by rememberSaveable { mutableStateOf(OfflineSortOption.Recent) }
 
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     val isScrolled by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 4
@@ -662,6 +666,15 @@ private fun MobileOfflineTracksScreen(
             enabled = true,
             title = strings.offlineTracksTitle,
             transparentBackground = !isScrolled,
+            onTitleClick = if (isScrolled) {
+                {
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(0)
+                    }
+                }
+            } else {
+                null
+            },
             searchConfig = MobileTopBarSearchConfig(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
@@ -702,16 +715,17 @@ private fun MobileOfflineTracksScreen(
         sorted.map(OfflineTrackMeta::toTrack)
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.backgroundColorPrimaryEnabledContent),
-        contentPadding = PaddingValues(
-            top = if (narrow) topOverlay + 8.dp else 18.dp,
-            bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
-        ),
-    ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.backgroundColorPrimaryEnabledContent),
+            contentPadding = PaddingValues(
+                top = if (narrow) topOverlay + 8.dp else 18.dp,
+                bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
+            ),
+        ) {
         if (!narrow) {
             item(key = "tracks_header") {
                 DesktopOfflineHeader(
@@ -789,6 +803,15 @@ private fun MobileOfflineTracksScreen(
                 )
             }
         }
+        }
+
+        LazyColumnScrollbar(
+            listState = listState,
+            topPadding = if (narrow) topOverlay + 6.dp else 8.dp,
+            bottomPadding = if (narrow) bottomOverlay + 6.dp else 8.dp,
+            startAfterItemKey = "tracks_filter_chips",
+            modifier = Modifier.align(Alignment.CenterEnd),
+        )
     }
 }
 
@@ -911,6 +934,11 @@ private fun MobileOfflinePlaylistsScreen(
             ) { playlist ->
                 OfflinePlaylistRow(
                     playlist = playlist,
+                    fallbackOwner = if (playlist.isLikes || playlist.isCreatedByUser) {
+                        state.accountName.ifBlank { state.accountLogin }
+                    } else {
+                        ""
+                    },
                     onClick = { store.openTarget(playlist.target, playlist.title) },
                     horizontalPadding = hPad,
                 )
@@ -1370,6 +1398,7 @@ private fun OfflineTwoPillTabs(
 @Composable
 private fun OfflinePlaylistRow(
     playlist: OfflinePlaylistMeta,
+    fallbackOwner: String = "",
     onClick: () -> Unit,
     horizontalPadding: Dp = 16.dp,
 ) {
@@ -1408,9 +1437,14 @@ private fun OfflinePlaylistRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val tracksLabel = strings.tracksCountFormatted(playlist.trackIds.size)
+            val resolvedOwner = playlist.owner.trim().ifEmpty { fallbackOwner.trim() }
+            val subtitleText = listOf(resolvedOwner, tracksLabel)
+                .filter { it.isNotEmpty() }
+                .joinToString(" · ")
             Spacer(Modifier.height(3.dp))
             Text(
-                text = strings.tracksCountFormatted(playlist.trackIds.size),
+                text = subtitleText,
                 color = colors.controlsColorPrimaryTextEnabled,
                 fontSize = 14.sp,
                 maxLines = 1,

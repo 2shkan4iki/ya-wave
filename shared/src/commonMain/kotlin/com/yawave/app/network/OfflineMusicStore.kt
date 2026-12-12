@@ -121,6 +121,7 @@ object OfflineArtwork {
 data class OfflinePlaylistMeta(
     val target: String,
     val title: String,
+    val owner: String = "",
     val uid: String = "",
     val kind: String = "",
     val cover: String = "",
@@ -142,9 +143,62 @@ data class OfflineAlbumMeta(
 )
 
 @Serializable
+data class OfflinePendingTrack(
+    val id: String,
+    val title: String,
+    val artists: String = "",
+    val artistIds: List<String> = emptyList(),
+    val artistNames: List<String> = emptyList(),
+    val albumId: String? = null,
+    val albumTitle: String = "",
+    val cover: String? = null,
+    val durationMs: Long = 0L,
+    val explicit: Boolean = false,
+) {
+    fun toTrack(): Track {
+        val list = if (artistNames.isNotEmpty()) {
+            artistNames.mapIndexed { idx, name ->
+                Named(id = artistIds.getOrNull(idx).orEmpty(), name = name)
+            }
+        } else if (artists.isNotBlank()) {
+            artists.split(',').map { it.trim() }.filter { it.isNotEmpty() }.map { Named(id = "", name = it) }
+        } else {
+            emptyList()
+        }
+        return Track(
+            id = id,
+            title = title,
+            artists = artists,
+            artistList = list,
+            albumId = albumId,
+            albumTitle = albumTitle,
+            cover = cover,
+            durationMs = durationMs,
+            explicit = explicit,
+        )
+    }
+
+    companion object {
+        fun fromTrack(track: Track): OfflinePendingTrack = OfflinePendingTrack(
+            id = track.id,
+            title = track.title,
+            artists = track.artists.ifBlank { track.artistList.joinToString(", ") { it.name } },
+            artistIds = track.artistList.map { it.id },
+            artistNames = track.artistList.map { it.name },
+            albumId = track.albumId,
+            albumTitle = track.albumTitle,
+            cover = track.cover,
+            durationMs = track.durationMs,
+            explicit = track.explicit,
+        )
+    }
+}
+
+@Serializable
 data class OfflineCollectionsIndex(
     val playlists: List<OfflinePlaylistMeta> = emptyList(),
     val albums: List<OfflineAlbumMeta> = emptyList(),
+    val pendingTracks: List<OfflinePendingTrack> = emptyList(),
 )
 
 @Serializable
@@ -190,6 +244,18 @@ object OfflineCollectionsStore {
         val current = load()
         val updated = current.albums.filterNot { it.id == meta.id } + meta
         save(current.copy(albums = updated))
+    }
+
+    fun loadPendingTracks(): List<Track> =
+        load().pendingTracks.filter { it.id.isNotBlank() }.map(OfflinePendingTrack::toTrack)
+
+    fun savePendingTracks(tracks: List<Track>) {
+        val current = load()
+        val pending = tracks.filter { it.id.isNotBlank() }
+            .distinctBy { it.id }
+            .map(OfflinePendingTrack::fromTrack)
+        if (current.pendingTracks == pending) return
+        save(current.copy(pendingTracks = pending))
     }
 
     fun clear() {

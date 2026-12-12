@@ -372,6 +372,7 @@ class AppStore(
 
     fun bootstrap() {
         refreshOfflineDownloads()
+        resumePendingOfflineDownloads()
         scope.launch {
             api.about().onSuccess { (name, avatar) ->
                 _state.update {
@@ -1141,7 +1142,8 @@ class AppStore(
         seedOverride: List<String>? = null,
         titleOverride: String? = null,
         headerOverride: String? = null,
-    ) = waveController.playWave(seedOverride, titleOverride, headerOverride)
+        resetSettings: Boolean = false,
+    ) = waveController.playWave(seedOverride, titleOverride, headerOverride, resetSettings)
     internal fun recordWaveFeedback(kind: String, track: Track?, playedSec: Float? = null) =
         waveController.recordWaveFeedback(kind, track, playedSec)
     internal fun remainingWaveTracks(p: PlayerUiState): Int = waveController.remainingWaveTracks(p)
@@ -2479,7 +2481,11 @@ class AppStore(
     private val activeDownloadJobs = LinkedHashMap<String, Job>()
     private val activeDownloadTracks = LinkedHashMap<String, Track>()
     private val downloadSpeedLimiter = DownloadSpeedLimiter()
-    private val maxConcurrentDownloads = 3
+    private val maxConcurrentDownloads = when {
+        com.yawave.app.getPlatform().isIos -> 1
+        com.yawave.app.getPlatform().isAndroid -> 2
+        else -> 3
+    }
     private var isPumpingDownloads: Boolean = false
     private var offlineBatchTotal: Int = 0
     private var offlineBatchSaved: Int = 0
@@ -2544,6 +2550,47 @@ class AppStore(
         scope.launch { downloadSpeedLimiter.reset() }
     }
 
+    private fun persistPendingDownloadQueue() {
+        val remaining = buildList {
+            addAll(activeDownloadTracks.values)
+            addAll(offlineDownloadQueue)
+        }.filter { it.id.isNotBlank() && !OfflineMusicStore.isDownloaded(it.id) }
+            .distinctBy { it.id }
+        OfflineCollectionsStore.savePendingTracks(remaining)
+    }
+
+    fun resumePendingOfflineDownloads() {
+        if (!_state.value.networkAvailable || _state.value.uid.isBlank()) return
+        val persisted = OfflineCollectionsStore.loadPendingTracks()
+        if (persisted.isEmpty()) return
+        val alreadyQueued = offlineDownloadQueue.mapTo(HashSet()) { it.id }
+        val toResume = persisted.filter { t ->
+            t.id.isNotBlank() &&
+                !OfflineMusicStore.isDownloaded(t.id) &&
+                t.id !in activeDownloadJobs &&
+                t.id !in alreadyQueued
+        }.distinctBy { it.id }
+        if (toResume.isEmpty()) {
+            if (activeDownloadJobs.isEmpty() && offlineDownloadQueue.isEmpty()) {
+                OfflineCollectionsStore.savePendingTracks(emptyList())
+            }
+            return
+        }
+        toResume.forEach(offlineDownloadQueue::addLast)
+        offlineBatchTotal += toResume.size
+        pumpOfflineDownloads()
+    }
+
+    fun cancelAllOfflineDownloads() {
+        val allIds = (activeDownloadJobs.keys + offlineDownloadQueue.map { it.id }).distinct()
+        if (allIds.isNotEmpty()) {
+            cancelDownloadsForTracks(allIds)
+        } else {
+            OfflineCollectionsStore.savePendingTracks(emptyList())
+            notifyOfflineDownloadBridge(isActive = false, force = true)
+        }
+    }
+
     private fun syncDownloadQueueState() {
         val activeIds = activeDownloadJobs.keys.toSet()
         val queuedIds = offlineDownloadQueue.mapTo(HashSet()) { it.id }
@@ -2553,6 +2600,7 @@ class AppStore(
                 queuedDownloadTrackIds = queuedIds,
             )
         }
+        persistPendingDownloadQueue()
     }
 
     fun downloadTrack(track: Track) {
@@ -2691,6 +2739,7 @@ class AppStore(
 
     private fun finishOfflineBatchIfIdle() {
         if (activeDownloadJobs.isNotEmpty() || offlineDownloadQueue.isNotEmpty()) return
+        OfflineCollectionsStore.savePendingTracks(emptyList())
         notifyOfflineDownloadBridge(isActive = false, force = true)
         val saved = offlineBatchSaved
         val total = offlineBatchTotal
@@ -2731,9 +2780,11 @@ class AppStore(
             offlineBatchTotal = 0
             offlineBatchSaved = 0
             offlineBatchFailed = 0
+            OfflineCollectionsStore.savePendingTracks(emptyList())
             notifyOfflineDownloadBridge(isActive = false, force = true)
         } else {
             offlineBatchTotal = (offlineBatchTotal - cancelledCount).coerceAtLeast(offlineBatchSaved + offlineBatchFailed)
+            persistPendingDownloadQueue()
         }
         showToast(strings.offlineDownloadStoppedToast)
         pumpOfflineDownloads()

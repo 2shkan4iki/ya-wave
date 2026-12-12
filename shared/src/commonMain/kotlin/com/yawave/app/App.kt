@@ -190,6 +190,9 @@ private object AndroidProcessRuntime {
         currentStoreKey = key
 
         bindMediaBridge(store)
+        com.yawave.app.network.OfflineDownloadBridge.bindCancelHandler {
+            store.cancelAllOfflineDownloads()
+        }
         scope.launch { store.bootstrap() }
         return store
     }

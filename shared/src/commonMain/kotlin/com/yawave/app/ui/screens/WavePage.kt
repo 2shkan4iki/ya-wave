@@ -598,6 +598,7 @@ fun WavePage(
                                     seedOverride = listOf(com.yawave.app.network.model.WAVE),
                                     titleOverride = strings.myWave,
                                     headerOverride = strings.myWave,
+                                    resetSettings = true,
                                 )
                             },
                             closeContentDescription = strings.backToMyWave,
@@ -1157,8 +1158,13 @@ fun WavePage(
                                     originXFraction = originXFraction,
                                     originYInWheelPx = originYInWheelPx,
                                 )
+                                val isDefaultWave = item.isDefaultWave()
                                 store.selectWheelItem(idx)
-                                store.playWave(item.seeds, titleOverride = item.name)
+                                store.playWave(
+                                    seedOverride = if (isDefaultWave) listOf(com.yawave.app.network.model.WAVE) else item.seeds,
+                                    titleOverride = item.name,
+                                    resetSettings = isDefaultWave,
+                                )
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1228,8 +1234,13 @@ fun WavePage(
                         selectedIndex = wave.selectedWheelIndex,
                         palette = wheelPalette,
                         onSelect = { idx, item ->
+                            val isDefaultWave = item.isDefaultWave()
                             store.selectWheelItem(idx)
-                            store.playWave(item.seeds, titleOverride = item.name)
+                            store.playWave(
+                                seedOverride = if (isDefaultWave) listOf(com.yawave.app.network.model.WAVE) else item.seeds,
+                                titleOverride = item.name,
+                                resetSettings = isDefaultWave,
+                            )
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -1267,6 +1278,7 @@ fun WavePage(
                                 seedOverride = listOf(com.yawave.app.network.model.WAVE),
                                 titleOverride = strings.myWave,
                                 headerOverride = strings.myWave,
+                                resetSettings = true,
                             )
                         },
                         closeContentDescription = strings.backToMyWave,

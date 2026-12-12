@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.yawave.app.audio.AndroidAudioVisualizerPermission
 import com.yawave.app.audio.MediaPlaybackBridge
+import com.yawave.app.network.OfflineDownloadBridge
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.OnboardingLaunchConfig
@@ -53,6 +54,17 @@ class MainActivity : AppCompatActivity() {
             },
             onStop = {
                 MediaPlaybackService.stop(appCtx)
+            },
+        )
+        OfflineDownloadBridge.registerServiceHooks(
+            onUpdate = { snapshot ->
+                if (snapshot?.isActive == true) {
+                    notificationPermissionRequester?.invoke()
+                }
+                OfflineDownloadService.sync(appCtx, snapshot)
+            },
+            onStop = {
+                OfflineDownloadService.stop(appCtx)
             },
         )
         AndroidAudioVisualizerPermission.registerRequester {

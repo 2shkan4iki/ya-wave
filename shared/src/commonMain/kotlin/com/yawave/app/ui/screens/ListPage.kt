@@ -30,6 +30,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +56,7 @@ import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AlbumTrackRow
 import com.yawave.app.ui.components.CoverImage
+import com.yawave.app.ui.components.LazyColumnScrollbar
 import com.yawave.app.ui.components.LikesCover
 import com.yawave.app.ui.components.ListEntityDropdownMenu
 import com.yawave.app.ui.components.ListEntityKind
@@ -84,6 +86,7 @@ import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.LocalYaWaveTheme
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlinx.coroutines.launch
 
 internal fun isLikesListPage(target: String, playlistKind: String?): Boolean =
     isLikesTarget(target, playlistKind)
@@ -298,6 +301,7 @@ fun ListPage(
             OfflinePlaylistMeta(
                 target = target,
                 title = page.title.ifBlank { if (isLikes) strings.likesTitle else strings.playlist },
+                owner = pl?.owner.orEmpty(),
                 uid = plUid,
                 kind = plKind,
                 cover = cover,
@@ -405,6 +409,7 @@ fun ListPage(
     }
     val hasDarkHero = isLikes || page.playlist?.color != null || isDark
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
     val density = LocalDensity.current
@@ -418,6 +423,15 @@ fun ListPage(
         title = if (scrolledPastHeader) page.title.ifEmpty { strings.trackListFallback } else "",
         transparentBackground = !scrolledPastHeader,
         lightIconsOnTransparent = hasDarkHero,
+        onTitleClick = if (scrolledPastHeader) {
+            {
+                coroutineScope.launch {
+                    listState.animateScrollToItem(0)
+                }
+            }
+        } else {
+            null
+        },
         searchConfig = if (page.tracks.size > 5 || page.filterQuery.isNotEmpty()) {
             MobileTopBarSearchConfig(
                 query = page.filterQuery,
@@ -545,31 +559,32 @@ fun ListPage(
         },
     )
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier
-            .fillMaxSize()
-            .then(
-                if (narrow) {
-                    Modifier.background(colors.backgroundColorPrimaryEnabledContent)
-                } else {
-                    Modifier.background(
-                        Brush.verticalGradient(
-                            0.0f to headerTint,
-                            0.32f to colors.backgroundColorPrimaryEnabledContent,
-                            1.0f to colors.backgroundColorPrimaryEnabledContent,
-                        ),
-                    )
-                },
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (narrow) {
+                        Modifier.background(colors.backgroundColorPrimaryEnabledContent)
+                    } else {
+                        Modifier.background(
+                            Brush.verticalGradient(
+                                0.0f to headerTint,
+                                0.32f to colors.backgroundColorPrimaryEnabledContent,
+                                1.0f to colors.backgroundColorPrimaryEnabledContent,
+                            ),
+                        )
+                    },
+                ),
+            contentPadding = PaddingValues(
+                start = if (narrow) 0.dp else 24.dp,
+                end = if (narrow) 0.dp else 24.dp,
+                top = if (narrow) 0.dp else 24.dp,
+                bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
             ),
-        contentPadding = PaddingValues(
-            start = if (narrow) 0.dp else 24.dp,
-            end = if (narrow) 0.dp else 24.dp,
-            top = if (narrow) 0.dp else 24.dp,
-            bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
         if (!narrow) {
             item {
                 NavArrows(
@@ -583,7 +598,7 @@ fun ListPage(
         }
 
         // Header
-        item {
+        item(key = "list_header") {
             val playFilteredAction: () -> Unit = {
                 store.playQueue(
                     tracks = filtered,
@@ -1159,7 +1174,7 @@ fun ListPage(
 
         // Filter bar (desktop only; on narrow it expands in MobileTopBar)
         if (!narrow && page.tracks.size > 5) {
-            item {
+            item(key = "list_filter_bar") {
                 YaTextField(
                     value = page.filterQuery,
                     onValueChange = store::updateListFilter,
@@ -1264,6 +1279,15 @@ fun ListPage(
                 }
             }
         }
+        }
+
+        LazyColumnScrollbar(
+            listState = listState,
+            topPadding = if (narrow) topOverlay + 6.dp else 8.dp,
+            bottomPadding = if (narrow) bottomOverlay + 6.dp else 8.dp,
+            startAfterItemKey = if (!narrow && page.tracks.size > 5) "list_filter_bar" else "list_header",
+            modifier = Modifier.align(Alignment.CenterEnd),
+        )
     }
 }
 

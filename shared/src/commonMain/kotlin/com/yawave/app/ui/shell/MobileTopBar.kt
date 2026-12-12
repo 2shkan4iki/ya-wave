@@ -153,6 +153,9 @@ fun MobileTopBar(
         }
     }
 
+    val resolvedTitle = controller.title ?: defaultMobileRouteTitle(route, state, strings)
+    val titleClickAction = if (!controller.searchExpanded && resolvedTitle.isNotBlank()) controller.onTitleClick else null
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -160,7 +163,7 @@ fun MobileTopBar(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = {},
+                onClick = { titleClickAction?.invoke() },
             )
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
     ) {
@@ -248,7 +251,6 @@ fun MobileTopBar(
                         controller.waveContextPill?.invoke()
                     }
                     else -> {
-                        val resolvedTitle = controller.title ?: defaultMobileRouteTitle(route, state, strings)
                         if (resolvedTitle.isNotBlank()) {
                             Text(
                                 text = resolvedTitle,
@@ -261,6 +263,19 @@ fun MobileTopBar(
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .then(
+                                        if (titleClickAction != null) {
+                                            Modifier
+                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                    onClick = titleClickAction,
+                                                )
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
                                     .padding(horizontal = 4.dp),
                             )
                         }

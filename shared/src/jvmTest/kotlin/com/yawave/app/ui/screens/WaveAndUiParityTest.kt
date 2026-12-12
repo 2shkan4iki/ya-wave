@@ -48,6 +48,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
@@ -517,5 +518,142 @@ class WaveAndUiParityTest {
         )
         assertEquals("Linkin Park", customTop)
         assertEquals("Linkin Park", customStagePaused)
+    }
+
+    @Test
+    fun backToFamiliarWheelItemResetsWaveSettings() {
+        val defaultItem = WheelItem(
+            name = "Назад к привычному",
+            seeds = listOf(com.yawave.app.network.model.WAVE),
+        )
+        val customItem = WheelItem(
+            name = "Рок",
+            seeds = listOf("genre:rock"),
+        )
+        assertTrue(defaultItem.isDefaultWave())
+        assertFalse(customItem.isDefaultWave())
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = YaMusicApi()
+        val store = AppStore(api = api, scope = scope)
+        store.toggleWaveSetting("settingMoodEnergy:active")
+        store.toggleWaveSetting("settingDiversity:discover")
+        assertEquals(
+            setOf("settingMoodEnergy:active", "settingDiversity:discover"),
+            store.state.value.wave.selectedSettings,
+        )
+
+        store.playWave(
+            seedOverride = defaultItem.seeds,
+            titleOverride = defaultItem.name,
+            resetSettings = defaultItem.isDefaultWave(),
+        )
+        assertTrue(
+            store.state.value.wave.selectedSettings.isEmpty(),
+            "Selecting 'Назад к привычному' must reset wave settings",
+        )
+        assertEquals(com.yawave.app.network.model.WAVE, store.state.value.wave.activeStation)
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun lazyScrollbarMetricsReflectShortAndLongPlaylists() {
+        val shortList = com.yawave.app.ui.components.computeLazyScrollbarMetrics(
+            totalItems = 5,
+            visibleItemsCount = 5,
+            firstVisibleItemIndex = 0,
+            firstVisibleItemScrollOffset = 0,
+            firstVisibleItemSize = 64,
+            canScrollBackward = false,
+            canScrollForward = false,
+        )
+        assertFalse(shortList.visible)
+
+        val longTop = com.yawave.app.ui.components.computeLazyScrollbarMetrics(
+            totalItems = 100,
+            visibleItemsCount = 10,
+            firstVisibleItemIndex = 0,
+            firstVisibleItemScrollOffset = 0,
+            firstVisibleItemSize = 64,
+            canScrollBackward = false,
+            canScrollForward = true,
+        )
+        assertTrue(longTop.visible)
+        assertEquals(0f, longTop.scrollFraction)
+        assertEquals(0.10f, longTop.thumbFraction, 0.001f)
+
+        val longMid = com.yawave.app.ui.components.computeLazyScrollbarMetrics(
+            totalItems = 100,
+            visibleItemsCount = 10,
+            firstVisibleItemIndex = 45,
+            firstVisibleItemScrollOffset = 0,
+            firstVisibleItemSize = 64,
+            canScrollBackward = true,
+            canScrollForward = true,
+        )
+        assertTrue(longMid.visible)
+        assertEquals(0.5f, longMid.scrollFraction, 0.001f)
+
+        val longBottom = com.yawave.app.ui.components.computeLazyScrollbarMetrics(
+            totalItems = 100,
+            visibleItemsCount = 10,
+            firstVisibleItemIndex = 90,
+            firstVisibleItemScrollOffset = 0,
+            firstVisibleItemSize = 64,
+            canScrollBackward = true,
+            canScrollForward = false,
+        )
+        assertTrue(longBottom.visible)
+        assertEquals(1f, longBottom.scrollFraction)
+
+        // Scrollbar starts below the search bar while visible, and docks at minTopPadding once scrolled away
+        assertEquals(
+            320f,
+            com.yawave.app.ui.components.computeScrollbarTopPaddingPx(minTopPaddingPx = 8f, anchorBottomPx = 320f),
+        )
+        assertEquals(
+            8f,
+            com.yawave.app.ui.components.computeScrollbarTopPaddingPx(minTopPaddingPx = 8f, anchorBottomPx = 2f),
+        )
+        assertEquals(
+            8f,
+            com.yawave.app.ui.components.computeScrollbarTopPaddingPx(minTopPaddingPx = 8f, anchorBottomPx = null),
+        )
+    }
+
+    @Test
+    fun playlistCardSubtitleIncludesAuthorAndTrackCountIncludingLikes() {
+        val likesAuthor = com.yawave.app.ui.components.resolvePlaylistAuthor(
+            owner = "",
+            target = "playlist:42:3",
+            currentUid = "42",
+            accountName = "Kirill",
+        )
+        assertEquals("Kirill", likesAuthor)
+        assertEquals(
+            "Kirill · 1 556 треков",
+            com.yawave.app.ui.components.formatPlaylistSubtitle(likesAuthor, "1 556 треков"),
+        )
+
+        val foreignAuthor = com.yawave.app.ui.components.resolvePlaylistAuthor(
+            owner = "Дмитрий Тархановский",
+            target = "playlist:999:1001",
+            currentUid = "42",
+            accountName = "Kirill",
+        )
+        assertEquals("Дмитрий Тархановский", foreignAuthor)
+        val foreignLikesNoOwner = com.yawave.app.ui.components.resolvePlaylistAuthor(
+            owner = "",
+            target = "playlist:999:3",
+            currentUid = "42",
+            accountName = "Kirill",
+            playlistKind = "3",
+        )
+        assertEquals("", foreignLikesNoOwner, "Another user's 'Мне нравится' must never fall back to current user's name")
+        assertEquals(
+            "1 556 треков",
+            com.yawave.app.ui.components.formatPlaylistSubtitle(foreignLikesNoOwner, "1 556 треков"),
+        )
     }
 }

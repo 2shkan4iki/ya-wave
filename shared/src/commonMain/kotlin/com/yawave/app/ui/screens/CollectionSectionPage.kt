@@ -25,7 +25,9 @@ import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.formatPlaylistSubtitle
 import com.yawave.app.ui.components.isLikesTarget
+import com.yawave.app.ui.components.resolvePlaylistAuthor
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
@@ -122,9 +124,25 @@ fun CollectionSectionPage(
                     val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
                     val isAlbumCard = card.target.startsWith("album:")
                     val isPinned = (isPlaylistCard || isAlbumCard) && state.isTargetPinned(card.target)
+                    val resolvedSubtitle = if (isPlaylistCard) {
+                        val author = resolvePlaylistAuthor(
+                            owner = card.subtitle,
+                            target = card.target,
+                            currentUid = state.uid,
+                            accountName = state.accountName,
+                            accountLogin = state.accountLogin,
+                        )
+                        formatPlaylistSubtitle(
+                            author = author,
+                            tracksLabel = card.lines.second,
+                        ).ifEmpty { card.year }
+                    } else {
+                        card.subtitle.ifEmpty { card.year }
+                    }
                     CardTile(
                         title = card.title,
-                        subtitle = card.subtitle.ifEmpty { card.year },
+                        subtitle = resolvedSubtitle,
+                        subtitleMaxLines = if (isPlaylistCard) 2 else 1,
                         covers = if (isLikesCard) {
                             listOfNotNull(card.covers.firstOrNull { it.isNotBlank() } ?: state.resolvedLikesCover)
                         } else {
