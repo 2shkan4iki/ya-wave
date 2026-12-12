@@ -43,13 +43,13 @@ class LrclibApi(
         @SerialName("plainLyrics") val plainLyrics: String? = null,
     )
 
-    private data class CachedLyrics(val synced: String?, val plain: String?)
+    private data class CachedLyrics(val synced: String?)
 
     private val cache = mutableMapOf<String, CachedLyrics>()
 
     private fun nonEmpty(s: String?): String? = s?.trim()?.takeIf { it.isNotEmpty() }
 
-    private fun toLyrics(synced: String?, @Suppress("UNUSED_PARAMETER") plain: String?): Lyrics? {
+    private fun toLyrics(synced: String?): Lyrics? {
         val syncedLines = synced?.let(JsonParsers::parseLrc).orEmpty()
         if (syncedLines.none { it.text.isNotBlank() }) return null
         return Lyrics(synced = syncedLines, source = "LRCLIB", text = emptyList())
@@ -163,7 +163,7 @@ class LrclibApi(
         if (cleanTitle.isEmpty()) return null
 
         val cacheKey = trackId.ifEmpty { "${cleanArtists.lowercase()}::${cleanTitle.lowercase()}" }
-        cache[cacheKey]?.let { hit -> return toLyrics(hit.synced, hit.plain) }
+        cache[cacheKey]?.let { hit -> return toLyrics(hit.synced) }
 
         val primaryArtist = cleanArtists.substringBefore(',').trim()
         val durationSecs = if (durationMs > 0L) (durationMs + 500L) / 1_000L else null
@@ -188,15 +188,15 @@ class LrclibApi(
         }
 
         val entry = if (found != null) {
-            CachedLyrics(nonEmpty(found.syncedLyrics), nonEmpty(found.plainLyrics))
+            CachedLyrics(nonEmpty(found.syncedLyrics))
         } else {
-            CachedLyrics(null, null)
+            CachedLyrics(null)
         }
         if (cache.size >= MAX_CACHE_ENTRIES) {
             val keys = cache.keys.take(cache.size / 4)
             keys.forEach(cache::remove)
         }
         cache[cacheKey] = entry
-        return toLyrics(entry.synced, entry.plain)
+        return toLyrics(entry.synced)
     }
 }
