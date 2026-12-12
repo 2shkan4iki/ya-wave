@@ -492,7 +492,7 @@ private fun WaveAppearancePreview(
                 isPlaying = true,
                 likePulseCount = 0,
                 beatSharpnessPercent = state.playerPulseSharpness,
-                beatReactive = state.waveAuraPulse || state.playerBeatPulse,
+                beatReactive = state.waveAuraPulse,
                 centerXFraction = 0.5f,
                 centerYFraction = 0.52f,
                 modifier = Modifier.fillMaxSize(),

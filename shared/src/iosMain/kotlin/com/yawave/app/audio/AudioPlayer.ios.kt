@@ -867,11 +867,12 @@ internal class IosAudioPlayer : AudioPlayer {
                 val safeDur = if (dur.isFinite() && dur > 0.0) dur.toFloat() else _state.value.durationSec
 
                 if (item.status == AVPlayerItemStatusReadyToPlay) {
+                    // Pulse settings can change while this item is already playing.
+                    tryAttachOptionalAudioTap(item, gen)
+                    activeTapState?.isActive = desiredPlaying && BassMeterBus.captureEnabled
                     if (desiredPlaying && playbackStartedGen != gen) {
-                        tryAttachOptionalAudioTap(item, gen)
                         avPlayer.play()
                         playbackStartedGen = gen
-                        activeTapState?.isActive = BassMeterBus.captureEnabled
                         startCrossfade()
                     }
                     val nextStatus = when {
