@@ -15,6 +15,7 @@ import io.ktor.http.contentLength
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -38,7 +39,9 @@ internal suspend fun downloadOfflineReserveTrack(
     speedLimiter: DownloadSpeedLimiter,
     onProgress: (Float) -> Unit,
     stagingFile: suspend () -> OfflineReserveStagingFile = ::createOfflineReserveStagingFile,
+    canContinue: () -> Boolean = { true },
 ): OfflineReserveDownload {
+    if (!canContinue()) throw CancellationException("Automatic download policy changed")
     check(!api.offlineMode) { "Offline mode" }
     val stream = api.streamUrl(track.id).getOrThrow()
     currentCoroutineContext().ensureActive()
@@ -58,6 +61,7 @@ internal suspend fun downloadOfflineReserveTrack(
             val chunk = ByteArray(32 * 1024)
             while (true) {
                 currentCoroutineContext().ensureActive()
+                if (!canContinue()) throw CancellationException("Automatic download policy changed")
                 val length = channel.readAvailable(chunk, 0, chunk.size)
                 if (length < 0) break
                 if (length == 0) continue
