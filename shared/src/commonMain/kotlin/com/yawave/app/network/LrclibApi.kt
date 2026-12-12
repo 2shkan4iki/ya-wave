@@ -160,7 +160,6 @@ class LrclibApi(
         album: String,
         durationMs: Long,
     ): Lyrics? {
-        if (!enabled) return null
         val cleanTitle = title.trim()
         val cleanArtists = artists.trim()
         if (cleanTitle.isEmpty()) return null

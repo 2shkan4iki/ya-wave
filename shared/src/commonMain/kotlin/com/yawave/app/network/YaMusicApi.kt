@@ -673,7 +673,9 @@ class YaMusicApi(
     /** Resolve stream URL and format label. Uses lossless when `quality == 0` and Plus is active. */
     suspend fun streamUrl(trackId: String, quality: Int = this.quality): Result<StreamUrl> = runCatching {
         if (quality == 0 && !hasPlusKnownFalse) {
-            val flac = runCatching { fileInfo(trackId, "lossless", "flac-mp4,flac") }.getOrNull()
+            val flac = runCatching { fileInfo(trackId, "lossless", "flac-mp4,flac") }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
             if (flac != null && flac.first.startsWith("flac")) {
                 return@runCatching StreamUrl(
                     url = flac.second,
@@ -689,6 +691,7 @@ class YaMusicApi(
     suspend fun mp3Url(trackId: String, quality: Int = this.quality): Result<StreamUrl> = runCatching {
         val legacy = runCatching { streamUrlLegacy(trackId, quality) }
         legacy.getOrElse { e1 ->
+            if (e1 is CancellationException) throw e1
 
             val preferredQuality = when (quality) {
                 0 -> "hq"
@@ -697,9 +700,11 @@ class YaMusicApi(
             }
             val preferredCodecs = if (quality == 2) "mp3,aac,he-aac" else "mp3,aac-mp4,aac"
             val primary = runCatching { fileInfo(trackId, preferredQuality, preferredCodecs) }
-            val (usedQuality, pair) = primary.map { preferredQuality to it }.getOrElse {
+            val (usedQuality, pair) = primary.map { preferredQuality to it }.getOrElse { ePrimary ->
+                if (ePrimary is CancellationException) throw ePrimary
                 val fallback = runCatching { fileInfo(trackId, "nq", "mp3,aac-mp4,aac,he-aac") }
                 "nq" to fallback.getOrElse { e2 ->
+                    if (e2 is CancellationException) throw e2
                     error("download-info: ${e1.message}; get-file-info: ${e2.message}")
                 }
             }

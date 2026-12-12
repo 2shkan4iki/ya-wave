@@ -12,27 +12,32 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WaveHistoryTest {
-    private fun waveApi(beforeBatch: suspend () -> Unit = {}): YaMusicApi {
+    private fun waveApi(dispatcher: CoroutineDispatcher, beforeBatch: suspend () -> Unit = {}): YaMusicApi {
         var batch = 0
-        return YaMusicApi(HttpClient(MockEngine { request ->
-            val body = if (request.url.encodedPath.endsWith("/rotor/session/history-session/tracks")) {
-                beforeBatch()
-                batch++
-                val sequence = (0..3).joinToString {
-                    """{"track":{"id":"new-$batch-$it","title":"Next track","durationMs":180000}}"""
+        return YaMusicApi(HttpClient(MockEngine.create {
+            this.dispatcher = dispatcher
+            addHandler { request ->
+                val body = if (request.url.encodedPath.endsWith("/rotor/session/history-session/tracks")) {
+                    beforeBatch()
+                    batch++
+                    val sequence = (0..3).joinToString {
+                        """{"track":{"id":"new-$batch-$it","title":"Next track","durationMs":180000}}"""
+                    }
+                    """{"batchId":"b$batch","sequence":[$sequence]}"""
+                } else {
+                    """{"result":{}}"""
                 }
-                """{"batchId":"b$batch","sequence":[$sequence]}"""
-            } else {
-                """{"result":{}}"""
+                respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
             }
-            respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
         }))
     }
 
@@ -50,7 +55,7 @@ class WaveHistoryTest {
 
     @Test
     fun repeatedRefillsKeepOnly64PastTracksAndRetainBackNavigation() = runTest {
-        val api = waveApi()
+        val api = waveApi(StandardTestDispatcher(testScheduler))
         val store = AppStore(api = api, scope = backgroundScope)
         store.seedWave(historyTracks(), index = 98)
         try {
@@ -84,7 +89,7 @@ class WaveHistoryTest {
 
     @Test
     fun exhaustedWaveAdvancesToFirstNewTrackAfterHistoryIsTrimmed() = runTest {
-        val api = waveApi()
+        val api = waveApi(StandardTestDispatcher(testScheduler))
         val store = AppStore(api = api, scope = backgroundScope)
         store.seedWave(historyTracks(), index = 99)
         try {
@@ -105,7 +110,7 @@ class WaveHistoryTest {
 
     @Test
     fun shuffledRefillTrimsPlayedOrderAndKeepsCurrentPreviousAndUpcomingTracks() = runTest {
-        val api = waveApi()
+        val api = waveApi(StandardTestDispatcher(testScheduler))
         val store = AppStore(api = api, scope = backgroundScope)
         val queue = historyTracks()
         store.seedWave(queue, index = 1, order = queue.indices.reversed().toList())
@@ -133,7 +138,7 @@ class WaveHistoryTest {
 
     @Test
     fun exhaustedShuffledWaveAdvancesWithoutResettingShuffleHistory() = runTest {
-        val api = waveApi()
+        val api = waveApi(StandardTestDispatcher(testScheduler))
         val store = AppStore(api = api, scope = backgroundScope)
         val queue = historyTracks()
         store.seedWave(queue, index = 0, order = queue.indices.reversed().toList())
@@ -158,7 +163,7 @@ class WaveHistoryTest {
     fun refillUsesLatestPositionWhenListenerGoesBackWhileRequestIsInFlight() = runTest {
         val requested = CompletableDeferred<Unit>()
         val releaseBatch = CompletableDeferred<Unit>()
-        val api = waveApi {
+        val api = waveApi(StandardTestDispatcher(testScheduler)) {
             requested.complete(Unit)
             releaseBatch.await()
         }

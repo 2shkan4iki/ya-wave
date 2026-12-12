@@ -457,8 +457,10 @@ class YaMusicApiTest {
 
         val requestsBeforeDisabling = requests
         api.lrclib.enabled = false
-        assertNull(api.lrclib.fetch(track.id, track.title, track.artists, "", track.durationMs))
-        assertTrue(api.lyricsFor(track).getOrThrow().text.isEmpty())
+        assertEquals(plainLyrics, api.lrclib.fetch(track.id, track.title, track.artists, "", track.durationMs))
+        val uncached = track.copy(id = "uncached", title = "Uncached")
+        assertNull(api.lrclib.fetch(uncached.id, uncached.title, uncached.artists, "", uncached.durationMs))
+        assertTrue(api.lyricsFor(uncached).getOrThrow().text.isEmpty())
         assertEquals(requestsBeforeDisabling, requests)
     }
 
