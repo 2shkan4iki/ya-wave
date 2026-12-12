@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -283,11 +284,24 @@ fun DesktopNavbar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (collapsed) Arrangement.Center else Arrangement.Start,
                 ) {
-                    YaIcon(
-                        icon = if (selected) section.selectedIcon else section.icon,
-                        size = 24.dp,
-                        tint = itemColor,
-                    )
+                    if (section.route == AppRoute.Wave) {
+                        Box(
+                            modifier = Modifier.size(24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            YaWaveLogoMark(
+                                size = 32.dp,
+                                modifier = Modifier.requiredSize(32.dp),
+                                tint = itemColor,
+                            )
+                        }
+                    } else {
+                        YaIcon(
+                            icon = if (selected) section.selectedIcon else section.icon,
+                            size = 24.dp,
+                            tint = itemColor,
+                        )
+                    }
                     if (!collapsed) {
                         Spacer(Modifier.width(12.dp))
                         Text(
@@ -603,12 +617,25 @@ fun MobileNavbar(
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                YaIcon(
-                    icon = if (selected) section.selectedIcon else section.icon,
-                    size = 22.dp,
-                    tint = iconTint,
-                    modifier = Modifier.scale(iconScale),
-                )
+                if (section.route == AppRoute.Wave) {
+                    Box(
+                        modifier = Modifier.size(22.dp).scale(iconScale),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        YaWaveLogoMark(
+                            size = 28.dp,
+                            modifier = Modifier.requiredSize(28.dp),
+                            tint = iconTint,
+                        )
+                    }
+                } else {
+                    YaIcon(
+                        icon = if (selected) section.selectedIcon else section.icon,
+                        size = 22.dp,
+                        tint = iconTint,
+                        modifier = Modifier.scale(iconScale),
+                    )
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = section.label,
