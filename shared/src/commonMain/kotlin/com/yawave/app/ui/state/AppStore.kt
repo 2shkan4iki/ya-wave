@@ -2616,18 +2616,21 @@ class AppStore(
 
     private fun persistPendingDownloadQueue() {
         val remaining = buildList {
-            addAll(activeDownloadTracks.values)
+            addAll(activeDownloadRequests.values)
             addAll(offlineDownloadQueue)
-        }.filter { it.id.isNotBlank() && !OfflineMusicStore.isDownloaded(it.id) }
-            .distinctBy { it.id }
-        OfflineCollectionsStore.savePendingTracks(remaining)
+        }.filter { it.track.id.isNotBlank() && !OfflineMusicStore.isDownloaded(it.track.id) }
+            .distinctBy { it.track.id }
+        OfflineCollectionsStore.savePendingTracks(
+            tracks = remaining.map { it.track },
+            automaticTrackIds = remaining.filter { it.automatic }.mapTo(HashSet()) { it.track.id },
+        )
     }
 
     fun resumePendingOfflineDownloads() {
         if (!_state.value.networkAvailable || _state.value.uid.isBlank()) return
-        val persisted = OfflineCollectionsStore.loadPendingTracks()
+        val persisted = OfflineCollectionsStore.load().pendingTracks
         if (persisted.isEmpty()) return
-        val alreadyQueued = offlineDownloadQueue.mapTo(HashSet()) { it.id }
+        val alreadyQueued = offlineDownloadQueue.mapTo(HashSet()) { it.track.id }
         val toResume = persisted.filter { t ->
             t.id.isNotBlank() &&
                     !OfflineMusicStore.isDownloaded(t.id) &&
@@ -2640,13 +2643,14 @@ class AppStore(
             }
             return
         }
-        toResume.forEach(offlineDownloadQueue::addLast)
+        toResume.forEach { offlineDownloadQueue.addLast(OfflineDownloadRequest(it.toTrack(), it.automatic)) }
+        offlineBatchHasManualDownloads = offlineBatchHasManualDownloads || toResume.any { !it.automatic }
         offlineBatchTotal += toResume.size
         pumpOfflineDownloads()
     }
 
     fun cancelAllOfflineDownloads() {
-        val allIds = (activeDownloadJobs.keys + offlineDownloadQueue.map { it.id }).distinct()
+        val allIds = (activeDownloadJobs.keys + offlineDownloadQueue.map { it.track.id }).distinct()
         if (allIds.isNotEmpty()) {
             cancelDownloadsForTracks(allIds)
         } else {
@@ -2668,11 +2672,13 @@ class AppStore(
     }
 
     private fun markDownloadsManual(trackIds: Set<String>) {
-        val requests = offlineDownloadQueue + activeDownloadRequests.values
-        requests.filter { it.track.id in trackIds }.forEach {
+        val promoted = (offlineDownloadQueue + activeDownloadRequests.values)
+            .filter { it.automatic && it.track.id in trackIds }
+        promoted.forEach {
             it.automatic = false
             offlineBatchHasManualDownloads = true
         }
+        if (promoted.isNotEmpty()) persistPendingDownloadQueue()
         OfflineMusicStore.loadIndex().filter { it.id in trackIds && it.isAutoDownloaded }.forEach {
             OfflineMusicStore.updateTrackMetadata(it.copy(isAutoDownloaded = false))
         }
@@ -2902,7 +2908,7 @@ class AppStore(
         if (removed) {
             showToast(strings.offlineRemovedToast)
         }
-        if (cancelledJob) {
+        if (removedFromQueue || cancelledJob) {
             pumpOfflineDownloads()
         }
     }

@@ -154,6 +154,7 @@ data class OfflinePendingTrack(
     val cover: String? = null,
     val durationMs: Long = 0L,
     val explicit: Boolean = false,
+    val automatic: Boolean = false,
 ) {
     fun toTrack(): Track {
         val list = if (artistNames.isNotEmpty()) {
@@ -179,7 +180,7 @@ data class OfflinePendingTrack(
     }
 
     companion object {
-        fun fromTrack(track: Track): OfflinePendingTrack = OfflinePendingTrack(
+        fun fromTrack(track: Track, automatic: Boolean = false): OfflinePendingTrack = OfflinePendingTrack(
             id = track.id,
             title = track.title,
             artists = track.artists.ifBlank { track.artistList.joinToString(", ") { it.name } },
@@ -190,6 +191,7 @@ data class OfflinePendingTrack(
             cover = track.cover,
             durationMs = track.durationMs,
             explicit = track.explicit,
+            automatic = automatic,
         )
     }
 }
@@ -249,11 +251,11 @@ object OfflineCollectionsStore {
     fun loadPendingTracks(): List<Track> =
         load().pendingTracks.filter { it.id.isNotBlank() }.map(OfflinePendingTrack::toTrack)
 
-    fun savePendingTracks(tracks: List<Track>) {
+    fun savePendingTracks(tracks: List<Track>, automaticTrackIds: Set<String> = emptySet()) {
         val current = load()
         val pending = tracks.filter { it.id.isNotBlank() }
             .distinctBy { it.id }
-            .map(OfflinePendingTrack::fromTrack)
+            .map { OfflinePendingTrack.fromTrack(it, automatic = it.id in automaticTrackIds) }
         if (current.pendingTracks == pending) return
         save(current.copy(pendingTracks = pending))
     }
