@@ -515,24 +515,25 @@ class MobileLayoutLogicTest {
 
     @Test
     fun miniPlayerTintColorIsTranslucentAndTintedByTrackColor() {
+        val expectedAlpha = 219f / 255f // 86% opacity rounded to 8-bit sRGB alpha.
         val fallback = Color(0xFF1E1E20)
         val noColorDark = miniPlayerTintColor(null, fallback, isDark = true)
-        assertEquals(0.96f, noColorDark.alpha, 0.001f)
+        assertEquals(expectedAlpha, noColorDark.alpha, 0.001f)
         val noColorLight = miniPlayerTintColor(null, fallback, isDark = false)
-        assertEquals(0.96f, noColorLight.alpha, 0.001f)
+        assertEquals(expectedAlpha, noColorLight.alpha, 0.001f)
 
         val redTrackDark = miniPlayerTintColor(RgbColor(220, 40, 40), fallback, isDark = true)
-        assertEquals(0.96f, redTrackDark.alpha, 0.001f)
+        assertEquals(expectedAlpha, redTrackDark.alpha, 0.001f)
         assertTrue(redTrackDark.red > redTrackDark.blue && redTrackDark.red > redTrackDark.green)
 
         val blueTrackLight = miniPlayerTintColor(RgbColor(30, 80, 230), fallback, isDark = false)
-        assertEquals(0.96f, blueTrackLight.alpha, 0.001f)
+        assertEquals(expectedAlpha, blueTrackLight.alpha, 0.001f)
         assertTrue(blueTrackLight.blue > blueTrackLight.red)
         assertTrue(blueTrackLight.red > 0.7f, "Light theme tint should stay bright for dark text contrast")
 
         // Achromatic / grayscale covers must remain neutral (no artificial red tint at h=0)
         val grayTrackDark = miniPlayerTintColor(RgbColor(30, 30, 30), fallback, isDark = true)
-        assertEquals(0.96f, grayTrackDark.alpha, 0.001f)
+        assertEquals(expectedAlpha, grayTrackDark.alpha, 0.001f)
         assertTrue(abs(grayTrackDark.red - grayTrackDark.green) < 0.01f, "Expected neutral gray, got $grayTrackDark")
         assertTrue(abs(grayTrackDark.green - grayTrackDark.blue) < 0.01f, "Expected neutral gray, got $grayTrackDark")
 

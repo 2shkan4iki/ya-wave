@@ -1,7 +1,5 @@
 package com.yawave.app.ui.shell
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -110,34 +108,11 @@ fun MobileTopBar(
     val isWave = route is AppRoute.Wave
     val isTopLevel = isMobileTopLevelRoute(route)
 
-    val isTransparent = isWave || (controller.transparentBackground && !controller.searchExpanded)
-    val bgAlpha by animateFloatAsState(
-        targetValue = if (isTransparent) 0f else 0.86f,
-        animationSpec = tween(durationMillis = 180),
-        label = "mobileTopBarBgAlpha",
-    )
-
     var moreMenuOpen by remember(route) { mutableStateOf(false) }
 
     val baseBg = colors.backgroundColorPrimaryEnabledContent
-    val bgBrush = if (bgAlpha > 0.01f) {
-        Brush.verticalGradient(
-            listOf(
-                baseBg.copy(alpha = (bgAlpha + 0.08f).coerceAtMost(0.95f)),
-                baseBg.copy(alpha = (bgAlpha * 0.88f).coerceAtMost(0.88f)),
-            ),
-        )
-    } else {
-        Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
-    }
-
-    val useLightOverlayIcons = isTransparent && controller.lightIconsOnTransparent
-    val iconTint = if (useLightOverlayIcons) Color.White else colors.controlsColorPrimaryTextEnabledVariant
-    val buttonBg = when {
-        useLightOverlayIcons -> Color.Black.copy(alpha = 0.28f)
-        isTransparent -> colors.backgroundColorPrimaryEnabledContent.copy(alpha = 0.72f)
-        else -> Color.Transparent
-    }
+    val iconTint = colors.controlsColorPrimaryTextEnabledVariant
+    val buttonBg = Color.Transparent
     val searchFocusRequester = remember { FocusRequester() }
     val activeSearch = controller.searchConfig
     LaunchedEffect(controller.searchExpanded, activeSearch != null) {
@@ -149,7 +124,7 @@ fun MobileTopBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(bgBrush)
+            .background(baseBg)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
     ) {
         Row(
