@@ -280,9 +280,18 @@ internal fun resolvePlaylistAuthor(
 internal fun formatPlaylistSubtitle(
     author: String,
     tracksLabel: String,
-): String = listOf(author.trim(), tracksLabel.trim())
-    .filter { it.isNotEmpty() }
-    .joinToString(" · ")
+): String {
+    val cleanAuthor = author.trim()
+    val nonBreakingTracks = tracksLabel.trim()
+        .replace('\u2008', '\u202F')
+        .replace('\u2009', '\u202F')
+        .replace(' ', '\u00A0')
+    return when {
+        cleanAuthor.isNotEmpty() && nonBreakingTracks.isNotEmpty() -> "$cleanAuthor\u00A0· $nonBreakingTracks"
+        cleanAuthor.isNotEmpty() -> cleanAuthor
+        else -> nonBreakingTracks
+    }
+}
 
 @Composable
 fun CardTile(

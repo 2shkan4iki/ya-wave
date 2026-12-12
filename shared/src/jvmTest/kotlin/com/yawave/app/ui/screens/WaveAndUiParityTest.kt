@@ -632,8 +632,8 @@ class WaveAndUiParityTest {
         )
         assertEquals("Kirill", likesAuthor)
         assertEquals(
-            "Kirill · 1 556 треков",
-            com.yawave.app.ui.components.formatPlaylistSubtitle(likesAuthor, "1 556 треков"),
+            "Kirill\u00A0· 1\u202F556\u00A0треков",
+            com.yawave.app.ui.components.formatPlaylistSubtitle(likesAuthor, "1\u2008556 треков"),
         )
 
         val foreignAuthor = com.yawave.app.ui.components.resolvePlaylistAuthor(
@@ -643,6 +643,11 @@ class WaveAndUiParityTest {
             accountName = "Kirill",
         )
         assertEquals("Дмитрий Тархановский", foreignAuthor)
+        assertEquals(
+            "Дмитрий Тархановский\u00A0· 1\u202F556\u00A0треков",
+            com.yawave.app.ui.components.formatPlaylistSubtitle(foreignAuthor, "1\u2008556 треков"),
+        )
+
         val foreignLikesNoOwner = com.yawave.app.ui.components.resolvePlaylistAuthor(
             owner = "",
             target = "playlist:999:3",
@@ -652,8 +657,8 @@ class WaveAndUiParityTest {
         )
         assertEquals("", foreignLikesNoOwner, "Another user's 'Мне нравится' must never fall back to current user's name")
         assertEquals(
-            "1 556 треков",
-            com.yawave.app.ui.components.formatPlaylistSubtitle(foreignLikesNoOwner, "1 556 треков"),
+            "1\u202F556\u00A0треков",
+            com.yawave.app.ui.components.formatPlaylistSubtitle(foreignLikesNoOwner, "1\u2008556 треков"),
         )
     }
 }
