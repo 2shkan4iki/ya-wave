@@ -172,6 +172,43 @@ private fun MobileOfflineHubScreen(
 
     val trimmedQuery = searchQuery.trim()
     val isSearching = trimmedQuery.isNotEmpty()
+    val matchingTracks = remember(sortedMetas, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) {
+            emptyList()
+        } else {
+            sortedMetas
+                .filter { matchesTrackQuery(it, trimmedQuery) }
+                .map(OfflineTrackMeta::toTrack)
+        }
+    }
+    val matchingPlaylists = remember(state.downloadedPlaylists, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) {
+            emptyList()
+        } else {
+            state.downloadedPlaylists.filter {
+                it.title.contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+    }
+    val matchingAlbums = remember(state.downloadedAlbums, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) {
+            emptyList()
+        } else {
+            state.downloadedAlbums.filter {
+                it.title.contains(trimmedQuery, ignoreCase = true) ||
+                    it.artists.contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+    }
+    val matchingArtists = remember(state.downloadedArtists, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) {
+            emptyList()
+        } else {
+            state.downloadedArtists.filter {
+                it.name.contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+    }
 
     LazyColumn(
         state = listState,
@@ -200,20 +237,6 @@ private fun MobileOfflineHubScreen(
         }
 
         if (isSearching) {
-            val matchingTracks = sortedMetas
-                .filter { matchesTrackQuery(it, trimmedQuery) }
-                .map(OfflineTrackMeta::toTrack)
-            val matchingPlaylists = state.downloadedPlaylists.filter {
-                it.title.contains(trimmedQuery, ignoreCase = true)
-            }
-            val matchingAlbums = state.downloadedAlbums.filter {
-                it.title.contains(trimmedQuery, ignoreCase = true) ||
-                    it.artists.contains(trimmedQuery, ignoreCase = true)
-            }
-            val matchingArtists = state.downloadedArtists.filter {
-                it.name.contains(trimmedQuery, ignoreCase = true)
-            }
-
             if (matchingTracks.isEmpty() && matchingPlaylists.isEmpty() && matchingAlbums.isEmpty() && matchingArtists.isEmpty()) {
                 item(key = "search_empty") {
                     Text(
@@ -448,7 +471,10 @@ private fun OfflineHubTracksColumns(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            itemsIndexed(columns) { colIdx, colTracks ->
+            itemsIndexed(
+                items = columns,
+                key = { colIdx, colTracks -> colTracks.firstOrNull()?.id ?: colIdx },
+            ) { colIdx, colTracks ->
                 Column(
                     modifier = Modifier.width(columnWidth),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1287,12 +1313,14 @@ private fun OfflineArtistRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.width(8.dp))
-        YaIcon(
-            icon = YaIconId.ArrowRight,
-            size = 16.dp,
-            tint = colors.controlsColorPrimaryTextEnabled,
-        )
+        if (artist.id.isNotBlank()) {
+            Spacer(Modifier.width(8.dp))
+            YaIcon(
+                icon = YaIconId.ArrowRight,
+                size = 16.dp,
+                tint = colors.controlsColorPrimaryTextEnabled,
+            )
+        }
     }
 }
 

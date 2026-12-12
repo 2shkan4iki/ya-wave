@@ -42,6 +42,7 @@ internal class LibraryController(
             if (currentlyLiked) next.remove(track.id) else next.add(track.id)
             st.copy(likedTrackIds = next)
         }
+        store.rebuildDownloadedPlaylistsForLikes()
         if (uid.isNotEmpty()) {
             store.scope.launch {
                 store.api.like(uid, track.fullId(), remove = currentlyLiked).onFailure {
@@ -50,6 +51,7 @@ internal class LibraryController(
                         if (currentlyLiked) revert.add(track.id) else revert.remove(track.id)
                         st.copy(likedTrackIds = revert)
                     }
+                    store.rebuildDownloadedPlaylistsForLikes()
                 }
             }
         }

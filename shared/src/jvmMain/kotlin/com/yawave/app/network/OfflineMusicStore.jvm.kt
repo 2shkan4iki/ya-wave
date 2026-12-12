@@ -9,6 +9,7 @@ import kotlin.concurrent.Volatile
 
 actual object OfflineMusicStore {
     private const val INDEX_FILE = "index.json"
+    private const val COLLECTIONS_FILE = "offline_collections.json"
     private val lock = Any()
     private val metaById = ConcurrentHashMap<String, OfflineTrackMeta>()
 
@@ -26,6 +27,8 @@ actual object OfflineMusicStore {
     internal fun tracksDir(base: Path = baseDir()): Path = base.resolve("tracks")
 
     private fun indexFile(base: Path = baseDir()): Path = base.resolve(INDEX_FILE)
+
+    private fun collectionsFile(base: Path = baseDir()): Path = base.resolve(COLLECTIONS_FILE)
 
     private fun ensureLoaded(base: Path = baseDir()) {
         if (loaded) return
@@ -121,12 +124,16 @@ actual object OfflineMusicStore {
         val base = baseDir()
         val tDir = tracksDir(base)
         return synchronized(lock) {
-            val hadAny = metaById.isNotEmpty()
+            val colFile = collectionsFile(base)
+            val colTmp = base.resolve("$COLLECTIONS_FILE.tmp")
+            val hadAny = metaById.isNotEmpty() || Files.isRegularFile(colFile)
             metaById.values.forEach { entry ->
                 runCatching { Files.deleteIfExists(tDir.resolve(entry.fileName)) }
             }
             metaById.clear()
             runCatching { persistIndexLocked(base) }
+            runCatching { Files.deleteIfExists(colTmp) }
+            runCatching { Files.deleteIfExists(colFile) }
             hadAny
         }
     }
@@ -134,5 +141,29 @@ actual object OfflineMusicStore {
     actual fun totalSizeBytes(): Long {
         ensureLoaded()
         return metaById.values.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+    }
+
+    actual fun readCollectionsJson(): String? = synchronized(lock) {
+        val file = collectionsFile()
+        if (!Files.isRegularFile(file)) return@synchronized null
+        runCatching { Files.readString(file) }.getOrNull()
+    }
+
+    actual fun writeCollectionsJson(raw: String): Boolean = synchronized(lock) {
+        runCatching {
+            val base = baseDir()
+            Files.createDirectories(base)
+            val file = collectionsFile(base)
+            val tmp = base.resolve("$COLLECTIONS_FILE.tmp")
+            Files.writeString(tmp, raw)
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            true
+        }.getOrDefault(false)
+    }
+
+    actual fun clearCollectionsJson(): Boolean = synchronized(lock) {
+        val base = baseDir()
+        runCatching { Files.deleteIfExists(base.resolve("$COLLECTIONS_FILE.tmp")) }
+        runCatching { Files.deleteIfExists(collectionsFile(base)) }.getOrDefault(false)
     }
 }

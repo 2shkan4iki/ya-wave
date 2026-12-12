@@ -281,14 +281,14 @@ fun ListPage(
             val cover = page.covers.firstOrNull { it.isNotBlank() }
                 ?: page.tracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
                 ?: ""
-            val isCreatedByUser = isLikes || page.isOwnPlaylist || (plUid.isNotBlank() && plUid == state.uid && pl?.generated != true)
+            val isCreatedByUser = isOwnLikes || page.isOwnPlaylist || (plUid.isNotBlank() && plUid == state.uid && pl?.generated != true)
             OfflinePlaylistMeta(
                 target = target,
                 title = page.title.ifBlank { if (isLikes) strings.likesTitle else strings.playlist },
                 uid = plUid,
                 kind = plKind,
                 cover = cover,
-                isLikes = isLikes,
+                isLikes = isOwnLikes,
                 isCreatedByUser = isCreatedByUser,
                 trackIds = page.tracks.map { it.id },
             )

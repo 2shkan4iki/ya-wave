@@ -366,6 +366,7 @@ class AppStore(
             scope.launch {
                 api.likedIds(uid).onSuccess { ids ->
                     _state.update { it.copy(likedTrackIds = ids.toSet()) }
+                    rebuildDownloadedPlaylistsForLikes()
                 }
             }
             scope.launch {
@@ -2333,6 +2334,24 @@ class AppStore(
                 downloadedArtists = artists,
                 offlineSizeBytes = totalBytes,
                 listPage = updatedListPage,
+            )
+        }
+    }
+
+    internal fun rebuildDownloadedPlaylistsForLikes() {
+        val current = _state.value
+        if (current.downloadedTrackMetas.isEmpty()) return
+        val savedPlaylists = OfflineCollectionsStore.load().playlists
+        val likesTitle = strings.likesTitle
+        _state.update { st ->
+            if (st.downloadedTrackMetas.isEmpty()) return@update st
+            st.copy(
+                downloadedPlaylists = buildDownloadedPlaylists(
+                    metas = st.downloadedTrackMetas,
+                    savedPlaylists = savedPlaylists,
+                    likedTrackIds = st.likedTrackIds,
+                    likesTitle = likesTitle,
+                ),
             )
         }
     }

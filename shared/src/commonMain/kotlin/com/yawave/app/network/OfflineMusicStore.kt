@@ -2,7 +2,6 @@ package com.yawave.app.network
 
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.Track
-import com.yawave.app.ui.assets.PlatformAssetStorage
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -111,14 +110,13 @@ data class OfflineArtistSummary(
 )
 
 object OfflineCollectionsStore {
-    private const val CACHE_KEY = "offline_collections.json"
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
 
     fun load(): OfflineCollectionsIndex {
-        val raw = runCatching { PlatformAssetStorage.readCached(CACHE_KEY)?.decodeToString() }.getOrNull()
+        val raw = runCatching { OfflineMusicStore.readCollectionsJson() }.getOrNull()
             ?: return OfflineCollectionsIndex()
         if (raw.isBlank()) return OfflineCollectionsIndex()
         return runCatching { json.decodeFromString<OfflineCollectionsIndex>(raw) }
@@ -128,7 +126,7 @@ object OfflineCollectionsStore {
     fun save(index: OfflineCollectionsIndex) {
         runCatching {
             val encoded = json.encodeToString(index)
-            PlatformAssetStorage.writeCached(CACHE_KEY, encoded.encodeToByteArray())
+            OfflineMusicStore.writeCollectionsJson(encoded)
         }
     }
 
@@ -147,7 +145,7 @@ object OfflineCollectionsStore {
     }
 
     fun clear() {
-        save(OfflineCollectionsIndex())
+        runCatching { OfflineMusicStore.clearCollectionsJson() }
     }
 }
 
@@ -168,6 +166,7 @@ fun buildDownloadedAlbums(
         val latestMs = activeIds.maxOf { metaById.getValue(it).savedAtMs }
         val firstMeta = metaById.getValue(activeIds.first())
         resultById[saved.id] = saved.copy(
+            title = saved.title.ifBlank { firstMeta.albumTitle.ifBlank { firstMeta.title } },
             artists = saved.artists.ifBlank { firstMeta.artists },
             year = saved.year ?: firstMeta.year,
             cover = saved.cover.ifBlank { firstMeta.cover.orEmpty() },
@@ -343,4 +342,7 @@ expect object OfflineMusicStore {
     fun removeTrack(trackId: String): Boolean
     fun clearAll(): Boolean
     fun totalSizeBytes(): Long
+    fun readCollectionsJson(): String?
+    fun writeCollectionsJson(raw: String): Boolean
+    fun clearCollectionsJson(): Boolean
 }

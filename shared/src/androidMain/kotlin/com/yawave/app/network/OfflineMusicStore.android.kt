@@ -6,6 +6,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 actual object OfflineMusicStore {
     private const val INDEX_FILE = "index.json"
+    private const val COLLECTIONS_FILE = "offline_collections.json"
     private val lock = Any()
     private val metaById = ConcurrentHashMap<String, OfflineTrackMeta>()
 
@@ -17,6 +18,8 @@ actual object OfflineMusicStore {
     private fun tracksDir(): File = File(baseDir(), "tracks").apply { mkdirs() }
 
     private fun indexFile(): File = File(baseDir(), INDEX_FILE)
+
+    private fun collectionsFile(): File = File(baseDir(), COLLECTIONS_FILE)
 
     private fun ensureLoaded() {
         if (loaded) return
@@ -108,12 +111,16 @@ actual object OfflineMusicStore {
         ensureLoaded()
         val tDir = tracksDir()
         return synchronized(lock) {
-            val hadAny = metaById.isNotEmpty()
+            val colFile = collectionsFile()
+            val colTmp = File(baseDir(), "$COLLECTIONS_FILE.tmp")
+            val hadAny = metaById.isNotEmpty() || colFile.isFile
             metaById.values.forEach { entry ->
                 runCatching { File(tDir, entry.fileName).delete() }
             }
             metaById.clear()
             runCatching { persistIndexLocked() }
+            runCatching { colTmp.delete() }
+            runCatching { colFile.delete() }
             hadAny
         }
     }
@@ -121,5 +128,32 @@ actual object OfflineMusicStore {
     actual fun totalSizeBytes(): Long {
         ensureLoaded()
         return metaById.values.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+    }
+
+    actual fun readCollectionsJson(): String? = synchronized(lock) {
+        val file = collectionsFile()
+        if (!file.isFile) return@synchronized null
+        runCatching { file.readText() }.getOrNull()
+    }
+
+    actual fun writeCollectionsJson(raw: String): Boolean = synchronized(lock) {
+        runCatching {
+            val dir = baseDir()
+            val file = collectionsFile()
+            val tmp = File(dir, "$COLLECTIONS_FILE.tmp")
+            tmp.writeText(raw)
+            if (!tmp.renameTo(file)) {
+                file.writeText(raw)
+                tmp.delete()
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    actual fun clearCollectionsJson(): Boolean = synchronized(lock) {
+        val file = collectionsFile()
+        val tmp = File(baseDir(), "$COLLECTIONS_FILE.tmp")
+        runCatching { tmp.delete() }
+        if (!file.exists()) false else runCatching { file.delete() }.getOrDefault(false)
     }
 }

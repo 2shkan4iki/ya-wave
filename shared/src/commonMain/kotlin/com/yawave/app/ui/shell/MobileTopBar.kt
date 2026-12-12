@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -268,7 +269,9 @@ fun MobileTopBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (!controller.searchExpanded) {
-                    controller.trailingAction?.invoke(iconTint, buttonBg)
+                    key(route) {
+                        controller.trailingAction?.invoke(iconTint, buttonBg)
+                    }
                 }
 
                 MobileTopBarIconButton(

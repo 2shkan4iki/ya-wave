@@ -488,7 +488,8 @@ internal class PagesController(
     private fun tryLoadOfflineLikesListPage(target: String): Boolean {
         val st = store._state.value
         val byId = st.downloadedTracks.associateBy { it.id }
-        val offlinePl = st.downloadedPlaylists.firstOrNull { it.isLikes || it.target == "likes" }
+        val offlinePl = st.downloadedPlaylists.firstOrNull { it.target == "likes" }
+            ?: st.downloadedPlaylists.firstOrNull { it.isLikes }
         val offlineTracks = offlinePl?.trackIds?.mapNotNull { byId[it] }?.takeIf { it.isNotEmpty() }
             ?: st.downloadedTracks.filter { it.id in st.likedTrackIds }
         if (offlineTracks.isEmpty()) return false
@@ -566,7 +567,12 @@ internal class PagesController(
     ): Boolean {
         val st = store._state.value
         val offlinePl = st.downloadedPlaylists.firstOrNull { it.target == target }
-            ?: if (pKind == "3") st.downloadedPlaylists.firstOrNull { it.isLikes || it.target == "likes" } else null
+            ?: if (pKind == "3") {
+                st.downloadedPlaylists.firstOrNull { it.target == "likes" }
+                    ?: st.downloadedPlaylists.firstOrNull { it.isLikes }
+            } else {
+                null
+            }
         val byId = st.downloadedTracks.associateBy { it.id }
         val offlineTracks = offlinePl?.trackIds?.mapNotNull { byId[it] }.orEmpty()
         if (offlineTracks.isEmpty()) return false
