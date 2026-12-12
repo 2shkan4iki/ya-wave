@@ -83,7 +83,7 @@ actual object PlatformUpdateInstaller {
                 exitProcess(0)
             }
             isWindows && finalFile.name.endsWith(".exe", ignoreCase = true) -> {
-                ProcessBuilder(finalFile.absolutePath).start()
+                ProcessBuilder(finalFile.absolutePath, "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS").start()
                 exitProcess(0)
             }
             isLinux && finalFile.name.endsWith(".AppImage", ignoreCase = true) -> {

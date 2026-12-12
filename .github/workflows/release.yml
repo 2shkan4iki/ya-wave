@@ -83,24 +83,46 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Windows MSI and EXE installers
+      - name: Build Windows MSI and distributable app image
         shell: bash
         run: |
-          ./gradlew :desktopApp:packageMsi :desktopApp:packageExe \
+          ./gradlew :desktopApp:packageMsi :desktopApp:createDistributable \
             -PappVersion="${{ needs.prepare.outputs.version_name }}" \
             -PappVersionCode="${{ needs.prepare.outputs.version_code }}" \
             --no-daemon
 
-      - name: Collect Windows artifacts
+      - name: Build Windows EXE installer (Inno Setup) and collect artifacts
         shell: bash
         run: |
           mkdir -p dist/windows
+          DIST_DIR="$(find desktopApp/build/compose/binaries/main/app -mindepth 1 -maxdepth 1 -type d | head -n1)"
+          test -d "$DIST_DIR"
+
+          ISCC_BIN=""
+          if command -v iscc >/dev/null 2>&1; then
+            ISCC_BIN="$(command -v iscc)"
+          elif [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ]; then
+            ISCC_BIN="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          elif [ -x "/c/Program Files/Inno Setup 6/ISCC.exe" ]; then
+            ISCC_BIN="/c/Program Files/Inno Setup 6/ISCC.exe"
+          else
+            choco install innosetup -y --no-progress
+            ISCC_BIN="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          fi
+
+          WIN_DIST_DIR="$(cygpath -w "$PWD/$DIST_DIR")"
+          WIN_OUT_DIR="$(cygpath -w "$PWD/dist/windows")"
+          "$ISCC_BIN" \
+            "/DAppVersion=${{ needs.prepare.outputs.version_name }}" \
+            "/DSourceDir=$WIN_DIST_DIR" \
+            "/DOutputDir=$WIN_OUT_DIR" \
+            "/DOutputBaseFilename=ya-wave-${{ needs.prepare.outputs.safe_version }}-windows-x64" \
+            packaging/windows/yawave.iss
+
           MSI_FILE="$(find desktopApp/build/compose/binaries -type f -name '*.msi' | head -n1)"
-          EXE_FILE="$(find desktopApp/build/compose/binaries -type f -name '*.exe' | head -n1)"
           test -f "$MSI_FILE"
-          test -f "$EXE_FILE"
           cp "$MSI_FILE" "dist/windows/ya-wave-${{ needs.prepare.outputs.safe_version }}-windows-x64.msi"
-          cp "$EXE_FILE" "dist/windows/ya-wave-${{ needs.prepare.outputs.safe_version }}-windows-x64.exe"
+          test -f "dist/windows/ya-wave-${{ needs.prepare.outputs.safe_version }}-windows-x64.exe"
           ls -lh dist/windows
 
       - name: Upload Windows artifacts
