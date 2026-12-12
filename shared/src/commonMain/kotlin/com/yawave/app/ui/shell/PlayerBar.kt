@@ -1,7 +1,6 @@
 package com.yawave.app.ui.shell
 
 import androidx.compose.animation.AnimatedContent
-import com.yawave.app.ui.i18n.LocalStrings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -22,6 +21,9 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,16 +47,6 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import com.yawave.app.ui.components.ArtistClickAction
-import com.yawave.app.ui.components.ArtistPickerMenu
-import com.yawave.app.ui.components.YaAnchoredPopup
-import com.yawave.app.ui.components.YaVerticalVolumeSlider
-import com.yawave.app.ui.components.resolveTrackArtistClick
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +61,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -84,32 +78,36 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlin.math.roundToInt
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AiBadge
+import com.yawave.app.ui.components.ArtistClickAction
+import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
-import com.yawave.app.ui.components.nextHoverState
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
-import com.yawave.app.ui.components.SoundSettingsDropdown
 import com.yawave.app.ui.components.TrackDropdownMenu
-import com.yawave.app.ui.components.YaCircleButton
+import com.yawave.app.ui.components.YaAnchoredPopup
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaIconButton
+import com.yawave.app.ui.components.YaVerticalVolumeSlider
+import com.yawave.app.ui.components.nextHoverState
+import com.yawave.app.ui.components.resolveTrackArtistClick
+import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.theme.RgbColor
 import com.yawave.app.ui.theme.WavePalette
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun DesktopPlayerBar(

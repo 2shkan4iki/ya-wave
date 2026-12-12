@@ -1,7 +1,6 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
-import com.yawave.app.ui.i18n.LocalStrings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,6 +20,7 @@ import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.TrackRow
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.state.ActiveModal

@@ -1,6 +1,5 @@
 package com.yawave.app.audio
 
-import kotlinx.serialization.Serializable
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -8,6 +7,7 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.tanh
 import kotlin.math.withSign
+import kotlinx.serialization.Serializable
 
 /**
  * 10-band equalizer with preamp and soft limiter.

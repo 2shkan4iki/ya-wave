@@ -6,6 +6,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.yawave.app.Platform
 import com.yawave.app.network.ClipsApi
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.HttpClientFactory
@@ -14,7 +15,6 @@ import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.artistFull
 import com.yawave.app.network.collection
 import com.yawave.app.network.collectionLikes
-import com.yawave.app.Platform
 import com.yawave.app.network.model.Artist
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.TopArtist
@@ -30,7 +30,6 @@ import com.yawave.app.ui.shell.MobileTopBarSearchConfig
 import com.yawave.app.ui.shell.SLEEP_TIMER_MAX_MINUTES
 import com.yawave.app.ui.shell.SleepTimerSheetAction
 import com.yawave.app.ui.shell.TrackSwipeDirection
-import com.yawave.app.ui.shell.shouldDismissFullscreenPlayerDrag
 import com.yawave.app.ui.shell.buildPlatformMediaMetadata
 import com.yawave.app.ui.shell.computeSleepTimerDialGeometry
 import com.yawave.app.ui.shell.computeSplashStageSize
@@ -46,6 +45,7 @@ import com.yawave.app.ui.shell.miniPlayerTintColor
 import com.yawave.app.ui.shell.resolveMobileLyricsDisplayMode
 import com.yawave.app.ui.shell.resolveSleepTimerButtonAction
 import com.yawave.app.ui.shell.resolveTrackSwipeDirection
+import com.yawave.app.ui.shell.shouldDismissFullscreenPlayerDrag
 import com.yawave.app.ui.shell.shouldTriggerSwipeBack
 import com.yawave.app.ui.shell.sleepTimerAdvanceMinutes
 import com.yawave.app.ui.shell.sleepTimerDragStartMinutes
@@ -64,12 +64,12 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
-import kotlinx.coroutines.test.runTest
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
 
 class MobileLayoutLogicTest {
 

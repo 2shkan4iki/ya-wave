@@ -3,8 +3,6 @@ package com.yawave.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import com.yawave.app.ui.components.LocalSloplessAiTrackIds
-import com.yawave.app.ui.components.YaSpinner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -36,6 +34,8 @@ import com.yawave.app.ui.LoginScreen
 import com.yawave.app.ui.assets.AssetStore
 import com.yawave.app.ui.assets.LocalSpriteSheet
 import com.yawave.app.ui.assets.createYaWaveImageLoader
+import com.yawave.app.ui.components.LocalSloplessAiTrackIds
+import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.stringsForLang
 import com.yawave.app.ui.screens.ArtistPage

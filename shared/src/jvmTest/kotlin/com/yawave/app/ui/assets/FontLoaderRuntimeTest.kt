@@ -3,7 +3,6 @@ package com.yawave.app.ui.assets
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.yawave.app.network.HttpClientFactory
-import kotlinx.coroutines.test.runTest
 import java.awt.Font as AwtFont
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -15,6 +14,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
 
 class FontLoaderRuntimeTest {
 

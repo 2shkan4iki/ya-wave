@@ -1,7 +1,6 @@
 package com.yawave.app.ui.shell
 
 import androidx.compose.animation.AnimatedContent
-import com.yawave.app.ui.i18n.LocalStrings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -66,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -77,16 +77,18 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.ArtistFull
@@ -108,21 +110,19 @@ import com.yawave.app.ui.components.rememberAuraClock
 import com.yawave.app.ui.components.rememberBeatLevel
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.layout.ContentScale
-import coil3.compose.AsyncImage
+import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.theme.RgbColor
 import com.yawave.app.ui.theme.WavePalette
 import com.yawave.app.ui.theme.YaWaveTheme
-import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 enum class LyricsPhase {
     Waiting,

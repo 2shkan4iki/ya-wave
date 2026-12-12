@@ -1,8 +1,6 @@
 package com.yawave.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import com.yawave.app.ui.i18n.LocalStrings
-import com.yawave.app.ui.shell.LocalIsMobileLayout
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -58,7 +56,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -70,6 +67,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.Fmt
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.launch
 

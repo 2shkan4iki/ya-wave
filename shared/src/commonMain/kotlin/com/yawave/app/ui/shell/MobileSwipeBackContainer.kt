@@ -44,11 +44,11 @@ import androidx.compose.ui.unit.dp
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.theme.YaWaveTheme
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal const val MOBILE_SWIPE_BACK_EDGE_DP = 28f
 internal const val MOBILE_SWIPE_BACK_DISTANCE_FRACTION = 0.28f

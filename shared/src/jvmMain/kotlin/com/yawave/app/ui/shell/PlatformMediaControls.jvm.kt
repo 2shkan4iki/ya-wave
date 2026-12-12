@@ -12,16 +12,16 @@ import androidx.compose.runtime.setValue
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.SystemMediaAction
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.withContext
 import java.awt.AWTEvent
 import java.awt.GraphicsEnvironment
 import java.awt.Toolkit
 import java.awt.event.AWTEventListener
 import java.awt.event.KeyEvent
 import javax.swing.SwingUtilities
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 
 /**
  * Maps raw AWT KeyEvent media key codes that Compose Desktop may not bind directly to `Key.Media*`.

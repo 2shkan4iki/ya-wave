@@ -19,7 +19,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.yawave.app.network.JsonParsers
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.lyricsFor
@@ -43,8 +42,6 @@ import com.yawave.app.ui.screens.shortestWheelTarget
 import com.yawave.app.ui.screens.wheelRetargetSpec
 import com.yawave.app.ui.screens.wheelScrollDurationMs
 import com.yawave.app.ui.shell.AppShell
-import com.yawave.app.ui.shell.DesktopNavbar
-import com.yawave.app.ui.shell.DesktopPlayerBar
 import com.yawave.app.ui.shell.FullscreenPlayer
 import com.yawave.app.ui.shell.MiniPlayer
 import com.yawave.app.ui.shell.MobileNavbar
@@ -65,17 +62,17 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class AnimationsAndLyricsFixesTest {

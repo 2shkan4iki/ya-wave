@@ -4,7 +4,6 @@ import androidx.compose.ui.graphics.Color
 import com.yawave.app.network.JsonParsers
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.SyncLine
-import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.PlayerSidePanel
@@ -15,13 +14,13 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 
 class FullscreenLyricsAndTintTest {
 

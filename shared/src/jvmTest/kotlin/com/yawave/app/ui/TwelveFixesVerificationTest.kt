@@ -15,7 +15,6 @@ import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.Pin
-import com.yawave.app.network.model.SearchResult
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.WheelItem
 import com.yawave.app.ui.assets.LocalSpriteSheet
@@ -36,7 +35,6 @@ import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.ArtistPageUiState
 import com.yawave.app.ui.state.ListPageUiState
 import com.yawave.app.ui.state.PlayerUiState
-import com.yawave.app.ui.state.SearchUiState
 import com.yawave.app.ui.state.TrackInfoPanelUiState
 import com.yawave.app.ui.state.WaveUiState
 import com.yawave.app.ui.theme.YaWaveTheme
@@ -49,6 +47,12 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -59,12 +63,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class TwelveFixesVerificationTest {

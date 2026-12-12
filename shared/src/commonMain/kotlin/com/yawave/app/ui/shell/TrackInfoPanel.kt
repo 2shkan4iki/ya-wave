@@ -1,7 +1,6 @@
 package com.yawave.app.ui.shell
 
 import androidx.compose.animation.animateColorAsState
-import com.yawave.app.ui.i18n.LocalStrings
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -35,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -49,7 +47,6 @@ import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.ArtistClickAction
 import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.CoverImage
-import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.components.ExplicitMark
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
@@ -58,6 +55,8 @@ import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaIconButton
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.resolveTrackArtistClick
+import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.TrackInfoPanelUiState
 import com.yawave.app.ui.theme.YaWaveTheme
 

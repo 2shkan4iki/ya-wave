@@ -3,9 +3,9 @@ package com.yawave.app.network
 import com.yawave.app.auth.createTokenStorage
 import com.yawave.app.network.model.WAVE
 import com.yawave.app.network.model.WaveSession
-import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 
 /**
  * Live read-only smoke test for core API endpoints using a saved YaWave session.

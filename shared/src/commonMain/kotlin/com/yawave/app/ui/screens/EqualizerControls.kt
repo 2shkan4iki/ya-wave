@@ -1,7 +1,6 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import com.yawave.app.ui.i18n.LocalStrings
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -10,7 +9,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.hoverable
@@ -18,14 +16,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -33,16 +27,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import com.yawave.app.ui.components.YaDivider
-import com.yawave.app.ui.components.YaSpinner
-import com.yawave.app.ui.components.YaSwitch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,32 +47,18 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
 import com.yawave.app.audio.AudioEq
 import com.yawave.app.audio.AudioEqSettings
-import com.yawave.app.network.ApiTarget
 import com.yawave.app.ui.assets.YaIconId
-import com.yawave.app.ui.components.CoverImage
-import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
-import com.yawave.app.ui.components.YaIconButton
-import com.yawave.app.ui.components.YaPillButton
-import com.yawave.app.ui.components.YaTextField
-import com.yawave.app.ui.components.YandexIdIcons
-import com.yawave.app.ui.state.ActiveModal
-import com.yawave.app.ui.state.AppRoute
+import com.yawave.app.ui.components.YaSwitch
+import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.AppStore
-import com.yawave.app.ui.state.AppUiState
-import com.yawave.app.ui.state.HotkeyAction
-import com.yawave.app.ui.state.HotkeyKeyCatalog
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlin.math.roundToInt
 
 @Composable
 internal fun QualityOptionRow(

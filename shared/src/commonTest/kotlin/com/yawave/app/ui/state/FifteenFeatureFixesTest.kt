@@ -2,8 +2,6 @@ package com.yawave.app.ui.state
 
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.unit.dp
-import com.yawave.app.ui.shell.MouseNavDirection
-import com.yawave.app.ui.shell.classifyMouseNavButton
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.LandingParser
@@ -14,6 +12,8 @@ import com.yawave.app.ui.components.resolveEffectiveCoverPx
 import com.yawave.app.ui.screens.computeWaveDesktopLayout
 import com.yawave.app.ui.screens.newReleaseCardWidth
 import com.yawave.app.ui.screens.newReleaseCircleSize
+import com.yawave.app.ui.shell.MouseNavDirection
+import com.yawave.app.ui.shell.classifyMouseNavButton
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -21,9 +21,6 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -31,6 +28,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 
 class FifteenFeatureFixesTest {
 

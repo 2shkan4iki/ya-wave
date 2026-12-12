@@ -17,11 +17,11 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.NavDirection
-import org.jetbrains.skia.Bitmap
-import org.jetbrains.skia.Image
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Image
 
 @OptIn(ExperimentalComposeUiApi::class)
 class AppRouteTransitionTest {

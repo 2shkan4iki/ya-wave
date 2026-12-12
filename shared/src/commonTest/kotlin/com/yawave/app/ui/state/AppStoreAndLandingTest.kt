@@ -5,13 +5,13 @@ import androidx.compose.ui.unit.dp
 import com.yawave.app.network.LandingParser
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.likedClips
-import com.yawave.app.network.newReleases
 import com.yawave.app.network.model.Banner
 import com.yawave.app.network.model.BlockDef
 import com.yawave.app.network.model.LBlock
 import com.yawave.app.network.model.LCard
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
+import com.yawave.app.network.newReleases
 import com.yawave.app.ui.screens.WAVE_PILL_HEIGHT
 import com.yawave.app.ui.screens.chartProgressFromTrend
 import com.yawave.app.ui.screens.darkenForWhiteText
@@ -32,18 +32,18 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppStoreAndLandingTest {

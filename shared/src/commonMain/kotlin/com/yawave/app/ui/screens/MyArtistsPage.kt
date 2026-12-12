@@ -1,7 +1,6 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.foundation.clickable
-import com.yawave.app.ui.i18n.LocalStrings
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -48,6 +47,7 @@ import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.state.AppRoute

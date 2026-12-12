@@ -67,8 +67,8 @@ import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.TRAILER_PREVIEW_LIMIT_MS
 import com.yawave.app.ui.state.TrailerSheetUiState
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 private val TrailerSheetBg = Color(0xFF18181A)
 private val TrailerBadgeCrimson = Color(0xFFFF3347)

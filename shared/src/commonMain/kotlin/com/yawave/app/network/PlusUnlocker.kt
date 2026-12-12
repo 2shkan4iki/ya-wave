@@ -2,12 +2,12 @@ package com.yawave.app.network
 
 import com.yawave.app.network.JsonParsers.asObj
 import io.ktor.http.Url
+import kotlin.concurrent.Volatile
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlin.concurrent.Volatile
 
 /**
  * Response patches for Yandex Music API endpoints:

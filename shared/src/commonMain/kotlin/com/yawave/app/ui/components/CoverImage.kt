@@ -1,7 +1,6 @@
 package com.yawave.app.ui.components
 
 import androidx.compose.animation.core.LinearEasing
-import com.yawave.app.ui.i18n.LocalStrings
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -34,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.yawave.app.network.model.pic
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
 

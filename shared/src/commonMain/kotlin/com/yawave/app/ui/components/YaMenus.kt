@@ -1,19 +1,6 @@
 package com.yawave.app.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import com.yawave.app.getPlatform
-import com.yawave.app.ui.i18n.LocalStrings
-import com.yawave.app.ui.i18n.localizeWaveText
-import com.yawave.app.ui.shell.LocalIsMobileLayout
-import com.yawave.app.ui.shell.LocalMobileTopBarController
-import com.yawave.app.ui.shell.shouldUseDirectSystemShare
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -24,8 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,14 +40,15 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yawave.app.getPlatform
 import com.yawave.app.network.ApiLinks
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
@@ -71,6 +57,11 @@ import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.WaveSettingGroup
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.i18n.localizeWaveText
+import com.yawave.app.ui.shell.LocalIsMobileLayout
+import com.yawave.app.ui.shell.LocalMobileTopBarController
+import com.yawave.app.ui.shell.shouldUseDirectSystemShare
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.theme.YaWaveTheme
 

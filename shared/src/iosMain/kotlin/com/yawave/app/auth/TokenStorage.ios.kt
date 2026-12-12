@@ -3,8 +3,7 @@
 package com.yawave.app.auth
 
 import com.yawave.app.network.HttpClientFactory
-import kotlinx.cinterop.BetaInteropApi
-import kotlinx.cinterop.ExperimentalForeignApi
+import kotlin.random.Random
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
@@ -50,7 +49,6 @@ import platform.Security.kSecValueData
 import platform.UIKit.UIApplication
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
-import kotlin.random.Random
 
 private class IosTokenStorage : TokenStorage {
     private val serviceName: String =

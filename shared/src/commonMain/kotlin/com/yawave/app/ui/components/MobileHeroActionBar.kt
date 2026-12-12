@@ -40,8 +40,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
-import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.ui.theme.YaWaveAccent
+import com.yawave.app.ui.theme.YaWaveTheme
 
 data class MobileHeroAction(
     val icon: YaIconId,

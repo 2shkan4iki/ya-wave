@@ -9,13 +9,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import java.io.BufferedInputStream
+import java.io.EOFException
+import java.util.concurrent.atomic.AtomicBoolean
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
-import java.io.BufferedInputStream
-import java.io.EOFException
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * JVM FFmpeg PPM (`P6`) 24 FPS video clip decoder ported from FckYMusic `crates/core/src/clips.rs`.

@@ -4,11 +4,9 @@ import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.JsonParsers
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.YnisonApi
-import com.yawave.app.network.YnisonPlaying
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Named
-import com.yawave.app.network.model.Pin
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.components.isTargetPinned
@@ -18,6 +16,12 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -26,12 +30,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class UiAndPlaybackFixesTest {
