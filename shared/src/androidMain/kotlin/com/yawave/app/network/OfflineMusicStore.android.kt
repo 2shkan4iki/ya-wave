@@ -1,5 +1,6 @@
 package com.yawave.app.network
 
+import android.net.Uri
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -141,7 +142,7 @@ actual object OfflineMusicStore {
     actual fun artworkUri(key: String): String? {
         if (key.isBlank()) return null
         val file = File(artworkDir(), "${OfflineIndexCodec.sanitizeTrackId(key)}.img")
-        return if (file.isFile && file.canRead()) file.toURI().toString() else null
+        return if (file.isFile && file.canRead()) Uri.fromFile(file).toString() else null
     }
 
     actual fun removeTrack(trackId: String): Boolean {

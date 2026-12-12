@@ -13,6 +13,9 @@ data class RgbColor(val r: Int, val g: Int, val b: Int)
 /** Yandex image URL template where `%%` is replaced with target dimensions. */
 fun pic(uri: String, size: Int): String {
     if (uri.startsWith("file://", ignoreCase = true)) return uri
+    if (uri.startsWith("file:/", ignoreCase = true)) {
+        return "file:///" + uri.substring(6).trimStart('/')
+    }
     val clean = uri.removePrefix("https://").removePrefix("http://").removePrefix("//")
 
     val resolvedSize = when {

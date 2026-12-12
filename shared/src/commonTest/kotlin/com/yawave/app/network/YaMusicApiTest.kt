@@ -155,6 +155,8 @@ class YaMusicApiTest {
         assertEquals("https://avatars.yandex.net/get-music-feed-promotion/1/a-landing.image/400x400", pic(promo, 356))
         assertEquals("https://avatars.yandex.net/get-music-feed-promotion/1/a-landing.image/800x800", pic(promo, 445))
         assertEquals("https://avatars.yandex.net/get-music-feed-promotion/1/a-landing.image/m1000x1000", picWide(promo))
+        assertEquals("file:///data/user/0/com.yawave.app/files/offline/artwork/a.img", pic("file:///data/user/0/com.yawave.app/files/offline/artwork/a.img", 200))
+        assertEquals("file:///data/user/0/com.yawave.app/files/offline/artwork/a.img", pic("file:/data/user/0/com.yawave.app/files/offline/artwork/a.img", 200))
 
         val lrc = JsonParsers.parseLrc("[00:04.64] Uh, check\n[00:05.99] \n[01:15.26] Are you listening?\n[01:20.00]")
         assertEquals(3, lrc.size)
