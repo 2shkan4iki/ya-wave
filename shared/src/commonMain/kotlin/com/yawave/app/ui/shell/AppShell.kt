@@ -30,7 +30,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -390,7 +392,7 @@ fun AppShell(
         if (narrow) {
             val mobileTopBarController = remember { MobileTopBarController(initialRoute = state.route) }
             mobileTopBarController.syncRoute(state.route)
-            val safePadding = WindowInsets.safeDrawing.asPaddingValues()
+            val safePadding = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
             val showBottomBar = state.route != AppRoute.Settings
             val showMiniPlayer = showBottomBar && state.route !is AppRoute.Wave
             val topOverlayPadding = MOBILE_TOP_BAR_HEIGHT + safePadding.calculateTopPadding()
