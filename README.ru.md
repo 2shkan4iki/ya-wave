@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/branding/yawave-banner-header.png" alt="YaWave" width="100%">
+  <img src="assets/branding/yawave-social-preview.png" alt="YaWave" width="100%">
 </p>
 
 # YaWave
