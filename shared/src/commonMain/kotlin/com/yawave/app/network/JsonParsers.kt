@@ -459,6 +459,19 @@ object JsonParsers {
     fun isPromoUpgradeTitle(title: String): Boolean =
         title.trim().lowercase() == "промокод upgrade"
 
+    /** A bounded array of signed Int32 words supplied by the offline recommender. */
+    internal fun parseOfflineRecommenderWords(v: JsonElement?): List<Int>? {
+        val words = v as? JsonArray ?: return null
+        if (words.size > 1_048_576) return null
+        return buildList(words.size) {
+            for (word in words) {
+                val primitive = word as? JsonPrimitive ?: return null
+                if (primitive.isString) return null
+                add(primitive.content.toIntOrNull() ?: return null)
+            }
+        }
+    }
+
     fun parseBatch(v: JsonElement, session: String): Batch {
         val batchId = strOf(v, "batchId")
         val tracks = mutableListOf<Track>()
@@ -485,7 +498,13 @@ object JsonParsers {
             }
             error("волна вернула пустой список")
         }
-        return Batch(tracks = tracks, liked = liked, batchId = batchId, session = session)
+        return Batch(
+            tracks = tracks,
+            liked = liked,
+            batchId = batchId,
+            session = session,
+            offlineRecommenderData = parseOfflineRecommenderWords(v.asObj()?.get("offlineRecommenderData")),
+        )
     }
 
     fun albumKindWord(kind: String): String = when (kind) {

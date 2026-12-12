@@ -3,7 +3,7 @@ package com.yawave.app.ui.state
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.WAVE
-import com.yawave.app.offline.ShuffleOfflineRecommender
+import com.yawave.app.offline.TinyMlOfflineRecommender
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -12,9 +12,31 @@ import kotlinx.coroutines.launch
 
 /** The local source never changes the API's global network policy. */
 internal class OfflineWaveController(private val store: AppStore) {
-    private val recommender by lazy {
-        ShuffleOfflineRecommender(store.offlineWaveStorage, store._state.value.uid)
+    private var recommender: TinyMlOfflineRecommender? = null
+    private var recommenderUid = ""
+    private var recommenderGeneration = -1L
+
+    private fun recommender(uid: String, generation: Long): TinyMlOfflineRecommender {
+        if (recommenderUid != uid || recommenderGeneration != generation) {
+            if (recommenderUid != uid) failedFiles.clear()
+            recommenderUid = uid
+            recommenderGeneration = generation
+            recommender = TinyMlOfflineRecommender(
+                store.offlineWaveStorage, uid,
+                onBatch = { sessionId, _ ->
+                    if (isCurrent(uid, generation) && store._state.value.wave.playbackMode == WavePlaybackMode.Offline && sessionId != null) {
+                        store.activeWaveSessionId = sessionId
+                        store._state.update { it.copy(wave = it.wave.copy(sessionId = sessionId)) }
+                    }
+                },
+                executionDispatcher = store.offlineWaveDispatcher,
+            )
+        }
+        return requireNotNull(recommender)
     }
+
+    private fun isCurrent(uid: String, generation: Long) =
+        store._state.value.uid == uid && store.waveGeneration == generation
     private val failedFiles = mutableMapOf<String, String?>()
     private var pendingAdvancePauseGeneration = 0L
 
@@ -33,18 +55,20 @@ internal class OfflineWaveController(private val store: AppStore) {
 
     fun canPlay(trackId: String): Boolean = candidates().any { it.id == trackId }
 
-    private suspend fun nextCandidate(excludedId: String? = null): Pair<Track?, Int> {
+    private suspend fun nextCandidate(uid: String, generation: Long, excludedId: String? = null): Pair<Track?, Int> {
         while (true) {
             currentCoroutineContext().ensureActive()
+            if (!isCurrent(uid, generation)) throw CancellationException("Offline wave session changed")
             val pool = candidates()
-            val next = recommender.next(pool, if (pool.size > 1) setOfNotNull(excludedId) else emptySet())
+            val next = recommender(uid, generation).next(pool, if (pool.size > 1) setOfNotNull(excludedId) else emptySet())
+            if (!isCurrent(uid, generation)) throw CancellationException("Offline wave session changed")
             val latest = candidates()
             if (next == null) {
                 if (latest.isEmpty()) return null to 0
                 continue
             }
             val available = latest.firstOrNull { it.id == next.id }
-            if (available != null) return available to latest.size
+            if (available != null) return available.copy(batchId = next.batchId) to latest.size
         }
     }
 
@@ -63,6 +87,7 @@ internal class OfflineWaveController(private val store: AppStore) {
         store.wavePlayJob?.cancel()
         store.waveMoreJob?.cancel()
         val generation = ++store.waveGeneration
+        val uid = store._state.value.uid
         val pauseGeneration = store.playbackPauseGeneration
         store.activeWaveStation = WAVE
         store.activeWaveSessionId = ""
@@ -75,8 +100,8 @@ internal class OfflineWaveController(private val store: AppStore) {
         store.wavePlayJob = store.scope.launch {
             try {
                 val current = store._state.value.player.currentTrack
-                val (chosen, candidateCount) = nextCandidate(current?.id.takeIf { keepCurrent })
-                if (generation != store.waveGeneration) return@launch
+                val (chosen, candidateCount) = nextCandidate(uid, generation, current?.id.takeIf { keepCurrent })
+                if (!isCurrent(uid, generation)) return@launch
                 store._state.update { it.copy(wave = it.wave.copy(offlineCandidateCount = candidateCount, loading = false)) }
                 if (chosen == null) {
                     store._state.update { it.copy(
@@ -99,10 +124,10 @@ internal class OfflineWaveController(private val store: AppStore) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (generation == store.waveGeneration) store._state.update { it.copy(
+                if (isCurrent(uid, generation)) store._state.update { it.copy(
                     wave = it.wave.copy(loading = false, error = error.message ?: store.strings.waveStartFailed),
                 ) }
-                if (generation == store.waveGeneration && (!keepCurrent || advance)) {
+                if (isCurrent(uid, generation) && (!keepCurrent || advance)) {
                     store._state.update { it.copy(player = it.player.copy(isPlaying = false)) }
                     store.stopUnavailablePlayback()
                 }
@@ -120,10 +145,11 @@ internal class OfflineWaveController(private val store: AppStore) {
         if (store.waveMoreJob?.isActive == true) return
         if (!advance && p.queue.lastIndex - p.index >= 1) return
         val generation = store.waveGeneration
+        val uid = store._state.value.uid
         store.waveMoreJob = store.scope.launch {
             try {
-                val (next, candidateCount) = nextCandidate()
-                if (generation != store.waveGeneration) return@launch
+                val (next, candidateCount) = nextCandidate(uid, generation)
+                if (!isCurrent(uid, generation)) return@launch
                 val current = store._state.value.player
                 if (next == null) {
                     val shouldStop = store.pendingWaveAdvance
@@ -148,13 +174,13 @@ internal class OfflineWaveController(private val store: AppStore) {
                 throw cancelled
             } catch (error: Exception) {
                 val shouldStop = store.pendingWaveAdvance
-                if (generation == store.waveGeneration) store._state.update { it.copy(
+                if (isCurrent(uid, generation)) store._state.update { it.copy(
                     wave = it.wave.copy(loading = false, error = error.message ?: store.strings.waveNextLoadFailed),
                     player = if (shouldStop) it.player.copy(isPlaying = false) else it.player,
                 ) }
-                if (generation == store.waveGeneration && shouldStop) store.stopUnavailablePlayback()
+                if (isCurrent(uid, generation) && shouldStop) store.stopUnavailablePlayback()
             } finally {
-                if (generation == store.waveGeneration) store.pendingWaveAdvance = false
+                if (isCurrent(uid, generation)) store.pendingWaveAdvance = false
             }
         }
     }

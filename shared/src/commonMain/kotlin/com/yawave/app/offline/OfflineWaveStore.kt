@@ -30,11 +30,13 @@ data class OfflineWaveFeedback(
     val trackId: String,
     val type: OfflineWaveFeedbackType,
     val playedSeconds: Float = 0f,
+    val totalPlayedMs: Long? = null,
 ) {
     init {
         require(eventId.isNotBlank())
         require(trackId.isNotBlank())
         require(playedSeconds.isFinite() && playedSeconds >= 0f)
+        require(totalPlayedMs == null || totalPlayedMs >= 0L)
     }
 }
 
@@ -66,7 +68,11 @@ data class OfflineWaveSnapshot(
     val programSavedAtMs: Long = 0L,
     val programHash: String? = null,
     val machineState: List<Int> = emptyList(),
+    val machineStateProgramHash: String? = null,
     val appliedFeedbackEventId: String? = null,
+    val serverData: List<Int> = emptyList(),
+    val serverDataSessionId: String = "",
+    val serverDataBatchId: String = "",
 ) {
     fun withFeedback(event: OfflineWaveFeedback): OfflineWaveSnapshot =
         if (feedback.any { it.eventId == event.eventId }) this

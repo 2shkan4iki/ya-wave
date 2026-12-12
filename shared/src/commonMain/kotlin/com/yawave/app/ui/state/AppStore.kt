@@ -108,6 +108,7 @@ class AppStore(
     offlineReactionStorage: OfflineReactionStorage = createOfflineReactionStorage(),
     internal val offlineWaveCandidates: (() -> List<Track>)? = null,
     internal val onReloadApp: () -> Unit = {},
+    internal val offlineWaveDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Default,
 ) {
     internal val scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     private var released = false
@@ -242,7 +243,7 @@ class AppStore(
     private var feedbackSequence = 0L
     private var startedFeedbackGeneration = -1L
     private var terminalFeedbackGeneration = -1L
-    private var listenedSeconds = 0f
+    private var listenedMs = 0L
     private var listeningSince: kotlin.time.TimeMark? = null
     private var expectedAudioInstance = 0L
     private var playbackWatchdog: Job? = null
@@ -1837,7 +1838,7 @@ class AppStore(
         djMode: Boolean = false,
     ) {
         if (!waveController.validateOfflineSelection(track)) return
-        listenedSeconds = 0f
+        listenedMs = 0L
         listeningSince = null
         playbackWatchdog?.cancel()
         expectedAudioInstance = 0L
@@ -2164,7 +2165,7 @@ class AppStore(
 
     private fun updateListenedTime(playing: Boolean) {
         listeningSince?.let { previous ->
-            listenedSeconds += previous.elapsedNow().inWholeMilliseconds.coerceAtLeast(0L) / 1000f
+            listenedMs += previous.elapsedNow().inWholeMilliseconds.coerceAtLeast(0L)
         }
         listeningSince = if (playing) TimeSource.Monotonic.markNow() else null
     }
@@ -2187,9 +2188,9 @@ class AppStore(
             terminalFeedbackGeneration = playbackGeneration
         }
         updateListenedTime(listeningSince != null)
-        val duration = if (track.id == _state.value.player.currentTrack?.id && type in setOf(OfflineWaveFeedbackType.Finished, OfflineWaveFeedbackType.Skipped, OfflineWaveFeedbackType.Disliked)) listenedSeconds else 0f
+        val duration = if (track.id == _state.value.player.currentTrack?.id && type in setOf(OfflineWaveFeedbackType.Finished, OfflineWaveFeedbackType.Skipped, OfflineWaveFeedbackType.Disliked)) listenedMs else 0L
         val now = currentEpochMillis()
-        val event = OfflineWaveFeedback("$now-${++feedbackSequence}", now / 1000L, track.id, type, duration)
+        val event = OfflineWaveFeedback("$now-${++feedbackSequence}", now / 1000L, track.id, type, duration / 1000f, totalPlayedMs = duration)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try { withContext(NonCancellable) { offlineWaveStorage.update(uid) { it.withFeedback(event) } } }
             catch (cancelled: CancellationException) { throw cancelled }

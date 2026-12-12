@@ -2,15 +2,21 @@ package com.yawave.app.ui.state
 
 import com.yawave.app.network.WaveHelpers
 import com.yawave.app.network.OfflineMusicStore
+import com.yawave.app.network.model.Batch
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.WAVE
 import com.yawave.app.network.model.WaveSession
+import com.yawave.app.network.offlineRecommenderSource
 import com.yawave.app.network.tracks
 import com.yawave.app.network.waveSession
 import com.yawave.app.network.waveSettingGroups
 import com.yawave.app.network.waveSettings
 import com.yawave.app.network.wheel
+import com.yawave.app.offline.OfflineWaveProgramSync
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -18,6 +24,38 @@ internal class WaveController(
     private val store: AppStore,
 ) {
     private val offline = OfflineWaveController(store)
+    private var programSyncUid: String? = null
+    private var programSync: OfflineWaveProgramSync? = null
+    private val batchCaptureRevision = MutableStateFlow(0L)
+
+    private fun captureOnlineBatch(batch: Batch, station: String, uid: String, generation: Long) {
+        if (station != WAVE || uid.isBlank() || uid != store._state.value.uid || generation != store.waveGeneration) return
+        val sync = programSync?.takeIf { programSyncUid == uid } ?: OfflineWaveProgramSync(
+            store = store.offlineWaveStorage,
+            uid = uid,
+            fetchProgram = { likes, wave, manual -> store.api.offlineRecommenderSource(likes, wave, manual) },
+            downloads = { OfflineMusicStore.loadIndex(uid) },
+            canFetch = {
+                val state = store._state.value
+                state.uid == uid && state.networkAvailable && !state.offlineMode
+            },
+            executionDispatcher = store.offlineWaveDispatcher,
+        ).also { programSyncUid = uid; programSync = it }
+        // Assign order before dispatch: background jobs may start in reverse order.
+        val revision = batchCaptureRevision.updateAndGet { it + 1L }
+        store.scope.launch(store.offlineWaveDispatcher) {
+            try {
+                sync.acceptBatch(batch, isCurrent = {
+                    batchCaptureRevision.value == revision &&
+                        store._state.value.uid == uid && generation == store.waveGeneration
+                })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Saving the offline reserve must not interrupt online playback.
+            }
+        }
+    }
 
     fun loadWave() {
         if (store._state.value.offlineMode) {
@@ -91,15 +129,17 @@ internal class WaveController(
         store.wavePlayJob?.cancel()
         store.waveMoreJob?.cancel()
         val reqGen = ++store.waveGeneration
+        val requestUid = store._state.value.uid
         store.pendingWaveAdvance = false
         store.pendingWaveFeedbacks.clear()
         store.wavePlayJob = store.scope.launch {
             val result = withTimeoutOrNull(10_000L) { store.api.waveSession(station = stationKey, session = sessionMode) }
                 ?: Result.failure(IllegalStateException(store.strings.waveStartFailed))
             result.onSuccess { batch ->
-                if (reqGen != store.waveGeneration) return@onSuccess
+                if (reqGen != store.waveGeneration || requestUid != store._state.value.uid) return@onSuccess
                 val liked = batchLikes(batch.liked.toSet())
-                if (reqGen != store.waveGeneration) return@onSuccess
+                if (reqGen != store.waveGeneration || requestUid != store._state.value.uid) return@onSuccess
+                captureOnlineBatch(batch, stationKey, requestUid, reqGen)
                 store.activeWaveSessionId = batch.session
                 store.activeWaveStation = stationKey
                 store.pendingWaveFeedbacks.clear()
@@ -132,7 +172,7 @@ internal class WaveController(
                     maybeFetchMoreWaveTracks()
                 }
             }.onFailure { err ->
-                if (reqGen != store.waveGeneration) return@onFailure
+                if (reqGen != store.waveGeneration || requestUid != store._state.value.uid) return@onFailure
                 if (stationKey == WAVE && store._state.value.uid.isNotBlank()) {
                     offline.start(stationKey)
                     return@onFailure
@@ -188,6 +228,7 @@ internal class WaveController(
         if (store.waveMoreJob?.isActive == true) return
 
         val reqGen = store.waveGeneration
+        val requestUid = store._state.value.uid
         val station = store.activeWaveStation
         val sessionId = store.activeWaveSessionId
         val queueIds = p.queue.drop(p.index.coerceAtLeast(0)).map { it.id }
@@ -204,9 +245,10 @@ internal class WaveController(
                 feedbacks = feedbacks,
             ) } ?: Result.failure(IllegalStateException(store.strings.waveNextLoadFailed))
             result.onSuccess { batch ->
-                if (reqGen != store.waveGeneration || !store._state.value.player.isWaveQueue) return@onSuccess
+                if (reqGen != store.waveGeneration || requestUid != store._state.value.uid || !store._state.value.player.isWaveQueue) return@onSuccess
                 val liked = batchLikes(batch.liked.toSet())
-                if (reqGen != store.waveGeneration) return@onSuccess
+                if (reqGen != store.waveGeneration || requestUid != store._state.value.uid) return@onSuccess
+                captureOnlineBatch(batch, station, requestUid, reqGen)
                 val curPlayer = store._state.value.player
                 val upcomingIds = curPlayer.queue
                     .drop(curPlayer.index.coerceAtLeast(0))
@@ -245,7 +287,7 @@ internal class WaveController(
                     store.selectQueueIndex(oldSize)
                 }
             }.onFailure { err ->
-                if (reqGen != store.waveGeneration) return@onFailure
+                if (reqGen != store.waveGeneration || requestUid != store._state.value.uid) return@onFailure
                 if (station == WAVE && store._state.value.uid.isNotBlank()) {
                     offline.start(station, keepCurrent = true, advance = store.pendingWaveAdvance)
                     return@onFailure
@@ -294,12 +336,14 @@ internal class WaveController(
         if (state.offlineMode || !state.player.isWaveQueue || state.wave.playbackMode != WavePlaybackMode.Offline) return
         store.wavePlayJob?.cancel()
         val generation = store.waveGeneration
+        val requestUid = state.uid
         store.wavePlayJob = store.scope.launch {
             val batch = withTimeoutOrNull(10_000L) { store.api.waveSession(WAVE, WaveSession.New).getOrNull() } ?: return@launch
-            if (batch.tracks.isEmpty() || generation != store.waveGeneration || store._state.value.offlineMode ||
+            if (batch.tracks.isEmpty() || generation != store.waveGeneration || requestUid != store._state.value.uid || store._state.value.offlineMode ||
                 !store._state.value.player.isWaveQueue || store._state.value.wave.playbackMode != WavePlaybackMode.Offline) return@launch
             store.waveMoreJob?.cancel()
-            store.waveGeneration++
+            val onlineGeneration = ++store.waveGeneration
+            captureOnlineBatch(batch, WAVE, requestUid, onlineGeneration)
             val shouldAdvance = store.pendingWaveAdvance && store._state.value.player.isPlaying
             store.pendingWaveAdvance = false
             store.activeWaveSessionId = batch.session

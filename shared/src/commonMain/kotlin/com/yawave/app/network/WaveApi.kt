@@ -137,6 +137,23 @@ suspend fun YaMusicApi.waveSession(
     parseBatch(v, strOf(v, "radioSessionId"))
 }
 
+/** Fetch the server program used to rank cached tracks for offline My Vibe. */
+suspend fun YaMusicApi.offlineRecommenderSource(
+    autoCachedLikedTracks: List<String>,
+    autoCachedRecommenderTracks: List<String>,
+    userCachedTracks: List<String>,
+): Result<List<Int>> = runCatching {
+    val body = buildJsonObject {
+        put("autoCachedLikedTracks", JsonArray(autoCachedLikedTracks.map(::JsonPrimitive)))
+        put("autoCachedRecommenderTracks", JsonArray(autoCachedRecommenderTracks.map(::JsonPrimitive)))
+        put("userCachedTracks", JsonArray(userCachedTracks.map(::JsonPrimitive)))
+    }
+    val result = sendRaw(HttpMethod.Post, "/rotor/get-offline-recommender", desktop = true, jsonBody = body)
+    JsonParsers.parseOfflineRecommenderWords(result.asObj()?.get("offlineRecommenderSource"))
+        ?.takeIf { it.isNotEmpty() }
+        ?: error("offlineRecommenderSource должен содержать непустой массив Int32 размером не более 1048576 слов")
+}
+
 /** Report track play event to `/plays`. */
 suspend fun YaMusicApi.plays(uid: String, play: JsonElement): Result<Unit> = runCatching {
     val now = ApiCrypto.isoNow()
