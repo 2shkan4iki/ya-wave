@@ -43,6 +43,7 @@ import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.OfflineSection
 import com.yawave.app.ui.theme.YaWaveTheme
 
 /**
@@ -100,7 +101,7 @@ fun MobileCollectionContent(
                     .clip(RoundedCornerShape(14.dp))
                     .background(colors.controlsColorSecondaryDefaultEnabled)
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { store.openTarget("offline", strings.offlineDownloads) }
+                    .clickable { store.navigate(AppRoute.Offline(OfflineSection.Hub)) }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -120,7 +121,7 @@ fun MobileCollectionContent(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = strings.offlineDownloads,
+                        text = strings.offlineHubTitle,
                         color = colors.controlsColorPrimaryTextEnabledVariant,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -166,7 +167,7 @@ fun MobileCollectionContent(
                     .clip(RoundedCornerShape(14.dp))
                     .background(colors.controlsColorSecondaryDefaultEnabled)
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { store.openTarget("offline", strings.offlineDownloads) }
+                    .clickable { store.navigate(AppRoute.Offline(OfflineSection.Hub)) }
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -186,7 +187,7 @@ fun MobileCollectionContent(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = strings.offlineDownloads,
+                        text = strings.offlineHubTitle,
                         color = colors.controlsColorPrimaryTextEnabledVariant,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,

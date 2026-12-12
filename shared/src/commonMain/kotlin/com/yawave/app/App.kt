@@ -47,6 +47,7 @@ import com.yawave.app.ui.screens.HistoryPage
 import com.yawave.app.ui.screens.LandingPage
 import com.yawave.app.ui.screens.ListPage
 import com.yawave.app.ui.screens.MobileArtistFamiliarScreen
+import com.yawave.app.ui.screens.MobileOfflineScreen
 import com.yawave.app.ui.screens.ModalOverlay
 import com.yawave.app.ui.screens.MyArtistsPage
 import com.yawave.app.ui.screens.OnboardingOverlay
@@ -497,6 +498,6 @@ private fun RenderRoute(
         AppRoute.History -> HistoryPage(uiState, appStore, narrow)
         is AppRoute.ArtistFamiliar -> MobileArtistFamiliarScreen(uiState, appStore)
         is AppRoute.Landing -> LandingPage(route.skeletonId, route.title.ifEmpty { strings.navSectionFallback }, uiState, appStore, narrow)
-        is AppRoute.Offline -> Box(modifier = Modifier.fillMaxSize())
+        is AppRoute.Offline -> if (narrow) MobileOfflineScreen(route.section, uiState, appStore) else ListPage(uiState, appStore, narrow)
     }
 }

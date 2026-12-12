@@ -262,11 +262,15 @@ fun MobileTopBar(
                 }
             }
 
-            // Right controls: Search + More menu
+            // Right controls: Trailing action + Search + More menu
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                if (!controller.searchExpanded) {
+                    controller.trailingAction?.invoke(iconTint, buttonBg)
+                }
+
                 MobileTopBarIconButton(
                     onClick = {
                         if (activeSearch != null) {
