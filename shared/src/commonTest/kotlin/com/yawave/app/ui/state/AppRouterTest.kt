@@ -45,5 +45,30 @@ class AppRouterTest {
         assertEquals(AppRoute.History, AppRouter.routeForTarget("history"))
         assertEquals(AppRoute.Artists, AppRouter.routeForTarget("artists"))
         assertEquals(AppRoute.Landing("trends", "Тренды"), AppRouter.routeForTarget("landing:trends", "Тренды"))
+        assertEquals(AppRoute.ListPage("offline", "Скачанное"), AppRouter.routeForTarget("offline", "Скачанное"))
+    }
+
+    @Test
+    fun offlineSectionRoutesNavigateAndPopBackStack() {
+        val router = AppRouter(AppRoute.Collection)
+        router.navigate(AppRoute.Offline(OfflineSection.Hub))
+        assertEquals(AppRoute.Offline(OfflineSection.Hub), router.current)
+        assertEquals(AppRoute.Collection, router.previousRoute)
+
+        router.navigate(AppRoute.Offline(OfflineSection.Tracks))
+        router.navigate(AppRoute.Offline(OfflineSection.Playlists))
+        router.navigate(AppRoute.Offline(OfflineSection.Albums))
+        router.navigate(AppRoute.Offline(OfflineSection.Artists))
+        assertEquals(AppRoute.Offline(OfflineSection.Artists), router.current)
+        assertTrue(router.canBack)
+
+        assertEquals(AppRoute.Offline(OfflineSection.Albums), router.back())
+        assertEquals(AppRoute.Offline(OfflineSection.Playlists), router.back())
+        assertEquals(AppRoute.Offline(OfflineSection.Tracks), router.back())
+        assertEquals(AppRoute.Offline(OfflineSection.Hub), router.back())
+        assertEquals(AppRoute.Collection, router.back())
+        assertFalse(router.canBack)
+
+        assertEquals(AppRoute.Offline(OfflineSection.Hub), router.forward())
     }
 }

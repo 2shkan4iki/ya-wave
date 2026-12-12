@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import com.yawave.app.network.ApiLinks
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
+import com.yawave.app.network.OfflineAlbumMeta
+import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AlbumTrackRow
 import com.yawave.app.ui.components.CoverImage
@@ -267,7 +269,51 @@ fun ListPage(
         store.navigate(AppRoute.Wave)
     }
     val onDownload = {
-        store.downloadTracks(page.tracks)
+        val playlistMeta = if (isLikes || page.playlist != null || page.target.startsWith("playlist:")) {
+            val pl = page.playlist
+            val plUid = pl?.uid?.takeIf { it.isNotBlank() }
+                ?: page.target.removePrefix("playlist:").substringBefore(':').takeIf { page.target.startsWith("playlist:") }
+                ?: state.uid
+            val plKind = pl?.kind?.takeIf { it.isNotBlank() }
+                ?: page.target.removePrefix("playlist:").substringAfter(':', "").takeIf { page.target.startsWith("playlist:") }
+                ?: if (isLikes) "3" else ""
+            val target = if (isLikes && isOwnLikes) "likes" else page.target
+            val cover = page.covers.firstOrNull { it.isNotBlank() }
+                ?: page.tracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
+                ?: ""
+            val isCreatedByUser = isLikes || page.isOwnPlaylist || (plUid.isNotBlank() && plUid == state.uid && pl?.generated != true)
+            OfflinePlaylistMeta(
+                target = target,
+                title = page.title.ifBlank { if (isLikes) strings.likesTitle else strings.playlist },
+                uid = plUid,
+                kind = plKind,
+                cover = cover,
+                isLikes = isLikes,
+                isCreatedByUser = isCreatedByUser,
+                trackIds = page.tracks.map { it.id },
+            )
+        } else {
+            null
+        }
+        val albumMeta = page.album?.let { alb ->
+            val cover = alb.cover?.takeIf { it.isNotBlank() }
+                ?: page.covers.firstOrNull { it.isNotBlank() }
+                ?: page.tracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
+                ?: ""
+            OfflineAlbumMeta(
+                id = alb.id,
+                title = alb.title.ifBlank { page.title },
+                artists = alb.artists,
+                year = alb.year,
+                cover = cover,
+                trackIds = page.tracks.map { it.id },
+            )
+        }
+        store.downloadTracks(
+            tracks = page.tracks,
+            playlistMeta = playlistMeta,
+            albumMeta = albumMeta,
+        )
     }
     val entityRgb = if (isLikes) null else page.album?.color ?: page.playlist?.color
         ?: if (isAlbum) page.tracks.firstNotNullOfOrNull { it.color } else null

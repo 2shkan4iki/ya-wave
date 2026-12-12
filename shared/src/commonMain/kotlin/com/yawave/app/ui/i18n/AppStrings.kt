@@ -438,6 +438,24 @@ interface AppStrings {
     val offlineDownloadFailed: String
     fun offlineBatchStarted(count: Int): String
     fun offlineBatchDone(count: Int): String
+    val offlineHubTitle: String
+    val offlineTracksTitle: String
+    val offlineMoreTitle: String
+    val offlinePlaylistsTitle: String
+    val offlineAlbumsTitle: String
+    val offlineArtistsTitle: String
+    val offlineFilterMine: String
+    val offlineFilterAuto: String
+    val offlineFilterAll: String
+    val offlinePlaylistTabCollected: String
+    val offlinePlaylistTabLiked: String
+    val offlineSortRecent: String
+    val offlineSortByArtist: String
+    val offlineSortAlpha: String
+    val offlineSearchPlaceholder: String
+    val offlineEmptyFilter: String
+    fun tracksCountFormatted(count: Int): String
+    fun offlineDurationFormatted(totalMs: Long): String
     val wavePreviewLabel: String
 
     // First-login onboarding
@@ -527,6 +545,26 @@ fun localizeWaveText(text: String, lang: String): String {
         return text
     }
     return WaveRuToEnMap[trimmed.lowercase()] ?: text
+}
+
+internal fun formatGroupedInt(value: Int, separator: Char): String {
+    val negative = value < 0
+    val digits = kotlin.math.abs(value.toLong()).toString()
+    if (digits.length <= 3) return if (negative) "-$digits" else digits
+    val sb = StringBuilder(digits.length + digits.length / 3 + 1)
+    if (negative) sb.append('-')
+    val firstGroup = digits.length % 3
+    if (firstGroup > 0) {
+        sb.append(digits, 0, firstGroup)
+        if (firstGroup < digits.length) sb.append(separator)
+    }
+    var i = firstGroup
+    while (i < digits.length) {
+        if (i > firstGroup) sb.append(separator)
+        sb.append(digits, i, i + 3)
+        i += 3
+    }
+    return sb.toString()
 }
 
 val LocalStrings = staticCompositionLocalOf<AppStrings> { RuStrings }

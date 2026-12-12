@@ -46,6 +46,7 @@ import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.OfflineSection
 import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.theme.YaWaveTheme
 
@@ -90,6 +91,13 @@ private fun defaultMobileRouteTitle(
     AppRoute.History -> strings.listeningHistory
     is AppRoute.ArtistFamiliar -> route.artistName.ifBlank { strings.familiarToYou }
     is AppRoute.Landing -> route.title.ifBlank { strings.navSectionFallback }
+    is AppRoute.Offline -> when (route.section) {
+        OfflineSection.Hub -> strings.offlineHubTitle
+        OfflineSection.Tracks -> strings.offlineTracksTitle
+        OfflineSection.Playlists -> strings.offlinePlaylistsTitle
+        OfflineSection.Albums -> strings.offlineAlbumsTitle
+        OfflineSection.Artists -> strings.offlineArtistsTitle
+    }
 }
 
 @Composable

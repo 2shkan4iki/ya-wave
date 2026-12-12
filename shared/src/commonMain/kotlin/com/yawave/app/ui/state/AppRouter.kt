@@ -11,6 +11,14 @@ enum class SettingsSection {
     Network,
 }
 
+enum class OfflineSection {
+    Hub,
+    Tracks,
+    Playlists,
+    Albums,
+    Artists,
+}
+
 sealed interface AppRoute {
     data object Wave : AppRoute
     data object Search : AppRoute
@@ -29,6 +37,7 @@ sealed interface AppRoute {
     data object History : AppRoute
     data class ArtistFamiliar(val artistId: String, val artistName: String) : AppRoute
     data class Landing(val skeletonId: String, val title: String = "") : AppRoute
+    data class Offline(val section: OfflineSection = OfflineSection.Hub) : AppRoute
 }
 
 class AppRouter(initial: AppRoute = AppRoute.Wave) {

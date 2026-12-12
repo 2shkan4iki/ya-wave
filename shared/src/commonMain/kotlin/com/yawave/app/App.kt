@@ -497,5 +497,6 @@ private fun RenderRoute(
         AppRoute.History -> HistoryPage(uiState, appStore, narrow)
         is AppRoute.ArtistFamiliar -> MobileArtistFamiliarScreen(uiState, appStore)
         is AppRoute.Landing -> LandingPage(route.skeletonId, route.title.ifEmpty { strings.navSectionFallback }, uiState, appStore, narrow)
+        is AppRoute.Offline -> Box(modifier = Modifier.fillMaxSize())
     }
 }

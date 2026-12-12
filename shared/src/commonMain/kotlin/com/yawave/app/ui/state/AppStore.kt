@@ -8,9 +8,15 @@ import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.auth.openBrowserUrl
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.LandingParser
+import com.yawave.app.network.OfflineAlbumMeta
+import com.yawave.app.network.OfflineCollectionsStore
 import com.yawave.app.network.OfflineIndexCodec
 import com.yawave.app.network.OfflineMusicStore
+import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
+import com.yawave.app.network.buildDownloadedAlbums
+import com.yawave.app.network.buildDownloadedArtists
+import com.yawave.app.network.buildDownloadedPlaylists
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.YnisonApi
 import com.yawave.app.network.YnisonPlaying
@@ -920,6 +926,7 @@ class AppStore(
             AppRoute.Chart -> loadChart()
             AppRoute.History -> loadHistory()
             is AppRoute.Landing -> loadLanding(route.skeletonId)
+            is AppRoute.Offline -> refreshOfflineDownloads()
             AppRoute.Settings, is AppRoute.SettingsDetail, is AppRoute.Grid -> Unit
         }
     }
@@ -2290,9 +2297,21 @@ class AppStore(
 
     fun refreshOfflineDownloads() {
         val entries = OfflineMusicStore.loadIndex()
+        val collections = OfflineCollectionsStore.load()
         val tracks = entries.map(OfflineTrackMeta::toTrack)
         val ids = entries.mapTo(LinkedHashSet()) { it.id }
         val totalBytes = entries.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+        val playlists = buildDownloadedPlaylists(
+            metas = entries,
+            savedPlaylists = collections.playlists,
+            likedTrackIds = _state.value.likedTrackIds,
+            likesTitle = strings.likesTitle,
+        )
+        val albums = buildDownloadedAlbums(
+            metas = entries,
+            savedAlbums = collections.albums,
+        )
+        val artists = buildDownloadedArtists(entries)
         _state.update { st ->
             val updatedListPage = if (st.listPage.target == "offline") {
                 st.listPage.copy(
@@ -2308,6 +2327,10 @@ class AppStore(
             st.copy(
                 downloadedTracks = tracks,
                 downloadedTrackIds = ids,
+                downloadedTrackMetas = entries,
+                downloadedPlaylists = playlists,
+                downloadedAlbums = albums,
+                downloadedArtists = artists,
                 offlineSizeBytes = totalBytes,
                 listPage = updatedListPage,
             )
@@ -2343,7 +2366,25 @@ class AppStore(
         ensureOfflineDownloadWorkerRunning()
     }
 
-    fun downloadTracks(tracks: List<Track>) {
+    fun downloadTracks(
+        tracks: List<Track>,
+        playlistMeta: OfflinePlaylistMeta? = null,
+        albumMeta: OfflineAlbumMeta? = null,
+    ) {
+        val nowMs = currentEpochMillis()
+        var savedCollectionMeta = false
+        if (playlistMeta != null) {
+            OfflineCollectionsStore.upsertPlaylist(
+                playlistMeta.copy(savedAtMs = if (playlistMeta.savedAtMs > 0L) playlistMeta.savedAtMs else nowMs),
+            )
+            savedCollectionMeta = true
+        }
+        if (albumMeta != null) {
+            OfflineCollectionsStore.upsertAlbum(
+                albumMeta.copy(savedAtMs = if (albumMeta.savedAtMs > 0L) albumMeta.savedAtMs else nowMs),
+            )
+            savedCollectionMeta = true
+        }
         val alreadyQueued = offlineDownloadQueue.mapTo(HashSet()) { it.id }
         val pending = tracks.filter { t ->
             t.id.isNotBlank() &&
@@ -2352,6 +2393,7 @@ class AppStore(
                 t.id !in alreadyQueued
         }.distinctBy { it.id }
         if (pending.isEmpty()) {
+            if (savedCollectionMeta) refreshOfflineDownloads()
             showToast(strings.offlineSavedToast)
             return
         }
@@ -2415,6 +2457,7 @@ class AppStore(
         offlineBatchTotal = 0
         _state.update { it.copy(downloadingTrackIds = emptySet()) }
         val cleared = OfflineMusicStore.clearAll()
+        OfflineCollectionsStore.clear()
         refreshOfflineDownloads()
         if (cleared) {
             showToast(strings.offlineClearedToast)

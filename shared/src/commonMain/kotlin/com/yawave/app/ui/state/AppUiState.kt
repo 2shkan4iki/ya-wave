@@ -2,6 +2,10 @@ package com.yawave.app.ui.state
 
 import androidx.compose.runtime.Immutable
 import com.yawave.app.audio.AudioEqSettings
+import com.yawave.app.network.OfflineAlbumMeta
+import com.yawave.app.network.OfflineArtistSummary
+import com.yawave.app.network.OfflinePlaylistMeta
+import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Artist
 import com.yawave.app.network.model.ArtistFull
@@ -300,6 +304,10 @@ data class AppUiState(
     val userPlaylists: List<Playlist> = emptyList(),
     val downloadedTracks: List<Track> = emptyList(),
     val downloadedTrackIds: Set<String> = emptySet(),
+    val downloadedTrackMetas: List<OfflineTrackMeta> = emptyList(),
+    val downloadedPlaylists: List<OfflinePlaylistMeta> = emptyList(),
+    val downloadedAlbums: List<OfflineAlbumMeta> = emptyList(),
+    val downloadedArtists: List<OfflineArtistSummary> = emptyList(),
     val downloadingTrackIds: Set<String> = emptySet(),
     val offlineSizeBytes: Long = 0L,
     val player: PlayerUiState = PlayerUiState(),

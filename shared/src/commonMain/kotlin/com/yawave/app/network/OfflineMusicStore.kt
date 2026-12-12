@@ -2,6 +2,7 @@ package com.yawave.app.network
 
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.Track
+import com.yawave.app.ui.assets.PlatformAssetStorage
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -22,6 +23,8 @@ data class OfflineTrackMeta(
     val formatLabel: String = "OFFLINE",
     val sizeBytes: Long = 0L,
     val savedAtMs: Long = 0L,
+    val year: Int? = null,
+    val isAutoDownloaded: Boolean = false,
 ) {
     fun toTrack(): Track = Track(
         id = id,
@@ -35,6 +38,7 @@ data class OfflineTrackMeta(
         cover = cover,
         durationMs = durationMs,
         explicit = explicit,
+        year = year,
     )
 
     companion object {
@@ -44,6 +48,7 @@ data class OfflineTrackMeta(
             formatLabel: String,
             sizeBytes: Long,
             savedAtMs: Long,
+            isAutoDownloaded: Boolean = false,
         ): OfflineTrackMeta = OfflineTrackMeta(
             id = track.id,
             title = track.title,
@@ -59,8 +64,255 @@ data class OfflineTrackMeta(
             formatLabel = formatLabel,
             sizeBytes = sizeBytes,
             savedAtMs = savedAtMs,
+            year = track.year,
+            isAutoDownloaded = isAutoDownloaded,
         )
     }
+}
+
+@Serializable
+data class OfflinePlaylistMeta(
+    val target: String,
+    val title: String,
+    val uid: String = "",
+    val kind: String = "",
+    val cover: String = "",
+    val isLikes: Boolean = false,
+    val isCreatedByUser: Boolean = true,
+    val trackIds: List<String> = emptyList(),
+    val savedAtMs: Long = 0L,
+)
+
+@Serializable
+data class OfflineAlbumMeta(
+    val id: String,
+    val title: String,
+    val artists: String = "",
+    val year: Int? = null,
+    val cover: String = "",
+    val trackIds: List<String> = emptyList(),
+    val savedAtMs: Long = 0L,
+)
+
+@Serializable
+data class OfflineCollectionsIndex(
+    val playlists: List<OfflinePlaylistMeta> = emptyList(),
+    val albums: List<OfflineAlbumMeta> = emptyList(),
+)
+
+@Serializable
+data class OfflineArtistSummary(
+    val id: String,
+    val name: String,
+    val fallbackCover: String,
+    val trackIds: List<String>,
+    val totalDurationMs: Long,
+    val latestSavedAtMs: Long,
+)
+
+object OfflineCollectionsStore {
+    private const val CACHE_KEY = "offline_collections.json"
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    fun load(): OfflineCollectionsIndex {
+        val raw = runCatching { PlatformAssetStorage.readCached(CACHE_KEY)?.decodeToString() }.getOrNull()
+            ?: return OfflineCollectionsIndex()
+        if (raw.isBlank()) return OfflineCollectionsIndex()
+        return runCatching { json.decodeFromString<OfflineCollectionsIndex>(raw) }
+            .getOrDefault(OfflineCollectionsIndex())
+    }
+
+    fun save(index: OfflineCollectionsIndex) {
+        runCatching {
+            val encoded = json.encodeToString(index)
+            PlatformAssetStorage.writeCached(CACHE_KEY, encoded.encodeToByteArray())
+        }
+    }
+
+    fun upsertPlaylist(meta: OfflinePlaylistMeta) {
+        if (meta.target.isBlank()) return
+        val current = load()
+        val updated = current.playlists.filterNot { it.target == meta.target } + meta
+        save(current.copy(playlists = updated))
+    }
+
+    fun upsertAlbum(meta: OfflineAlbumMeta) {
+        if (meta.id.isBlank()) return
+        val current = load()
+        val updated = current.albums.filterNot { it.id == meta.id } + meta
+        save(current.copy(albums = updated))
+    }
+
+    fun clear() {
+        save(OfflineCollectionsIndex())
+    }
+}
+
+fun buildDownloadedAlbums(
+    metas: List<OfflineTrackMeta>,
+    savedAlbums: List<OfflineAlbumMeta>,
+): List<OfflineAlbumMeta> {
+    if (metas.isEmpty()) return emptyList()
+    val metaById = metas.associateBy { it.id }
+    val resultById = LinkedHashMap<String, OfflineAlbumMeta>()
+    val coveredTrackIds = HashSet<String>()
+
+    for (saved in savedAlbums) {
+        if (saved.id.isBlank()) continue
+        val activeIds = saved.trackIds.filter { it in metaById }.distinct()
+        if (activeIds.isEmpty()) continue
+        coveredTrackIds.addAll(activeIds)
+        val latestMs = activeIds.maxOf { metaById.getValue(it).savedAtMs }
+        val firstMeta = metaById.getValue(activeIds.first())
+        resultById[saved.id] = saved.copy(
+            artists = saved.artists.ifBlank { firstMeta.artists },
+            year = saved.year ?: firstMeta.year,
+            cover = saved.cover.ifBlank { firstMeta.cover.orEmpty() },
+            trackIds = activeIds,
+            savedAtMs = latestMs,
+        )
+    }
+
+    val remainingByAlbum = metas
+        .filter { it.id !in coveredTrackIds && !it.albumId.isNullOrBlank() }
+        .groupBy { it.albumId!! }
+
+    for ((albumId, group) in remainingByAlbum) {
+        val existing = resultById[albumId]
+        if (existing != null) {
+            val mergedIds = (existing.trackIds + group.map { it.id }).distinct()
+            val latestMs = mergedIds.maxOf { metaById.getValue(it).savedAtMs }
+            resultById[albumId] = existing.copy(trackIds = mergedIds, savedAtMs = latestMs)
+        } else {
+            val sorted = group.sortedByDescending { it.savedAtMs }
+            val primary = sorted.firstOrNull { it.albumTitle.isNotBlank() } ?: sorted.first()
+            val coverMeta = sorted.firstOrNull { !it.cover.isNullOrBlank() } ?: primary
+            resultById[albumId] = OfflineAlbumMeta(
+                id = albumId,
+                title = primary.albumTitle.ifBlank { primary.title },
+                artists = primary.artists,
+                year = sorted.firstNotNullOfOrNull { it.year },
+                cover = coverMeta.cover.orEmpty(),
+                trackIds = group.map { it.id },
+                savedAtMs = sorted.maxOf { it.savedAtMs },
+            )
+        }
+    }
+
+    return resultById.values.sortedByDescending { it.savedAtMs }
+}
+
+fun buildDownloadedPlaylists(
+    metas: List<OfflineTrackMeta>,
+    savedPlaylists: List<OfflinePlaylistMeta>,
+    likedTrackIds: Set<String>,
+    likesTitle: String,
+): List<OfflinePlaylistMeta> {
+    if (metas.isEmpty()) return emptyList()
+    val metaById = metas.associateBy { it.id }
+    val resultByTarget = LinkedHashMap<String, OfflinePlaylistMeta>()
+
+    for (saved in savedPlaylists) {
+        if (saved.target.isBlank()) continue
+        val activeIds = saved.trackIds.filter { it in metaById }.distinct()
+        if (activeIds.isEmpty()) continue
+        val latestMs = activeIds.maxOf { metaById.getValue(it).savedAtMs }
+        resultByTarget[saved.target] = saved.copy(
+            trackIds = activeIds,
+            savedAtMs = latestMs,
+        )
+    }
+
+    val downloadedLikedMetas = metas.filter { it.id in likedTrackIds }
+    if (downloadedLikedMetas.isNotEmpty()) {
+        val existingLikes = resultByTarget["likes"]
+        val likedIds = if (existingLikes != null) {
+            (existingLikes.trackIds + downloadedLikedMetas.map { it.id }).distinct()
+        } else {
+            downloadedLikedMetas.sortedByDescending { it.savedAtMs }.map { it.id }
+        }
+        val latestLikedMs = likedIds.maxOf { metaById.getValue(it).savedAtMs }
+        val cover = existingLikes?.cover?.takeIf { it.isNotBlank() }
+            ?: downloadedLikedMetas.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }.orEmpty()
+        resultByTarget["likes"] = (existingLikes ?: OfflinePlaylistMeta(
+            target = "likes",
+            title = likesTitle,
+            kind = "3",
+            isLikes = true,
+            isCreatedByUser = true,
+        )).copy(
+            title = existingLikes?.title?.ifBlank { likesTitle } ?: likesTitle,
+            cover = cover,
+            isLikes = true,
+            isCreatedByUser = true,
+            trackIds = likedIds,
+            savedAtMs = latestLikedMs,
+        )
+    }
+
+    return resultByTarget.values.sortedByDescending { it.savedAtMs }
+}
+
+fun buildDownloadedArtists(metas: List<OfflineTrackMeta>): List<OfflineArtistSummary> {
+    if (metas.isEmpty()) return emptyList()
+    class ArtistAcc(
+        val id: String,
+        var name: String,
+        var fallbackCover: String,
+        val trackIds: MutableList<String> = mutableListOf(),
+        val seenTrackIds: MutableSet<String> = HashSet(),
+        var totalDurationMs: Long = 0L,
+        var latestSavedAtMs: Long = Long.MIN_VALUE,
+    )
+    val byKey = LinkedHashMap<String, ArtistAcc>()
+    for (meta in metas) {
+        val pairs: List<Pair<String, String>> = if (meta.artistIds.isNotEmpty() || meta.artistNames.isNotEmpty()) {
+            val count = maxOf(meta.artistIds.size, meta.artistNames.size)
+            (0 until count).mapNotNull { idx ->
+                val aId = meta.artistIds.getOrNull(idx)?.trim().orEmpty()
+                val aName = meta.artistNames.getOrNull(idx)?.trim().orEmpty()
+                if (aId.isEmpty() && aName.isEmpty()) null else aId to aName
+            }
+        } else {
+            meta.artists.split(',')
+                .mapNotNull { part -> part.trim().takeIf { it.isNotEmpty() }?.let { "" to it } }
+        }
+        val cover = meta.cover?.takeIf { it.isNotBlank() }.orEmpty()
+        for ((rawId, rawName) in pairs) {
+            val key = if (rawId.isNotEmpty()) "id:$rawId" else "name:${rawName.lowercase()}"
+            val acc = byKey.getOrPut(key) {
+                ArtistAcc(
+                    id = rawId,
+                    name = rawName.ifBlank { rawId },
+                    fallbackCover = cover,
+                )
+            }
+            if (acc.name.isBlank() && rawName.isNotBlank()) acc.name = rawName
+            if (acc.fallbackCover.isBlank() && cover.isNotBlank()) acc.fallbackCover = cover
+            if (acc.seenTrackIds.add(meta.id)) {
+                acc.trackIds.add(meta.id)
+                acc.totalDurationMs += meta.durationMs.coerceAtLeast(0L)
+            }
+            if (meta.savedAtMs > acc.latestSavedAtMs) {
+                acc.latestSavedAtMs = meta.savedAtMs
+            }
+        }
+    }
+    return byKey.values
+        .map { acc ->
+            OfflineArtistSummary(
+                id = acc.id,
+                name = acc.name,
+                fallbackCover = acc.fallbackCover,
+                trackIds = acc.trackIds.toList(),
+                totalDurationMs = acc.totalDurationMs,
+                latestSavedAtMs = if (acc.latestSavedAtMs == Long.MIN_VALUE) 0L else acc.latestSavedAtMs,
+            )
+        }
+        .sortedByDescending { it.latestSavedAtMs }
 }
 
 internal object OfflineIndexCodec {
