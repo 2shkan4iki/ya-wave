@@ -568,7 +568,6 @@ fun MobileNavbar(
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors
-    val typo = YaWaveTheme.typography
     val strings = LocalStrings.current
     val isDark = YaWaveTheme.isDark
     val isWave = currentRoute is AppRoute.Wave
@@ -615,37 +614,26 @@ fun MobileNavbar(
                     animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
                 )
 
-                val labelColor by animateColorAsState(
-                    targetValue = if (selected) colors.controlsColorPrimaryDefaultEnabled else colors.controlsColorPrimaryTextEnabled,
-                    animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                )
-
                 val iconScale by animateFloatAsState(
                     targetValue = if (selected) 1.06f else 1f,
                     animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                 )
-                Column(
+                Box(
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .clip(RoundedCornerShape(10.dp))
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable { onSelectRoute(section.route) }
                         .padding(horizontal = 4.dp, vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    contentAlignment = Alignment.Center,
                 ) {
                     YaIcon(
                         icon = if (selected) section.selectedIcon else section.icon,
-                        size = 22.dp,
+                        size = 26.4.dp,
                         tint = iconTint,
                         modifier = Modifier.scale(iconScale),
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = section.label,
-                        color = labelColor,
-                        fontSize = typo.fontSizeLabelXs,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        contentDescription = section.label,
                     )
                 }
             }
