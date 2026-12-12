@@ -835,7 +835,7 @@ fun WavePage(
                             } else {
                                 Color.White.copy(alpha = 0.90f)
                             }
-                            val likeTint = if (isLiked) Color(0xFFFF3B30) else bubbleIconTint
+                            val likeTint = Color.White
                             val likeInteraction = remember { MutableInteractionSource() }
                             val likePressed by likeInteraction.collectIsPressedAsState()
                             val likeScale by animateFloatAsState(
@@ -1459,7 +1459,7 @@ fun WavePage(
 
                             WaveControlCircle(
                                 icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
-                                tint = if (isLiked) Color(0xFFFF3B30) else stagePalette.likeIdleTint,
+                                tint = Color.White,
                                 onClick = { store.toggleLike(currentTrack) },
                                 size = controlCircleSize,
                                 palette = stagePalette,
