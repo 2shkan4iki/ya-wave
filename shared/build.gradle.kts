@@ -66,14 +66,6 @@ kotlin {
         iosArm64(),
         iosSimulatorArm64()
     ).forEach { iosTarget ->
-        iosTarget.compilations.configureEach {
-            compileTaskProvider.configure {
-                compilerOptions.optIn.addAll(
-                    "kotlinx.cinterop.ExperimentalForeignApi",
-                    "kotlinx.cinterop.BetaInteropApi",
-                )
-            }
-        }
         iosTarget.binaries.framework {
             baseName = "Shared"
             isStatic = true
