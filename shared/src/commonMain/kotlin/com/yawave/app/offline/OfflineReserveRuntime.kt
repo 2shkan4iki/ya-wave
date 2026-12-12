@@ -59,6 +59,7 @@ class OfflineReserveRuntime(
         if (closed) return
         scope.launch {
             safely { onSettings(store.load(uid).settings) }
+            refreshOfflineReserveBackgroundWork()
             resume()
         }
     }
@@ -79,6 +80,7 @@ class OfflineReserveRuntime(
                         likesJob = null
                     }
                     if (result.completed > 0) onCatalogChanged()
+                    if (result.completed > 0 || result.failed > 0) refreshOfflineReserveBackgroundWork()
                 }
                 withTimeoutOrNull(30_000L) { wake.receive() }
             }
@@ -104,7 +106,9 @@ class OfflineReserveRuntime(
         val generation = waveGeneration
         scope.launch {
             safely {
-                if (generation == waveGeneration) coordinator.offerTracks(tracks, OfflineTrackOwner.AutoWave)
+                if (generation == waveGeneration && coordinator.offerTracks(tracks, OfflineTrackOwner.AutoWave) > 0) {
+                    refreshOfflineReserveBackgroundWork()
+                }
             }
             resume()
         }
@@ -124,6 +128,7 @@ class OfflineReserveRuntime(
                     store.update(uid) { state -> state.copy(downloadJobs = state.downloadJobs.filter {
                         it.owner != OfflineTrackOwner.AutoLikes || it.trackId in likedIds
                     }) }
+                    refreshOfflineReserveBackgroundWork()
                 }
             }
             resume()
@@ -146,6 +151,7 @@ class OfflineReserveRuntime(
                         coordinator.offerTracks(tracks.filter { it.id in likedIds }, OfflineTrackOwner.AutoLikes)
                         pendingLikes.update { it - chunk.toSet() }
                         queued = true
+                        refreshOfflineReserveBackgroundWork()
                     }
                 }
             }
@@ -173,6 +179,7 @@ class OfflineReserveRuntime(
                     store.update(uid) { state -> state.copy(downloadJobs = state.downloadJobs.filter {
                         trackId != null && it.trackId != trackId
                     }) }
+                    refreshOfflineReserveBackgroundWork()
                 }
             }
             resume()
@@ -195,6 +202,7 @@ class OfflineReserveRuntime(
                         })
                     }
                     onSettings(snapshot.settings)
+                    refreshOfflineReserveBackgroundWork()
                 }
             }
             pause()

@@ -1062,6 +1062,7 @@ class AppStore(
         _state.update { it.copy(manualOfflineMode = enabled, offlineMode = effectiveOffline) }
         api.offlineMode = effectiveOffline
         persistSettingsNow()
+        com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
     }
 
     fun updateNetworkAvailability(available: Boolean) {
@@ -1071,6 +1072,7 @@ class AppStore(
         val isOffline = current.manualOfflineMode || !available
         _state.update { it.copy(networkAvailable = available, offlineMode = isOffline) }
         api.offlineMode = isOffline
+        com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
         if (isOffline) offlineReserve?.pause() else offlineReserve?.resume()
         if (wasOffline && !isOffline) onConnectivityRestored()
     }
