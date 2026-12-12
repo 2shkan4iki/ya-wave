@@ -165,19 +165,21 @@ class AnimationsAndLyricsFixesTest {
     }
 
     @Test
-    fun lyricsForReturnsEmptyWhenBothYandexAndLrclibOnlyHaveUnsyncedPlainText() = runTest {
+    fun lyricsForKeepsLrclibPlainTextWhenNoSyncedLyricsAreAvailable() = runTest {
         val client = HttpClient(
             MockEngine { req ->
                 when {
                     req.url.encodedPath == "/tracks/89/lyrics" ->
                         respond("""{"error":"not-found"}""", HttpStatusCode.NotFound, headersOf(HttpHeaders.ContentType, "application/json"))
-                    req.url.host == "lrclib.net" && req.url.encodedPath == "/api/get" ->
+                    (req.url.host == "lrclib.net" && req.url.encodedPath == "/api/get") ||
+                        (req.url.host == "censor.kajitsy.xyz" && req.url.encodedPath == "/lrclib/get") ->
                         respond(
                             """{"trackName":"Plain","artistName":"Artist","duration":180.0,"instrumental":false,"syncedLyrics":null,"plainLyrics":"Plain verse only"}""",
                             HttpStatusCode.OK,
                             headersOf(HttpHeaders.ContentType, "application/json"),
                         )
-                    req.url.host == "lrclib.net" && req.url.encodedPath == "/api/search" ->
+                    (req.url.host == "lrclib.net" && req.url.encodedPath == "/api/search") ||
+                        (req.url.host == "censor.kajitsy.xyz" && req.url.encodedPath == "/lrclib/search") ->
                         respond(
                             """[{"trackName":"Plain","artistName":"Artist","duration":180.0,"instrumental":false,"syncedLyrics":null,"plainLyrics":"Plain verse only"}]""",
                             HttpStatusCode.OK,
@@ -191,11 +193,11 @@ class AnimationsAndLyricsFixesTest {
         val lyrics = api.lyricsFor(Track(id = "89", title = "Plain", artists = "Artist", durationMs = 180_000L)).getOrThrow()
         assertFalse(hasSyncedLyrics(lyrics))
         assertTrue(lyrics.synced.isEmpty())
-        assertTrue(lyrics.text.isEmpty())
+        assertEquals(listOf("Plain verse only"), lyrics.text)
     }
 
     @Test
-    fun fullscreenAndTrackInfoPanelRenderWithoutDisplayingUnsyncedLyrics() {
+    fun fullscreenAndTrackInfoPanelRenderWithPlainLyrics() {
         val sprite = loadRealSprite()
         val track = sampleTrack()
         val unsyncedOnly = Lyrics(text = listOf("Unsynced line A", "Unsynced line B"), synced = emptyList())

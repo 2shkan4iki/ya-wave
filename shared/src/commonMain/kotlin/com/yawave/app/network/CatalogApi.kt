@@ -690,7 +690,7 @@ suspend fun YaMusicApi.lyricsFor(track: Track): Result<Lyrics> = runCatching {
             if (l.synced.any { it.text.isNotBlank() }) {
                 l
             } else {
-                lrclib.fetch(track.id, track.title, track.artists, track.albumTitle, track.durationMs) ?: Lyrics()
+                lrclib.fetch(track.id, track.title, track.artists, track.albumTitle, track.durationMs) ?: l
             }
         },
         onFailure = { err ->

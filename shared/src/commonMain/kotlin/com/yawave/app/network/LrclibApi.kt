@@ -49,10 +49,11 @@ class LrclibApi(
 
     private fun nonEmpty(s: String?): String? = s?.trim()?.takeIf { it.isNotEmpty() }
 
-    private fun toLyrics(synced: String?, @Suppress("UNUSED_PARAMETER") plain: String?): Lyrics? {
+    private fun toLyrics(synced: String?, plain: String?): Lyrics? {
         val syncedLines = synced?.let(JsonParsers::parseLrc).orEmpty()
-        if (syncedLines.none { it.text.isNotBlank() }) return null
-        return Lyrics(synced = syncedLines, source = "LRCLIB", text = emptyList())
+        val plainLines = nonEmpty(plain)?.lines().orEmpty()
+        if (syncedLines.none { it.text.isNotBlank() } && plainLines.none { it.isNotBlank() }) return null
+        return Lyrics(synced = syncedLines, source = "LRCLIB", text = plainLines)
     }
 
     internal fun scoreCandidate(
@@ -63,7 +64,7 @@ class LrclibApi(
     ): Int {
         if (item.instrumental) return Int.MIN_VALUE
         val hasSynced = !item.syncedLyrics.isNullOrBlank()
-        if (!hasSynced) return Int.MIN_VALUE
+        if (!hasSynced && item.plainLyrics.isNullOrBlank()) return Int.MIN_VALUE
 
         var score = 100
         if (durationSecs != null && item.duration != null) {
@@ -93,7 +94,7 @@ class LrclibApi(
     ): LrclibItem? = items
         .map { it to scoreCandidate(it, title, primaryArtist, durationSecs) }
         .filter { it.second > Int.MIN_VALUE }
-        .maxByOrNull { it.second }
+        .maxWithOrNull(compareBy<Pair<LrclibItem, Int>> { !it.first.syncedLyrics.isNullOrBlank() }.thenBy { it.second })
         ?.first
 
     private suspend fun getWithFallback(
@@ -131,7 +132,7 @@ class LrclibApi(
             HttpClientFactory.json.decodeFromString<LrclibItem>(resp.bodyAsText())
         }.getOrNull() ?: return null
         if (item.instrumental) return null
-        if (nonEmpty(item.syncedLyrics) == null) return null
+        if (nonEmpty(item.syncedLyrics) == null && nonEmpty(item.plainLyrics) == null) return null
         return item
     }
 
@@ -158,6 +159,7 @@ class LrclibApi(
         album: String,
         durationMs: Long,
     ): Lyrics? {
+        if (!enabled) return null
         val cleanTitle = title.trim()
         val cleanArtists = artists.trim()
         if (cleanTitle.isEmpty()) return null
@@ -174,17 +176,19 @@ class LrclibApi(
         } else {
             null
         }
-        if (found == null && primaryArtist.isNotEmpty()) {
-            found = querySearch(
+        if (found?.syncedLyrics.isNullOrBlank() && primaryArtist.isNotEmpty()) {
+            val searched = querySearch(
                 listOf("track_name" to cleanTitle, "artist_name" to primaryArtist),
                 cleanTitle,
                 primaryArtist,
                 durationDouble,
             )
+            if (found == null || !searched?.syncedLyrics.isNullOrBlank()) found = searched
         }
-        if (found == null) {
+        if (found?.syncedLyrics.isNullOrBlank()) {
             val q = if (primaryArtist.isEmpty()) cleanTitle else "$primaryArtist $cleanTitle"
-            found = querySearch(listOf("q" to q), cleanTitle, primaryArtist, durationDouble)
+            val searched = querySearch(listOf("q" to q), cleanTitle, primaryArtist, durationDouble)
+            if (found == null || !searched?.syncedLyrics.isNullOrBlank()) found = searched
         }
 
         val entry = if (found != null) {
