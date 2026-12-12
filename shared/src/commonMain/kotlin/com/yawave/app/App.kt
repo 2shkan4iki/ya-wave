@@ -74,6 +74,7 @@ import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.YaWaveTheme
+import com.yawave.app.update.AppUpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -433,6 +434,11 @@ fun App() {
                         val url = pendingDeepLink ?: return@LaunchedEffect
                         if (DeepLinkBus.consume(url) != null) {
                             appStore.openTarget(url)
+                        }
+                    }
+                    LaunchedEffect(api, uiState.offlineMode, uiState.networkAvailable) {
+                        if (!uiState.offlineMode && uiState.networkAvailable) {
+                            AppUpdateManager.checkForUpdatesIfIdle(api.client)
                         }
                     }
 

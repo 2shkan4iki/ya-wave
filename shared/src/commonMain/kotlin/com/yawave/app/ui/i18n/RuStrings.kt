@@ -193,6 +193,7 @@ object RuStrings : AppStrings {
     override val updateChecking: String = "Проверка обновлений..."
     override val updateUpToDate: String = "Установлена последняя версия"
     override fun updateAvailable(version: String): String = "Доступна версия $version"
+    override val updateTapToInstall: String = "Нажмите, чтобы обновить"
     override val updateInstallAction: String = "Скачать и установить"
     override val updateOpenRelease: String = "Открыть релиз"
     override fun updateDownloading(percent: Int?): String =
@@ -552,7 +553,7 @@ object RuStrings : AppStrings {
     override val onboardingWelcomeDefault: String = "Добро пожаловать в YaWave!"
     override val onboardingSubtitle: String = "Выберите базовые настройки — всё это можно изменить позже в настройках"
     override val onboardingSkip: String = "Пропустить"
-    override val onboardingFinish: String = "Начать слушать"
+    override val onboardingFinish: String = "Начать"
     override val onboardingLanguage: String = "Язык интерфейса"
     override val onboardingTheme: String = "Тема оформления"
     override val onboardingQuality: String = "Качество звука"

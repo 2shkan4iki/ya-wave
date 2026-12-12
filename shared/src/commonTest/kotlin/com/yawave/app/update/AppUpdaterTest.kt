@@ -42,5 +42,16 @@ class AppUpdaterTest {
         assertEquals(0, UpdateUiState.Downloading(sampleInfo, -0.2f).progressPercent())
         assertEquals(46, UpdateUiState.Downloading(sampleInfo, 0.456f).progressPercent())
         assertEquals(100, UpdateUiState.Downloading(sampleInfo, 1.5f).progressPercent())
+
+        assertFalse(UpdateUiState.Idle.shouldShowUpdateBanner(null))
+        assertFalse(UpdateUiState.Checking.shouldShowUpdateBanner(null))
+        assertFalse(UpdateUiState.UpToDate.shouldShowUpdateBanner(null))
+        assertFalse(UpdateUiState.Error("timeout").shouldShowUpdateBanner(null))
+        assertTrue(UpdateUiState.Available(sampleInfo).shouldShowUpdateBanner(null))
+        assertTrue(UpdateUiState.Downloading(sampleInfo, 0.25f).shouldShowUpdateBanner(null))
+        assertTrue(UpdateUiState.PermissionRequired(sampleInfo).shouldShowUpdateBanner(null))
+        assertTrue(UpdateUiState.Downloaded(sampleInfo, "/tmp/app.apk").shouldShowUpdateBanner(null))
+        assertFalse(UpdateUiState.Available(sampleInfo).shouldShowUpdateBanner("1.0.1"))
+        assertTrue(UpdateUiState.Available(sampleInfo).shouldShowUpdateBanner("1.0.0"))
     }
 }

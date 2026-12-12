@@ -14,6 +14,7 @@ import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.OnboardingLaunchConfig
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
+import com.yawave.app.update.AppUpdateManager
 import java.awt.Color as AwtColor
 import java.awt.Desktop
 import javax.imageio.ImageIO
@@ -31,6 +32,20 @@ fun main(args: Array<String>) {
     }
     if (forceOnboardingEnv || forceOnboardingProp || forceOnboardingArg) {
         OnboardingLaunchConfig.forceShowOnboarding = true
+    }
+
+    val forceUpdateEnv = System.getenv("YAWAVE_FORCE_UPDATE")?.trim().orEmpty()
+    val forceUpdateProp = System.getProperty("yawave.forceUpdate")?.trim().orEmpty()
+    val forceUpdateArg = args.any {
+        it.equals("--force-update", ignoreCase = true) ||
+            it.equals("--fake-update", ignoreCase = true) ||
+            it.equals("--test-update", ignoreCase = true)
+    }
+    val forceUpdateFlag = forceUpdateEnv.lowercase() in setOf("1", "true", "yes") ||
+        forceUpdateProp.lowercase() in setOf("1", "true", "yes") ||
+        forceUpdateArg
+    if (forceUpdateFlag) {
+        AppUpdateManager.simulateUpdateAvailable()
     }
 
     args.firstOrNull { arg ->

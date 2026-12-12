@@ -199,6 +199,7 @@ interface AppStrings {
     val updateChecking: String
     val updateUpToDate: String
     fun updateAvailable(version: String): String
+    val updateTapToInstall: String
     val updateInstallAction: String
     val updateOpenRelease: String
     fun updateDownloading(percent: Int?): String

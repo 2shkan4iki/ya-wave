@@ -95,6 +95,20 @@ sealed interface UpdateUiState {
 val UpdateUiState.canCheckNow: Boolean
     get() = this is UpdateUiState.Idle || this is UpdateUiState.Error || this is UpdateUiState.UpToDate
 
+val UpdateUiState.updateInfoOrNull: UpdateInfo?
+    get() = when (this) {
+        is UpdateUiState.Available -> info
+        is UpdateUiState.Downloading -> info
+        is UpdateUiState.Downloaded -> info
+        is UpdateUiState.PermissionRequired -> info
+        else -> null
+    }
+
+fun UpdateUiState.shouldShowUpdateBanner(dismissedVersion: String?): Boolean {
+    val info = updateInfoOrNull ?: return false
+    return info.version != dismissedVersion
+}
+
 fun UpdateUiState.Downloading.progressPercent(): Int? =
     progress?.let { (it * 100f).roundToInt().coerceIn(0, 100) }
 
@@ -224,6 +238,9 @@ object AppUpdateManager {
     private val _state = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
 
+    private val _dismissedVersion = MutableStateFlow<String?>(null)
+    val dismissedVersion: StateFlow<String?> = _dismissedVersion.asStateFlow()
+
     private var activeJob: Job? = null
 
     val currentVersion: String
@@ -232,6 +249,36 @@ object AppUpdateManager {
     val isBetaBuild: Boolean
         get() = AppBuildInfo.VERSION_NAME.contains("beta", ignoreCase = true) ||
             AppBuildInfo.VERSION_NAME.contains("-")
+
+    fun dismissNotification(version: String) {
+        _dismissedVersion.value = version
+    }
+
+    fun simulateUpdateAvailable(version: String = "9.9.9-test") {
+        activeJob?.cancel()
+        _dismissedVersion.value = null
+        val cleaned = version.trim().ifEmpty { "9.9.9-test" }.removePrefix("v").removePrefix("V")
+        val tag = "v$cleaned"
+        _state.value = UpdateUiState.Available(
+            UpdateInfo(
+                version = cleaned,
+                tag = tag,
+                releaseUrl = releasesPageUrl(AppBuildInfo.GITHUB_REPO),
+                notes = "Simulated update for testing",
+                isPrerelease = cleaned.contains('-'),
+                asset = null,
+            ),
+        )
+    }
+
+    fun checkForUpdatesIfIdle(
+        client: HttpClient,
+        includePrereleases: Boolean = isBetaBuild,
+        repo: String = AppBuildInfo.GITHUB_REPO,
+    ) {
+        if (_state.value != UpdateUiState.Idle) return
+        checkForUpdates(client = client, includePrereleases = includePrereleases, repo = repo)
+    }
 
     fun checkForUpdates(
         client: HttpClient,

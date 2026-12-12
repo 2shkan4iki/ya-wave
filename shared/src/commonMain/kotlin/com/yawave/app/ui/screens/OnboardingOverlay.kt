@@ -322,8 +322,8 @@ fun OnboardingOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (compact) 20.dp else 28.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = if (compact) 16.dp else 28.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -333,7 +333,7 @@ fun OnboardingOverlay(
                         .background(colors.controlsColorSecondaryDefaultEnabled)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable(onClick = store::completeOnboarding)
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = if (compact) 14.dp else 16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -342,6 +342,8 @@ fun OnboardingOverlay(
                         fontSize = typo.fontSizeLabelM,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -363,7 +365,7 @@ fun OnboardingOverlay(
                             .background(colors.controlsColorSecondaryDefaultEnabled)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable { currentStep = (safeStep - 1).coerceAtLeast(0) }
-                            .padding(horizontal = 18.dp),
+                            .padding(horizontal = if (compact) 14.dp else 18.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -372,6 +374,8 @@ fun OnboardingOverlay(
                             fontSize = typo.fontSizeLabelM,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -390,7 +394,7 @@ fun OnboardingOverlay(
                                 currentStep = (safeStep + 1).coerceAtMost(OnboardingSteps.lastIndex)
                             }
                         }
-                        .padding(horizontal = 22.dp),
+                        .padding(horizontal = if (compact) 18.dp else 22.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     AnimatedContent(
@@ -407,6 +411,8 @@ fun OnboardingOverlay(
                             fontSize = typo.fontSizeLabelM,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

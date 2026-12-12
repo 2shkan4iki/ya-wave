@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
@@ -37,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +67,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import com.yawave.app.ui.components.AppUpdateNotificationBanner
 import com.yawave.app.ui.components.LocalArtistCoverLoader
 import com.yawave.app.ui.components.LocalTextInputFocusTracker
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
@@ -86,6 +89,10 @@ import com.yawave.app.ui.state.findSystemMediaActionForKey
 import com.yawave.app.ui.theme.RgbColor
 import com.yawave.app.ui.theme.WavePalette
 import com.yawave.app.ui.theme.YaWaveTheme
+import com.yawave.app.update.AppUpdateManager
+import com.yawave.app.update.UpdateUiState
+import com.yawave.app.update.shouldShowUpdateBanner
+import com.yawave.app.update.updateInfoOrNull
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
@@ -851,6 +858,49 @@ fun AppShell(
         ) {
             lastModal?.let { modal ->
                 modalOverlay(modal, onLogout)
+            }
+        }
+
+        val updateState by AppUpdateManager.state.collectAsState()
+        val dismissedUpdateVersion by AppUpdateManager.dismissedVersion.collectAsState()
+        val showUpdateBanner = updateState.shouldShowUpdateBanner(dismissedUpdateVersion) &&
+            state.activeModal == null &&
+            !state.player.fullscreenOpen
+        var lastBannerUpdateState by remember { mutableStateOf<UpdateUiState?>(null) }
+        if (updateState.updateInfoOrNull != null) {
+            lastBannerUpdateState = updateState
+        }
+        AnimatedVisibility(
+            visible = showUpdateBanner,
+            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(260, easing = FastOutSlowInEasing)) { -it },
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { -it },
+            modifier = Modifier
+                .align(if (narrow) Alignment.TopCenter else Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(
+                    top = if (narrow) 12.dp else 16.dp,
+                    start = 16.dp,
+                    end = 16.dp,
+                ),
+        ) {
+            val renderedState = if (updateState.updateInfoOrNull != null) updateState else lastBannerUpdateState
+            if (renderedState != null) {
+                AppUpdateNotificationBanner(
+                    updateState = renderedState,
+                    onActionClick = {
+                        when (renderedState) {
+                            is UpdateUiState.Available -> AppUpdateManager.installUpdate(store.api.client, renderedState.info)
+                            is UpdateUiState.PermissionRequired -> AppUpdateManager.installUpdate(store.api.client, renderedState.info)
+                            is UpdateUiState.Downloaded -> AppUpdateManager.openReleasePage(renderedState.info)
+                            else -> Unit
+                        }
+                    },
+                    onDismiss = {
+                        renderedState.updateInfoOrNull?.let { AppUpdateManager.dismissNotification(it.version) }
+                    },
+                )
             }
         }
 

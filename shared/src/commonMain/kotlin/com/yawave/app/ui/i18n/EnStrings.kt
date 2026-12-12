@@ -193,6 +193,7 @@ object EnStrings : AppStrings {
     override val updateChecking: String = "Checking for updates..."
     override val updateUpToDate: String = "You're up to date"
     override fun updateAvailable(version: String): String = "Version $version is available"
+    override val updateTapToInstall: String = "Tap to update"
     override val updateInstallAction: String = "Download & install"
     override val updateOpenRelease: String = "Open release"
     override fun updateDownloading(percent: Int?): String =
@@ -541,7 +542,7 @@ object EnStrings : AppStrings {
     override val onboardingWelcomeDefault: String = "Welcome to YaWave!"
     override val onboardingSubtitle: String = "Set up your preferences — you can change any of these later in Settings"
     override val onboardingSkip: String = "Skip"
-    override val onboardingFinish: String = "Start listening"
+    override val onboardingFinish: String = "Start"
     override val onboardingLanguage: String = "Language"
     override val onboardingTheme: String = "Theme"
     override val onboardingQuality: String = "Audio quality"

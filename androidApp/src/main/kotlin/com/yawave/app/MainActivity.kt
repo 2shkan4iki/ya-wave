@@ -21,6 +21,7 @@ import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.OnboardingLaunchConfig
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
+import com.yawave.app.update.AppUpdateManager
 
 class MainActivity : AppCompatActivity() {
     private val requestAudioVisualizerPermission =
@@ -99,6 +100,14 @@ class MainActivity : AppCompatActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent?.getBooleanExtra("force_onboarding", false) == true) {
             OnboardingLaunchConfig.forceShowOnboarding = true
+        }
+        if (intent?.getBooleanExtra("force_update", false) == true) {
+            val customVersion = intent.getStringExtra("force_update_version")?.takeIf { it.isNotBlank() }
+            if (customVersion != null) {
+                AppUpdateManager.simulateUpdateAvailable(customVersion)
+            } else {
+                AppUpdateManager.simulateUpdateAvailable()
+            }
         }
         if (intent?.action == Intent.ACTION_VIEW) {
             intent.dataString?.let { DeepLinkBus.emit(it) }

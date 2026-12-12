@@ -1,18 +1,35 @@
 package com.yawave.app.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yawave.app.AppBuildInfo
+import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.theme.YaWaveTheme
@@ -161,6 +178,143 @@ fun AppUpdateSection(
                         onClick = { AppUpdateManager.openReleasePage() },
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Floating in-app notification banner shown on launch when a newer app version is available.
+ * Tapping the banner triggers the platform update flow via [onActionClick].
+ */
+@Composable
+fun AppUpdateNotificationBanner(
+    updateState: UpdateUiState,
+    onActionClick: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val shape = RoundedCornerShape(16.dp)
+
+    val title = when (updateState) {
+        is UpdateUiState.Available -> strings.updateAvailable(updateState.info.version)
+        is UpdateUiState.Downloading -> strings.updateDownloading(updateState.progressPercent())
+        is UpdateUiState.Downloaded -> strings.updateAvailable(updateState.info.version)
+        is UpdateUiState.PermissionRequired -> strings.updateAvailable(updateState.info.version)
+        else -> return
+    }
+    val subtitle = when (updateState) {
+        is UpdateUiState.Available -> strings.updateTapToInstall
+        is UpdateUiState.Downloading -> "v${updateState.info.version}"
+        is UpdateUiState.Downloaded -> strings.updateDownloadedTo(updateState.path)
+        is UpdateUiState.PermissionRequired -> strings.updatePermissionRequired
+        else -> ""
+    }
+    val isActionable = updateState is UpdateUiState.Available ||
+        updateState is UpdateUiState.PermissionRequired ||
+        updateState is UpdateUiState.Downloaded
+
+    Column(
+        modifier = modifier
+            .widthIn(max = 420.dp)
+            .fillMaxWidth()
+            .shadow(elevation = 12.dp, shape = shape)
+            .clip(shape)
+            .background(colors.backgroundColorPrimaryEnabledPopover)
+            .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
+            .then(
+                if (isActionable) {
+                    Modifier
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(onClick = onActionClick)
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(colors.controlsColorPrimaryDefaultEnabled),
+                contentAlignment = Alignment.Center,
+            ) {
+                YaIcon(
+                    icon = YaIconId.DownloadSmall,
+                    size = 18.dp,
+                    tint = colors.controlsColorPrimaryOnDefaultEnabled,
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = typo.fontSizeLabelM,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelXs,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                YaIcon(
+                    icon = YaIconId.CloseSmall,
+                    size = 16.dp,
+                    tint = colors.controlsColorPrimaryTextEnabled,
+                )
+            }
+        }
+
+        if (updateState is UpdateUiState.Downloading) {
+            val progress = updateState.progress
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(colors.controlsColorSecondaryDefaultEnabled),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress?.coerceIn(0f, 1f) ?: 1f)
+                        .height(3.dp)
+                        .background(
+                            if (progress != null) {
+                                colors.controlsColorPrimaryDefaultEnabled
+                            } else {
+                                colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.55f)
+                            },
+                        ),
+                )
             }
         }
     }
