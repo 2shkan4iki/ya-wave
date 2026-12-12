@@ -1,5 +1,9 @@
 package com.yawave.app
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -454,7 +458,11 @@ fun App() {
                                     ModalOverlay(modal = modal, state = uiState, store = appStore, onLogout = logout)
                                 },
                             )
-                            if (uiState.showOnboarding) {
+                            AnimatedVisibility(
+                                visible = uiState.showOnboarding,
+                                enter = fadeIn(tween(durationMillis = 220)),
+                                exit = fadeOut(tween(durationMillis = 180)),
+                            ) {
                                 OnboardingOverlay(
                                     state = uiState,
                                     store = appStore,

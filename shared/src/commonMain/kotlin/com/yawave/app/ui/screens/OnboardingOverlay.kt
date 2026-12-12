@@ -1,5 +1,21 @@
 package com.yawave.app.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,7 +40,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -74,14 +90,8 @@ fun OnboardingOverlay(
 
     var currentStep by remember { mutableIntStateOf(0) }
     val safeStep = currentStep.coerceIn(0, OnboardingSteps.lastIndex)
-    val activeSection = OnboardingSteps[safeStep]
     val isFirstStep = safeStep == 0
     val isLastStep = safeStep == OnboardingSteps.lastIndex
-    val contentScroll = rememberScrollState()
-
-    LaunchedEffect(safeStep) {
-        contentScroll.scrollTo(0)
-    }
 
     fun sectionTitle(section: SettingsSection): String = when (section) {
         SettingsSection.GeneralPlayback -> strings.settingsGeneralPlayback
@@ -163,12 +173,29 @@ fun OnboardingOverlay(
                         )
                     }
                     Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "${safeStep + 1} / ${OnboardingSteps.size}",
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = typo.fontSizeLabelS,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    AnimatedContent(
+                        targetState = safeStep,
+                        transitionSpec = {
+                            val forward = targetState > initialState
+                            val enter = slideInVertically(
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                initialOffsetY = { if (forward) it / 2 else -it / 2 },
+                            ) + fadeIn(tween(durationMillis = 180))
+                            val exit = slideOutVertically(
+                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                                targetOffsetY = { if (forward) -it / 2 else it / 2 },
+                            ) + fadeOut(tween(durationMillis = 140))
+                            enter.togetherWith(exit)
+                        },
+                        label = "onboardingStepCounter",
+                    ) { stepIndex ->
+                        Text(
+                            text = "${stepIndex + 1} / ${OnboardingSteps.size}",
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = typo.fontSizeLabelS,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
 
                 Text(
@@ -188,14 +215,29 @@ fun OnboardingOverlay(
                 ) {
                     OnboardingSteps.forEachIndexed { idx, section ->
                         val selected = idx == safeStep
+                        val pillBackground by animateColorAsState(
+                            targetValue = if (selected) {
+                                colors.controlsColorPrimaryDefaultEnabled
+                            } else {
+                                colors.controlsColorSecondaryDefaultEnabled
+                            },
+                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                            label = "onboardingPillBg",
+                        )
+                        val pillTextColor by animateColorAsState(
+                            targetValue = if (selected) {
+                                colors.controlsColorPrimaryOnDefaultEnabled
+                            } else {
+                                colors.controlsColorPrimaryTextEnabledVariant
+                            },
+                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                            label = "onboardingPillText",
+                        )
                         Box(
                             modifier = Modifier
                                 .height(34.dp)
                                 .clip(RoundedCornerShape(100.dp))
-                                .background(
-                                    if (selected) colors.controlsColorPrimaryDefaultEnabled
-                                    else colors.controlsColorSecondaryDefaultEnabled,
-                                )
+                                .background(pillBackground)
                                 .pointerHoverIcon(PointerIcon.Hand)
                                 .clickable { currentStep = idx }
                                 .padding(horizontal = 14.dp),
@@ -203,11 +245,7 @@ fun OnboardingOverlay(
                         ) {
                             Text(
                                 text = "${idx + 1}. ${sectionTitle(section)}",
-                                color = if (selected) {
-                                    colors.controlsColorPrimaryOnDefaultEnabled
-                                } else {
-                                    colors.controlsColorPrimaryTextEnabledVariant
-                                },
+                                color = pillTextColor,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -219,31 +257,63 @@ fun OnboardingOverlay(
 
             YaDivider(color = colors.outlineColorPrimaryDisabled)
 
-            // Active settings section content
-            Column(
+            // Active settings section content with directional slide + fade transition
+            AnimatedContent(
+                targetState = safeStep,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(contentScroll)
-                    .padding(horizontal = if (compact) 20.dp else 28.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
-            ) {
-                Text(
-                    text = sectionTitle(activeSection),
-                    fontFamily = typo.bodyFontFamily,
-                    fontSize = if (compact) 19.sp else 21.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.2.sp,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                )
+                    .clipToBounds(),
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    val enterSlide = slideInHorizontally(
+                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                        initialOffsetX = { fullWidth ->
+                            val delta = (fullWidth * 0.14f).toInt().coerceAtLeast(24)
+                            if (forward) delta else -delta
+                        },
+                    )
+                    val exitSlide = slideOutHorizontally(
+                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                        targetOffsetX = { fullWidth ->
+                            val delta = (fullWidth * 0.10f).toInt().coerceAtLeast(18)
+                            if (forward) -delta else delta
+                        },
+                    )
+                    (enterSlide + fadeIn(tween(durationMillis = 220, delayMillis = 40, easing = FastOutSlowInEasing)))
+                        .togetherWith(
+                            exitSlide + fadeOut(tween(durationMillis = 160, easing = FastOutSlowInEasing)),
+                        )
+                        .using(SizeTransform(clip = false))
+                },
+                label = "onboardingStepContent",
+            ) { stepIndex ->
+                val section = OnboardingSteps[stepIndex]
+                val stepScroll = rememberScrollState()
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(stepScroll)
+                        .padding(horizontal = if (compact) 20.dp else 28.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(24.dp),
+                ) {
+                    Text(
+                        text = sectionTitle(section),
+                        fontFamily = typo.bodyFontFamily,
+                        fontSize = if (compact) 19.sp else 21.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.2.sp,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                    )
 
-                when (activeSection) {
-                    SettingsSection.GeneralPlayback -> GeneralPlaybackSettingsContent(state, store)
-                    SettingsSection.Appearance -> AppearanceSettingsContent(state, store)
-                    SettingsSection.Slopless -> SloplessSettingsContent(state, store)
-                    SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
-                    SettingsSection.Network -> NetworkSettingsContent(state, store)
-                    SettingsSection.SidebarSections -> GeneralPlaybackSettingsContent(state, store)
+                    when (section) {
+                        SettingsSection.GeneralPlayback -> GeneralPlaybackSettingsContent(state, store)
+                        SettingsSection.Appearance -> AppearanceSettingsContent(state, store)
+                        SettingsSection.Slopless -> SloplessSettingsContent(state, store)
+                        SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
+                        SettingsSection.Network -> NetworkSettingsContent(state, store)
+                        SettingsSection.SidebarSections -> GeneralPlaybackSettingsContent(state, store)
+                    }
                 }
             }
 
@@ -277,7 +347,15 @@ fun OnboardingOverlay(
 
                 Spacer(Modifier.weight(1f))
 
-                if (!isFirstStep) {
+                AnimatedVisibility(
+                    visible = !isFirstStep,
+                    enter = fadeIn(tween(durationMillis = 180)) + expandHorizontally(
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    ),
+                    exit = fadeOut(tween(durationMillis = 140)) + shrinkHorizontally(
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    ),
+                ) {
                     Box(
                         modifier = Modifier
                             .height(42.dp)
@@ -303,6 +381,7 @@ fun OnboardingOverlay(
                         .height(42.dp)
                         .clip(RoundedCornerShape(100.dp))
                         .background(colors.controlsColorPrimaryDefaultEnabled)
+                        .animateContentSize(tween(durationMillis = 220, easing = FastOutSlowInEasing))
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable {
                             if (isLastStep) {
@@ -314,13 +393,22 @@ fun OnboardingOverlay(
                         .padding(horizontal = 22.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = if (isLastStep) strings.onboardingFinish else strings.next,
-                        color = colors.controlsColorPrimaryOnDefaultEnabled,
-                        fontSize = typo.fontSizeLabelM,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
+                    AnimatedContent(
+                        targetState = isLastStep,
+                        transitionSpec = {
+                            fadeIn(tween(durationMillis = 180))
+                                .togetherWith(fadeOut(tween(durationMillis = 120)))
+                        },
+                        label = "onboardingPrimaryAction",
+                    ) { last ->
+                        Text(
+                            text = if (last) strings.onboardingFinish else strings.next,
+                            color = colors.controlsColorPrimaryOnDefaultEnabled,
+                            fontSize = typo.fontSizeLabelM,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
