@@ -4,54 +4,56 @@
 
 # YaWave
 
-Неофициальный кроссплатформенный клиент Яндекс Музыки на Kotlin Multiplatform и Compose Multiplatform. Один общий код для Android, iOS и десктопа (Linux, Windows, macOS).
+**English** | [Русский](README.ru.md)
 
-## Возможности
+An unofficial cross-platform Yandex Music client built with Kotlin Multiplatform and Compose Multiplatform. One shared codebase for Android, iOS and desktop (Linux, Windows, macOS).
 
-- Вход в аккаунт, главная, поиск, чарты, коллекция, история, «Моя волна»
-- Страницы артистов, альбомов и плейлистов, «Мои артисты», дизлайки
-- Плеер с эквалайзером, DJ-кроссовером и визуализацией баса
-- Офлайн-режим: скачивание треков и воспроизведение без сети
-- Material 3, локализация интерфейса, онбординг
-- Встроенная проверка и загрузка обновлений
+## Features
 
-## Стек
+- Sign-in, home, search, charts, collection, history, "My Wave"
+- Artist, album and playlist pages, "My Artists", dislikes
+- Player with equalizer, DJ crossover and bass visualizer
+- Offline mode: download tracks and play without a network
+- Localized UI, onboarding
+- Built-in update check and download
 
-- Kotlin 2.4, Compose Multiplatform 1.13, Material 3
-- Ktor (HTTP и WebSocket), kotlinx.serialization, kotlinx.coroutines
-- Coil 3 для изображений
+## Tech stack
+
+- Kotlin 2.4, Compose Multiplatform 1.13
+- Ktor (HTTP and WebSocket), kotlinx.serialization, kotlinx.coroutines
+- Coil 3 for images
 - Gradle (Kotlin DSL), AGP 9
 
-## Структура
+## Project structure
 
-| Путь | Назначение |
+| Path | Purpose |
 | --- | --- |
-| `shared/` | Общий код: сеть, аудио, авторизация, UI, обновления |
-| `androidApp/` | Android-приложение (minSdk 26) |
-| `iosApp/` | iOS-приложение (Xcode) и виджет загрузок |
-| `desktopApp/` | Десктопное приложение (JVM) |
-| `packaging/` | Сборка AppImage, пакета Arch, установщика Windows (Inno Setup) |
-| `assets/branding/` | Логотипы и баннеры |
-| `tools/` | Скрипты генерации темы и палитры |
+| `shared/` | Shared code: network, audio, auth, UI, updates |
+| `androidApp/` | Android app (minSdk 26) |
+| `iosApp/` | iOS app (Xcode) and downloads widget |
+| `desktopApp/` | Desktop app (JVM) |
+| `packaging/` | AppImage, Arch package and Windows installer (Inno Setup) builds |
+| `assets/branding/` | Logos and banners |
+| `tools/` | Theme and palette generation scripts |
 
-## Сборка и запуск
+## Build and run
 
-Требуется JDK 17+ (toolchain подтягивается автоматически). Для Android — Android SDK, для iOS — macOS и Xcode.
+Requires JDK 17+ (the toolchain is resolved automatically). Android needs the Android SDK; iOS needs macOS and Xcode.
 
 ```bash
-# Десктоп
+# Desktop
 ./gradlew :desktopApp:run
 
 # Android (debug APK)
 ./gradlew :androidApp:assembleDebug
 
-# Тесты общего модуля
+# Shared module tests
 ./gradlew :shared:jvmTest
 ```
 
-iOS: откройте `iosApp/iosApp.xcodeproj` в Xcode и запустите проект.
+iOS: open `iosApp/iosApp.xcodeproj` in Xcode and run.
 
-### Пакеты для десктопа
+### Desktop packages
 
 ```bash
 ./gradlew :desktopApp:packageDeb      # Debian/Ubuntu
@@ -61,12 +63,12 @@ iOS: откройте `iosApp/iosApp.xcodeproj` в Xcode и запустите �
 ./packaging/linux/build-arch-pkg.sh   # Arch Linux
 ```
 
-Установщик для Windows собирается через Inno Setup из `packaging/windows/yawave.iss`.
+The Windows installer is built with Inno Setup from `packaging/windows/yawave.iss`.
 
-## Дисклеймер
+## Disclaimer
 
-Проект не связан с Яндексом и не одобрен им. Используйте на свой риск и в соответствии с условиями сервиса.
+This project is not affiliated with or endorsed by Yandex. Use at your own risk and in accordance with the service's terms.
 
-## Лицензия
+## License
 
 [MIT](LICENSE)
