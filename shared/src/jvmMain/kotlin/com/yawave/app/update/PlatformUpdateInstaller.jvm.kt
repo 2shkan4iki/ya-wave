@@ -30,7 +30,7 @@ actual object PlatformUpdateInstaller {
         get() = osName.contains("linux")
 
     actual fun preferredAssetKeys(): List<String> = when {
-        isWindows -> listOf("windows_exe", "windows_msi")
+        isWindows -> listOf("windows_exe")
         isLinux -> {
             val runningAppImage = !System.getenv("APPIMAGE").isNullOrBlank()
             when {
@@ -78,10 +78,6 @@ actual object PlatformUpdateInstaller {
         }
 
         when {
-            isWindows && finalFile.name.endsWith(".msi", ignoreCase = true) -> {
-                ProcessBuilder("msiexec", "/i", finalFile.absolutePath).start()
-                exitProcess(0)
-            }
             isWindows && finalFile.name.endsWith(".exe", ignoreCase = true) -> {
                 ProcessBuilder(finalFile.absolutePath, "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS").start()
                 exitProcess(0)

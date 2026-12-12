@@ -66,7 +66,7 @@ jobs:
           echo "Resolved version: $VERSION_NAME (code=$VERSION_CODE, prerelease=$IS_PRERELEASE)"
 
   build-windows:
-    name: Build Windows (MSI + EXE)
+    name: Build Windows (EXE)
     needs: prepare
     runs-on: windows-latest
     timeout-minutes: 45
@@ -83,47 +83,53 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Windows MSI and distributable app image
+      - name: Build Windows distributable app image
         shell: bash
         run: |
-          ./gradlew :desktopApp:packageMsi :desktopApp:createDistributable \
+          ./gradlew :desktopApp:createDistributable \
             -PappVersion="${{ needs.prepare.outputs.version_name }}" \
             -PappVersionCode="${{ needs.prepare.outputs.version_code }}" \
             --no-daemon
 
-      - name: Build Windows EXE installer (Inno Setup) and collect artifacts
-        shell: bash
+      - name: Build Windows EXE installer (Inno Setup)
+        shell: pwsh
         run: |
-          mkdir -p dist/windows
-          DIST_DIR="$(find desktopApp/build/compose/binaries/main/app -mindepth 1 -maxdepth 1 -type d | head -n1)"
-          test -d "$DIST_DIR"
+          New-Item -ItemType Directory -Force -Path dist/windows | Out-Null
+          $distDir = Get-ChildItem -Path "desktopApp/build/compose/binaries/main/app" -Directory | Select-Object -First 1
+          if (-not $distDir) {
+            throw "Distributable directory not found"
+          }
 
-          ISCC_BIN=""
-          if command -v iscc >/dev/null 2>&1; then
-            ISCC_BIN="$(command -v iscc)"
-          elif [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ]; then
-            ISCC_BIN="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
-          elif [ -x "/c/Program Files/Inno Setup 6/ISCC.exe" ]; then
-            ISCC_BIN="/c/Program Files/Inno Setup 6/ISCC.exe"
-          else
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue)?.Source
+          if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not $iscc -and (Test-Path "C:\Program Files\Inno Setup 6\ISCC.exe")) {
+            $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe"
+          }
+          if (-not $iscc) {
             choco install innosetup -y --no-progress
-            ISCC_BIN="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
-          fi
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
 
-          WIN_DIST_DIR="$(cygpath -w "$PWD/$DIST_DIR")"
-          WIN_OUT_DIR="$(cygpath -w "$PWD/dist/windows")"
-          "$ISCC_BIN" \
-            "/DAppVersion=${{ needs.prepare.outputs.version_name }}" \
-            "/DSourceDir=$WIN_DIST_DIR" \
-            "/DOutputDir=$WIN_OUT_DIR" \
-            "/DOutputBaseFilename=ya-wave-${{ needs.prepare.outputs.safe_version }}-windows-x64" \
-            packaging/windows/yawave.iss
+          $outDir = (Resolve-Path "dist/windows").Path
+          $baseName = "ya-wave-${{ needs.prepare.outputs.safe_version }}-windows-x64"
+          & $iscc `
+            "/DAppVersion=${{ needs.prepare.outputs.version_name }}" `
+            "/DSourceDir=$($distDir.FullName)" `
+            "/DOutputDir=$outDir" `
+            "/DOutputBaseFilename=$baseName" `
+            "packaging\windows\yawave.iss"
 
-          MSI_FILE="$(find desktopApp/build/compose/binaries -type f -name '*.msi' | head -n1)"
-          test -f "$MSI_FILE"
-          cp "$MSI_FILE" "dist/windows/ya-wave-${{ needs.prepare.outputs.safe_version }}-windows-x64.msi"
-          test -f "dist/windows/ya-wave-${{ needs.prepare.outputs.safe_version }}-windows-x64.exe"
-          ls -lh dist/windows
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+          $exePath = Join-Path $outDir "$baseName.exe"
+          if (-not (Test-Path $exePath)) {
+            throw "Expected installer not found at $exePath"
+          }
+          Get-ChildItem dist/windows
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4

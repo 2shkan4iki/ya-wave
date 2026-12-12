@@ -35,7 +35,6 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(
-                TargetFormat.Msi,
                 TargetFormat.Deb,
                 TargetFormat.Rpm,
                 TargetFormat.Dmg,
