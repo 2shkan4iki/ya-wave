@@ -342,6 +342,7 @@ object EnStrings : AppStrings {
     override val settingsWaveMotion: String = "Vibe motion"
     override val settingsWaveMotionDesc: String = "My Vibe blob reacts to music"
     override val settingsSidebarSections: String = "Sidebar sections"
+    override val settingsNavigationBar: String = "Navigation bar"
     override val settingsNormalizeVolume: String = "Volume normalization"
     override val settingsNormalizeVolumeDesc: String = "Match loudness across tracks"
     override val settingsCrossfade: String = "Crossfade between tracks"

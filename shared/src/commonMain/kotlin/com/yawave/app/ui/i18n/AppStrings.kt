@@ -310,6 +310,7 @@ interface AppStrings {
     val settingsWaveMotion: String
     val settingsWaveMotionDesc: String
     val settingsSidebarSections: String
+    val settingsNavigationBar: String
     val settingsNormalizeVolume: String
     val settingsNormalizeVolumeDesc: String
     val settingsCrossfade: String

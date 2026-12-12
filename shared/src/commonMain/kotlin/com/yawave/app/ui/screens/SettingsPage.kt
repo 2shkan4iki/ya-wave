@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,7 +67,6 @@ import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.YaTextField
-import com.yawave.app.ui.components.summaryText
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
@@ -83,8 +81,6 @@ import com.yawave.app.ui.state.SloplessMode
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.YaWaveTheme
-import com.yawave.app.update.AppUpdateManager
-import com.yawave.app.update.canCheckNow
 import kotlin.math.roundToInt
 
 internal val AccentColorPresets: List<Pair<String, Color>> = listOf(
@@ -141,7 +137,7 @@ fun SettingsPage(
         )
 
         SettingItemRow(
-            title = strings.settingsSidebarSections,
+            title = if (narrow) strings.settingsNavigationBar else strings.settingsSidebarSections,
             onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.SidebarSections)) },
         )
 
@@ -190,34 +186,12 @@ fun SettingsPage(
             onClick = onLogout,
         )
 
-        UpdatesSettingsRow(
-            onClick = { canCheck ->
-                if (canCheck) {
-                    AppUpdateManager.checkForUpdates(store.api.client)
-                }
-                store.openModal(ActiveModal.About)
-            },
-        )
-
         SettingItemRow(
             title = strings.aboutApp,
             description = "${strings.aboutClientBanner} · v${AppBuildInfo.VERSION_NAME}",
             onClick = { store.openModal(ActiveModal.About) },
         )
     }
-}
-
-@Composable
-private fun UpdatesSettingsRow(
-    onClick: (canCheckNow: Boolean) -> Unit,
-) {
-    val strings = LocalStrings.current
-    val updateState by AppUpdateManager.state.collectAsState()
-    SettingItemRow(
-        title = strings.updatesTitle,
-        description = updateState.summaryText(strings),
-        onClick = { onClick(updateState.canCheckNow) },
-    )
 }
 
 @Composable
@@ -234,7 +208,7 @@ fun SettingsDetailPage(
         SettingsSection.Appearance -> strings.settingsAppearance
         SettingsSection.Slopless -> strings.settingsSlopless
         SettingsSection.Censorship -> strings.settingsCensorship
-        SettingsSection.SidebarSections -> strings.settingsSidebarSections
+        SettingsSection.SidebarSections -> if (narrow) strings.settingsNavigationBar else strings.settingsSidebarSections
         SettingsSection.Network -> strings.settingsNetwork
     }
 

@@ -342,6 +342,7 @@ object RuStrings : AppStrings {
     override val settingsWaveMotion: String = "Движение волны"
     override val settingsWaveMotionDesc: String = "Пятно «Моей волны» откликается на музыку"
     override val settingsSidebarSections: String = "Разделы боковой панели"
+    override val settingsNavigationBar: String = "Панель навигации"
     override val settingsNormalizeVolume: String = "Нормализация громкости"
     override val settingsNormalizeVolumeDesc: String = "Выравнивать громкость разных треков"
     override val settingsCrossfade: String = "Плавный переход между треками"

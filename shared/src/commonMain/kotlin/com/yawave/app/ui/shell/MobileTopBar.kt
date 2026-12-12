@@ -84,7 +84,7 @@ private fun defaultMobileRouteTitle(
         SettingsSection.Appearance -> strings.settingsAppearance
         SettingsSection.Slopless -> strings.settingsSlopless
         SettingsSection.Censorship -> strings.settingsCensorship
-        SettingsSection.SidebarSections -> strings.settingsSidebarSections
+        SettingsSection.SidebarSections -> strings.settingsNavigationBar
         SettingsSection.Network -> strings.settingsNetwork
     }
     is AppRoute.Grid -> route.title
