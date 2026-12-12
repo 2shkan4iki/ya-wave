@@ -16,6 +16,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import io.ktor.http.content.TextContent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -238,9 +239,9 @@ class UiAndPlaybackFixesTest {
 
     @Test
     fun togglePinNormalizesLikesTargetAndMatchesServerPin() = runTest {
-        val requestedUrls = mutableListOf<String>()
+        val pinBodies = mutableListOf<String>()
         val engine = MockEngine { req ->
-            requestedUrls += req.url.toString()
+            if (req.url.encodedPath == "/pin/playlist") pinBodies += (req.body as TextContent).text
             respond(
                 content = """{"result":{"pins":[{"type":"playlist_item","data":{"uid":42,"kind":3,"title":"Мне нравится"}}]}}""",
                 status = HttpStatusCode.OK,
@@ -261,9 +262,9 @@ class UiAndPlaybackFixesTest {
         }
         runCurrent()
 
-        assertTrue(
-            requestedUrls.any { it.contains("/pin/playlist") && it.contains("uid=42") && it.contains("kind=3") },
-            "Expected /pin/playlist?uid=42&kind=3, got: $requestedUrls",
+        assertEquals(
+            Json.parseToJsonElement("""{"uid":42,"kind":3}"""),
+            Json.parseToJsonElement(pinBodies.single()),
         )
         assertTrue(isTargetPinned(store.state.value.pins, "likes"))
         assertTrue(isTargetPinned(store.state.value.pins, "playlist:42:3"))
