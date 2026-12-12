@@ -36,6 +36,8 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -805,11 +807,13 @@ fun WavePage(
                             )
                             Spacer(Modifier.height(playToPillGap))
                             val progress = state.player.progress.coerceIn(0f, 1f)
+                            var scrubProgress by remember(currentTrack.id) { mutableStateOf<Float?>(null) }
                             val animatedProgress by animateFloatAsState(
                                 targetValue = progress,
                                 animationSpec = tween(durationMillis = 220, easing = LinearEasing),
                                 label = "mobileWavePillProgress",
                             )
+                            val shownProgress = scrubProgress ?: animatedProgress
                             val bubbleBg = if (stagePalette.useDarkContent) {
                                 stagePalette.mobilePillBg
                             } else {
@@ -909,20 +913,20 @@ fun WavePage(
                                         .clip(RoundedCornerShape(28.dp))
                                         .background(bubbleBg, RoundedCornerShape(28.dp))
                                         .border(1.dp, bubbleBorder, RoundedCornerShape(28.dp))
-                                        .horizontalTrackSwipe(
-                                            enabled = true,
-                                            controller = waveSwipeController,
-                                            onPrev = store::prevTrack,
-                                            onNext = store::nextTrack,
+                                        .mobileWaveTitleScrub(
+                                            trackId = currentTrack.id,
+                                            enabled = state.player.durationSec > 0f,
+                                            onPreview = { scrubProgress = it },
+                                            onSeek = store::seekTo,
                                         )
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .clickable { store.setFullscreen(true) },
                                 ) {
-                                    if (animatedProgress > 0f) {
+                                    if (shownProgress > 0f) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxHeight()
-                                                .fillMaxWidth(animatedProgress)
+                                                .fillMaxWidth(shownProgress)
                                                 .background(bubbleFill),
                                         )
                                     }
@@ -931,7 +935,7 @@ fun WavePage(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         AnimatedContent(
-                                            targetState = isPlayingWave,
+                                            targetState = isPlayingWave to (scrubProgress != null),
                                             transitionSpec = {
                                                 fadeIn(tween(200)) togetherWith fadeOut(tween(160))
                                             },
@@ -941,8 +945,10 @@ fun WavePage(
                                                 .padding(start = 16.dp, end = pillTextEndPadding)
                                                 .graphicsLayer { translationX = waveSwipeController.offsetX.value },
                                             label = "mobileWavePillTextMorph",
-                                        ) { playing ->
-                                            val pillDisplayTitle = if (!playing && currentTrack.artists.isNotBlank()) {
+                                        ) { (playing, scrubbing) ->
+                                            val pillDisplayTitle = if (scrubbing) {
+                                                "${Fmt.mmss(shownProgress * state.player.durationSec)} / ${Fmt.mmss(state.player.durationSec)}"
+                                            } else if (!playing && currentTrack.artists.isNotBlank()) {
                                                 "${currentTrack.artists} — ${currentTrack.title}"
                                             } else {
                                                 currentTrack.title
@@ -973,7 +979,7 @@ fun WavePage(
                                                             ),
                                                     )
                                                 }
-                                                if (playing && currentTrack.explicit) {
+                                                if (playing && !scrubbing && currentTrack.explicit) {
                                                     ExplicitMark(tint = bubbleText.copy(alpha = 0.65f))
                                                 }
                                             }
@@ -2415,6 +2421,52 @@ internal fun doesWaveCapsuleTitleOverflow(
         softWrap = false,
     ).size.width
     return measured > availWidthPx
+}
+
+/** Scrubs within the mobile title bubble while leaving taps and vertical scrolling available. */
+@Composable
+internal fun Modifier.mobileWaveTitleScrub(
+    trackId: String,
+    enabled: Boolean,
+    onPreview: (Float?) -> Unit,
+    onSeek: (Float) -> Unit,
+): Modifier {
+    val currentOnPreview by rememberUpdatedState(onPreview)
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    return pointerInput(trackId, enabled) {
+        if (!enabled) return@pointerInput
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var scrubbing = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) break
+                    val progress = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    if (!change.pressed) {
+                        if (scrubbing) {
+                            change.consume()
+                            currentOnSeek(progress)
+                        }
+                        break
+                    }
+                    if (!scrubbing) {
+                        val delta = change.position - down.position
+                        if (abs(delta.x) <= viewConfiguration.touchSlop &&
+                            abs(delta.y) <= viewConfiguration.touchSlop
+                        ) continue
+                        if (abs(delta.x) <= abs(delta.y) * 1.25f) break
+                        scrubbing = true
+                    }
+                    change.consume()
+                    currentOnPreview(progress)
+                }
+            } finally {
+                if (scrubbing) currentOnPreview(null)
+            }
+        }
+    }
 }
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
