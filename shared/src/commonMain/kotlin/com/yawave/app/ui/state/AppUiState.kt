@@ -333,6 +333,21 @@ data class AppUiState(
             ?: likesCover?.takeIf { it.isNotBlank() }
             ?: collection.data?.likesCover?.takeIf { it.isNotBlank() }
 
+    private val pinnedTargetSet: Set<String> by lazy(LazyThreadSafetyMode.NONE) {
+        pins.mapTo(HashSet(pins.size)) { it.target }
+    }
+
+    private val hasLikesPin: Boolean by lazy(LazyThreadSafetyMode.NONE) {
+        pins.any { isLikesTarget(it.target) }
+    }
+
+    fun isTargetPinned(target: String): Boolean =
+        if (isLikesTarget(target)) {
+            target in pinnedTargetSet || hasLikesPin
+        } else {
+            target in pinnedTargetSet
+        }
+
     /**
      * Returns a snapshot of this state configured for [targetRoute], substituting
      * cached page state if available (used for swipe-back previous-route rendering).

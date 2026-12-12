@@ -223,7 +223,7 @@ fun ArtistPage(
             val artistTarget = ApiTarget.artist(artist.id)
             val isArtistLiked = artist.id in state.likedArtistIds
             val isArtistDisliked = artist.id in state.dislikedArtistIds
-            val isArtistPinned = state.pins.any { it.target == artistTarget }
+            val isArtistPinned = state.isTargetPinned(artistTarget)
             var artistMenuOpen by remember(artist.id) { mutableStateOf(false) }
 
             if (narrow) {
@@ -769,7 +769,7 @@ fun ArtistPage(
         if (artist.playlists.isNotEmpty()) {
             item {
                 Shelf(title = strings.playlists, items = artist.playlists) { _, card ->
-                    val isPinned = state.pins.any { it.target == card.target }
+                    val isPinned = state.isTargetPinned(card.target)
                     CardTile(
                         title = card.title,
                         subtitle = card.subtitle,

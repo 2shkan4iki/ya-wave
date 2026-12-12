@@ -26,7 +26,6 @@ import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.isLikesTarget
-import com.yawave.app.ui.components.isTargetPinned
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
@@ -122,7 +121,7 @@ fun CollectionSectionPage(
                     val isLikesCard = isLikesTarget(card.target)
                     val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
                     val isAlbumCard = card.target.startsWith("album:")
-                    val isPinned = (isPlaylistCard || isAlbumCard) && isTargetPinned(state.pins, card.target)
+                    val isPinned = (isPlaylistCard || isAlbumCard) && state.isTargetPinned(card.target)
                     CardTile(
                         title = card.title,
                         subtitle = card.subtitle.ifEmpty { card.year },

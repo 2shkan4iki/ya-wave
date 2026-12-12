@@ -499,6 +499,72 @@ internal class YaSideAnchorPopupPositionProvider(
 /**
  * Anchor-attached popover with automatic positioning (above/below or to the right) and clipping protection.
  */
+private class PopupAnimState(
+    val mounted: Boolean,
+    val alpha: Float,
+    val scale: Float,
+    val slide: Float,
+)
+
+@Composable
+private fun rememberPopupAnimState(
+    expanded: Boolean,
+    initialScale: Float,
+    exitScale: Float,
+    enterFadeMs: Int,
+    enterTransformMs: Int,
+    exitMs: Int,
+    exitSlideTarget: Float = 0f,
+): PopupAnimState {
+    var mounted by remember { mutableStateOf(expanded) }
+    val alphaAnim = remember { Animatable(0f) }
+    val scaleAnim = remember { Animatable(initialScale) }
+    val slideAnim = remember { Animatable(1f) }
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            mounted = true
+            alphaAnim.snapTo(0f)
+            scaleAnim.snapTo(initialScale)
+            slideAnim.snapTo(1f)
+            launch {
+                alphaAnim.animateTo(1f, tween(durationMillis = enterFadeMs, easing = FastOutSlowInEasing))
+            }
+            launch {
+                scaleAnim.animateTo(1f, tween(durationMillis = enterTransformMs, easing = FastOutSlowInEasing))
+            }
+            launch {
+                slideAnim.animateTo(0f, tween(durationMillis = enterTransformMs, easing = FastOutSlowInEasing))
+            }
+        } else if (mounted) {
+            val fadeJob = launch {
+                alphaAnim.animateTo(0f, tween(durationMillis = exitMs, easing = FastOutSlowInEasing))
+            }
+            val scaleJob = launch {
+                scaleAnim.animateTo(exitScale, tween(durationMillis = exitMs, easing = FastOutSlowInEasing))
+            }
+            val slideJob = if (exitSlideTarget != 0f) {
+                launch {
+                    slideAnim.animateTo(exitSlideTarget, tween(durationMillis = exitMs, easing = FastOutSlowInEasing))
+                }
+            } else {
+                null
+            }
+            fadeJob.join()
+            scaleJob.join()
+            slideJob?.join()
+            mounted = false
+        }
+    }
+
+    return PopupAnimState(
+        mounted = mounted,
+        alpha = alphaAnim.value,
+        scale = scaleAnim.value,
+        slide = slideAnim.value,
+    )
+}
+
 @Composable
 fun YaAnchoredPopup(
     expanded: Boolean,
@@ -511,44 +577,16 @@ fun YaAnchoredPopup(
     focusable: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    var mounted by remember { mutableStateOf(expanded) }
-    val alphaAnim = remember { Animatable(0f) }
-    val scaleAnim = remember { Animatable(0.94f) }
-    val slideAnim = remember { Animatable(1f) }
-
-    LaunchedEffect(expanded) {
-        if (expanded) {
-            mounted = true
-            alphaAnim.snapTo(0f)
-            scaleAnim.snapTo(0.94f)
-            slideAnim.snapTo(1f)
-            launch {
-                alphaAnim.animateTo(1f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
-            }
-            launch {
-                scaleAnim.animateTo(1f, tween(durationMillis = 180, easing = FastOutSlowInEasing))
-            }
-            launch {
-                slideAnim.animateTo(0f, tween(durationMillis = 180, easing = FastOutSlowInEasing))
-            }
-        } else if (mounted) {
-            val fadeJob = launch {
-                alphaAnim.animateTo(0f, tween(durationMillis = 110, easing = FastOutSlowInEasing))
-            }
-            val scaleJob = launch {
-                scaleAnim.animateTo(0.96f, tween(durationMillis = 110, easing = FastOutSlowInEasing))
-            }
-            val slideJob = launch {
-                slideAnim.animateTo(0.5f, tween(durationMillis = 110, easing = FastOutSlowInEasing))
-            }
-            fadeJob.join()
-            scaleJob.join()
-            slideJob.join()
-            mounted = false
-        }
-    }
-
-    if (!mounted) return
+    val anim = rememberPopupAnimState(
+        expanded = expanded,
+        initialScale = 0.94f,
+        exitScale = 0.96f,
+        enterFadeMs = 160,
+        enterTransformMs = 180,
+        exitMs = 110,
+        exitSlideTarget = 0.5f,
+    )
+    if (!anim.mounted) return
 
     val density = LocalDensity.current
     val gapPx = with(density) { gap.roundToPx() }
@@ -585,14 +623,14 @@ fun YaAnchoredPopup(
     ) {
         Box(
             modifier = Modifier.graphicsLayer {
-                alpha = alphaAnim.value
-                scaleX = scaleAnim.value
-                scaleY = scaleAnim.value
+                alpha = anim.alpha
+                scaleX = anim.scale
+                scaleY = anim.scale
                 transformOrigin = TransformOrigin(pivotX, pivotY)
                 if (openToRight) {
-                    translationX = -slideDistancePx * slideAnim.value
+                    translationX = -slideDistancePx * anim.slide
                 } else {
-                    translationY = (if (preferAbove) slideDistancePx else -slideDistancePx) * slideAnim.value
+                    translationY = (if (preferAbove) slideDistancePx else -slideDistancePx) * anim.slide
                 }
             },
         ) {
@@ -652,40 +690,15 @@ fun YaSubmenuPopup(
     maxWidth: Dp = 280.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    var mounted by remember { mutableStateOf(expanded) }
-    val alphaAnim = remember { Animatable(0f) }
-    val scaleAnim = remember { Animatable(0.95f) }
-    val slideAnim = remember { Animatable(1f) }
-
-    LaunchedEffect(expanded) {
-        if (expanded) {
-            mounted = true
-            alphaAnim.snapTo(0f)
-            scaleAnim.snapTo(0.95f)
-            slideAnim.snapTo(1f)
-            launch {
-                alphaAnim.animateTo(1f, tween(durationMillis = 150, easing = FastOutSlowInEasing))
-            }
-            launch {
-                scaleAnim.animateTo(1f, tween(durationMillis = 170, easing = FastOutSlowInEasing))
-            }
-            launch {
-                slideAnim.animateTo(0f, tween(durationMillis = 170, easing = FastOutSlowInEasing))
-            }
-        } else if (mounted) {
-            val fadeJob = launch {
-                alphaAnim.animateTo(0f, tween(durationMillis = 100, easing = FastOutSlowInEasing))
-            }
-            val scaleJob = launch {
-                scaleAnim.animateTo(0.97f, tween(durationMillis = 100, easing = FastOutSlowInEasing))
-            }
-            fadeJob.join()
-            scaleJob.join()
-            mounted = false
-        }
-    }
-
-    if (!mounted) return
+    val anim = rememberPopupAnimState(
+        expanded = expanded,
+        initialScale = 0.95f,
+        exitScale = 0.97f,
+        enterFadeMs = 150,
+        enterTransformMs = 170,
+        exitMs = 100,
+    )
+    if (!anim.mounted) return
 
     val colors = YaWaveTheme.colors
     val shape = RoundedCornerShape(16.dp)
@@ -714,11 +727,11 @@ fun YaSubmenuPopup(
             Column(
                 modifier = Modifier
                     .graphicsLayer {
-                        alpha = alphaAnim.value
-                        scaleX = scaleAnim.value
-                        scaleY = scaleAnim.value
+                        alpha = anim.alpha
+                        scaleX = anim.scale
+                        scaleY = anim.scale
                         transformOrigin = TransformOrigin(0f, 0.2f)
-                        translationX = -slideDistancePx * slideAnim.value
+                        translationX = -slideDistancePx * anim.slide
                     }
                     .widthIn(min = minWidth.coerceAtMost(effectiveMaxWidth), max = maxWidth.coerceAtMost(effectiveMaxWidth))
                     .heightIn(max = effectiveMaxHeight)

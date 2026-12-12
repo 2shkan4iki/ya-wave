@@ -66,7 +66,6 @@ import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.isNonMusicAlbumCard
-import com.yawave.app.ui.components.isTargetPinned
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
@@ -812,7 +811,7 @@ private fun LandingBlockView(
                         val isNonMusicAlbum = isNonMusicAlbumCard(c.target, c.kind, skeletonId)
                         val albumId = if (isAlbumCard) c.target.removePrefix("album:") else ""
                         val isAlbumLiked = isNonMusicAlbum && albumId in state.likedAlbumIds
-                        val isPinned = (isPlaylistCard || isNonMusicAlbum) && isTargetPinned(state.pins, c.target)
+                        val isPinned = (isPlaylistCard || isNonMusicAlbum) && state.isTargetPinned(c.target)
                         CardTile(
                             title = c.title,
                             subtitle = c.subtitle,

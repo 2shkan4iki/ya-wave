@@ -457,7 +457,7 @@ fun CollectionPage(
                         val pl = entry as com.yawave.app.network.model.Playlist
                         val target = ApiTarget.playlist(pl.uid, pl.kind)
                         val isLikesPl = isLikesTarget(target, pl.kind)
-                        val isPinned = state.pins.any { it.target == target }
+                        val isPinned = state.isTargetPinned(target)
                         CardTile(
                             title = pl.title,
                             subtitle = if (pl.trackCount > 0) Fmt.tracksWord(pl.trackCount) else pl.owner,

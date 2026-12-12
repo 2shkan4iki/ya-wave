@@ -21,7 +21,6 @@ import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.PodcastBookCardMenuItems
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.isNonMusicAlbumCard
-import com.yawave.app.ui.components.isTargetPinned
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.state.AppStore
@@ -73,7 +72,7 @@ fun GridPage(
                 val isNonMusicAlbum = isNonMusicAlbumCard(card.target, card.kind)
                 val albumId = if (isNonMusicAlbum) card.target.removePrefix("album:") else ""
                 val isAlbumLiked = isNonMusicAlbum && albumId in state.likedAlbumIds
-                val isPinned = (isPlaylistCard || isNonMusicAlbum) && isTargetPinned(state.pins, card.target)
+                val isPinned = (isPlaylistCard || isNonMusicAlbum) && state.isTargetPinned(card.target)
                 CardTile(
                     title = card.title,
                     subtitle = card.subtitle.ifEmpty { card.year },

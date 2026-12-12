@@ -492,7 +492,7 @@ fun WavePage(
         currentTrack != null &&
         state.player.sourceTitle.isNotBlank()
     val showContextPill = canPinWave || hasNonWaveSource
-    val isWavePinned = canPinWave && state.pins.any { it.target == "station:$activeStation" }
+    val isWavePinned = canPinWave && state.isTargetPinned("station:$activeStation")
     val sourceLabel = resolveWaveSourceLabel(
         canPinWave = canPinWave,
         sourceTitle = state.player.sourceTitle,

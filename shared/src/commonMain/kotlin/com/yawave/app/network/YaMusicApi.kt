@@ -110,6 +110,10 @@ class YaMusicApi(
         internal fun isTransientGatewayStatus(code: Int): Boolean =
             code == 502 || code == 503 || code == 504 || code in 520..524
 
+        private val HTML_COMMENT_REGEX = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
+        private val HTML_TAG_REGEX = Regex("<[^>]+>")
+        private val WHITESPACE_REGEX = Regex("\\s+")
+
         internal fun shortText(s: String): String {
             val trimmed = s.trim()
             if (trimmed.startsWith("<", ignoreCase = true) &&
@@ -122,9 +126,9 @@ class YaMusicApi(
                     if (title.isNotEmpty()) return title.take(200)
                 }
                 val plain = trimmed
-                    .replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), " ")
-                    .replace(Regex("<[^>]+>"), " ")
-                    .replace(Regex("\\s+"), " ")
+                    .replace(HTML_COMMENT_REGEX, " ")
+                    .replace(HTML_TAG_REGEX, " ")
+                    .replace(WHITESPACE_REGEX, " ")
                     .trim()
                 if (plain.isNotEmpty()) return plain.take(200)
             }

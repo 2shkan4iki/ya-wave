@@ -126,11 +126,13 @@ fun ListPage(
         if (isLikes) extractQuickArtistFilters(page.tracks) else emptyList()
     }
     val effectiveArtistChip = selectedArtistChip?.takeIf { it in quickArtistChips }
-    val queryFiltered = if (q.isEmpty()) page.tracks else page.tracks.filter { it.matches(q) }
-    val filtered = if (narrow && isLikes && effectiveArtistChip != null) {
-        queryFiltered.filter { track -> matchesQuickArtistFilter(track, effectiveArtistChip) }
-    } else {
-        queryFiltered
+    val filtered = remember(page.tracks, q, narrow, isLikes, effectiveArtistChip) {
+        val queryFiltered = if (q.isEmpty()) page.tracks else page.tracks.filter { it.matches(q) }
+        if (narrow && isLikes && effectiveArtistChip != null) {
+            queryFiltered.filter { track -> matchesQuickArtistFilter(track, effectiveArtistChip) }
+        } else {
+            queryFiltered
+        }
     }
 
     val platformShare = com.yawave.app.ui.shell.rememberPlatformShare()
@@ -146,7 +148,7 @@ fun ListPage(
         isArtistList && artistTracksId.isNotBlank() -> ApiTarget.artist(artistTracksId)
         else -> page.target
     }
-    val isPinned = state.pins.any { it.target == pinTarget }
+    val isPinned = state.isTargetPinned(pinTarget)
 
     val isLiked = when (entityKind) {
         ListEntityKind.Album -> page.album?.id in state.likedAlbumIds

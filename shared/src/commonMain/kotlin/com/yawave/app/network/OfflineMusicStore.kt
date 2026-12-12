@@ -74,8 +74,10 @@ internal object OfflineIndexCodec {
     fun decode(raw: String): List<OfflineTrackMeta> =
         runCatching { json.decodeFromString<List<OfflineTrackMeta>>(raw) }.getOrDefault(emptyList())
 
+    private val SAFE_TRACK_ID_REGEX = Regex("[^A-Za-z0-9._-]")
+
     fun sanitizeTrackId(trackId: String): String =
-        trackId.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
+        trackId.trim().replace(SAFE_TRACK_ID_REGEX, "_")
 }
 
 /**

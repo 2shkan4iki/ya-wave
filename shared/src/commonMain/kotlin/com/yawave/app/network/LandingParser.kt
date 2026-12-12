@@ -29,6 +29,7 @@ import kotlinx.serialization.json.JsonNull
  * Parsers for landing skeletons and block payloads.
  */
 object LandingParser {
+    private val WHITESPACE_REGEX = Regex("\\s+")
 
     private fun defs(v: JsonElement?): List<BlockDef> =
         v.asArr().orEmpty().mapNotNull { b ->
@@ -510,7 +511,7 @@ object LandingParser {
                     val x = v.asObj()?.get(key) ?: continue
                     cards.add(
                         LCard(
-                            title = strOf(x, "title").split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" "),
+                            title = strOf(x, "title").split(WHITESPACE_REGEX).filter { it.isNotEmpty() }.joinToString(" "),
                             covers = x.asObj()?.get("covers").asArr().orEmpty().mapNotNull { uri(it, "/uri") },
                             bg = bg,
                             target = x.pointer("/action/weblink").asStr()?.let(::webTarget) ?: "",

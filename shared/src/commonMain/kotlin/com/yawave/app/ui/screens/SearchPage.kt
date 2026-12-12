@@ -50,7 +50,6 @@ import com.yawave.app.ui.components.TrackRow
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.components.isLikesTarget
-import com.yawave.app.ui.components.isTargetPinned
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
@@ -232,7 +231,7 @@ fun SearchPage(
                                     ) { _, card ->
                                         val isLikesCard = isLikesTarget(card.target)
                                         val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
-                                        val isPinned = isPlaylistCard && isTargetPinned(state.pins, card.target)
+                                        val isPinned = isPlaylistCard && state.isTargetPinned(card.target)
                                         CardTile(
                                             title = card.title,
                                             subtitle = card.subtitle,
@@ -297,7 +296,7 @@ fun SearchPage(
                                 ) { _, card ->
                                     val isLikesCard = isLikesTarget(card.target)
                                     val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
-                                    val isPinned = isPlaylistCard && isTargetPinned(state.pins, card.target)
+                                    val isPinned = isPlaylistCard && state.isTargetPinned(card.target)
                                     CardTile(
                                         title = card.title,
                                         subtitle = card.subtitle,
@@ -419,7 +418,7 @@ fun SearchPage(
                                     items = landing.newPlaylists,
                                     onMoreClick = { store.openGrid(strings.searchNewPlaylists, landing.newPlaylists) },
                                 ) { _, card ->
-                                    val isPinned = state.pins.any { it.target == card.target }
+                                    val isPinned = state.isTargetPinned(card.target)
                                     CardTile(
                                         title = card.title,
                                         subtitle = card.subtitle,
@@ -707,7 +706,7 @@ fun SearchPage(
                             Shelf(title = strings.playlists, items = res.playlists) { idx, pl ->
                                 val target = ApiTarget.playlist(pl.uid, pl.kind)
                                 val isLikesPl = isLikesTarget(target, pl.kind)
-                                val isPinned = state.pins.any { it.target == target }
+                                val isPinned = state.isTargetPinned(target)
                                 val plCard = Card(
                                     title = pl.title,
                                     subtitle = pl.owner,

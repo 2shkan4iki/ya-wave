@@ -18,6 +18,10 @@ internal class SettingsController(
 ) {
     private var toastJob: Job? = null
 
+    private companion object {
+        val HEX_COLOR_REGEX = Regex("^#[0-9A-F]{6}$")
+    }
+
     fun toggleSidebar() {
         store._state.update { it.copy(sidebarCollapsed = !it.sidebarCollapsed) }
         store.persistSettingsNow()
@@ -165,7 +169,7 @@ internal class SettingsController(
     fun setAccentColorHex(hex: String) {
         val cleaned = hex.trim().uppercase()
         val normalized = if (cleaned.startsWith("#")) cleaned else "#$cleaned"
-        if (!Regex("^#[0-9A-F]{6}$").matches(normalized)) return
+        if (!HEX_COLOR_REGEX.matches(normalized)) return
         val isDefault = normalized.equals(ColorExtractor.DEFAULT_ACCENT_HEX, ignoreCase = true)
         store._state.update {
             it.copy(
