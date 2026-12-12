@@ -129,7 +129,12 @@ class TinyMlWave(private val vm: TinyMlVm) {
         if (end < 0 || end >= ioBase.toLong() + vm.program.ioBufferSize) {
             fault("TinyML telemetry exceeds IO capacity")
         }
+        val length = end.toInt()
+        vm.consumeWork(length.toLong())
         // The original helper returns RAM[0,end), including the prefix before IO.
-        return List(end.toInt()) { vm.memory.readRam(it) }
+        return List(length) { index ->
+            if (index and 1023 == 0) vm.environment.checkCancelled()
+            vm.memory.readRam(index)
+        }
     }
 }

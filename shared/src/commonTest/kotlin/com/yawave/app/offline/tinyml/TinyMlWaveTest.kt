@@ -1,5 +1,6 @@
 package com.yawave.app.offline.tinyml
 
+import kotlinx.coroutines.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -148,6 +149,39 @@ class TinyMlWaveTest {
     }
 
     @Test
+    fun rejectsTelemetryBeyondRemainingWorkBudget() {
+        val vm = waveVm(telemetryCount = 5000, environment = TinyMlEnvironment(maxWorkUnits = 3000))
+
+        val error = assertFailsWith<TinyMlException> { TinyMlWave(vm).start() }
+
+        assertEquals("TinyML work budget exceeded", error.message)
+        assertEquals(501, vm.memory.readRam(IO))
+        assertEquals(0, vm.memory.readRam(PC))
+    }
+
+    @Test
+    fun checksCancellationWhileCopyingTelemetry() {
+        var currentVm: TinyMlVm? = null
+        var telemetryChecks = 0
+        val environment = TinyMlEnvironment(checkCancelled = {
+            val vm = currentVm
+            if (vm != null && vm.memory.readRam(PC) == 0 && vm.memory.readRam(IO) == 501) {
+                // Return, budget charge and the first two copy checkpoints complete before cancellation.
+                if (++telemetryChecks == 5) throw CancellationException("cancel telemetry copy")
+            }
+        })
+        val vm = waveVm(telemetryCount = 5000, environment = environment)
+        currentVm = vm
+        // If the copy misses cancellation, string decoding fails instead of satisfying this assertion.
+        vm.memory.write(SESSION_POINTER, -1)
+
+        val error = assertFailsWith<CancellationException> { TinyMlWave(vm).start() }
+
+        assertEquals("cancel telemetry copy", error.message)
+        assertEquals(5, telemetryChecks)
+    }
+
+    @Test
     fun outputStringsUseUnifiedPointersAndRepairInvalidUtf8() {
         val vm = waveVm()
         vm.memory.write(RAM_STRING, 0x1ff)
@@ -165,6 +199,7 @@ class TinyMlWaveTest {
         ioSize: Int = IO_SIZE,
         entryCount: Int = 4,
         telemetryCount: Int = 2,
+        environment: TinyMlEnvironment = TinyMlEnvironment(),
     ): TinyMlVm {
         val code = mutableListOf<Int>()
         val entries = mutableListOf<Int>()
@@ -222,7 +257,9 @@ class TinyMlWaveTest {
         "session %s".encodeToByteArray().forEachIndexed { index, byte -> words[SESSION_OFFSET + index] = byte.toInt() }
         "batch".encodeToByteArray().forEachIndexed { index, byte -> words[BATCH_OFFSET + index] = byte.toInt() }
         code.toIntArray().copyInto(words, CODE_OFFSET)
-        return TinyMlVm(TinyMlProgram.parse(words)).also { it.memory.write(SESSION_POINTER, RAM_SIZE + SESSION_OFFSET) }
+        return TinyMlVm(TinyMlProgram.parse(words), environment = environment).also {
+            it.memory.write(SESSION_POINTER, RAM_SIZE + SESSION_OFFSET)
+        }
     }
 
     private companion object {
