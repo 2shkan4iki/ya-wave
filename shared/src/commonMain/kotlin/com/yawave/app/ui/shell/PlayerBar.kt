@@ -229,6 +229,7 @@ fun DesktopPlayerBar(
         val actionBtnSize = if (ultraCompactBar) 32.dp else 40.dp
         val rightBtnSize = if (ultraCompactBar) 32.dp else 36.dp
         val playerIconSize = 24.dp
+        val railActive = seekHovered || hoverProgress != null || dragProgress != null
 
         Box(
             modifier = Modifier
@@ -664,9 +665,28 @@ fun DesktopPlayerBar(
                 }
             }
         }
-        }
 
-        val railActive = seekHovered || hoverProgress != null || dragProgress != null
+        // Top progress bar track inside the clipped bar container so its corners follow barShape exactly
+        if (track != null && (barHovered || railActive)) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .background(Color.White.copy(alpha = 0.14f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(displayProgress)
+                        .fillMaxHeight()
+                        .background(
+                            if (railActive) thumbColor
+                            else Color.White.copy(alpha = 0.24f),
+                        ),
+                )
+            }
+        }
+        }
 
         // Top interactive progress bar overlay (unclipped so thumb circle shows cleanly on hover)
         Box(
@@ -726,40 +746,18 @@ fun DesktopPlayerBar(
                     )
                 },
         ) {
-            if (track != null && (barHovered || railActive)) {
+            if (track != null && railActive && barWidthPx > 0f) {
+                val thumbSizeDp = 12.dp
+                val thumbHalfPx = with(density) { (thumbSizeDp / 2).toPx() }
+                val thumbX = (barWidthPx * displayProgress - thumbHalfPx)
+                    .coerceIn(0f, (barWidthPx - thumbHalfPx * 2f).coerceAtLeast(0f))
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .offset(y = 3.dp)
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(topStart = sizes.radiusSizeL, topEnd = sizes.radiusSizeL))
-                        .background(Color.White.copy(alpha = 0.14f)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(displayProgress)
-                            .fillMaxHeight()
-                            .background(
-                                if (railActive) thumbColor
-                                else Color.White.copy(alpha = 0.24f),
-                            ),
-                    )
-                }
-
-                if (railActive && barWidthPx > 0f) {
-                    val thumbSizeDp = 12.dp
-                    val thumbHalfPx = with(density) { (thumbSizeDp / 2).toPx() }
-                    val thumbX = (barWidthPx * displayProgress - thumbHalfPx)
-                        .coerceIn(0f, (barWidthPx - thumbHalfPx * 2f).coerceAtLeast(0f))
-                    Box(
-                        modifier = Modifier
-                            .offset { IntOffset(thumbX.roundToInt(), with(density) { (-1).dp.roundToPx() }) }
-                            .size(thumbSizeDp)
-                            .clip(CircleShape)
-                            .background(thumbColor),
-                    )
-                }
+                        .offset { IntOffset(thumbX.roundToInt(), with(density) { (-1).dp.roundToPx() }) }
+                        .size(thumbSizeDp)
+                        .clip(CircleShape)
+                        .background(thumbColor),
+                )
             }
         }
 
