@@ -17,6 +17,7 @@ import platform.Foundation.writeToFile
 
 actual object OfflineMusicStore {
     private const val INDEX_FILE = "index.json"
+    private const val COLLECTIONS_FILE = "offline_collections.json"
     private val metaById = LinkedHashMap<String, OfflineTrackMeta>()
     private var loaded = false
 
@@ -39,6 +40,8 @@ actual object OfflineMusicStore {
     private fun tracksPath(): String? = basePath?.let { "$it/tracks" }
 
     private fun indexPath(): String? = basePath?.let { "$it/$INDEX_FILE" }
+
+    private fun collectionsPath(): String? = basePath?.let { "$it/$COLLECTIONS_FILE" }
 
     private fun ensureLoaded() {
         if (loaded) return
@@ -120,17 +123,41 @@ actual object OfflineMusicStore {
     actual fun clearAll(): Boolean {
         ensureLoaded()
         val tDir = tracksPath() ?: return false
-        val hadAny = metaById.isNotEmpty()
+        val colPath = collectionsPath()
+        val fm = NSFileManager.defaultManager
+        val hadAny = metaById.isNotEmpty() || (colPath != null && fm.fileExistsAtPath(colPath))
         metaById.values.forEach { entry ->
-            NSFileManager.defaultManager.removeItemAtPath("$tDir/${entry.fileName}", error = null)
+            fm.removeItemAtPath("$tDir/${entry.fileName}", error = null)
         }
         metaById.clear()
         persistIndex()
+        if (colPath != null && fm.fileExistsAtPath(colPath)) {
+            fm.removeItemAtPath(colPath, error = null)
+        }
         return hadAny
     }
 
     actual fun totalSizeBytes(): Long {
         ensureLoaded()
         return metaById.values.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+    }
+
+    actual fun readCollectionsJson(): String? {
+        val path = collectionsPath() ?: return null
+        val fm = NSFileManager.defaultManager
+        if (!fm.fileExistsAtPath(path)) return null
+        return NSString.stringWithContentsOfFile(path, encoding = NSUTF8StringEncoding, error = null)
+    }
+
+    actual fun writeCollectionsJson(raw: String): Boolean {
+        val path = collectionsPath() ?: return false
+        return (raw as NSString).writeToFile(path, atomically = true, encoding = NSUTF8StringEncoding, error = null)
+    }
+
+    actual fun clearCollectionsJson(): Boolean {
+        val path = collectionsPath() ?: return false
+        val fm = NSFileManager.defaultManager
+        if (!fm.fileExistsAtPath(path)) return false
+        return fm.removeItemAtPath(path, error = null)
     }
 }

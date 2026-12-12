@@ -11,6 +11,14 @@ enum class SettingsSection {
     Network,
 }
 
+enum class OfflineSection {
+    Hub,
+    Tracks,
+    Playlists,
+    Albums,
+    Artists,
+}
+
 sealed interface AppRoute {
     data object Wave : AppRoute
     data object Search : AppRoute
@@ -29,6 +37,7 @@ sealed interface AppRoute {
     data object History : AppRoute
     data class ArtistFamiliar(val artistId: String, val artistName: String) : AppRoute
     data class Landing(val skeletonId: String, val title: String = "") : AppRoute
+    data class Offline(val section: OfflineSection = OfflineSection.Hub) : AppRoute
 }
 
 class AppRouter(initial: AppRoute = AppRoute.Wave) {
@@ -93,6 +102,7 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
                 t == "chart" -> AppRoute.Chart
                 t == "history" -> AppRoute.History
                 t == "settings" -> AppRoute.Settings
+                t == "offline" -> AppRoute.Offline(OfflineSection.Hub)
                 t.startsWith("artist:") -> AppRoute.Artist(t.removePrefix("artist:"))
                 t.startsWith("landing:") -> AppRoute.Landing(t.removePrefix("landing:"), title)
                 t.startsWith("tag:") -> AppRoute.Landing(t, title)
@@ -102,7 +112,6 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
                     t.startsWith("playlist-uuid:") ||
                     t == "likes" ||
                     t == "dislikes" ||
-                    t == "offline" ||
                     t.startsWith("artist-tracks:") ||
                     t.startsWith("artist-familiar:") -> AppRoute.ListPage(t, title)
                 else -> AppRoute.ListPage(t, title)

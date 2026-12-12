@@ -98,6 +98,7 @@ internal val AccentColorPresets: List<Pair<String, Color>> = listOf(
 )
 
 private val SloplessThresholdOptions = listOf(5, 10, 25, 50)
+private val DownloadSpeedLimitPresets = listOf(0, 256, 512, 1024, 2048, 5120)
 
 internal fun shouldShowAutostartSetting(platform: Platform = getPlatform()): Boolean = !platform.isMobile
 
@@ -812,6 +813,17 @@ internal fun NetworkSettingsContent(
         }
     }
 
+    val selectedSpeedLimitIndex = DownloadSpeedLimitPresets.indexOf(state.downloadSpeedLimitKbps)
+    SettingChipRow(
+        title = strings.settingsDownloadSpeedLimit,
+        description = strings.settingsDownloadSpeedLimitDesc,
+        options = DownloadSpeedLimitPresets.map(strings::formatDownloadSpeedLimit),
+        selectedIndex = selectedSpeedLimitIndex,
+        onSelect = { idx ->
+            DownloadSpeedLimitPresets.getOrNull(idx)?.let(store::setDownloadSpeedLimitKbps)
+        },
+    )
+
     SettingItemRow(
         title = strings.settingsNetworkErrorLogs,
         description = strings.settingsNetworkErrorLogsDesc,
@@ -987,16 +999,36 @@ private fun SettingChipRow(
     options: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
+    description: String = "",
 ) {
     val colors = YaWaveTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = title,
-            color = colors.controlsColorPrimaryTextEnabled,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+        if (description.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = 16.sp,
+                    lineHeight = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = description,
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        } else {
+            Text(
+                text = title,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),

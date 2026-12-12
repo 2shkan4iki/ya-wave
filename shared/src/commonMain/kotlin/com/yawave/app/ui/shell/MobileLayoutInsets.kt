@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.yawave.app.ui.state.AppRoute
 
@@ -34,6 +35,7 @@ private data class MobileTopBarRegistration(
     val lightIconsOnTransparent: Boolean,
     val searchConfig: MobileTopBarSearchConfig?,
     val waveContextPill: (@Composable () -> Unit)?,
+    val trailingAction: (@Composable (iconTint: Color, buttonBg: Color) -> Unit)? = null,
     val contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)?,
 )
 
@@ -67,6 +69,9 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
     val waveContextPill: (@Composable () -> Unit)?
         get() = activeRegistration?.waveContextPill
 
+    val trailingAction: (@Composable (iconTint: Color, buttonBg: Color) -> Unit)?
+        get() = activeRegistration?.trailingAction
+
     val contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)?
         get() = activeRegistration?.contextMenu
 
@@ -89,6 +94,7 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
         lightIconsOnTransparent: Boolean = false,
         searchConfig: MobileTopBarSearchConfig? = null,
         waveContextPill: (@Composable () -> Unit)? = null,
+        trailingAction: (@Composable (iconTint: Color, buttonBg: Color) -> Unit)? = null,
         contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)? = null,
     ) {
         val existingOrder = registrations[token]?.order ?: nextOrder++
@@ -100,6 +106,7 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
             lightIconsOnTransparent = lightIconsOnTransparent,
             searchConfig = searchConfig,
             waveContextPill = waveContextPill,
+            trailingAction = trailingAction,
             contextMenu = contextMenu,
         )
         if (route == currentRoute && searchConfig == null && currentRoute != AppRoute.Search) {
@@ -134,6 +141,7 @@ fun RegisterMobileTopBar(
     lightIconsOnTransparent: Boolean = false,
     searchConfig: MobileTopBarSearchConfig? = null,
     waveContextPill: (@Composable () -> Unit)? = null,
+    trailingAction: (@Composable (iconTint: Color, buttonBg: Color) -> Unit)? = null,
     contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)? = null,
 ) {
     if (LocalIsSwipeBackUnderlay.current) return
@@ -151,6 +159,7 @@ fun RegisterMobileTopBar(
                 lightIconsOnTransparent = lightIconsOnTransparent,
                 searchConfig = searchConfig,
                 waveContextPill = waveContextPill,
+                trailingAction = trailingAction,
                 contextMenu = contextMenu,
             )
         } else {

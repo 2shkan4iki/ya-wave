@@ -3,6 +3,7 @@ package com.yawave.app.ui.components
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,7 +34,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +57,8 @@ data class MobileHeroAction(
     val active: Boolean = false,
     val activeTint: Color? = null,
     val enabled: Boolean = true,
+    val progress: Float? = null,
+    val isStopAction: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -121,55 +130,114 @@ fun MobileHeroActionBar(
         verticalAlignment = Alignment.Top,
     ) {
         actions.forEach { action ->
-            val interaction = remember { MutableInteractionSource() }
-            val pressed by interaction.collectIsPressedAsState()
-            val scale by animateFloatAsState(
-                targetValue = if (pressed && action.enabled) 0.92f else 1f,
-                animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-                label = "mobileHeroActionScale",
+            MobileHeroActionButton(
+                action = action,
+                useLightText = useLightText,
+                accent = accent,
+                modifier = Modifier.weight(1f, fill = false),
             )
+        }
+    }
+}
 
-            val circleBg = when {
-                action.primary -> accent?.primary ?: colors.controlsColorPrimaryDefaultEnabled
-                accent != null -> accent.primary.copy(alpha = 0.22f)
-                useLightText -> Color.White.copy(alpha = 0.14f)
-                else -> colors.controlsColorSecondaryDefaultEnabled
-            }
-            val iconTint = when {
-                action.primary -> accent?.onPrimary ?: colors.controlsColorPrimaryOnDefaultEnabled
-                action.active && action.activeTint != null -> action.activeTint
-                action.active -> colors.controlsColorPrimaryDefaultEnabled
-                useLightText -> Color.White
-                else -> colors.controlsColorPrimaryTextEnabledVariant
-            }
-            val labelColor = if (useLightText) {
-                Color.White.copy(alpha = 0.86f)
-            } else {
-                colors.controlsColorPrimaryTextEnabledVariant.copy(alpha = 0.86f)
-            }
+@Composable
+private fun MobileHeroActionButton(
+    action: MobileHeroAction,
+    useLightText: Boolean,
+    accent: YaWaveAccent?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && action.enabled) 0.92f else 1f,
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+        label = "mobileHeroActionScale",
+    )
+    val hasProgress = action.progress != null
+    val animatedProgress by animateFloatAsState(
+        targetValue = (action.progress ?: 0f).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "mobileHeroActionProgress",
+    )
 
-            Column(
+    val circleBg = when {
+        action.primary -> accent?.primary ?: colors.controlsColorPrimaryDefaultEnabled
+        accent != null -> accent.primary.copy(alpha = 0.22f)
+        useLightText -> Color.White.copy(alpha = 0.14f)
+        else -> colors.controlsColorSecondaryDefaultEnabled
+    }
+    val iconTint = when {
+        action.primary -> accent?.onPrimary ?: colors.controlsColorPrimaryOnDefaultEnabled
+        action.active && action.activeTint != null -> action.activeTint
+        action.active -> colors.controlsColorPrimaryDefaultEnabled
+        useLightText -> Color.White
+        else -> colors.controlsColorPrimaryTextEnabledVariant
+    }
+    val labelColor = if (useLightText) {
+        Color.White.copy(alpha = 0.86f)
+    } else {
+        colors.controlsColorPrimaryTextEnabledVariant.copy(alpha = 0.86f)
+    }
+    val ringColor = if (useLightText) Color.White else colors.controlsColorPrimaryTextEnabled
+
+    Column(
+        modifier = modifier
+            .widthIn(min = 58.dp, max = 82.dp)
+            .alpha(if (action.enabled) 1f else 0.45f)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = action.enabled,
+                onClick = action.onClick,
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .scale(scale),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (hasProgress) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 2.5.dp.toPx()
+                    val inset = strokePx / 2f
+                    val ringDiameter = size.minDimension - strokePx
+                    drawCircle(
+                        color = ringColor.copy(alpha = 0.22f),
+                        radius = ringDiameter / 2f,
+                        style = Stroke(width = strokePx),
+                    )
+                    drawArc(
+                        color = ringColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * animatedProgress,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = Size(ringDiameter, ringDiameter),
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                    )
+                }
+            }
+            Box(
                 modifier = Modifier
-                    .weight(1f, fill = false)
-                    .widthIn(min = 58.dp, max = 82.dp)
-                    .alpha(if (action.enabled) 1f else 0.45f)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(
-                        interactionSource = interaction,
-                        indication = null,
-                        enabled = action.enabled,
-                        onClick = action.onClick,
-                    ),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .size(if (hasProgress) 52.dp else 56.dp)
+                    .clip(CircleShape)
+                    .background(circleBg),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .scale(scale)
-                        .clip(CircleShape)
-                        .background(circleBg),
-                    contentAlignment = Alignment.Center,
-                ) {
+                if (action.isStopAction) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(iconTint),
+                    )
+                } else {
                     YaIcon(
                         icon = action.icon,
                         size = if (action.primary) 24.dp else 22.dp,
@@ -177,19 +245,19 @@ fun MobileHeroActionBar(
                         contentDescription = action.label,
                     )
                 }
-                Spacer(Modifier.height(7.dp))
-                Text(
-                    text = action.label,
-                    color = labelColor,
-                    fontSize = typo.fontSizeLabelS,
-                    lineHeight = typo.fontLineHeightLabelS,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
             }
         }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            text = action.label,
+            color = labelColor,
+            fontSize = typo.fontSizeLabelS,
+            lineHeight = typo.fontLineHeightLabelS,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

@@ -46,6 +46,7 @@ struct iOSApp: App {
 
     init() {
         IosAnimatedArtworkBridge.shared.register(handler: animatedArtworkAdapter)
+        IosDownloadLiveActivityBridge.shared.register(handler: DownloadLiveActivityManager.shared)
     }
 
     var body: some Scene {

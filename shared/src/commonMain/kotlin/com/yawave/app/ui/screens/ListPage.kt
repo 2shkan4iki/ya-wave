@@ -1,6 +1,11 @@
 package com.yawave.app.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -26,8 +33,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -38,7 +50,10 @@ import androidx.compose.ui.unit.dp
 import com.yawave.app.network.ApiLinks
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
+import com.yawave.app.network.OfflineAlbumMeta
+import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.AlbumTrackRow
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.LikesCover
@@ -267,7 +282,95 @@ fun ListPage(
         store.navigate(AppRoute.Wave)
     }
     val onDownload = {
-        store.downloadTracks(page.tracks)
+        val playlistMeta = if (isLikes || page.playlist != null || page.target.startsWith("playlist:")) {
+            val pl = page.playlist
+            val plUid = pl?.uid?.takeIf { it.isNotBlank() }
+                ?: page.target.removePrefix("playlist:").substringBefore(':').takeIf { page.target.startsWith("playlist:") }
+                ?: state.uid
+            val plKind = pl?.kind?.takeIf { it.isNotBlank() }
+                ?: page.target.removePrefix("playlist:").substringAfter(':', "").takeIf { page.target.startsWith("playlist:") }
+                ?: if (isLikes) "3" else ""
+            val target = if (isLikes && isOwnLikes) "likes" else page.target
+            val cover = page.covers.firstOrNull { it.isNotBlank() }
+                ?: page.tracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
+                ?: ""
+            val isCreatedByUser = isOwnLikes || page.isOwnPlaylist || (plUid.isNotBlank() && plUid == state.uid && pl?.generated != true)
+            OfflinePlaylistMeta(
+                target = target,
+                title = page.title.ifBlank { if (isLikes) strings.likesTitle else strings.playlist },
+                uid = plUid,
+                kind = plKind,
+                cover = cover,
+                isLikes = isOwnLikes,
+                isCreatedByUser = isCreatedByUser,
+                trackIds = page.tracks.map { it.id },
+            )
+        } else {
+            null
+        }
+        val albumMeta = page.album?.let { alb ->
+            val cover = alb.cover?.takeIf { it.isNotBlank() }
+                ?: page.covers.firstOrNull { it.isNotBlank() }
+                ?: page.tracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
+                ?: ""
+            OfflineAlbumMeta(
+                id = alb.id,
+                title = alb.title.ifBlank { page.title },
+                artists = alb.artists,
+                year = alb.year,
+                cover = cover,
+                trackIds = page.tracks.map { it.id },
+            )
+        }
+        store.downloadTracks(
+            tracks = page.tracks,
+            playlistMeta = playlistMeta,
+            albumMeta = albumMeta,
+        )
+    }
+    val pageTrackIds = remember(page.tracks) { page.tracks.mapTo(HashSet()) { it.id } }
+    val isCollectionDownloading = remember(pageTrackIds, state.downloadingTrackIds, state.queuedDownloadTrackIds) {
+        pageTrackIds.any { it in state.downloadingTrackIds || it in state.queuedDownloadTrackIds }
+    }
+    val isCollectionDownloaded = remember(pageTrackIds, state.downloadedTrackIds) {
+        pageTrackIds.isNotEmpty() && pageTrackIds.all { it in state.downloadedTrackIds }
+    }
+    val collectionDownloadProgress = remember(pageTrackIds, state.downloadedTrackIds, state.downloadProgressByTrackId) {
+        if (pageTrackIds.isEmpty()) {
+            0f
+        } else {
+            var doneCount = 0
+            var inFlightProgressSum = 0f
+            for (id in pageTrackIds) {
+                if (id in state.downloadedTrackIds) {
+                    doneCount++
+                } else {
+                    inFlightProgressSum += (state.downloadProgressByTrackId[id] ?: 0f).coerceIn(0f, 1f)
+                }
+            }
+            ((doneCount + inFlightProgressSum) / pageTrackIds.size.toFloat()).coerceIn(0f, 1f)
+        }
+    }
+    val mobileDownloadAction = when {
+        isCollectionDownloading -> MobileHeroAction(
+            icon = YaIconId.DownloadSmall,
+            label = "${(collectionDownloadProgress * 100).toInt()}%",
+            progress = collectionDownloadProgress,
+            isStopAction = true,
+            onClick = { store.cancelDownloadsForTracks(pageTrackIds) },
+        )
+        isCollectionDownloaded -> MobileHeroAction(
+            icon = YaIconId.DownloadSmall,
+            label = strings.offlineDownloaded,
+            active = true,
+            activeTint = colors.messageColorSuccessfulTextEnabled,
+            onClick = onDownload,
+        )
+        else -> MobileHeroAction(
+            icon = YaIconId.DownloadSmall,
+            label = strings.download,
+            onClick = onDownload,
+        )
     }
     val entityRgb = if (isLikes) null else page.album?.color ?: page.playlist?.color
         ?: if (isAlbum) page.tracks.firstNotNullOfOrNull { it.color } else null
@@ -539,11 +642,7 @@ fun ListPage(
                         MobileHeroActionBar(
                             onDarkHero = true,
                             actions = listOf(
-                                MobileHeroAction(
-                                    icon = YaIconId.DownloadSmall,
-                                    label = strings.download,
-                                    onClick = onDownload,
-                                ),
+                                mobileDownloadAction,
                                 MobileHeroAction(
                                     icon = YaIconId.Vibe,
                                     label = strings.navWaveShort,
@@ -589,11 +688,7 @@ fun ListPage(
                                 enabled = album != null,
                                 onClick = { album?.let(store::toggleLikeAlbum) },
                             ),
-                            MobileHeroAction(
-                                icon = YaIconId.DownloadSmall,
-                                label = strings.download,
-                                onClick = onDownload,
-                            ),
+                            mobileDownloadAction,
                             MobileHeroAction(
                                 icon = YaIconId.Trailer,
                                 label = strings.trailer,
@@ -616,11 +711,7 @@ fun ListPage(
                                 enabled = page.playlist != null,
                                 onClick = { page.playlist?.let(store::toggleLikePlaylist) },
                             ),
-                            MobileHeroAction(
-                                icon = YaIconId.DownloadSmall,
-                                label = strings.download,
-                                onClick = onDownload,
-                            ),
+                            mobileDownloadAction,
                             MobileHeroAction(
                                 icon = YaIconId.Trailer,
                                 label = strings.trailer,
@@ -893,10 +984,12 @@ fun ListPage(
                                         onDeletePlaylist = {},
                                     )
                                 }
-                                YaCircleButton(
-                                    icon = YaIconId.DownloadSmall,
-                                    onClick = onDownload,
-                                    contentDescription = strings.download,
+                                DesktopCollectionDownloadButton(
+                                    isDownloading = isCollectionDownloading,
+                                    isDownloaded = isCollectionDownloaded,
+                                    progress = collectionDownloadProgress,
+                                    onDownload = onDownload,
+                                    onCancel = { store.cancelDownloadsForTracks(pageTrackIds) },
                                 )
                             }
 
@@ -962,6 +1055,13 @@ fun ListPage(
                                         onDeletePlaylist = { page.playlist?.let { store.deleteUserPlaylist(it.uid, it.kind) } },
                                     )
                                 }
+                                DesktopCollectionDownloadButton(
+                                    isDownloading = isCollectionDownloading,
+                                    isDownloaded = isCollectionDownloaded,
+                                    progress = collectionDownloadProgress,
+                                    onDownload = onDownload,
+                                    onCancel = { store.cancelDownloadsForTracks(pageTrackIds) },
+                                )
                             }
 
                             ListEntityKind.Album -> {
@@ -1023,6 +1123,13 @@ fun ListPage(
                                         onDeletePlaylist = {},
                                     )
                                 }
+                                DesktopCollectionDownloadButton(
+                                    isDownloading = isCollectionDownloading,
+                                    isDownloaded = isCollectionDownloaded,
+                                    progress = collectionDownloadProgress,
+                                    onDownload = onDownload,
+                                    onCancel = { store.cancelDownloadsForTracks(pageTrackIds) },
+                                )
                             }
 
                             null -> {
@@ -1157,5 +1264,92 @@ fun ListPage(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DesktopCollectionDownloadButton(
+    isDownloading: Boolean,
+    isDownloaded: Boolean,
+    progress: Float,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val strings = LocalStrings.current
+    if (isDownloading) {
+        val animatedProgress by animateFloatAsState(
+            targetValue = progress.coerceIn(0f, 1f),
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "desktopDownloadProgress",
+        )
+        val accentColor = colors.controlsColorPrimaryDefaultEnabled
+        val trackColor = colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.22f)
+        val iconColor = colors.controlsColorPrimaryTextEnabledVariant
+        Row(
+            modifier = Modifier
+                .height(40.dp)
+                .clip(CircleShape)
+                .background(colors.controlsColorSecondaryDefaultEnabled)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(onClick = onCancel)
+                .padding(start = 8.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier.size(26.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 2.5.dp.toPx()
+                    drawCircle(
+                        color = trackColor,
+                        style = Stroke(width = strokePx),
+                    )
+                    drawArc(
+                        color = accentColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * animatedProgress,
+                        useCenter = false,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(iconColor),
+                )
+            }
+            Text(
+                text = "${(animatedProgress * 100f).toInt()}%",
+                color = iconColor,
+                fontSize = YaWaveTheme.typography.fontSizeLabelM,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    } else if (isDownloaded) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(colors.controlsColorSecondaryDefaultEnabled)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(onClick = onDownload),
+            contentAlignment = Alignment.Center,
+        ) {
+            YaIcon(
+                icon = YaIconId.DownloadSmall,
+                size = 18.dp,
+                tint = colors.messageColorSuccessfulTextEnabled,
+            )
+        }
+    } else {
+        YaCircleButton(
+            icon = YaIconId.DownloadSmall,
+            onClick = onDownload,
+            contentDescription = strings.download,
+        )
     }
 }

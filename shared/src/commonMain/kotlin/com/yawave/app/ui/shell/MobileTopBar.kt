@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +47,7 @@ import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.OfflineSection
 import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.theme.YaWaveTheme
 
@@ -90,6 +92,13 @@ private fun defaultMobileRouteTitle(
     AppRoute.History -> strings.listeningHistory
     is AppRoute.ArtistFamiliar -> route.artistName.ifBlank { strings.familiarToYou }
     is AppRoute.Landing -> route.title.ifBlank { strings.navSectionFallback }
+    is AppRoute.Offline -> when (route.section) {
+        OfflineSection.Hub -> strings.offlineHubTitle
+        OfflineSection.Tracks -> strings.offlineTracksTitle
+        OfflineSection.Playlists -> strings.offlinePlaylistsTitle
+        OfflineSection.Albums -> strings.offlineAlbumsTitle
+        OfflineSection.Artists -> strings.offlineArtistsTitle
+    }
 }
 
 @Composable
@@ -254,11 +263,17 @@ fun MobileTopBar(
                 }
             }
 
-            // Right controls: Search + More menu
+            // Right controls: Trailing action + Search + More menu
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                if (!controller.searchExpanded) {
+                    key(route) {
+                        controller.trailingAction?.invoke(iconTint, buttonBg)
+                    }
+                }
+
                 MobileTopBarIconButton(
                     onClick = {
                         if (activeSearch != null) {

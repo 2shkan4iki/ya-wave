@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,7 @@ import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.OfflineSection
 import com.yawave.app.ui.theme.YaWaveTheme
 
 /**
@@ -100,7 +102,7 @@ fun MobileCollectionContent(
                     .clip(RoundedCornerShape(14.dp))
                     .background(colors.controlsColorSecondaryDefaultEnabled)
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { store.openTarget("offline", strings.offlineDownloads) }
+                    .clickable { store.navigate(AppRoute.Offline(OfflineSection.Hub)) }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -120,20 +122,23 @@ fun MobileCollectionContent(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = strings.offlineDownloads,
+                        text = strings.offlineHubTitle,
                         color = colors.controlsColorPrimaryTextEnabledVariant,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = store.formatOfflineSubtitle(state.downloadedTracks.size, state.offlineSizeBytes),
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val offlineDurationMs = state.downloadedTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
+                    if (offlineDurationMs > 0L) {
+                        Text(
+                            text = strings.offlineDurationFormatted(offlineDurationMs),
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 YaIcon(
                     icon = YaIconId.ArrowRightSmall,
@@ -157,58 +162,6 @@ fun MobileCollectionContent(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = topOverlay + 8.dp, bottom = bottomOverlay + 20.dp),
     ) {
-        // 0. Offline downloaded tracks row
-        item(key = "offline_downloads_mobile") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(colors.controlsColorSecondaryDefaultEnabled)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { store.openTarget("offline", strings.offlineDownloads) }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    YaIcon(
-                        icon = YaIconId.DownloadSmall,
-                        size = 18.dp,
-                        tint = colors.controlsColorPrimaryDefaultEnabled,
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = strings.offlineDownloads,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = store.formatOfflineSubtitle(state.downloadedTracks.size, state.offlineSizeBytes),
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                YaIcon(
-                    icon = YaIconId.ArrowRightSmall,
-                    size = 18.dp,
-                    tint = colors.controlsColorPrimaryTextEnabled,
-                )
-            }
-        }
-
         // 1. "Мне нравится >" header
         item(key = "likes_head") {
             Row(
@@ -382,12 +335,19 @@ fun MobileCollectionContent(
                         onClick = { store.openNonMusicPodcasts() },
                         modifier = Modifier.weight(1f),
                     )
+                    val offlineDurationMs = remember(state.downloadedTracks) {
+                        state.downloadedTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
+                    }
                     CollectionTileItem(
-                        title = strings.kidsTitle,
-                        subtitle = "",
-                        icon = YaIconId.Note,
+                        title = strings.offlineDownloads,
+                        subtitle = if (offlineDurationMs > 0L) {
+                            strings.offlineDurationFormatted(offlineDurationMs)
+                        } else {
+                            ""
+                        },
+                        icon = YaIconId.DownloadSmall,
                         coverUrl = null,
-                        onClick = { store.navigate(AppRoute.Landing("kids", strings.kidsTitle)) },
+                        onClick = { store.navigate(AppRoute.Offline(OfflineSection.Hub)) },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -504,8 +464,9 @@ private fun CollectionTileItem(
                 text = title,
                 color = colors.controlsColorPrimaryTextEnabledVariant,
                 fontSize = 17.sp,
+                lineHeight = 20.sp,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (subtitle.isNotBlank()) {

@@ -1,11 +1,19 @@
 package com.yawave.app.ui.state
 
+import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.LandingParser
+import com.yawave.app.network.OfflineAlbumMeta
 import com.yawave.app.network.OfflineIndexCodec
+import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.buildDownloadedAlbums
+import com.yawave.app.network.buildDownloadedArtists
+import com.yawave.app.network.buildDownloadedPlaylists
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.Track
+import com.yawave.app.ui.i18n.EnStrings
+import com.yawave.app.ui.i18n.RuStrings
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -20,8 +28,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 
 class LinksOfflineAndWavePreviewTest {
 
@@ -80,7 +91,7 @@ class LinksOfflineAndWavePreviewTest {
             AppRouter.routeForTarget("playlist-uuid:lk.abc", "My Playlist"),
         )
         assertEquals(
-            AppRoute.ListPage("offline", "Скачанные треки"),
+            AppRoute.Offline(OfflineSection.Hub),
             AppRouter.routeForTarget("offline", "Скачанные треки"),
         )
         assertEquals(
@@ -129,6 +140,166 @@ class LinksOfflineAndWavePreviewTest {
         assertEquals(track.artistList, restored.artistList)
         assertEquals(track.albumId, restored.albumId)
         assertEquals(track.explicit, restored.explicit)
+    }
+
+    @Test
+    fun legacyOfflineTrackMetaJsonDecodesWithDefaults() {
+        val legacyJson = """
+            [
+              {
+                "id": "555",
+                "title": "Legacy Song",
+                "artists": "Old Artist",
+                "albumId": "44",
+                "albumTitle": "Old Album",
+                "durationMs": 180000,
+                "fileName": "555.mp3",
+                "sizeBytes": 4096,
+                "savedAtMs": 1000
+              }
+            ]
+        """.trimIndent()
+        val decoded = OfflineIndexCodec.decode(legacyJson)
+        assertEquals(1, decoded.size)
+        val meta = decoded.first()
+        assertEquals("555", meta.id)
+        assertNull(meta.year)
+        assertFalse(meta.isAutoDownloaded)
+
+        val trackWithYear = Track(id = "777", title = "With Year", year = 2024)
+        val newMeta = OfflineTrackMeta.fromTrack(
+            track = trackWithYear,
+            fileName = "777.mp3",
+            formatLabel = "MP3",
+            sizeBytes = 100L,
+            savedAtMs = 2000L,
+            isAutoDownloaded = true,
+        )
+        assertEquals(2024, newMeta.year)
+        assertTrue(newMeta.isAutoDownloaded)
+        assertEquals(2024, newMeta.toTrack().year)
+    }
+
+    @Test
+    fun offlineCollectionSynthesisBuildsAlbumsPlaylistsAndArtists() {
+        val t1 = OfflineTrackMeta(
+            id = "t1",
+            title = "Song 1",
+            artists = "Artist A, Artist B",
+            artistIds = listOf("a1", "a2"),
+            artistNames = listOf("Artist A", "Artist B"),
+            albumId = "alb1",
+            albumTitle = "Album One",
+            cover = "cover1",
+            durationMs = 120_000L,
+            savedAtMs = 100L,
+            year = 2021,
+        )
+        val t2 = OfflineTrackMeta(
+            id = "t2",
+            title = "Song 2",
+            artists = "Artist A",
+            artistIds = listOf("a1"),
+            artistNames = listOf("Artist A"),
+            albumId = "alb2",
+            albumTitle = "Album Two",
+            cover = "cover2",
+            durationMs = 180_000L,
+            savedAtMs = 300L,
+            year = 2023,
+        )
+        val t3FallbackArtist = OfflineTrackMeta(
+            id = "t3",
+            title = "Song 3",
+            artists = "Solo Artist",
+            cover = "cover3",
+            durationMs = 60_000L,
+            savedAtMs = 200L,
+        )
+        val metas = listOf(t1, t2, t3FallbackArtist)
+
+        val albums = buildDownloadedAlbums(
+            metas = metas,
+            savedAlbums = listOf(
+                OfflineAlbumMeta(
+                    id = "alb1",
+                    title = "Saved Album One",
+                    trackIds = listOf("t1", "missing_track"),
+                    savedAtMs = 50L,
+                ),
+                OfflineAlbumMeta(
+                    id = "alb_empty",
+                    title = "Empty Album",
+                    trackIds = listOf("missing_1"),
+                    savedAtMs = 999L,
+                ),
+            ),
+        )
+        assertEquals(listOf("alb2", "alb1"), albums.map { it.id })
+        assertEquals(listOf("t1"), albums[1].trackIds)
+        assertEquals(100L, albums[1].savedAtMs)
+        assertEquals("Saved Album One", albums[1].title)
+        assertEquals("Album Two", albums[0].title)
+        assertEquals(2023, albums[0].year)
+
+        val playlists = buildDownloadedPlaylists(
+            metas = metas,
+            savedPlaylists = listOf(
+                OfflinePlaylistMeta(
+                    target = "playlist:1:10",
+                    title = "My Mix",
+                    trackIds = listOf("t1", "missing"),
+                    savedAtMs = 10L,
+                ),
+                OfflinePlaylistMeta(
+                    target = "playlist:1:99",
+                    title = "Empty Mix",
+                    trackIds = listOf("missing"),
+                    savedAtMs = 999L,
+                ),
+            ),
+            likedTrackIds = setOf("t2"),
+            likesTitle = "Мне нравится",
+        )
+        assertEquals(listOf("likes", "playlist:1:10"), playlists.map { it.target })
+        assertTrue(playlists[0].isLikes)
+        assertTrue(playlists[0].isCreatedByUser)
+        assertEquals(listOf("t2"), playlists[0].trackIds)
+        assertEquals(300L, playlists[0].savedAtMs)
+        assertEquals(listOf("t1"), playlists[1].trackIds)
+        assertEquals(100L, playlists[1].savedAtMs)
+
+        val artists = buildDownloadedArtists(metas)
+        assertEquals(3, artists.size)
+        assertEquals("a1", artists[0].id)
+        assertEquals(listOf("t1", "t2"), artists[0].trackIds)
+        assertEquals(300_000L, artists[0].totalDurationMs)
+        assertEquals("cover1", artists[0].fallbackCover)
+        assertEquals(300L, artists[0].latestSavedAtMs)
+        assertEquals("Solo Artist", artists[1].name)
+        assertEquals("", artists[1].id)
+        assertEquals(200L, artists[1].latestSavedAtMs)
+        assertEquals("a2", artists[2].id)
+    }
+
+    @Test
+    fun offlineStringsFormatTrackCountsAndDurationsInRuAndEn() {
+        assertEquals("1 трек", RuStrings.tracksCountFormatted(1))
+        assertEquals("1 642 трека", RuStrings.tracksCountFormatted(1642))
+        assertEquals("1 559 треков", RuStrings.tracksCountFormatted(1559))
+        assertEquals("11 треков", RuStrings.tracksCountFormatted(11))
+        assertEquals("1 track", EnStrings.tracksCountFormatted(1))
+        assertEquals("1,642 tracks", EnStrings.tracksCountFormatted(1642))
+
+        assertEquals("1 минута", RuStrings.offlineDurationFormatted(60_000L))
+        assertEquals("24 минуты", RuStrings.offlineDurationFormatted(24 * 60_000L))
+        assertEquals("2 часа", RuStrings.offlineDurationFormatted(2 * 3_600_000L))
+        assertEquals("63,5 часа", RuStrings.offlineDurationFormatted((63.5 * 3_600_000L).toLong()))
+
+        assertEquals("1 min", EnStrings.offlineDurationFormatted(60_000L))
+        assertEquals("24 min", EnStrings.offlineDurationFormatted(24 * 60_000L))
+        assertEquals("2 hours", EnStrings.offlineDurationFormatted(2 * 3_600_000L))
+        assertEquals("63.5 hours", EnStrings.offlineDurationFormatted((63.5 * 3_600_000L).toLong()))
     }
 
     @Test
@@ -233,5 +404,90 @@ class LinksOfflineAndWavePreviewTest {
         assertEquals(HttpStatusCode.OK, fbStatus)
         assertTrue(directCalled)
         fallbackApi.close()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun downloadSpeedLimiterPacesLimitedTrafficAndSkipsUnlimited() = runTest {
+        val limiter = DownloadSpeedLimiter(nowMs = { currentTime })
+
+        // Unlimited (<= 0) returns immediately without advancing virtual time
+        limiter.throttle(64 * 1024) { 0 }
+        assertEquals(0L, currentTime)
+        limiter.throttle(64 * 1024) { -50 }
+        assertEquals(0L, currentTime)
+
+        // At 100 KB/s, 50 KB takes 500ms.
+        // 1st chunk schedules [0..500) -> no wait.
+        limiter.throttle(50 * 1024) { 100 }
+        assertEquals(0L, currentTime)
+
+        // 2nd chunk schedules [500..1000) -> waits 500ms.
+        limiter.throttle(50 * 1024) { 100 }
+        assertEquals(500L, currentTime)
+
+        // 3rd chunk (100 KB = 1000ms) schedules [1000..2000) -> waits 500ms.
+        limiter.throttle(100 * 1024) { 100 }
+        assertEquals(1000L, currentTime)
+
+        // After reset(), pacing starts fresh from current time without waiting for 2000ms.
+        limiter.reset()
+        limiter.throttle(50 * 1024) { 100 }
+        assertEquals(1000L, currentTime)
+    }
+
+    @Test
+    fun persistedSettingsRoundTripsDownloadSpeedLimitKbps() {
+        val encoded = PersistedSettings.encode(PersistedSettings(downloadSpeedLimitKbps = 512))
+        val decoded = PersistedSettings.decodeOrDefault(encoded)
+        assertEquals(512, decoded.downloadSpeedLimitKbps)
+
+        val negativeDecoded = PersistedSettings.decodeOrDefault("""{"downloadSpeedLimitKbps":-10}""")
+        assertEquals(0, negativeDecoded.downloadSpeedLimitKbps)
+    }
+
+    @Test
+    fun formatDownloadSpeedLimitFormatsRuAndEnStrings() {
+        assertEquals("Без ограничений", RuStrings.formatDownloadSpeedLimit(0))
+        assertEquals("Без ограничений", RuStrings.formatDownloadSpeedLimit(-10))
+        assertEquals("512 КБ/с", RuStrings.formatDownloadSpeedLimit(512))
+        assertEquals("1 МБ/с", RuStrings.formatDownloadSpeedLimit(1024))
+        assertEquals("1536 КБ/с", RuStrings.formatDownloadSpeedLimit(1536))
+        assertEquals("2 МБ/с", RuStrings.formatDownloadSpeedLimit(2048))
+
+        assertEquals("Unlimited", EnStrings.formatDownloadSpeedLimit(0))
+        assertEquals("Unlimited", EnStrings.formatDownloadSpeedLimit(-1))
+        assertEquals("512 KB/s", EnStrings.formatDownloadSpeedLimit(512))
+        assertEquals("1 MB/s", EnStrings.formatDownloadSpeedLimit(1024))
+        assertEquals("1536 KB/s", EnStrings.formatDownloadSpeedLimit(1536))
+        assertEquals("2 MB/s", EnStrings.formatDownloadSpeedLimit(2048))
+    }
+
+    @Test
+    fun fetchBytesStreamingReportsChunksAndAssemblesPayload() = runBlocking {
+        val payload = ByteArray(40 * 1024) { (it % 251).toByte() }
+        val mockClient = HttpClient(MockEngine {
+            respond(
+                content = payload,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentLength, payload.size.toString()),
+            )
+        })
+        val api = YaMusicApi(client = mockClient)
+        try {
+            val reportedTotals = mutableListOf<Long>()
+            var reportedLength = -1L
+            val bytes = api.fetchBytesStreaming("https://cdn.example.com/track.mp3") { chunkBytes, totalRead, contentLength ->
+                assertTrue(chunkBytes > 0)
+                reportedTotals += totalRead
+                reportedLength = contentLength
+            }.getOrThrow()
+
+            assertTrue(bytes.contentEquals(payload))
+            assertEquals(payload.size.toLong(), reportedLength)
+            assertEquals(payload.size.toLong(), reportedTotals.last())
+        } finally {
+            api.close()
+        }
     }
 }

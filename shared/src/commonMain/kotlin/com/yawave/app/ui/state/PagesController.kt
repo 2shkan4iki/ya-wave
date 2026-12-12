@@ -22,8 +22,10 @@ import com.yawave.app.network.likedArtists
 import com.yawave.app.network.likedClips
 import com.yawave.app.network.likedTracks
 import com.yawave.app.network.likesCover
+import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.LandingTab
+import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.newReleases
 import com.yawave.app.network.playlist
@@ -240,6 +242,7 @@ internal class PagesController(
 
                 target == "likes" -> {
                     if (uid.isEmpty()) {
+                        if (tryLoadOfflineLikesListPage(target)) return@launch
                         setListError(store.strings.authRequired, target)
                         return@launch
                     }
@@ -268,7 +271,11 @@ internal class PagesController(
                                 cachedListPages = it.cachedListPages.putBounded(target, loaded),
                             )
                         }
-                    }.onFailure { setListError(it.message, target) }
+                    }.onFailure { err ->
+                        if (!tryLoadOfflineLikesListPage(target)) {
+                            setListError(err.message, target)
+                        }
+                    }
                 }
 
                 target == "dislikes" -> {
@@ -327,7 +334,11 @@ internal class PagesController(
                                 cachedListPages = it.cachedListPages.putBounded(target, loaded),
                             )
                         }
-                    }.onFailure { setListError(it.message, target) }
+                    }.onFailure { err ->
+                        if (!tryLoadOfflineAlbumListPage(target, id, fallbackTitle)) {
+                            setListError(err.message, target)
+                        }
+                    }
                 }
 
                 target.startsWith("playlist:") -> {
@@ -366,7 +377,11 @@ internal class PagesController(
                                     cachedListPages = it.cachedListPages.putBounded(target, loaded),
                                 )
                             }
-                        }.onFailure { setListError(it.message, target) }
+                        }.onFailure { err ->
+                            if (!tryLoadOfflinePlaylistListPage(target, pUid, pKind, fallbackTitle, uid)) {
+                                setListError(err.message, target)
+                            }
+                        }
                     } else {
                         setListError(store.strings.invalidPlaylistAddress(target), target)
                     }
@@ -468,6 +483,127 @@ internal class PagesController(
                 else -> setListError(store.strings.unknownList(target), target)
             }
         }
+    }
+
+    private fun tryLoadOfflineLikesListPage(target: String): Boolean {
+        val st = store._state.value
+        val byId = st.downloadedTracks.associateBy { it.id }
+        val offlinePl = st.downloadedPlaylists.firstOrNull { it.target == "likes" }
+            ?: st.downloadedPlaylists.firstOrNull { it.isLikes }
+        val offlineTracks = offlinePl?.trackIds?.mapNotNull { byId[it] }?.takeIf { it.isNotEmpty() }
+            ?: st.downloadedTracks.filter { it.id in st.likedTrackIds }
+        if (offlineTracks.isEmpty()) return false
+        if (st.listPage.target != target) return true
+        val cover = offlinePl?.cover?.takeIf { it.isNotBlank() }
+            ?: st.resolvedLikesCover
+            ?: offlineTracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
+        val loaded = ListPageUiState(
+            target = target,
+            title = offlinePl?.title?.ifBlank { store.strings.likesTitle } ?: store.strings.likesTitle,
+            subtitle = store.strings.tracksCount(offlineTracks.size),
+            covers = listOfNotNull(cover),
+            tracks = offlineTracks,
+        )
+        store._state.update {
+            if (it.listPage.target != target) return@update it
+            it.copy(
+                listPage = loaded.copy(filterQuery = it.listPage.filterQuery),
+                cachedListPages = it.cachedListPages.putBounded(target, loaded),
+            )
+        }
+        return true
+    }
+
+    private fun tryLoadOfflineAlbumListPage(
+        target: String,
+        albumId: String,
+        fallbackTitle: String,
+    ): Boolean {
+        val st = store._state.value
+        val offlineAlb = st.downloadedAlbums.firstOrNull { it.id == albumId }
+        val byId = st.downloadedTracks.associateBy { it.id }
+        val offlineTracks = offlineAlb?.trackIds?.mapNotNull { byId[it] }?.takeIf { it.isNotEmpty() }
+            ?: st.downloadedTracks.filter { it.albumId == albumId }
+        if (offlineTracks.isEmpty()) return false
+        if (st.listPage.target != target) return true
+        val firstTrack = offlineTracks.first()
+        val albTitle = offlineAlb?.title?.ifBlank { firstTrack.albumTitle }
+            ?: firstTrack.albumTitle.ifBlank { fallbackTitle }.ifBlank { store.strings.album }
+        val albArtists = offlineAlb?.artists?.ifBlank { firstTrack.artists } ?: firstTrack.artists
+        val albYear = offlineAlb?.year ?: offlineTracks.firstNotNullOfOrNull { it.year }
+        val albCover = offlineAlb?.cover?.takeIf { it.isNotBlank() }
+            ?: offlineTracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
+        val alb = Album(
+            id = albumId,
+            title = albTitle,
+            artists = albArtists,
+            year = albYear,
+            cover = albCover,
+        )
+        val loaded = ListPageUiState(
+            target = target,
+            title = alb.title,
+            subtitle = listOfNotNull(alb.artists.takeIf { s -> s.isNotEmpty() }, alb.year?.toString()).joinToString(" • "),
+            covers = listOfNotNull(alb.cover),
+            tracks = offlineTracks,
+            album = alb,
+        )
+        store._state.update {
+            if (it.listPage.target != target) return@update it
+            it.copy(
+                listPage = loaded.copy(filterQuery = it.listPage.filterQuery),
+                cachedListPages = it.cachedListPages.putBounded(target, loaded),
+            )
+        }
+        return true
+    }
+
+    private fun tryLoadOfflinePlaylistListPage(
+        target: String,
+        pUid: String,
+        pKind: String,
+        fallbackTitle: String,
+        currentUid: String,
+    ): Boolean {
+        val st = store._state.value
+        val offlinePl = st.downloadedPlaylists.firstOrNull { it.target == target }
+            ?: if (pKind == "3") {
+                st.downloadedPlaylists.firstOrNull { it.target == "likes" }
+                    ?: st.downloadedPlaylists.firstOrNull { it.isLikes }
+            } else {
+                null
+            }
+        val byId = st.downloadedTracks.associateBy { it.id }
+        val offlineTracks = offlinePl?.trackIds?.mapNotNull { byId[it] }.orEmpty()
+        if (offlineTracks.isEmpty()) return false
+        if (st.listPage.target != target) return true
+        val cover = offlinePl?.cover?.takeIf { it.isNotBlank() }
+            ?: offlineTracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
+        val pl = Playlist(
+            uid = offlinePl?.uid?.ifBlank { pUid } ?: pUid,
+            kind = offlinePl?.kind?.ifBlank { pKind } ?: pKind,
+            title = offlinePl?.title?.ifBlank { fallbackTitle }.orEmpty().ifBlank { store.strings.playlist },
+            covers = listOfNotNull(cover),
+            trackCount = offlineTracks.size.toLong(),
+        )
+        val isLikesPlaylist = pKind == "3" || pl.kind == "3" || offlinePl?.isLikes == true
+        val loaded = ListPageUiState(
+            target = target,
+            title = pl.title,
+            subtitle = store.strings.tracksCount(offlineTracks.size),
+            covers = pl.covers,
+            tracks = offlineTracks,
+            playlist = pl,
+            isOwnPlaylist = (offlinePl?.isCreatedByUser ?: (pUid == currentUid)) && !isLikesPlaylist,
+        )
+        store._state.update {
+            if (it.listPage.target != target) return@update it
+            it.copy(
+                listPage = loaded.copy(filterQuery = it.listPage.filterQuery),
+                cachedListPages = it.cachedListPages.putBounded(target, loaded),
+            )
+        }
+        return true
     }
 
     private fun setListError(msg: String?, expectedTarget: String? = null) {

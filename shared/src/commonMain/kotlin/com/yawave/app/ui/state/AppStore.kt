@@ -7,10 +7,18 @@ import com.yawave.app.audio.PlaybackStatus
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.auth.openBrowserUrl
 import com.yawave.app.network.ApiTarget
+import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.LandingParser
+import com.yawave.app.network.OfflineAlbumMeta
+import com.yawave.app.network.OfflineCollectionsStore
+import com.yawave.app.network.OfflineDownloadBridge
 import com.yawave.app.network.OfflineIndexCodec
 import com.yawave.app.network.OfflineMusicStore
+import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
+import com.yawave.app.network.buildDownloadedAlbums
+import com.yawave.app.network.buildDownloadedArtists
+import com.yawave.app.network.buildDownloadedPlaylists
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.YnisonApi
 import com.yawave.app.network.YnisonPlaying
@@ -50,15 +58,20 @@ import com.yawave.app.network.tracks
 import com.yawave.app.network.trailer
 import com.yawave.app.network.wheel
 import com.yawave.app.ui.components.isLikesTarget
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.JsonElement
 
 const val TRAILER_PREVIEW_LIMIT_MS = 30_000L
@@ -130,6 +143,7 @@ class AppStore(
             bypass451Mode = initialSettings.parsedBypass451Mode(),
             bypass451CustomUrl = initialSettings.bypass451CustomUrl,
             lang = initialSettings.lang,
+            downloadSpeedLimitKbps = initialSettings.downloadSpeedLimitKbps,
             audioQuality = initialSettings.audioQuality,
             logVolume = initialSettings.logVolume,
             eq = initialSettings.eq,
@@ -243,6 +257,11 @@ class AppStore(
         waveMoreJob?.cancel()
         audioObserverJob?.cancel()
         settingsSaveJob?.cancel()
+        activeDownloadJobs.values.toList().forEach { it.cancel() }
+        activeDownloadJobs.clear()
+        activeDownloadTracks.clear()
+        offlineDownloadQueue.clear()
+        notifyOfflineDownloadBridge(isActive = false, force = true)
         persistSettingsNow()
         audioPlayer?.stop()
     }
@@ -303,6 +322,7 @@ class AppStore(
             bypass451Mode = st.bypass451Mode.name,
             bypass451CustomUrl = st.bypass451CustomUrl,
             lang = st.lang,
+            downloadSpeedLimitKbps = st.downloadSpeedLimitKbps,
             sidebarCollapsed = st.sidebarCollapsed,
             onboardingCompleted = !st.showOnboarding,
             lastTrack = p.currentTrack?.let(PersistedTrack::fromTrack),
@@ -360,6 +380,7 @@ class AppStore(
             scope.launch {
                 api.likedIds(uid).onSuccess { ids ->
                     _state.update { it.copy(likedTrackIds = ids.toSet()) }
+                    rebuildDownloadedPlaylistsForLikes()
                 }
             }
             scope.launch {
@@ -920,6 +941,7 @@ class AppStore(
             AppRoute.Chart -> loadChart()
             AppRoute.History -> loadHistory()
             is AppRoute.Landing -> loadLanding(route.skeletonId)
+            is AppRoute.Offline -> refreshOfflineDownloads()
             AppRoute.Settings, is AppRoute.SettingsDetail, is AppRoute.Grid -> Unit
         }
     }
@@ -2290,9 +2312,21 @@ class AppStore(
 
     fun refreshOfflineDownloads() {
         val entries = OfflineMusicStore.loadIndex()
+        val collections = OfflineCollectionsStore.load()
         val tracks = entries.map(OfflineTrackMeta::toTrack)
         val ids = entries.mapTo(LinkedHashSet()) { it.id }
         val totalBytes = entries.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+        val playlists = buildDownloadedPlaylists(
+            metas = entries,
+            savedPlaylists = collections.playlists,
+            likedTrackIds = _state.value.likedTrackIds,
+            likesTitle = strings.likesTitle,
+        )
+        val albums = buildDownloadedAlbums(
+            metas = entries,
+            savedAlbums = collections.albums,
+        )
+        val artists = buildDownloadedArtists(entries)
         _state.update { st ->
             val updatedListPage = if (st.listPage.target == "offline") {
                 st.listPage.copy(
@@ -2308,8 +2342,30 @@ class AppStore(
             st.copy(
                 downloadedTracks = tracks,
                 downloadedTrackIds = ids,
+                downloadedTrackMetas = entries,
+                downloadedPlaylists = playlists,
+                downloadedAlbums = albums,
+                downloadedArtists = artists,
                 offlineSizeBytes = totalBytes,
                 listPage = updatedListPage,
+            )
+        }
+    }
+
+    internal fun rebuildDownloadedPlaylistsForLikes() {
+        val current = _state.value
+        if (current.downloadedTrackMetas.isEmpty()) return
+        val savedPlaylists = OfflineCollectionsStore.load().playlists
+        val likesTitle = strings.likesTitle
+        _state.update { st ->
+            if (st.downloadedTrackMetas.isEmpty()) return@update st
+            st.copy(
+                downloadedPlaylists = buildDownloadedPlaylists(
+                    metas = st.downloadedTrackMetas,
+                    savedPlaylists = savedPlaylists,
+                    likedTrackIds = st.likedTrackIds,
+                    likesTitle = likesTitle,
+                ),
             )
         }
     }
@@ -2323,9 +2379,85 @@ class AppStore(
     }
 
     private val offlineDownloadQueue = ArrayDeque<Track>()
-    private var offlineDownloadJob: Job? = null
+    private val downloadQueueMutex = Mutex()
+    private val activeDownloadJobs = LinkedHashMap<String, Job>()
+    private val activeDownloadTracks = LinkedHashMap<String, Track>()
+    private val downloadSpeedLimiter = DownloadSpeedLimiter()
+    private val maxConcurrentDownloads = 3
+    private var isPumpingDownloads: Boolean = false
     private var offlineBatchTotal: Int = 0
     private var offlineBatchSaved: Int = 0
+    private var offlineBatchFailed: Int = 0
+    private var lastBridgeUpdateMs: Long = 0L
+    private var lastBridgeProgress: Float = -1f
+    private var lastBridgeTrackId: String? = null
+    private var lastBridgeActive: Boolean = false
+
+    private fun notifyOfflineDownloadBridge(isActive: Boolean, force: Boolean = false) {
+        val activeCount = activeDownloadJobs.size
+        val completedCount = offlineBatchSaved
+        val totalCount = offlineBatchTotal.coerceAtLeast(completedCount + activeCount)
+        val currentTrack = activeDownloadTracks.values.firstOrNull()
+            ?: offlineDownloadQueue.firstOrNull()
+        val currentTrackTitle = currentTrack?.title.orEmpty()
+        val currentTrackArtist = currentTrack?.let { t ->
+            t.artists.ifBlank { t.artistList.joinToString(", ") { it.name } }
+        }.orEmpty()
+        val overallProgress = if (!isActive) {
+            if (completedCount > 0) 1f else 0f
+        } else if (totalCount > 0) {
+            val progressMap = _state.value.downloadProgressByTrackId
+            val inFlightProgress = activeDownloadJobs.keys.sumOf { id ->
+                (progressMap[id] ?: 0f).coerceIn(0f, 1f).toDouble()
+            }.toFloat()
+            ((completedCount + offlineBatchFailed + inFlightProgress) / totalCount.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val nowMs = currentEpochMillis()
+        val currentTrackId = currentTrack?.id
+        if (!force && isActive && lastBridgeActive) {
+            val delta = kotlin.math.abs(overallProgress - lastBridgeProgress)
+            val elapsed = nowMs - lastBridgeUpdateMs
+            if (elapsed < 400L && delta < 0.02f && currentTrackId == lastBridgeTrackId) {
+                return
+            }
+        }
+        if (!force && !isActive && !lastBridgeActive) {
+            return
+        }
+        lastBridgeUpdateMs = nowMs
+        lastBridgeProgress = overallProgress
+        lastBridgeTrackId = currentTrackId
+        lastBridgeActive = isActive
+        OfflineDownloadBridge.updateProgress(
+            activeCount = activeCount,
+            completedCount = completedCount,
+            totalCount = totalCount,
+            overallProgress = overallProgress,
+            currentTrackTitle = currentTrackTitle,
+            currentTrackArtist = currentTrackArtist,
+            isActive = isActive,
+        )
+    }
+
+    fun setDownloadSpeedLimitKbps(kbps: Int) {
+        val clamped = kbps.coerceAtLeast(0)
+        _state.update { it.copy(downloadSpeedLimitKbps = clamped) }
+        persistSettingsNow()
+        scope.launch { downloadSpeedLimiter.reset() }
+    }
+
+    private fun syncDownloadQueueState() {
+        val activeIds = activeDownloadJobs.keys.toSet()
+        val queuedIds = offlineDownloadQueue.mapTo(HashSet()) { it.id }
+        _state.update {
+            it.copy(
+                downloadingTrackIds = activeIds,
+                queuedDownloadTrackIds = queuedIds,
+            )
+        }
+    }
 
     fun downloadTrack(track: Track) {
         val trackId = track.id
@@ -2335,86 +2467,231 @@ class AppStore(
             showToast(strings.offlineSavedToast)
             return
         }
-        if (trackId in _state.value.downloadingTrackIds || offlineDownloadQueue.any { it.id == trackId }) {
+        if (trackId in activeDownloadJobs || offlineDownloadQueue.any { it.id == trackId }) {
             return
         }
         offlineDownloadQueue.addLast(track)
         offlineBatchTotal++
-        ensureOfflineDownloadWorkerRunning()
+        pumpOfflineDownloads()
     }
 
-    fun downloadTracks(tracks: List<Track>) {
+    fun downloadTracks(
+        tracks: List<Track>,
+        playlistMeta: OfflinePlaylistMeta? = null,
+        albumMeta: OfflineAlbumMeta? = null,
+    ) {
+        val nowMs = currentEpochMillis()
+        var savedCollectionMeta = false
+        if (playlistMeta != null) {
+            OfflineCollectionsStore.upsertPlaylist(
+                playlistMeta.copy(savedAtMs = if (playlistMeta.savedAtMs > 0L) playlistMeta.savedAtMs else nowMs),
+            )
+            savedCollectionMeta = true
+        }
+        if (albumMeta != null) {
+            OfflineCollectionsStore.upsertAlbum(
+                albumMeta.copy(savedAtMs = if (albumMeta.savedAtMs > 0L) albumMeta.savedAtMs else nowMs),
+            )
+            savedCollectionMeta = true
+        }
         val alreadyQueued = offlineDownloadQueue.mapTo(HashSet()) { it.id }
         val pending = tracks.filter { t ->
             t.id.isNotBlank() &&
                 t.id !in _state.value.downloadedTrackIds &&
-                t.id !in _state.value.downloadingTrackIds &&
+                t.id !in activeDownloadJobs &&
                 t.id !in alreadyQueued
         }.distinctBy { it.id }
         if (pending.isEmpty()) {
-            showToast(strings.offlineSavedToast)
+            if (savedCollectionMeta) refreshOfflineDownloads()
+            if (tracks.none { it.id in activeDownloadJobs || it.id in alreadyQueued }) {
+                showToast(strings.offlineSavedToast)
+            }
             return
         }
         pending.forEach(offlineDownloadQueue::addLast)
         offlineBatchTotal += pending.size
         showToast(strings.offlineBatchStarted(pending.size))
-        ensureOfflineDownloadWorkerRunning()
+        pumpOfflineDownloads()
     }
 
-    private fun ensureOfflineDownloadWorkerRunning() {
-        if (offlineDownloadJob?.isActive == true) return
-        offlineDownloadJob = scope.launch {
-            try {
-                while (offlineDownloadQueue.isNotEmpty()) {
-                    val track = offlineDownloadQueue.removeFirst()
-                    if (OfflineMusicStore.isDownloaded(track.id)) {
-                        refreshOfflineDownloads()
-                        continue
-                    }
-                    // Show spinner strictly on the single track currently being downloaded
-                    _state.update { it.copy(downloadingTrackIds = setOf(track.id)) }
-                    val res = downloadSingleTrackInternal(track)
-                    _state.update { it.copy(downloadingTrackIds = emptySet()) }
-                    if (res.isSuccess) {
-                        offlineBatchSaved++
-                        refreshOfflineDownloads()
-                    } else if (offlineBatchTotal == 1) {
-                        showToast(res.exceptionOrNull()?.message ?: strings.offlineDownloadFailed)
-                    }
+    private fun pumpOfflineDownloads() {
+        if (isPumpingDownloads) return
+        isPumpingDownloads = true
+        val toStart = mutableListOf<Job>()
+        try {
+            while (activeDownloadJobs.size < maxConcurrentDownloads && offlineDownloadQueue.isNotEmpty()) {
+                val track = offlineDownloadQueue.removeFirst()
+                if (track.id.isBlank() || track.id in activeDownloadJobs) continue
+                if (OfflineMusicStore.isDownloaded(track.id)) {
+                    refreshOfflineDownloads()
+                    continue
                 }
-                val saved = offlineBatchSaved
-                val total = offlineBatchTotal
-                offlineBatchSaved = 0
-                offlineBatchTotal = 0
-                if (saved > 0) {
-                    showToast(if (total <= 1) strings.offlineSavedToast else strings.offlineBatchDone(saved))
-                } else if (total > 1) {
-                    showToast(strings.offlineDownloadFailed)
-                }
-            } finally {
-                _state.update { it.copy(downloadingTrackIds = emptySet()) }
+                val job = createDownloadJob(track)
+                activeDownloadJobs[track.id] = job
+                activeDownloadTracks[track.id] = track
+                toStart += job
+            }
+            syncDownloadQueueState()
+        } finally {
+            isPumpingDownloads = false
+        }
+        toStart.forEach { it.start() }
+        if (activeDownloadJobs.isEmpty() && offlineDownloadQueue.isEmpty()) {
+            finishOfflineBatchIfIdle()
+        } else {
+            notifyOfflineDownloadBridge(isActive = true, force = true)
+            if (activeDownloadJobs.size < maxConcurrentDownloads && offlineDownloadQueue.isNotEmpty()) {
+                pumpOfflineDownloads()
             }
         }
     }
 
+    private fun createDownloadJob(track: Track): Job = scope.launch(start = CoroutineStart.LAZY) {
+        var wasCancelled = false
+        val selfJob = coroutineContext[Job]
+        try {
+            val res = downloadSingleTrackInternal(track)
+            if (res.isSuccess) {
+                offlineBatchSaved++
+                refreshOfflineDownloads()
+            } else {
+                val err = res.exceptionOrNull()
+                if (err is CancellationException) {
+                    wasCancelled = true
+                    throw err
+                }
+                offlineBatchFailed++
+                if (offlineBatchTotal == 1) {
+                    showToast(err?.message ?: strings.offlineDownloadFailed)
+                }
+            }
+        } catch (e: CancellationException) {
+            wasCancelled = true
+            throw e
+        } finally {
+            if (activeDownloadJobs[track.id] === selfJob) {
+                activeDownloadJobs.remove(track.id)
+                activeDownloadTracks.remove(track.id)
+            }
+            _state.update { st ->
+                val activeIds = activeDownloadJobs.keys.toSet()
+                val queuedIds = offlineDownloadQueue.mapTo(HashSet()) { it.id }
+                val updatedProgress = if (track.id in activeIds) {
+                    st.downloadProgressByTrackId
+                } else {
+                    st.downloadProgressByTrackId - track.id
+                }
+                st.copy(
+                    downloadingTrackIds = activeIds,
+                    queuedDownloadTrackIds = queuedIds,
+                    downloadProgressByTrackId = updatedProgress,
+                )
+            }
+            if (!wasCancelled) {
+                pumpOfflineDownloads()
+            }
+        }
+    }
+
+    private fun finishOfflineBatchIfIdle() {
+        if (activeDownloadJobs.isNotEmpty() || offlineDownloadQueue.isNotEmpty()) return
+        notifyOfflineDownloadBridge(isActive = false, force = true)
+        val saved = offlineBatchSaved
+        val total = offlineBatchTotal
+        val failed = offlineBatchFailed
+        offlineBatchSaved = 0
+        offlineBatchTotal = 0
+        offlineBatchFailed = 0
+        if (saved > 0) {
+            showToast(if (total <= 1) strings.offlineSavedToast else strings.offlineBatchDone(saved))
+        } else if (failed > 0 && total > 1) {
+            showToast(strings.offlineDownloadFailed)
+        }
+    }
+
+    fun cancelDownloadsForTracks(trackIds: Collection<String>) {
+        val idSet = trackIds.filterTo(HashSet()) { it.isNotBlank() }
+        if (idSet.isEmpty()) return
+        val beforeQueueSize = offlineDownloadQueue.size
+        offlineDownloadQueue.removeAll { it.id in idSet }
+        var cancelledCount = beforeQueueSize - offlineDownloadQueue.size
+        for (id in idSet) {
+            val job = activeDownloadJobs.remove(id)
+            activeDownloadTracks.remove(id)
+            if (job != null) {
+                job.cancel()
+                cancelledCount++
+            }
+        }
+        if (cancelledCount <= 0) return
+        _state.update { st ->
+            st.copy(
+                downloadingTrackIds = activeDownloadJobs.keys.toSet(),
+                queuedDownloadTrackIds = offlineDownloadQueue.mapTo(HashSet()) { it.id },
+                downloadProgressByTrackId = st.downloadProgressByTrackId - idSet,
+            )
+        }
+        if (activeDownloadJobs.isEmpty() && offlineDownloadQueue.isEmpty()) {
+            offlineBatchTotal = 0
+            offlineBatchSaved = 0
+            offlineBatchFailed = 0
+            notifyOfflineDownloadBridge(isActive = false, force = true)
+        } else {
+            offlineBatchTotal = (offlineBatchTotal - cancelledCount).coerceAtLeast(offlineBatchSaved + offlineBatchFailed)
+        }
+        showToast(strings.offlineDownloadStoppedToast)
+        pumpOfflineDownloads()
+    }
+
     fun removeDownloadedTrack(trackId: String) {
         if (trackId.isBlank()) return
-        offlineDownloadQueue.removeAll { it.id == trackId }
+        val removedFromQueue = offlineDownloadQueue.removeAll { it.id == trackId }
+        val cancelledJob = activeDownloadJobs.remove(trackId)?.also { it.cancel() } != null
+        activeDownloadTracks.remove(trackId)
+        if (removedFromQueue || cancelledJob) {
+            _state.update { st ->
+                st.copy(
+                    downloadingTrackIds = activeDownloadJobs.keys.toSet(),
+                    queuedDownloadTrackIds = offlineDownloadQueue.mapTo(HashSet()) { it.id },
+                    downloadProgressByTrackId = st.downloadProgressByTrackId - trackId,
+                )
+            }
+            if (activeDownloadJobs.isEmpty() && offlineDownloadQueue.isEmpty()) {
+                offlineBatchTotal = 0
+                offlineBatchSaved = 0
+                offlineBatchFailed = 0
+                notifyOfflineDownloadBridge(isActive = false, force = true)
+            }
+        }
         val removed = OfflineMusicStore.removeTrack(trackId)
         refreshOfflineDownloads()
         if (removed) {
             showToast(strings.offlineRemovedToast)
         }
+        if (cancelledJob) {
+            pumpOfflineDownloads()
+        }
     }
 
     fun clearOfflineDownloads() {
-        offlineDownloadJob?.cancel()
-        offlineDownloadJob = null
+        val jobsToCancel = activeDownloadJobs.values.toList()
+        activeDownloadJobs.clear()
+        activeDownloadTracks.clear()
+        jobsToCancel.forEach { it.cancel() }
         offlineDownloadQueue.clear()
         offlineBatchSaved = 0
         offlineBatchTotal = 0
-        _state.update { it.copy(downloadingTrackIds = emptySet()) }
+        offlineBatchFailed = 0
+        _state.update {
+            it.copy(
+                downloadingTrackIds = emptySet(),
+                queuedDownloadTrackIds = emptySet(),
+                downloadProgressByTrackId = emptyMap(),
+            )
+        }
+        notifyOfflineDownloadBridge(isActive = false, force = true)
         val cleared = OfflineMusicStore.clearAll()
+        OfflineCollectionsStore.clear()
         refreshOfflineDownloads()
         if (cleared) {
             showToast(strings.offlineClearedToast)
@@ -2423,7 +2700,34 @@ class AppStore(
 
     private suspend fun downloadSingleTrackInternal(track: Track): Result<String> = runCatching {
         val stream = api.streamUrl(track.id).getOrThrow()
-        val bytes = api.fetchBytes(stream.url).getOrThrow()
+        var lastEmittedProgress = -1f
+        var lastProgressEmitMs = 0L
+        val bytes = api.fetchBytesStreaming(stream.url) { chunkBytes, totalRead, contentLength ->
+            currentCoroutineContext().ensureActive()
+            downloadSpeedLimiter.throttle(chunkBytes) { _state.value.downloadSpeedLimitKbps }
+            currentCoroutineContext().ensureActive()
+            val progress = if (contentLength > 0L) {
+                (totalRead.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0.1f
+            }
+            val nowMs = currentEpochMillis()
+            val delta = kotlin.math.abs(progress - lastEmittedProgress)
+            if (lastEmittedProgress < 0f || delta >= 0.02f || (progress >= 1f && lastEmittedProgress < 1f) || nowMs - lastProgressEmitMs >= 100L) {
+                if (progress != lastEmittedProgress) {
+                    lastEmittedProgress = progress
+                    lastProgressEmitMs = nowMs
+                    _state.update { st ->
+                        if (track.id !in activeDownloadJobs) {
+                            st
+                        } else {
+                            st.copy(downloadProgressByTrackId = st.downloadProgressByTrackId + (track.id to progress))
+                        }
+                    }
+                    notifyOfflineDownloadBridge(isActive = true)
+                }
+            }
+        }.getOrThrow()
         if (bytes.isEmpty()) error(strings.offlineDownloadFailed)
         val detected = com.yawave.app.audio.detectAudioFormatFromMagic(bytes)
         val ext = detected?.extension ?: when {
@@ -2440,5 +2744,7 @@ class AppStore(
             savedAtMs = currentEpochMillis(),
         )
         OfflineMusicStore.saveTrack(meta, bytes).getOrThrow()
+    }.onFailure {
+        if (it is CancellationException) throw it
     }
 }

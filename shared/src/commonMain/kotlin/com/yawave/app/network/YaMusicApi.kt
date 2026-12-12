@@ -26,10 +26,12 @@ import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -38,9 +40,11 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
 import io.ktor.http.URLProtocol
 import io.ktor.http.Url
+import io.ktor.http.contentLength
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.http.parameters
+import io.ktor.utils.io.readAvailable
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -836,6 +840,44 @@ class YaMusicApi(
             error("HTTP ${resp.status.value}")
         }
         resp.bodyAsBytes()
+    }
+
+    suspend fun fetchBytesStreaming(
+        url: String,
+        onChunkRead: suspend (chunkBytes: Int, totalRead: Long, contentLength: Long) -> Unit = { _, _, _ -> },
+    ): Result<ByteArray> = runCatching {
+        client.prepareGet(url) {
+            header(HttpHeaders.UserAgent, userAgent())
+        }.execute { resp ->
+            if (!resp.status.isSuccess()) {
+                error("HTTP ${resp.status.value}")
+            }
+            val contentLength = resp.contentLength() ?: -1L
+            val channel = resp.bodyAsChannel()
+            val chunks = mutableListOf<ByteArray>()
+            var totalRead = 0L
+            val chunk = ByteArray(16 * 1024)
+            while (true) {
+                val n = channel.readAvailable(chunk, 0, chunk.size)
+                if (n < 0) break
+                if (n == 0) {
+                    if (channel.isClosedForRead) break
+                    continue
+                }
+                chunks.add(chunk.copyOf(n))
+                totalRead += n
+                onChunkRead(n, totalRead, contentLength)
+            }
+            val out = ByteArray(totalRead.toInt())
+            var offset = 0
+            for (c in chunks) {
+                c.copyInto(out, destinationOffset = offset)
+                offset += c.size
+            }
+            out
+        }
+    }.onFailure {
+        if (it is CancellationException) throw it
     }
 
     fun close() {

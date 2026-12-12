@@ -330,6 +330,14 @@ object EnStrings : AppStrings {
     override val settingsNetworkErrorLogs: String = "Error logs"
     override val settingsNetworkErrorLogsDesc: String = "Open the error log file without your Yandex token"
     override val errorLogEmpty: String = "No errors recorded."
+    override val settingsDownloadSpeedLimit: String = "Download speed limit"
+    override val settingsDownloadSpeedLimitDesc: String = "Maximum total track download speed"
+    override val settingsDownloadSpeedUnlimited: String = "Unlimited"
+    override fun formatDownloadSpeedLimit(kbps: Int): String = when {
+        kbps <= 0 -> settingsDownloadSpeedUnlimited
+        kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} MB/s"
+        else -> "$kbps KB/s"
+    }
     override val settingsWaveMotion: String = "Vibe motion"
     override val settingsWaveMotionDesc: String = "My Vibe blob reacts to music"
     override val settingsSidebarSections: String = "Sidebar sections"
@@ -472,6 +480,8 @@ object EnStrings : AppStrings {
     override val offlineDownloading: String = "Downloading..."
     override val offlineRemoveTrack: String = "Remove from offline"
     override val offlineDownloadAll: String = "Download"
+    override val offlineStopDownload: String = "Stop"
+    override val offlineDownloadStoppedToast: String = "Download stopped"
     override val offlineDownloaded: String = "Downloaded"
     override val offlineClearAll: String = "Clear downloads"
     override val offlineEmpty: String = "No downloaded tracks"
@@ -481,6 +491,47 @@ object EnStrings : AppStrings {
     override val offlineDownloadFailed: String = "Failed to download track"
     override fun offlineBatchStarted(count: Int): String = "Downloading $count tracks..."
     override fun offlineBatchDone(count: Int): String = "Saved for offline: $count"
+    override val offlineHubTitle: String = "Downloaded"
+    override val offlineTracksTitle: String = "Tracks"
+    override val offlineMoreTitle: String = "More in downloaded"
+    override val offlinePlaylistsTitle: String = "Downloaded playlists"
+    override val offlineAlbumsTitle: String = "Downloaded albums"
+    override val offlineArtistsTitle: String = "Artists"
+    override val offlineFilterMine: String = "My"
+    override val offlineFilterAuto: String = "Auto-downloaded"
+    override val offlineFilterAll: String = "All"
+    override val offlinePlaylistTabCollected: String = "Created"
+    override val offlinePlaylistTabLiked: String = "Liked"
+    override val offlineSortRecent: String = "Recently downloaded"
+    override val offlineSortByArtist: String = "By artist"
+    override val offlineSortAlpha: String = "Alphabetical"
+    override val offlineSearchPlaceholder: String = "Search downloaded"
+    override val offlineEmptyFilter: String = "Nothing here yet"
+
+    override fun tracksCountFormatted(count: Int): String {
+        val grouped = formatGroupedInt(count, ',')
+        val word = if (kotlin.math.abs(count) == 1) "track" else "tracks"
+        return "$grouped $word"
+    }
+
+    override fun offlineDurationFormatted(totalMs: Long): String {
+        val clamped = totalMs.coerceAtLeast(0L)
+        if (clamped < 3_600_000L) {
+            val minutes = (clamped / 60_000L).toInt()
+            return "$minutes min"
+        }
+        val tenths = (clamped + 180_000L) / 360_000L
+        val whole = (tenths / 10L).toInt()
+        val frac = (tenths % 10L).toInt()
+        val wholeText = formatGroupedInt(whole, ',')
+        return if (frac == 0) {
+            val unit = if (whole == 1) "hour" else "hours"
+            "$wholeText $unit"
+        } else {
+            "$wholeText.$frac hours"
+        }
+    }
+
     override val wavePreviewLabel: String = "Wave preview"
 
     override fun onboardingWelcome(name: String): String = "Welcome, $name!"

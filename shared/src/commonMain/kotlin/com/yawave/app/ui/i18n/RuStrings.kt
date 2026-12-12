@@ -330,6 +330,14 @@ object RuStrings : AppStrings {
     override val settingsNetworkErrorLogs: String = "Логи ошибок"
     override val settingsNetworkErrorLogsDesc: String = "Открыть файл лога ошибок без токена Яндекса"
     override val errorLogEmpty: String = "Ошибок не зафиксировано."
+    override val settingsDownloadSpeedLimit: String = "Ограничение скорости загрузки"
+    override val settingsDownloadSpeedLimitDesc: String = "Максимальная общая скорость скачивания треков"
+    override val settingsDownloadSpeedUnlimited: String = "Без ограничений"
+    override fun formatDownloadSpeedLimit(kbps: Int): String = when {
+        kbps <= 0 -> settingsDownloadSpeedUnlimited
+        kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} МБ/с"
+        else -> "$kbps КБ/с"
+    }
     override val settingsWaveMotion: String = "Движение волны"
     override val settingsWaveMotionDesc: String = "Пятно «Моей волны» откликается на музыку"
     override val settingsSidebarSections: String = "Разделы боковой панели"
@@ -472,6 +480,8 @@ object RuStrings : AppStrings {
     override val offlineDownloading: String = "Скачивается..."
     override val offlineRemoveTrack: String = "Удалить из офлайна"
     override val offlineDownloadAll: String = "Скачать"
+    override val offlineStopDownload: String = "Остановить"
+    override val offlineDownloadStoppedToast: String = "Загрузка остановлена"
     override val offlineDownloaded: String = "Скачано"
     override val offlineClearAll: String = "Очистить загрузки"
     override val offlineEmpty: String = "Нет сохранённых треков"
@@ -481,6 +491,58 @@ object RuStrings : AppStrings {
     override val offlineDownloadFailed: String = "Не удалось скачать трек"
     override fun offlineBatchStarted(count: Int): String = "Скачивание $count треков..."
     override fun offlineBatchDone(count: Int): String = "Сохранено для офлайна: $count"
+    override val offlineHubTitle: String = "Скачанное"
+    override val offlineTracksTitle: String = "Треки"
+    override val offlineMoreTitle: String = "Ещё в скачанном"
+    override val offlinePlaylistsTitle: String = "Скачанные плейлисты"
+    override val offlineAlbumsTitle: String = "Скачанные альбомы"
+    override val offlineArtistsTitle: String = "Исполнители"
+    override val offlineFilterMine: String = "Мое"
+    override val offlineFilterAuto: String = "Автоскачанные"
+    override val offlineFilterAll: String = "Все"
+    override val offlinePlaylistTabCollected: String = "Вы собрали"
+    override val offlinePlaylistTabLiked: String = "Вам понравились"
+    override val offlineSortRecent: String = "Недавно скачанные"
+    override val offlineSortByArtist: String = "По исполнителям"
+    override val offlineSortAlpha: String = "По алфавиту"
+    override val offlineSearchPlaceholder: String = "Поиск в скачанном"
+    override val offlineEmptyFilter: String = "Здесь пока ничего нет"
+
+    override fun tracksCountFormatted(count: Int): String {
+        val grouped = formatGroupedInt(count, ' ')
+        val word = ruPlural(count, "трек", "трека", "треков")
+        return "$grouped $word"
+    }
+
+    override fun offlineDurationFormatted(totalMs: Long): String {
+        val clamped = totalMs.coerceAtLeast(0L)
+        if (clamped < 3_600_000L) {
+            val minutes = (clamped / 60_000L).toInt()
+            return "$minutes ${ruPlural(minutes, "минута", "минуты", "минут")}"
+        }
+        val tenths = (clamped + 180_000L) / 360_000L
+        val whole = (tenths / 10L).toInt()
+        val frac = (tenths % 10L).toInt()
+        val wholeText = formatGroupedInt(whole, ' ')
+        return if (frac == 0) {
+            "$wholeText ${ruPlural(whole, "час", "часа", "часов")}"
+        } else {
+            "$wholeText,$frac часа"
+        }
+    }
+
+    private fun ruPlural(n: Int, one: String, few: String, many: String): String {
+        val abs = kotlin.math.abs(n)
+        val mod100 = abs % 100
+        val mod10 = abs % 10
+        return when {
+            mod100 in 11..14 -> many
+            mod10 == 1 -> one
+            mod10 in 2..4 -> few
+            else -> many
+        }
+    }
+
     override val wavePreviewLabel: String = "Предпросмотр волны"
 
     override fun onboardingWelcome(name: String): String = "Добро пожаловать, $name!"
