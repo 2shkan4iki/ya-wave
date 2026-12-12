@@ -825,6 +825,30 @@ internal fun NetworkSettingsContent(
         exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            SettingItemRow(
+                title = strings.settingsAutoWaveDownloads,
+                description = strings.settingsOfflineReserveDesc,
+                toggle = true,
+                checked = state.offlineWaveSettings.autoWaveEnabled,
+                enabled = state.uid.isNotBlank(),
+                onClick = { store.setAutoWaveDownloads(!state.offlineWaveSettings.autoWaveEnabled) },
+            )
+            SettingItemRow(
+                title = strings.settingsAutoLikedDownloads,
+                description = strings.settingsOfflineReserveDesc,
+                toggle = true,
+                checked = state.offlineWaveSettings.autoLikesEnabled,
+                enabled = state.uid.isNotBlank(),
+                onClick = { store.setAutoLikedDownloads(!state.offlineWaveSettings.autoLikesEnabled) },
+            )
+            val reserveQuotaPresets = listOf(250_000_000L, 500_000_000L, 1_000_000_000L, 2_000_000_000L, 4_000_000_000L)
+            SettingChipRow(
+                title = strings.settingsOfflineReserveQuota,
+                description = strings.settingsOfflineReserveQuotaDesc,
+                options = reserveQuotaPresets.map(strings::formatOfflineReserveQuota),
+                selectedIndex = reserveQuotaPresets.indexOf(state.offlineWaveSettings.quotaBytes),
+                onSelect = { idx -> reserveQuotaPresets.getOrNull(idx)?.let(store::setOfflineReserveQuota) },
+            )
             SettingChipRow(
                 title = strings.settingsDownloadSpeedLimit,
                 description = strings.settingsDownloadSpeedLimitDesc,
