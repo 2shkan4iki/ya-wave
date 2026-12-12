@@ -31,6 +31,7 @@ private val LilacBottom = Color(0xFF7C4DFF)
 fun YaWaveLogoMark(
     size: Dp = 32.dp,
     modifier: Modifier = Modifier,
+    tint: Color? = null,
 ) {
     val path = remember { Path() }
     Canvas(modifier = modifier.size(size)) {
@@ -103,20 +104,29 @@ fun YaWaveLogoMark(
         )
         path.lineTo(448f * s, 256f * s)
 
-        val brush = Brush.linearGradient(
-            colors = listOf(LilacTop, LilacMid, LilacBottom),
-            start = Offset(0f, 96f * s),
-            end = Offset(0f, 416f * s),
+        val strokeStyle = Stroke(
+            width = 32f * s,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
         )
-        drawPath(
-            path = path,
-            brush = brush,
-            style = Stroke(
-                width = 32f * s,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            ),
-        )
+        if (tint != null) {
+            drawPath(
+                path = path,
+                color = tint,
+                style = strokeStyle,
+            )
+        } else {
+            val brush = Brush.linearGradient(
+                colors = listOf(LilacTop, LilacMid, LilacBottom),
+                start = Offset(0f, 96f * s),
+                end = Offset(0f, 416f * s),
+            )
+            drawPath(
+                path = path,
+                brush = brush,
+                style = strokeStyle,
+            )
+        }
     }
 }
 
