@@ -101,6 +101,7 @@ import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaMobileBottomSheetOverlay
+import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
@@ -292,7 +293,7 @@ internal fun MobileFullscreenPlayerView(
     onAddToPlaylist: (Track, Playlist) -> Unit,
     onCreatePlaylist: () -> Unit,
     onOpenSoundSettings: () -> Unit,
-    onOpenTrackAbout: (Track) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onOpenTrackAbout: (Track) -> Unit,
     onShareTrack: (Track) -> Unit,
     onStartSleepTimer: (Int, Boolean) -> Unit,
     onCancelSleepTimer: () -> Unit,
@@ -321,6 +322,8 @@ internal fun MobileFullscreenPlayerView(
         trackDurationMs = track?.durationMs,
     )
     val trackMenuCallbacks = LocalTrackMenuCallbacks.current
+    val isTrackDownloading = track != null && track.id in (trackMenuCallbacks?.downloadingTrackIds ?: emptySet())
+    val isTrackDownloaded = track != null && track.id in (trackMenuCallbacks?.downloadedTrackIds ?: emptySet())
     val scrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -1103,7 +1106,7 @@ internal fun MobileFullscreenPlayerView(
                                 }
                             }
 
-                            // 9. Bottom Utility Pills Row: Sleep Timer | Equalizer/Sound | Info/Check
+                            // 9. Bottom Utility Pills Row: Sleep Timer | Equalizer/Sound | Download
                             Spacer(Modifier.height(26.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1156,16 +1159,36 @@ internal fun MobileFullscreenPlayerView(
                                     )
                                 }
                                 MobilePlayerPillButton(
-                                    active = false,
+                                    active = isTrackDownloaded,
                                     width = 80.dp,
                                     height = 46.dp,
-                                    onClick = { track?.let(onOpenTrackAbout) },
+                                    onClick = {
+                                        if (track != null) {
+                                            when {
+                                                isTrackDownloading -> Unit
+                                                isTrackDownloaded -> trackMenuCallbacks?.onRemoveDownloadedTrack?.invoke(track)
+                                                else -> trackMenuCallbacks?.onDownloadTrack?.invoke(track)
+                                            }
+                                        }
+                                    },
                                 ) {
-                                    YaIcon(
-                                        icon = YaIconId.Check,
-                                        size = 20.dp,
-                                        tint = if (isLiked) colors.controlsColorPrimaryDefaultEnabled else Color.White.copy(alpha = 0.8f),
-                                    )
+                                    when {
+                                        isTrackDownloading -> YaSpinner(
+                                            size = 18.dp,
+                                            strokeWidth = 2.dp,
+                                            color = Color.White,
+                                        )
+                                        isTrackDownloaded -> YaIcon(
+                                            icon = YaIconId.DownloadSmall,
+                                            size = 20.dp,
+                                            tint = colors.messageColorSuccessfulTextEnabled,
+                                        )
+                                        else -> YaIcon(
+                                            icon = YaIconId.DownloadSmall,
+                                            size = 20.dp,
+                                            tint = Color.White.copy(alpha = 0.8f),
+                                        )
+                                    }
                                 }
                             }
                         }
