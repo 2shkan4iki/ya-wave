@@ -20,3 +20,4 @@ node_modules/
 ym-desktop-src/
 app.asar
 *.ipa
+RELEASING.md

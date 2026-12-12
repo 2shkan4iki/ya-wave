@@ -1,0 +1,345 @@
+package com.yawave.app.update
+
+import com.yawave.app.AppBuildInfo
+import com.yawave.app.auth.openBrowserUrl
+import com.yawave.app.network.HttpClientFactory
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class UpdateAsset(
+    val name: String,
+    val url: String,
+    val size: Long = 0L,
+    val sha256: String = "",
+)
+
+@Serializable
+data class UpdateManifest(
+    val version: String,
+    val versionCode: Int = 0,
+    val tag: String = "",
+    val releaseUrl: String = "",
+    val assets: Map<String, UpdateAsset> = emptyMap(),
+)
+
+@Serializable
+private data class GitHubReleaseDto(
+    @SerialName("tag_name") val tagName: String = "",
+    @SerialName("html_url") val htmlUrl: String = "",
+    val body: String = "",
+    val draft: Boolean = false,
+    val prerelease: Boolean = false,
+    val assets: List<GitHubReleaseAssetDto> = emptyList(),
+)
+
+@Serializable
+private data class GitHubReleaseAssetDto(
+    val name: String = "",
+    @SerialName("browser_download_url") val downloadUrl: String = "",
+    val size: Long = 0L,
+)
+
+data class UpdateInfo(
+    val version: String,
+    val tag: String,
+    val releaseUrl: String,
+    val notes: String,
+    val isPrerelease: Boolean,
+    val asset: UpdateAsset?,
+)
+
+sealed interface UpdateInstallResult {
+    data object Launched : UpdateInstallResult
+    data class DownloadedTo(val path: String) : UpdateInstallResult
+    data object OpenedReleasePage : UpdateInstallResult
+    data object PermissionRequired : UpdateInstallResult
+    data class Failed(val message: String) : UpdateInstallResult
+}
+
+sealed interface UpdateUiState {
+    data object Idle : UpdateUiState
+    data object Checking : UpdateUiState
+    data object UpToDate : UpdateUiState
+    data class Available(val info: UpdateInfo) : UpdateUiState
+    data class Downloading(val info: UpdateInfo, val progress: Float?) : UpdateUiState
+    data class Downloaded(val info: UpdateInfo, val path: String) : UpdateUiState
+    data class PermissionRequired(val info: UpdateInfo) : UpdateUiState
+    data class Error(val message: String) : UpdateUiState
+}
+
+internal data class SemVer(
+    val major: Int,
+    val minor: Int,
+    val patch: Int,
+    val prerelease: List<String>,
+) : Comparable<SemVer> {
+    override fun compareTo(other: SemVer): Int {
+        if (major != other.major) return major.compareTo(other.major)
+        if (minor != other.minor) return minor.compareTo(other.minor)
+        if (patch != other.patch) return patch.compareTo(other.patch)
+
+        // Release > prerelease (e.g. 1.0.0 > 1.0.0-beta.1)
+        if (prerelease.isEmpty() && other.prerelease.isEmpty()) return 0
+        if (prerelease.isEmpty()) return 1
+        if (other.prerelease.isEmpty()) return -1
+
+        val maxLen = maxOf(prerelease.size, other.prerelease.size)
+        for (i in 0 until maxLen) {
+            val a = prerelease.getOrNull(i) ?: return -1
+            val b = other.prerelease.getOrNull(i) ?: return 1
+            if (a == b) continue
+            val aInt = a.toIntOrNull()
+            val bInt = b.toIntOrNull()
+            return when {
+                aInt != null && bInt != null -> aInt.compareTo(bInt)
+                aInt != null -> -1
+                bInt != null -> 1
+                else -> a.compareTo(b)
+            }
+        }
+        return 0
+    }
+
+    companion object {
+        fun parse(raw: String): SemVer? {
+            val cleaned = raw.trim().removePrefix("v").removePrefix("V").substringBefore('+')
+            if (cleaned.isEmpty()) return null
+            val corePart = cleaned.substringBefore('-')
+            val prePart = cleaned.substringAfter('-', "")
+            val nums = corePart.split('.').mapNotNull { it.toIntOrNull() }
+            if (nums.isEmpty()) return null
+            val preTokens = if (prePart.isBlank()) {
+                emptyList()
+            } else {
+                prePart.split('.', '-').filter { it.isNotBlank() }
+            }
+            return SemVer(
+                major = nums.getOrElse(0) { 0 },
+                minor = nums.getOrElse(1) { 0 },
+                patch = nums.getOrElse(2) { 0 },
+                prerelease = preTokens,
+            )
+        }
+    }
+}
+
+fun isNewerVersion(candidate: String, current: String = AppBuildInfo.VERSION_NAME): Boolean {
+    val parsedCandidate = SemVer.parse(candidate)
+    val parsedCurrent = SemVer.parse(current)
+    if (parsedCandidate != null && parsedCurrent != null) {
+        return parsedCandidate > parsedCurrent
+    }
+    return candidate.trim().removePrefix("v") != current.trim().removePrefix("v")
+}
+
+expect object PlatformUpdateInstaller {
+    fun preferredAssetKeys(): List<String>
+    fun canDirectInstall(): Boolean
+    suspend fun downloadAndInstall(
+        client: HttpClient,
+        info: UpdateInfo,
+        onProgress: (Float?) -> Unit,
+    ): UpdateInstallResult
+}
+
+object AppUpdateManager {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val _state = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val state: StateFlow<UpdateUiState> = _state.asStateFlow()
+
+    private var activeJob: Job? = null
+
+    val currentVersion: String
+        get() = AppBuildInfo.VERSION_NAME
+
+    val isBetaBuild: Boolean
+        get() = AppBuildInfo.VERSION_NAME.contains("beta", ignoreCase = true) ||
+            AppBuildInfo.VERSION_NAME.contains("-")
+
+    fun checkForUpdates(
+        client: HttpClient,
+        includePrereleases: Boolean = isBetaBuild,
+        repo: String = AppBuildInfo.GITHUB_REPO,
+    ) {
+        if (_state.value is UpdateUiState.Downloading) return
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            _state.value = UpdateUiState.Checking
+            try {
+                val info = fetchLatestUpdate(
+                    client = client,
+                    repo = repo,
+                    includePrereleases = includePrereleases,
+                )
+                if (info != null && isNewerVersion(info.version, currentVersion)) {
+                    _state.value = UpdateUiState.Available(info)
+                } else {
+                    _state.value = UpdateUiState.UpToDate
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.value = UpdateUiState.Error(e.message ?: "Failed to check updates")
+            }
+        }
+    }
+
+    fun installUpdate(client: HttpClient, info: UpdateInfo) {
+        if (_state.value is UpdateUiState.Downloading) return
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            if (!PlatformUpdateInstaller.canDirectInstall() || info.asset == null) {
+                val url = info.releaseUrl.ifBlank { "https://github.com/${AppBuildInfo.GITHUB_REPO}/releases" }
+                openBrowserUrl(url)
+                return@launch
+            }
+            _state.value = UpdateUiState.Downloading(info, progress = null)
+            try {
+                val result = PlatformUpdateInstaller.downloadAndInstall(
+                    client = client,
+                    info = info,
+                    onProgress = { progress ->
+                        _state.value = UpdateUiState.Downloading(info, progress)
+                    },
+                )
+                _state.value = when (result) {
+                    UpdateInstallResult.Launched -> UpdateUiState.Available(info)
+                    is UpdateInstallResult.DownloadedTo -> UpdateUiState.Downloaded(info, result.path)
+                    UpdateInstallResult.OpenedReleasePage -> UpdateUiState.Available(info)
+                    UpdateInstallResult.PermissionRequired -> UpdateUiState.PermissionRequired(info)
+                    is UpdateInstallResult.Failed -> UpdateUiState.Error(result.message)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.value = UpdateUiState.Error(e.message ?: "Update failed")
+            }
+        }
+    }
+
+    fun openReleasePage(info: UpdateInfo? = null) {
+        val url = info?.releaseUrl?.takeIf { it.isNotBlank() }
+            ?: "https://github.com/${AppBuildInfo.GITHUB_REPO}/releases"
+        openBrowserUrl(url)
+    }
+
+    private suspend fun fetchLatestUpdate(
+        client: HttpClient,
+        repo: String,
+        includePrereleases: Boolean,
+    ): UpdateInfo? {
+        // For stable builds, try the rate-limit-free direct manifest URL first.
+        if (!includePrereleases) {
+            val directManifest = fetchManifestFromUrl(
+                client = client,
+                url = "https://github.com/$repo/releases/latest/download/manifest.json",
+            )
+            if (directManifest != null) {
+                return UpdateInfo(
+                    version = directManifest.version,
+                    tag = directManifest.tag.ifBlank { "v${directManifest.version}" },
+                    releaseUrl = directManifest.releaseUrl.ifBlank {
+                        "https://github.com/$repo/releases/tag/${directManifest.tag}"
+                    },
+                    notes = "",
+                    isPrerelease = directManifest.version.contains('-'),
+                    asset = selectAsset(directManifest.assets),
+                )
+            }
+        }
+
+        // For beta/prerelease builds (or when no stable release exists yet), query GitHub Releases list.
+        val response = client.get("https://api.github.com/repos/$repo/releases?per_page=10") {
+            header(HttpHeaders.Accept, "application/vnd.github+json")
+            header(HttpHeaders.UserAgent, "YaWave/${AppBuildInfo.VERSION_NAME}")
+        }
+        if (!response.status.isSuccess()) {
+            error("GitHub HTTP ${response.status.value}")
+        }
+        val releases = HttpClientFactory.json.decodeFromString<List<GitHubReleaseDto>>(response.bodyAsText())
+        val eligible = releases.filter { !it.draft && (includePrereleases || !it.prerelease) }
+        val chosen = eligible.maxWithOrNull { a, b ->
+            val va = SemVer.parse(a.tagName)
+            val vb = SemVer.parse(b.tagName)
+            when {
+                va != null && vb != null -> va.compareTo(vb)
+                else -> a.tagName.compareTo(b.tagName)
+            }
+        } ?: return null
+
+        val manifestAsset = chosen.assets.firstOrNull { it.name == "manifest.json" }
+        val manifest = manifestAsset?.let { fetchManifestFromUrl(client, it.downloadUrl) }
+
+        val assetsMap = manifest?.assets?.takeIf { it.isNotEmpty() }
+            ?: mapReleaseAssets(chosen.assets)
+
+        val version = manifest?.version?.takeIf { it.isNotBlank() }
+            ?: chosen.tagName.removePrefix("v").removePrefix("V")
+
+        return UpdateInfo(
+            version = version,
+            tag = chosen.tagName,
+            releaseUrl = chosen.htmlUrl.ifBlank { "https://github.com/$repo/releases/tag/${chosen.tagName}" },
+            notes = chosen.body.trim(),
+            isPrerelease = chosen.prerelease || version.contains('-'),
+            asset = selectAsset(assetsMap),
+        )
+    }
+
+    private suspend fun fetchManifestFromUrl(client: HttpClient, url: String): UpdateManifest? {
+        return runCatching {
+            val response = client.get(url) {
+                header(HttpHeaders.UserAgent, "YaWave/${AppBuildInfo.VERSION_NAME}")
+            }
+            if (!response.status.isSuccess()) return null
+            HttpClientFactory.json.decodeFromString<UpdateManifest>(response.bodyAsText())
+        }.getOrNull()
+    }
+
+    private fun selectAsset(assets: Map<String, UpdateAsset>): UpdateAsset? {
+        for (key in PlatformUpdateInstaller.preferredAssetKeys()) {
+            assets[key]?.let { return it }
+        }
+        return null
+    }
+
+    private fun mapReleaseAssets(assets: List<GitHubReleaseAssetDto>): Map<String, UpdateAsset> {
+        val result = LinkedHashMap<String, UpdateAsset>()
+        for (item in assets) {
+            val name = item.name
+            val key = when {
+                name.endsWith(".apk") -> "android_apk"
+                name.endsWith(".ipa") -> "ios_ipa"
+                name.endsWith(".msi") -> "windows_msi"
+                name.endsWith(".exe") -> "windows_exe"
+                name.endsWith(".AppImage") -> "linux_appimage"
+                name.endsWith(".pkg.tar.zst") -> "linux_arch"
+                name.endsWith(".deb") -> "linux_deb"
+                name.endsWith(".rpm") -> "linux_rpm"
+                else -> continue
+            }
+            result[key] = UpdateAsset(
+                name = name,
+                url = item.downloadUrl,
+                size = item.size,
+            )
+        }
+        return result
+    }
+}

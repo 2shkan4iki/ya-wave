@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,7 +53,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yawave.app.AppBuildInfo
 import com.yawave.app.network.ApiLinks
+import com.yawave.app.update.AppUpdateManager
+import com.yawave.app.update.PlatformUpdateInstaller
+import com.yawave.app.update.UpdateUiState
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
@@ -621,13 +626,130 @@ fun ModalOverlay(
                             fontWeight = FontWeight.Medium,
                         )
                         YaDivider(color = colors.outlineColorPrimaryDisabled)
+                        val updateState by AppUpdateManager.state.collectAsState()
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = strings.updatesTitle,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = typo.fontSizeLabelM,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            when (val st = updateState) {
+                                UpdateUiState.Idle -> {
+                                    YaPillButton(
+                                        text = strings.updateCheckAction,
+                                        primary = false,
+                                        onClick = { AppUpdateManager.checkForUpdates(store.api.client) },
+                                    )
+                                }
+                                UpdateUiState.Checking -> {
+                                    Text(
+                                        text = strings.updateChecking,
+                                        color = colors.controlsColorPrimaryTextEnabled,
+                                        fontSize = typo.fontSizeLabelS,
+                                    )
+                                }
+                                UpdateUiState.UpToDate -> {
+                                    Text(
+                                        text = strings.updateUpToDate,
+                                        color = colors.controlsColorPrimaryTextEnabled,
+                                        fontSize = typo.fontSizeLabelS,
+                                    )
+                                    YaPillButton(
+                                        text = strings.updateCheckAction,
+                                        primary = false,
+                                        onClick = { AppUpdateManager.checkForUpdates(store.api.client) },
+                                    )
+                                }
+                                is UpdateUiState.Available -> {
+                                    Text(
+                                        text = strings.updateAvailable(st.info.version),
+                                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                                        fontSize = typo.fontSizeLabelS,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        val canDirect = remember(st.info) {
+                                            PlatformUpdateInstaller.canDirectInstall() && st.info.asset != null
+                                        }
+                                        YaPillButton(
+                                            text = if (canDirect) strings.updateInstallAction else strings.updateOpenRelease,
+                                            primary = true,
+                                            onClick = { AppUpdateManager.installUpdate(store.api.client, st.info) },
+                                        )
+                                        if (canDirect) {
+                                            YaPillButton(
+                                                text = strings.updateOpenRelease,
+                                                primary = false,
+                                                onClick = { AppUpdateManager.openReleasePage(st.info) },
+                                            )
+                                        }
+                                    }
+                                }
+                                is UpdateUiState.Downloading -> {
+                                    val pct = st.progress?.let { (it * 100f).toInt().coerceIn(0, 100) }
+                                    Text(
+                                        text = strings.updateDownloading(pct),
+                                        color = colors.controlsColorPrimaryTextEnabled,
+                                        fontSize = typo.fontSizeLabelS,
+                                    )
+                                }
+                                is UpdateUiState.Downloaded -> {
+                                    Text(
+                                        text = strings.updateDownloadedTo(st.path),
+                                        color = colors.controlsColorPrimaryTextEnabled,
+                                        fontSize = typo.fontSizeLabelXs,
+                                    )
+                                    YaPillButton(
+                                        text = strings.updateOpenRelease,
+                                        primary = false,
+                                        onClick = { AppUpdateManager.openReleasePage(st.info) },
+                                    )
+                                }
+                                is UpdateUiState.PermissionRequired -> {
+                                    Text(
+                                        text = strings.updatePermissionRequired,
+                                        color = colors.controlsColorPrimaryTextEnabled,
+                                        fontSize = typo.fontSizeLabelXs,
+                                    )
+                                    YaPillButton(
+                                        text = strings.updateInstallAction,
+                                        primary = true,
+                                        onClick = { AppUpdateManager.installUpdate(store.api.client, st.info) },
+                                    )
+                                }
+                                is UpdateUiState.Error -> {
+                                    Text(
+                                        text = strings.updateError(st.message),
+                                        color = colors.controlsColorPrimaryTextEnabled,
+                                        fontSize = typo.fontSizeLabelXs,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        YaPillButton(
+                                            text = strings.updateCheckAction,
+                                            primary = false,
+                                            onClick = { AppUpdateManager.checkForUpdates(store.api.client) },
+                                        )
+                                        YaPillButton(
+                                            text = strings.updateOpenRelease,
+                                            primary = false,
+                                            onClick = { AppUpdateManager.openReleasePage() },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        YaDivider(color = colors.outlineColorPrimaryDisabled)
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = "Ya Wave",
+                                text = "Ya Wave · v${AppBuildInfo.VERSION_NAME}",
                                 color = colors.controlsColorPrimaryTextEnabledVariant,
                                 fontSize = typo.fontSizeLabelM,
                                 fontWeight = FontWeight.SemiBold,

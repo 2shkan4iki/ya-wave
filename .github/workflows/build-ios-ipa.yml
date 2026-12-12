@@ -15,9 +15,6 @@ on:
         type: string
         required: false
         default: ""
-  push:
-    tags:
-      - "v*"
 
 permissions:
   contents: write

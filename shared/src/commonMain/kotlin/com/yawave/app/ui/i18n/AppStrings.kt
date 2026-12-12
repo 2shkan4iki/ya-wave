@@ -194,6 +194,17 @@ interface AppStrings {
     val aboutRecommendationRules: String
     val aboutCopyrightHolders: String
     val aboutHelp: String
+    val updatesTitle: String
+    val updateCheckAction: String
+    val updateChecking: String
+    val updateUpToDate: String
+    fun updateAvailable(version: String): String
+    val updateInstallAction: String
+    val updateOpenRelease: String
+    fun updateDownloading(percent: Int?): String
+    fun updateDownloadedTo(path: String): String
+    val updatePermissionRequired: String
+    fun updateError(message: String): String
     val newPlaylist: String
     val createPlaylist: String
     val editPlaylist: String

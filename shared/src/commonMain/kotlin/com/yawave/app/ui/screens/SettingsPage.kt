@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,8 +58,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yawave.app.AppBuildInfo
 import com.yawave.app.Platform
 import com.yawave.app.getPlatform
+import com.yawave.app.update.AppUpdateManager
+import com.yawave.app.update.UpdateUiState
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
@@ -184,9 +188,31 @@ fun SettingsPage(
             onClick = onLogout,
         )
 
+        val updateState by AppUpdateManager.state.collectAsState()
+        val updateSubtitle = when (val st = updateState) {
+            UpdateUiState.Idle -> "v${AppBuildInfo.VERSION_NAME}"
+            UpdateUiState.Checking -> strings.updateChecking
+            UpdateUiState.UpToDate -> "${strings.updateUpToDate} · v${AppBuildInfo.VERSION_NAME}"
+            is UpdateUiState.Available -> strings.updateAvailable(st.info.version)
+            is UpdateUiState.Downloading -> strings.updateDownloading(st.progress?.times(100)?.roundToInt())
+            is UpdateUiState.Downloaded -> strings.updateDownloadedTo(st.path)
+            is UpdateUiState.PermissionRequired -> strings.updatePermissionRequired
+            is UpdateUiState.Error -> strings.updateError(st.message)
+        }
+        SettingItemRow(
+            title = strings.updatesTitle,
+            description = updateSubtitle,
+            onClick = {
+                if (updateState is UpdateUiState.Idle || updateState is UpdateUiState.Error || updateState is UpdateUiState.UpToDate) {
+                    AppUpdateManager.checkForUpdates(store.api.client)
+                }
+                store.openModal(ActiveModal.About)
+            },
+        )
+
         SettingItemRow(
             title = strings.aboutApp,
-            description = strings.aboutClientBanner,
+            description = "${strings.aboutClientBanner} · v${AppBuildInfo.VERSION_NAME}",
             onClick = { store.openModal(ActiveModal.About) },
         )
     }

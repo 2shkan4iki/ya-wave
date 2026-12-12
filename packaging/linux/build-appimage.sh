@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Packages Compose Desktop Linux distributable into an x86_64 AppImage.
+# Usage: ./packaging/linux/build-appimage.sh <dist_dir> <version> <output_dir>
+
+DIST_DIR="${1:?Usage: $0 <dist_dir> <version> <output_dir>}"
+VERSION="${2:?Usage: $0 <dist_dir> <version> <output_dir>}"
+OUTPUT_DIR="${3:?Usage: $0 <dist_dir> <version> <output_dir>}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+ICON_SRC="$ROOT_DIR/desktopApp/src/main/resources/yawave-icon.png"
+
+if [ ! -d "$DIST_DIR" ]; then
+  echo "Distributable directory not found: $DIST_DIR" >&2
+  exit 1
+fi
+
+APP_BIN=""
+for candidate in "$DIST_DIR/bin/YaWave" "$DIST_DIR/bin/ya-wave"; do
+  if [ -x "$candidate" ]; then
+    APP_BIN="$(basename "$candidate")"
+    break
+  fi
+done
+
+if [ -z "$APP_BIN" ]; then
+  echo "Could not find YaWave launcher binary in $DIST_DIR/bin" >&2
+  ls -la "$DIST_DIR/bin" || true
+  exit 1
+fi
+
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+APPDIR="$WORK_DIR/YaWave.AppDir"
+mkdir -p "$APPDIR/usr/lib/ya-wave" "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/applications"
+
+cp -a "$DIST_DIR/." "$APPDIR/usr/lib/ya-wave/"
+cp "$ICON_SRC" "$APPDIR/ya-wave.png"
+cp "$ICON_SRC" "$APPDIR/.DirIcon"
+cp "$ICON_SRC" "$APPDIR/usr/share/icons/hicolor/256x256/apps/ya-wave.png"
+
+cat > "$APPDIR/ya-wave.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=YaWave
+Comment=Cross-platform Yandex Music client
+Exec=ya-wave %U
+Icon=ya-wave
+Categories=AudioVideo;Audio;Music;Player;
+Terminal=false
+StartupWMClass=com-yawave-app-MainKt
+EOF
+cp "$APPDIR/ya-wave.desktop" "$APPDIR/usr/share/applications/ya-wave.desktop"
+
+cat > "$APPDIR/AppRun" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+HERE="\$(dirname "\$(readlink -f "\$0")")"
+exec "\$HERE/usr/lib/ya-wave/bin/$APP_BIN" "\$@"
+EOF
+chmod +x "$APPDIR/AppRun"
+
+APPIMAGETOOL_BIN="${APPIMAGETOOL:-}"
+if [ -z "$APPIMAGETOOL_BIN" ]; then
+  if command -v appimagetool >/dev/null 2>&1; then
+    APPIMAGETOOL_BIN="$(command -v appimagetool)"
+  else
+    APPIMAGETOOL_BIN="$WORK_DIR/appimagetool-x86_64.AppImage"
+    curl -fsSL -o "$APPIMAGETOOL_BIN" \
+      "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+    chmod +x "$APPIMAGETOOL_BIN"
+  fi
+fi
+
+mkdir -p "$OUTPUT_DIR"
+OUT_FILE="$OUTPUT_DIR/ya-wave-${VERSION}-linux-x86_64.AppImage"
+
+export ARCH="x86_64"
+export APPIMAGE_EXTRACT_AND_RUN=1
+"$APPIMAGETOOL_BIN" "$APPDIR" "$OUT_FILE"
+chmod +x "$OUT_FILE"
+
+echo "Built AppImage: $OUT_FILE"
+ls -lh "$OUT_FILE"
