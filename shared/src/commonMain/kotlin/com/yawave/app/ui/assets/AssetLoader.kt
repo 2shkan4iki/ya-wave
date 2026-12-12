@@ -6,6 +6,7 @@ import androidx.compose.ui.text.font.FontWeight
 import coil3.ComponentRegistry
 import coil3.ImageLoader
 import coil3.PlatformContext
+import coil3.memory.MemoryCache
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.svg.SvgDecoder
 import com.yawave.app.network.HttpClientFactory
@@ -227,7 +228,13 @@ class SpriteSheet(private val src: String) {
 
         val fillAttr = if (symbolFill != null) """ fill="$symbolFill"""" else ""
         val defsBlock = if (defs.isNotEmpty()) "<defs>$defs</defs>" else ""
-        return """<svg xmlns="http://www.w3.org/2000/svg" viewBox="$viewBox"$fillAttr>$defsBlock$body</svg>"""
+        val vbParts = viewBox.trim().split(Regex("\\s+"))
+        val sizeAttrs = if (vbParts.size >= 4) {
+            """ width="${vbParts[2]}" height="${vbParts[3]}""""
+        } else {
+            ""
+        }
+        return """<svg xmlns="http://www.w3.org/2000/svg"$sizeAttrs viewBox="$viewBox"$fillAttr>$defsBlock$body</svg>"""
     }
 
     private fun findMatchingParen(text: String, openIndex: Int): Int {
@@ -389,9 +396,14 @@ fun createYaWaveImageLoader(
     context: PlatformContext,
     httpClient: HttpClient,
 ): ImageLoader = ImageLoader.Builder(context)
+    .memoryCache {
+        MemoryCache.Builder()
+            .maxSizePercent(context, 0.25)
+            .build()
+    }
     .components {
         add(KtorNetworkFetcherFactory(httpClient = { httpClient }))
-        add(SvgDecoder.Factory(renderToBitmap = false))
+        add(SvgDecoder.Factory(renderToBitmap = com.yawave.app.getPlatform().isAndroid))
         addPlatformImageDecoders()
     }
     .build()

@@ -67,7 +67,7 @@ class AuthController(
                     currentSession = saved
                     _state.value = AuthUiState.Authenticated(status)
                 },
-                onFailure = {
+                onFailure = { err ->
                     val refresh = saved.refreshToken
                     if (!refresh.isNullOrBlank()) {
                         val refreshed = tryRefresh(refresh)
@@ -76,11 +76,23 @@ class AuthController(
                             return@launch
                         }
                     }
-                    storage.clearSession()
-                    currentSession = null
-                    _state.value = AuthUiState.LoggedOut(
-                        error = "Сессия истекла, войдите снова",
-                    )
+                    val msg = err.message.orEmpty()
+                    val isAuthInvalid = msg.contains("401") ||
+                        msg.contains("403") ||
+                        msg.contains("недействителен", ignoreCase = true) ||
+                        msg.contains("не авторизован", ignoreCase = true)
+                    if (isAuthInvalid) {
+                        storage.clearSession()
+                        currentSession = null
+                        _state.value = AuthUiState.LoggedOut(
+                            error = "Сессия истекла, войдите снова",
+                        )
+                    } else {
+                        currentSession = saved
+                        _state.value = AuthUiState.LoggedOut(
+                            error = msg.ifBlank { "Нет связи с сервером, попробуйте снова" },
+                        )
+                    }
                 },
             )
         }

@@ -13,6 +13,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import com.yawave.app.audio.AndroidAudioVisualizerPermission
+import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
@@ -21,12 +23,40 @@ class MainActivity : ComponentActivity() {
     private val requestAudioVisualizerPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
+    private val requestNotificationsPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestAudioVisualizerPermission.launch(Manifest.permission.RECORD_AUDIO)
+        val appCtx = applicationContext
+        notificationPermissionRequester = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !notificationPermissionRequested &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionRequested = true
+                runCatching {
+                    requestNotificationsPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+        MediaPlaybackBridge.registerServiceHooks(
+            onUpdate = { snapshot ->
+                if (snapshot?.isPlaying == true) {
+                    notificationPermissionRequester?.invoke()
+                }
+                MediaPlaybackService.sync(appCtx, snapshot)
+            },
+            onStop = {
+                MediaPlaybackService.stop(appCtx)
+            },
+        )
+        AndroidAudioVisualizerPermission.registerRequester {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestAudioVisualizerPermission.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
         PlatformAssetStorage.init(applicationContext)
         val initialSettings = createAppSettingsStorage().load()
@@ -53,6 +83,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             App()
         }
+    }
+
+    override fun onDestroy() {
+        notificationPermissionRequester = null
+        AndroidAudioVisualizerPermission.registerRequester(null)
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile
+        private var notificationPermissionRequester: (() -> Unit)? = null
+
+        @Volatile
+        private var notificationPermissionRequested: Boolean = false
     }
 }
 

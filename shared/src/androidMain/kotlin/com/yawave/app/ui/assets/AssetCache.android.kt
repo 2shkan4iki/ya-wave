@@ -21,6 +21,8 @@ actual object PlatformAssetStorage {
         appContext = context.applicationContext
     }
 
+    internal fun contextOrNull(): Context? = appContext
+
     internal fun resolveCacheDir(): File {
         val base = appContext?.cacheDir
             ?: File(System.getProperty("java.io.tmpdir") ?: "/data/local/tmp")

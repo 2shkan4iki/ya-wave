@@ -3,6 +3,8 @@ package com.yawave.app.audio
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.audiofx.Visualizer
+import android.os.PowerManager
+import com.yawave.app.ui.assets.PlatformAssetStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,6 +48,9 @@ internal class AndroidAudioPlayer : AudioPlayer {
         val mp = MediaPlayer()
         mediaPlayer = mp
         try {
+            PlatformAssetStorage.contextOrNull()?.let { ctx ->
+                runCatching { mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK) }
+            }
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -60,7 +65,9 @@ internal class AndroidAudioPlayer : AudioPlayer {
                 val dur = (player.duration.coerceAtLeast(0)) / 1000f
                 if (desiredPlaying) {
                     player.start()
-                    attachVisualizer(player, enabled = true)
+                    if (BassMeterBus.captureEnabled) {
+                        attachVisualizer(player, enabled = true)
+                    }
                     _state.value = AudioPlaybackState(
                         status = PlaybackStatus.Playing,
                         positionSec = 0f,
@@ -68,7 +75,9 @@ internal class AndroidAudioPlayer : AudioPlayer {
                     )
                     startPositionPolling()
                 } else {
-                    attachVisualizer(player, enabled = false)
+                    if (BassMeterBus.captureEnabled) {
+                        attachVisualizer(player, enabled = false)
+                    }
                     _state.value = AudioPlaybackState(
                         status = PlaybackStatus.Paused,
                         positionSec = 0f,
@@ -119,10 +128,14 @@ internal class AndroidAudioPlayer : AudioPlayer {
                 mp.seekTo(0)
             }
             mp.start()
-            if (visualizer == null) {
-                attachVisualizer(mp, enabled = true)
-            } else {
-                setVisualizerEnabled(true)
+            if (BassMeterBus.captureEnabled) {
+                if (visualizer == null) {
+                    attachVisualizer(mp, enabled = true)
+                } else {
+                    setVisualizerEnabled(true)
+                }
+            } else if (visualizer != null) {
+                releaseVisualizer()
             }
             _state.update { it.copy(status = PlaybackStatus.Playing) }
             startPositionPolling()
@@ -194,7 +207,12 @@ internal class AndroidAudioPlayer : AudioPlayer {
                 if (!prepared) continue
                 val playing = runCatching { mp.isPlaying }.getOrDefault(false)
                 if (!playing) continue
-                if (visualizer == null) {
+                if (!BassMeterBus.captureEnabled) {
+                    if (visualizer != null) {
+                        releaseVisualizer()
+                        BassMeterBus.reset()
+                    }
+                } else if (visualizer == null) {
                     val nowMs = System.currentTimeMillis()
                     if (nowMs - lastVisualizerRetryMs >= 2_000L) {
                         lastVisualizerRetryMs = nowMs

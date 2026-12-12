@@ -20,11 +20,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import coil3.compose.setSingletonImageLoaderFactory
+import com.yawave.app.audio.AudioPlayer
+import com.yawave.app.audio.MediaPlaybackBridge
+import com.yawave.app.audio.MediaPlaybackControlHandler
+import com.yawave.app.audio.MediaPlaybackSnapshot
 import com.yawave.app.audio.createAudioPlayer
 import com.yawave.app.auth.AuthController
 import com.yawave.app.auth.AuthUiState
+import com.yawave.app.auth.TokenStorage
 import com.yawave.app.auth.createTokenStorage
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.pic
 import com.yawave.app.ui.LoginScreen
 import com.yawave.app.ui.assets.AssetStore
 import com.yawave.app.ui.assets.LocalSpriteSheet
@@ -50,24 +57,198 @@ import com.yawave.app.ui.shell.AppRouteTransition
 import com.yawave.app.ui.shell.AppShell
 import com.yawave.app.ui.shell.SplashScreenHost
 import com.yawave.app.ui.state.AppRoute
+import com.yawave.app.ui.state.AppSettingsStorage
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.Bypass451Mode
+import com.yawave.app.ui.state.PersistedSettings
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+
+private fun applyInitialNetworkSettings(
+    api: YaMusicApi,
+    settingsStorage: AppSettingsStorage,
+    settings: PersistedSettings,
+) {
+    if (settings.bypass451) {
+        when (settings.parsedBypass451Mode()) {
+            Bypass451Mode.BuiltIn -> api.setBypass451(true)
+            Bypass451Mode.Custom -> {
+                val valid = YaMusicApi.normalizeApiProxy(settings.bypass451CustomUrl)
+                api.setApiProxy(valid ?: YaMusicApi.BYPASS_451_PROXY_URL)
+            }
+        }
+    }
+    api.onAutoBypass451 = {
+        val latest = settingsStorage.load()
+        if (!latest.bypass451) {
+            settingsStorage.save(latest.copy(bypass451 = true))
+        }
+    }
+}
+
+/**
+ * Process-scoped runtime holder used on Android so audio playback, queue advancement,
+ * and MediaSession updates continue uninterrupted when the Activity is destroyed
+ * (e.g., when the user swipes the app away from Recents or locks the screen).
+ */
+private object AndroidProcessRuntime {
+    val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var initialized = false
+    lateinit var api: YaMusicApi
+        private set
+    lateinit var audioPlayer: AudioPlayer
+        private set
+    lateinit var storage: TokenStorage
+        private set
+    lateinit var settingsStorage: AppSettingsStorage
+        private set
+    lateinit var assetStore: AssetStore
+        private set
+    lateinit var authController: AuthController
+        private set
+
+    private var currentStoreKey: Pair<Long?, Int>? = null
+    private var currentStore: AppStore? = null
+    private var mediaBridgeJob: Job? = null
+    private var onReloadCallback: (() -> Unit)? = null
+
+    fun ensureInitialized(platformName: String) {
+        if (initialized) return
+        initialized = true
+        api = YaMusicApi()
+        audioPlayer = createAudioPlayer()
+        storage = createTokenStorage()
+        settingsStorage = createAppSettingsStorage()
+        applyInitialNetworkSettings(api, settingsStorage, settingsStorage.load())
+        assetStore = AssetStore(api.client)
+        authController = AuthController(
+            api = api,
+            storage = storage,
+            platformName = platformName,
+            scope = scope,
+        )
+        scope.launch { assetStore.loadSprite() }
+        scope.launch { assetStore.loadFonts() }
+    }
+
+    fun getOrCreateStore(
+        accountStatus: AccountStatusResult,
+        reloadNonce: Int,
+        onReloadApp: () -> Unit,
+    ): AppStore {
+        onReloadCallback = onReloadApp
+        val key = accountStatus.account?.uid to reloadNonce
+        val existing = currentStore
+        if (existing != null && currentStoreKey == key) {
+            return existing
+        }
+        mediaBridgeJob?.cancel()
+        existing?.release()
+
+        val store = AppStore(
+            api = api,
+            scope = scope,
+            initialAccount = accountStatus,
+            audioPlayer = audioPlayer,
+            settingsStorage = settingsStorage,
+            onReloadApp = { onReloadCallback?.invoke() },
+        )
+        currentStore = store
+        currentStoreKey = key
+
+        bindMediaBridge(store)
+        scope.launch { store.bootstrap() }
+        return store
+    }
+
+    private fun bindMediaBridge(store: AppStore) {
+        MediaPlaybackBridge.bindControls(
+            object : MediaPlaybackControlHandler {
+                override fun onPlay() = store.play()
+                override fun onPause() = store.pause()
+                override fun onTogglePlayPause() = store.togglePlayPause()
+                override fun onNext() = store.nextTrack()
+                override fun onPrev() = store.prevTrack()
+                override fun onSeekTo(positionMs: Long) = store.seekTo(positionMs / 1000f)
+                override fun onToggleLike() {
+                    store.state.value.player.currentTrack?.let(store::toggleLike)
+                }
+            },
+        )
+        mediaBridgeJob = scope.launch {
+            store.state
+                .map { st ->
+                    val track = st.player.currentTrack
+                    if (track == null) {
+                        null
+                    } else {
+                        // Bucket position to 5s steps so MediaSession stays in sync without
+                        // flooding notification updates on every tick.
+                        val coarseSec = (st.player.positionSec.toLong() / 5L) * 5L
+                        val coverUrl = track.cover?.takeIf { it.isNotBlank() }?.let { pic(it, 600) }
+                        val isLiked = track.id in st.likedTrackIds ||
+                            track.id.substringBefore(':') in st.likedTrackIds
+                        MediaPlaybackSnapshot(
+                            trackId = track.id,
+                            title = track.title,
+                            artist = track.artists,
+                            album = track.albumTitle,
+                            coverUrl = coverUrl,
+                            durationMs = track.durationMs,
+                            positionMs = coarseSec * 1000L,
+                            isPlaying = st.player.isPlaying,
+                            isLiked = isLiked,
+                        )
+                    }
+                }
+                .distinctUntilChanged()
+                .collect { snapshot ->
+                    MediaPlaybackBridge.updatePlayback(snapshot)
+                }
+        }
+    }
+
+    fun onLogout() {
+        mediaBridgeJob?.cancel()
+        mediaBridgeJob = null
+        MediaPlaybackBridge.bindControls(null)
+        MediaPlaybackBridge.stopService()
+        currentStore?.pause()
+        currentStore?.release()
+        currentStore = null
+        currentStoreKey = null
+        authController.logout()
+    }
+}
 
 @Composable
 @Preview
 fun App() {
-    val platformName = remember { getPlatform().name }
-    val scope = rememberCoroutineScope()
-    val api = remember { YaMusicApi() }
-    val audioPlayer = remember { createAudioPlayer() }
-    val storage = remember { createTokenStorage() }
-    val settingsStorage = remember { createAppSettingsStorage() }
-    val assetStore = remember(api) { AssetStore(api.client) }
+    val platform = remember { getPlatform() }
+    val isAndroid = platform.isAndroid
+    val composeScope = rememberCoroutineScope()
+
+    if (isAndroid) {
+        remember { AndroidProcessRuntime.ensureInitialized(platform.name); Unit }
+    }
+
+    val scope = if (isAndroid) AndroidProcessRuntime.scope else composeScope
+    val api = if (isAndroid) AndroidProcessRuntime.api else remember { YaMusicApi() }
+    val audioPlayer = if (isAndroid) AndroidProcessRuntime.audioPlayer else remember { createAudioPlayer() }
+    val storage = if (isAndroid) AndroidProcessRuntime.storage else remember { createTokenStorage() }
+    val settingsStorage = if (isAndroid) AndroidProcessRuntime.settingsStorage else remember { createAppSettingsStorage() }
+    val assetStore = if (isAndroid) AndroidProcessRuntime.assetStore else remember(api) { AssetStore(api.client) }
     val sprite by assetStore.sprite.collectAsState()
     val fonts by assetStore.fonts.collectAsState()
 
@@ -75,25 +256,34 @@ fun App() {
         createYaWaveImageLoader(context, api.client)
     }
 
-    LaunchedEffect(assetStore) {
-        launch { assetStore.loadSprite() }
-        launch { assetStore.loadFonts() }
+    if (!isAndroid) {
+        LaunchedEffect(assetStore) {
+            launch { assetStore.loadSprite() }
+            launch { assetStore.loadFonts() }
+        }
     }
 
-    val authController = remember(scope) {
-        AuthController(
-            api = api,
-            storage = storage,
-            platformName = platformName,
-            scope = scope,
-        )
+    val authController = if (isAndroid) {
+        AndroidProcessRuntime.authController
+    } else {
+        remember(scope) {
+            applyInitialNetworkSettings(api, settingsStorage, settingsStorage.load())
+            AuthController(
+                api = api,
+                storage = storage,
+                platformName = platform.name,
+                scope = scope,
+            )
+        }
     }
     val authState by authController.state.collectAsState()
 
-    DisposableEffect(api, audioPlayer) {
-        onDispose {
-            audioPlayer.release()
-            api.close()
+    if (!isAndroid) {
+        DisposableEffect(api, audioPlayer) {
+            onDispose {
+                audioPlayer.release()
+                api.close()
+            }
         }
     }
 
@@ -153,23 +343,40 @@ fun App() {
 
                 is AuthUiState.Authenticated -> {
                     var reloadNonce by remember { mutableIntStateOf(0) }
+                    val handleLogout: () -> Unit = if (isAndroid) {
+                        AndroidProcessRuntime::onLogout
+                    } else {
+                        authController::logout
+                    }
 
                     key(state.accountStatus.account?.uid, reloadNonce) {
-                    val appStore = remember(state.accountStatus.account?.uid, reloadNonce) {
-                        AppStore(
-                            api = api,
-                            scope = scope,
-                            initialAccount = state.accountStatus,
-                            audioPlayer = audioPlayer,
-                            settingsStorage = settingsStorage,
-                            onReloadApp = { reloadNonce++ },
-                        )
+                    val appStore = if (isAndroid) {
+                        remember(state.accountStatus.account?.uid, reloadNonce) {
+                            AndroidProcessRuntime.getOrCreateStore(
+                                accountStatus = state.accountStatus,
+                                reloadNonce = reloadNonce,
+                                onReloadApp = { reloadNonce++ },
+                            )
+                        }
+                    } else {
+                        remember(state.accountStatus.account?.uid, reloadNonce) {
+                            AppStore(
+                                api = api,
+                                scope = scope,
+                                initialAccount = state.accountStatus,
+                                audioPlayer = audioPlayer,
+                                settingsStorage = settingsStorage,
+                                onReloadApp = { reloadNonce++ },
+                            )
+                        }
                     }
-                    DisposableEffect(appStore) {
-                        onDispose { appStore.release() }
-                    }
-                    LaunchedEffect(appStore) {
-                        appStore.bootstrap()
+                    if (!isAndroid) {
+                        DisposableEffect(appStore) {
+                            onDispose { appStore.release() }
+                        }
+                        LaunchedEffect(appStore) {
+                            appStore.bootstrap()
+                        }
                     }
                     val uiState by appStore.state.collectAsState()
 
@@ -206,7 +413,7 @@ fun App() {
                         AppShell(
                             state = uiState,
                             store = appStore,
-                            onLogout = authController::logout,
+                            onLogout = handleLogout,
                             pageContent = { narrow ->
                                 AppRouteTransition(
                                     targetRoute = uiState.route,
@@ -217,7 +424,7 @@ fun App() {
                                         route = route,
                                         uiState = uiState,
                                         appStore = appStore,
-                                        authController = authController,
+                                        onLogout = handleLogout,
                                         narrow = narrow,
                                     )
                                 }
@@ -228,7 +435,7 @@ fun App() {
                                         route = prev,
                                         uiState = uiState.stateForRoute(prev),
                                         appStore = appStore,
-                                        authController = authController,
+                                        onLogout = handleLogout,
                                         narrow = true,
                                     )
                                 }
@@ -251,7 +458,7 @@ private fun RenderRoute(
     route: AppRoute,
     uiState: AppUiState,
     appStore: AppStore,
-    authController: AuthController,
+    onLogout: () -> Unit,
     narrow: Boolean,
 ) {
     val strings = LocalStrings.current
@@ -266,7 +473,7 @@ private fun RenderRoute(
         is AppRoute.ListPage -> ListPage(uiState, appStore, narrow)
         is AppRoute.Artist -> ArtistPage(uiState, appStore, narrow)
         AppRoute.Artists -> MyArtistsPage(uiState, appStore, narrow)
-        AppRoute.Settings -> SettingsPage(uiState, appStore, narrow, authController::logout)
+        AppRoute.Settings -> SettingsPage(uiState, appStore, narrow, onLogout)
         is AppRoute.SettingsDetail -> SettingsDetailPage(route.section, uiState, appStore, narrow)
         is AppRoute.Grid -> GridPage(route.title, route.cards, uiState, appStore, narrow)
         AppRoute.Chart -> ChartPage(uiState, appStore, narrow)

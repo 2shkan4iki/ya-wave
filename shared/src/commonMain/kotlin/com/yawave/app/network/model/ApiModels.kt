@@ -1,11 +1,13 @@
 package com.yawave.app.network.model
 
+import androidx.compose.runtime.Immutable
 import com.yawave.app.network.ApiTarget
 
 const val WAVE: String = "user:onyourwave"
 const val WAVE_SHADOWBAN_ERR: String = "Яндекс ограничил «Мою волну» на этом аккаунте"
 
 /** RGB color value. */
+@Immutable
 data class RgbColor(val r: Int, val g: Int, val b: Int)
 
 /** Yandex image URL template where `%%` is replaced with target dimensions. */
@@ -31,6 +33,7 @@ fun picWide(uri: String): String =
         pic(uri, 1000)
     }
 
+@Immutable
 data class Named(
     val id: String,
     val name: String,
@@ -51,6 +54,7 @@ data class Mood(
     val energy: Float,
 )
 
+@Immutable
 data class Track(
     val playlistSlot: PlaylistSlot? = null,
     val id: String,
@@ -133,6 +137,7 @@ data class Track(
     fun cutoutUrl(): String? = cutoutUrls().firstOrNull()
 }
 
+@Immutable
 data class Artist(
     val id: String,
     val name: String,
@@ -149,6 +154,7 @@ data class AlbumAbout(
     val labels: List<Pair<Long?, String>> = emptyList(),
 )
 
+@Immutable
 data class Album(
     val id: String,
     val title: String,
@@ -166,6 +172,7 @@ data class Album(
     val color: RgbColor? = null,
 )
 
+@Immutable
 data class Playlist(
     val uid: String = "",
     val kind: String = "",
@@ -210,6 +217,7 @@ data class UserCollection(
     val vibeRooms: List<VibeRoom> = emptyList(),
 )
 
+@Immutable
 data class WheelItem(
     val name: String,
     val description: String = "",
@@ -229,6 +237,7 @@ data class WheelItem(
     }
 }
 
+@Immutable
 data class Pin(
     val title: String,
     val subtitle: String,
@@ -296,6 +305,7 @@ data class Account(
     val hasPlus: Boolean,
 )
 
+@Immutable
 data class Card(
     val title: String = "",
     val subtitle: String = "",
@@ -319,6 +329,7 @@ data class RadioStation(
     fun kind(): String = id.substringBefore(':', "")
 }
 
+@Immutable
 data class ChartTrack(
     val track: Track,
     val position: Int,
@@ -403,6 +414,7 @@ data class Skeleton(
     val inline: Map<String, LBlock> = emptyMap(),
 )
 
+@Immutable
 data class LCard(
     val title: String = "",
     val subtitle: String = "",
@@ -434,6 +446,7 @@ data class Banner(
     val ad: Boolean = false,
 )
 
+@Immutable
 data class LBlock(
     val cards: List<LCard> = emptyList(),
     val tabs: List<Triple<String, String?, List<LCard>>> = emptyList(),

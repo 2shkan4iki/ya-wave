@@ -41,6 +41,7 @@ import io.ktor.http.Url
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.http.parameters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -307,15 +308,36 @@ class YaMusicApi(
         val host = parsed?.host?.lowercase() ?: ""
         val isYandexApi = host == "api.music.yandex.net" || host == "api.music.yandex.ru"
 
-        val (status, text) = sendOnce(targetUrl)
+        fun yandexApiRest(url: String): String? = when {
+            url.startsWith("https://api.music.yandex.net") -> url.removePrefix("https://api.music.yandex.net")
+            url.startsWith("https://api.music.yandex.ru") -> url.removePrefix("https://api.music.yandex.ru")
+            else -> null
+        }
+
+        val (status, text) = try {
+            sendOnce(targetUrl)
+        } catch (err: Throwable) {
+            if (err is CancellationException) throw err
+            val rest = if (isYandexApi && !bypass451) yandexApiRest(targetUrl) else null
+            if (rest != null) {
+                val fallbackResult = runCatching {
+                    // Enable proxy temporarily so tokenAllowed() permits the Authorization header.
+                    setBypass451(true)
+                    sendOnce("$BYPASS_451_PROXY_URL$rest")
+                }
+                fallbackResult.onSuccess {
+                    onAutoBypass451?.invoke()
+                    return it
+                }.onFailure {
+                    setBypass451(false)
+                }
+            }
+            throw err
+        }
         if (status.value == 451 && isYandexApi) {
             triggerAutoBypass451()
 
-            val rest = when {
-                targetUrl.startsWith("https://api.music.yandex.net") -> targetUrl.removePrefix("https://api.music.yandex.net")
-                targetUrl.startsWith("https://api.music.yandex.ru") -> targetUrl.removePrefix("https://api.music.yandex.ru")
-                else -> null
-            }
+            val rest = yandexApiRest(targetUrl)
             if (rest != null) {
                 return sendOnce("$BYPASS_451_PROXY_URL$rest")
             }

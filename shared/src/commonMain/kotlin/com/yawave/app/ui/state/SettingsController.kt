@@ -255,12 +255,17 @@ internal class SettingsController(
     }
 
     fun setPlayerBeatPulse(enabled: Boolean) {
+        if (enabled) {
+            com.yawave.app.audio.requestAudioVisualizerPermissionIfNeeded()
+        }
         store._state.update {
             it.copy(
                 playerBeatPulse = enabled,
                 playerCoverShake = if (!enabled) false else it.playerCoverShake,
             )
         }
+        val cur = store._state.value
+        com.yawave.app.audio.BassMeterBus.captureEnabled = cur.playerBeatPulse || cur.waveAuraPulse
         store.persistSettingsNow()
     }
 
@@ -286,6 +291,9 @@ internal class SettingsController(
     }
 
     fun setWaveAuraPulse(enabled: Boolean) {
+        if (enabled) {
+            com.yawave.app.audio.requestAudioVisualizerPermissionIfNeeded()
+        }
         store._state.update {
             if ((it.waveVideoClips || it.waveTrackCover) && enabled) {
                 it
@@ -293,6 +301,8 @@ internal class SettingsController(
                 it.copy(waveAuraPulse = enabled)
             }
         }
+        val cur = store._state.value
+        com.yawave.app.audio.BassMeterBus.captureEnabled = cur.playerBeatPulse || cur.waveAuraPulse
         store.persistSettingsNow()
     }
 

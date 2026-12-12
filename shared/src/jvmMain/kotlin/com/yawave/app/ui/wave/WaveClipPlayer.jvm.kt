@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import org.jetbrains.skia.ColorAlphaType
@@ -123,6 +124,14 @@ actual fun rememberWaveClipFrame(
 
     return frame
 }
+
+@Composable
+actual fun WaveClipVideoSurface(
+    videoUrl: String?,
+    playing: Boolean,
+    modifier: Modifier,
+    onReadyChanged: (Boolean) -> Unit,
+): Boolean = false
 
 private fun readPpmHeader(input: BufferedInputStream): Pair<Int, Int>? {
     val tokens = ArrayList<String>(4)

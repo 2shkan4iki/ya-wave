@@ -142,6 +142,7 @@ import com.yawave.app.ui.components.nextHoverState
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.state.AppRoute
+import com.yawave.app.ui.wave.WaveClipVideoSurface
 import com.yawave.app.ui.wave.rememberWaveClipFrame
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
@@ -555,22 +556,25 @@ fun WavePage(
         prevWasLiked = isLiked
     }
 
-    val clipsApi = remember { ClipsApi() }
+    val clipsApi = remember(store.api) { ClipsApi(store.api.client) }
     var resolvedClipUrl by remember(currentTrack?.id, state.waveVideoClips) { mutableStateOf<String?>(null) }
+    var nativeClipReady by remember(currentTrack?.id, state.waveVideoClips) { mutableStateOf(false) }
     LaunchedEffect(currentTrack?.id, state.waveVideoClips) {
+        nativeClipReady = false
         if (!state.waveVideoClips || currentTrack == null) {
             resolvedClipUrl = null
         } else {
             resolvedClipUrl = runCatching { clipsApi.resolveVideoUrl(store.api, currentTrack) }.getOrNull()
         }
     }
+    val activeClipUrl = if (state.waveVideoClips) resolvedClipUrl else null
     val clipFrame = rememberWaveClipFrame(
-        videoUrl = if (state.waveVideoClips) resolvedClipUrl else null,
+        videoUrl = activeClipUrl,
         playing = state.player.isPlaying,
     )
     val isDark = YaWaveTheme.isDark
     val resolvedCoverUrl = resolveCoverUrl(currentTrack?.cover, 800)
-    val hasMediaBackdrop = (state.waveVideoClips && clipFrame != null) ||
+    val hasMediaBackdrop = (state.waveVideoClips && (clipFrame != null || nativeClipReady)) ||
         (state.waveTrackCover && resolvedCoverUrl != null)
     val stagePalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = hasMediaBackdrop)
     val wheelPalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = false)
@@ -648,6 +652,9 @@ fun WavePage(
                     isPlaying = isPlayingWave,
                     likePulseCount = likePulseCount,
                     clipFrame = clipFrame,
+                    clipVideoUrl = activeClipUrl,
+                    nativeClipReady = nativeClipReady,
+                    onNativeClipReadyChanged = { nativeClipReady = it },
                     coverUrl = resolvedCoverUrl,
                     beatSharpnessPercent = state.playerPulseSharpness,
                     stageStartFraction = 0f,
@@ -895,6 +902,11 @@ fun WavePage(
                                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                                 label = "mobileWavePillTextEndPadding",
                             )
+                            val pillTextStartPadding by animateDpAsState(
+                                targetValue = if (isPlayingWave) 16.dp else 56.dp,
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                label = "mobileWavePillTextStartPadding",
+                            )
 
                             Row(
                                 modifier = Modifier
@@ -989,7 +1001,7 @@ fun WavePage(
                                             contentAlignment = Alignment.Center,
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .padding(start = 16.dp, end = pillTextEndPadding)
+                                                .padding(start = pillTextStartPadding, end = pillTextEndPadding)
                                                 .graphicsLayer { translationX = waveSwipeController.offsetX.value },
                                             label = "mobileWavePillTextMorph",
                                         ) { (playing, scrubbing) ->
@@ -1190,6 +1202,9 @@ fun WavePage(
                 isPlaying = isPlayingWave,
                 likePulseCount = likePulseCount,
                 clipFrame = clipFrame,
+                clipVideoUrl = activeClipUrl,
+                nativeClipReady = nativeClipReady,
+                onNativeClipReadyChanged = { nativeClipReady = it },
                 coverUrl = resolvedCoverUrl,
                 beatSharpnessPercent = state.playerPulseSharpness,
                 stageStartFraction = wheelWeight,
@@ -2116,6 +2131,9 @@ private fun WaveBackgroundLayers(
     isPlaying: Boolean,
     likePulseCount: Int,
     clipFrame: ImageBitmap?,
+    clipVideoUrl: String? = null,
+    nativeClipReady: Boolean = false,
+    onNativeClipReadyChanged: (Boolean) -> Unit = {},
     coverUrl: String?,
     beatSharpnessPercent: Int,
     stageStartFraction: Float,
@@ -2136,7 +2154,8 @@ private fun WaveBackgroundLayers(
         val bottomFadeFraction = (mobileBottomFadeHeight / totalHeightDp).coerceIn(0f, 0.55f)
         val hasMobileEdgeBlur = topFadeFraction > 0f || bottomFadeFraction > 0f
 
-        val showCover = !(state.waveVideoClips && clipFrame != null) && state.waveTrackCover && coverUrl != null
+        val hasClipBackdrop = state.waveVideoClips && (clipFrame != null || nativeClipReady)
+        val showCover = !hasClipBackdrop && state.waveTrackCover && coverUrl != null
 
         @Composable
         fun MobileMediaEdgeBlurAndScrim(mediaLayer: @Composable (Modifier) -> Unit) {
@@ -2290,7 +2309,7 @@ private fun WaveBackgroundLayers(
                 }
             }
 
-            else -> {
+            !nativeClipReady -> {
                 OriginalWaveVibeCanvas(
                     accentRgb = accentRgb,
                     isPlaying = isPlaying,
@@ -2301,6 +2320,60 @@ private fun WaveBackgroundLayers(
                     centerYFraction = centerYFraction,
                     modifier = Modifier.fillMaxSize().alpha(auraAlpha),
                 )
+            }
+        }
+
+        if (state.waveVideoClips && clipFrame == null && !clipVideoUrl.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = stageStartDp),
+            ) {
+                val renderedNatively = WaveClipVideoSurface(
+                    videoUrl = clipVideoUrl,
+                    playing = state.player.isPlaying,
+                    modifier = Modifier.fillMaxSize(),
+                    onReadyChanged = onNativeClipReadyChanged,
+                )
+                if (renderedNatively && nativeClipReady) {
+                    if (mobileTopFadeHeight > 0.dp) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(mobileTopFadeHeight)
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.00f to Color.Black.copy(alpha = 0.74f),
+                                        0.52f to Color.Black.copy(alpha = 0.34f),
+                                        1.00f to Color.Transparent,
+                                    ),
+                                ),
+                        )
+                    }
+                    if (mobileBottomFadeHeight > 0.dp) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(mobileBottomFadeHeight)
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.00f to Color.Transparent,
+                                        0.28f to Color.Black.copy(alpha = 0.38f),
+                                        0.64f to Color.Black.copy(alpha = 0.78f),
+                                        0.88f to Color.Black.copy(alpha = 0.94f),
+                                        1.00f to Color.Black,
+                                    ),
+                                ),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.28f)),
+                    )
+                }
             }
         }
     }
@@ -2346,11 +2419,17 @@ private fun OriginalWaveVibeCanvas(
             var lastNanos = 0L
             while (isActive) {
                 withFrameNanos { frameNanos ->
-                    val dtMs = if (lastNanos == 0L) {
+                    val rawDtMs = if (lastNanos == 0L) {
                         16.6667
                     } else {
-                        ((frameNanos - lastNanos) / 1_000_000.0).coerceIn(4.0, 50.0)
+                        (frameNanos - lastNanos) / 1_000_000.0
                     }
+                    // When paused with no pending like pulse, cap idle breathing at ~24 FPS to save GPU/battery.
+                    val hasLike = currentLikePulse != handledLikePulse
+                    if (!currentPlaying && !hasLike && lastNanos != 0L && rawDtMs < 40.0) {
+                        return@withFrameNanos
+                    }
+                    val dtMs = rawDtMs.coerceIn(4.0, 60.0)
                     lastNanos = frameNanos
                     val beatNow = if (currentBeatReactive && currentPlaying) {
                         beatSmoother.step(
@@ -2365,7 +2444,7 @@ private fun OriginalWaveVibeCanvas(
                     latestBeatLevel = beatNow
                     workerState.setPlaying(currentPlaying)
                     workerState.setPalette(currentPalette)
-                    if (currentLikePulse != handledLikePulse) {
+                    if (hasLike) {
                         handledLikePulse = currentLikePulse
                         workerState.triggerLike()
                     }
@@ -2397,19 +2476,26 @@ private fun OriginalWaveVibeCanvas(
         }
     } else {
         LaunchedEffect(Unit) {
-            val renderer = OriginalVibeRenderer(res = 320, grid = 2)
+            val renderer = OriginalVibeRenderer(res = 224, grid = 2)
             var handledLikePulse = currentLikePulse
             var lastFrameAtNanos = 0L
             while (isActive) {
                 val nowNanos = withFrameNanos { it }
-                val dtMs = if (lastFrameAtNanos == 0L) {
+                val rawDtMs = if (lastFrameAtNanos == 0L) {
                     33.3333
                 } else {
-                    ((nowNanos - lastFrameAtNanos) / 1_000_000.0).coerceIn(8.0, 60.0)
+                    (nowNanos - lastFrameAtNanos) / 1_000_000.0
                 }
+                val playingNow = currentPlaying
+                val hasLike = currentLikePulse != handledLikePulse
+                // Cap CPU fallback to ~30 FPS while playing and ~12 FPS when paused to prevent jank & GC churn.
+                val minFrameIntervalMs = if (playingNow || hasLike) 32.0 else 80.0
+                if (lastFrameAtNanos != 0L && rawDtMs < minFrameIntervalMs) {
+                    continue
+                }
+                val dtMs = rawDtMs.coerceIn(8.0, 100.0)
                 lastFrameAtNanos = nowNanos
                 val beatActive = currentBeatReactive
-                val playingNow = currentPlaying
                 val beatNow = if (beatActive && playingNow) {
                     beatSmoother.step(
                         rawTarget = BassMeterBus.currentTargetEnergy(),
@@ -2423,7 +2509,7 @@ private fun OriginalWaveVibeCanvas(
                 latestBeatLevel = beatNow
                 workerState.setPlaying(playingNow)
                 workerState.setPalette(currentPalette)
-                if (currentLikePulse != handledLikePulse) {
+                if (hasLike) {
                     handledLikePulse = currentLikePulse
                     workerState.triggerLike()
                 }

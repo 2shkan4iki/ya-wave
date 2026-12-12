@@ -229,6 +229,8 @@ class AppStore(
         api.lessAi = initialSettings.lessAi
         com.yawave.app.network.FckCensorService.enabled = initialSettings.uncensoredTracks
         com.yawave.app.audio.BassMeterBus.setSharpnessPercent(initialSettings.playerPulseSharpness)
+        com.yawave.app.audio.BassMeterBus.captureEnabled =
+            initialSettings.playerBeatPulse || initialSettings.waveAuraPulse
         settingsController.applyBypass451ToApi()
         api.onAutoBypass451 = {
             if (!_state.value.bypass451) {
@@ -1779,7 +1781,8 @@ class AppStore(
                 }
                 _state.update { cur ->
                     val nextPos = if (audio.positionSec >= 0f) audio.positionSec else cur.player.positionSec
-                    if (cur.player.isPlaying == isAudioPlaying && cur.player.positionSec == nextPos) {
+                    val posUnchanged = kotlin.math.abs(cur.player.positionSec - nextPos) < 0.20f
+                    if (cur.player.isPlaying == isAudioPlaying && posUnchanged) {
                         cur
                     } else {
                         cur.copy(player = cur.player.copy(isPlaying = isAudioPlaying, positionSec = nextPos))

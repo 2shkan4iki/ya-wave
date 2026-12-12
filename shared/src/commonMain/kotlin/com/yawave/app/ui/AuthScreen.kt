@@ -177,6 +177,12 @@ private fun DeviceCodeBlock(
     val codeHovered by codeInteraction.collectIsHoveredAsState()
     var copied by remember(deviceCode.userCode) { mutableStateOf(false) }
     var copyNonce by remember(deviceCode.userCode) { mutableIntStateOf(0) }
+    LaunchedEffect(deviceCode.userCode) {
+        if (deviceCode.userCode.isNotBlank()) {
+            clipboard.setText(AnnotatedString(deviceCode.userCode))
+            copyNonce++
+        }
+    }
     LaunchedEffect(copyNonce) {
         if (copyNonce > 0) {
             copied = true
@@ -284,7 +290,15 @@ private fun DeviceCodeBlock(
                 .background(colors.controlsColorSecondaryDefaultEnabled)
                 .border(1.dp, colors.outlineColorPrimaryDisabled, pillShape)
                 .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(onClick = onOpenUrl),
+                .clickable(
+                    onClick = {
+                        if (deviceCode.userCode.isNotBlank()) {
+                            clipboard.setText(AnnotatedString(deviceCode.userCode))
+                            copyNonce++
+                        }
+                        onOpenUrl()
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Text(

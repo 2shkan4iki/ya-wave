@@ -1,5 +1,6 @@
 package com.yawave.app.ui.state
 
+import androidx.compose.runtime.Immutable
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Artist
@@ -35,6 +36,7 @@ enum class SloplessMode { Balanced, Paranoid, TrackOnly }
 
 enum class Bypass451Mode { BuiltIn, Custom }
 
+@Immutable
 data class PlayerUiState(
     val queue: List<Track> = emptyList(),
     val index: Int = -1,
@@ -63,6 +65,7 @@ data class PlayerUiState(
     val progress: Float get() = if (durationSec > 0f) (positionSec / durationSec).coerceIn(0f, 1f) else 0f
 }
 
+@Immutable
 data class WaveUiState(
     val wheel: List<WheelItem> = emptyList(),
     val selectedWheelIndex: Int = 0,
@@ -79,6 +82,7 @@ data class WaveUiState(
     val selectedItem: WheelItem? get() = wheel.getOrNull(selectedWheelIndex)
 }
 
+@Immutable
 data class CollectionUiState(
     val data: UserCollection? = null,
     val selectedPlaylistTab: Int = 0,
@@ -87,6 +91,7 @@ data class CollectionUiState(
     val error: String? = null,
 )
 
+@Immutable
 data class CollectionSectionUiState(
     val block: String = "",
     val title: String = "",
@@ -96,6 +101,7 @@ data class CollectionSectionUiState(
     val error: String? = null,
 )
 
+@Immutable
 data class SearchUiState(
     val query: String = "",
     val selectedTab: Int = 0,
@@ -109,6 +115,7 @@ data class SearchUiState(
     val error: String? = null,
 )
 
+@Immutable
 data class ListPageUiState(
     val target: String = "",
     val title: String = "",
@@ -124,6 +131,7 @@ data class ListPageUiState(
     val error: String? = null,
 )
 
+@Immutable
 data class ArtistPageUiState(
     val id: String = "",
     val data: ArtistFull? = null,
@@ -131,6 +139,7 @@ data class ArtistPageUiState(
     val error: String? = null,
 )
 
+@Immutable
 data class ArtistFamiliarUiState(
     val artistId: String = "",
     val artistName: String = "",
@@ -141,12 +150,14 @@ data class ArtistFamiliarUiState(
     val waveTracks: List<Track> = emptyList(),
 )
 
+@Immutable
 data class MyArtistsUiState(
     val artists: List<Artist> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
 )
 
+@Immutable
 data class LandingPageUiState(
     val skeletonId: String = "",
     val skeleton: Skeleton? = null,
@@ -156,6 +167,7 @@ data class LandingPageUiState(
     val error: String? = null,
 )
 
+@Immutable
 data class HistoryUiState(
     val days: List<HistoryDay> = emptyList(),
     val selectedDayIndex: Int = 0,
@@ -163,12 +175,14 @@ data class HistoryUiState(
     val error: String? = null,
 )
 
+@Immutable
 data class ChartUiState(
     val tracks: List<ChartTrack> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
 )
 
+@Immutable
 data class TrailerSheetUiState(
     val open: Boolean = false,
     val loading: Boolean = false,
@@ -182,6 +196,7 @@ data class TrailerSheetUiState(
     val error: String? = null,
 )
 
+@Immutable
 data class TrackInfoPanelUiState(
     val track: Track,
     val album: Album? = null,
@@ -193,6 +208,7 @@ data class TrackInfoPanelUiState(
     val loading: Boolean = true,
 )
 
+@Immutable
 sealed interface ActiveModal {
     data object AccountMenu : ActiveModal
     data class TrackMenu(val track: Track) : ActiveModal
@@ -217,6 +233,7 @@ enum class NavDirection {
     Back,
 }
 
+@Immutable
 data class AppUiState(
     val route: AppRoute = AppRoute.Wave,
     val previousRoute: AppRoute? = null,

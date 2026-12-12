@@ -36,6 +36,10 @@ object BassMeterBus {
     var hasLivePcmTap: Boolean = false
         private set
 
+    /** True only when at least one beat-reactive pulse UI setting is enabled. */
+    @Volatile
+    var captureEnabled: Boolean = false
+
     @Volatile
     private var lastAudioMark: TimeMark? = null
 
