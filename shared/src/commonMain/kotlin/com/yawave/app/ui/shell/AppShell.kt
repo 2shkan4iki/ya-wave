@@ -391,9 +391,11 @@ fun AppShell(
             val mobileTopBarController = remember { MobileTopBarController(initialRoute = state.route) }
             mobileTopBarController.syncRoute(state.route)
             val safePadding = WindowInsets.safeDrawing.asPaddingValues()
-            val showMiniPlayer = state.route !is AppRoute.Wave
+            val showBottomBar = state.route != AppRoute.Settings
+            val showMiniPlayer = showBottomBar && state.route !is AppRoute.Wave
             val topOverlayPadding = MOBILE_TOP_BAR_HEIGHT + safePadding.calculateTopPadding()
-            val bottomOverlayPadding = 60.dp + (if (showMiniPlayer) 68.dp else 0.dp) + safePadding.calculateBottomPadding()
+            val bottomOverlayPadding = (if (showBottomBar) 60.dp else 0.dp) +
+                (if (showMiniPlayer) 68.dp else 0.dp) + safePadding.calculateBottomPadding()
             val canHandleMobileBack = state.activeModal != null ||
                 state.trailerSheet.open ||
                 state.player.fullscreenOpen ||
@@ -476,7 +478,7 @@ fun AppShell(
                         }
                     }
 
-                    Column(
+                    if (showBottomBar) Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth(),
