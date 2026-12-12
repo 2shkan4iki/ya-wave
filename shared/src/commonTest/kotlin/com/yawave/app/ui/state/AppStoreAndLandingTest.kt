@@ -309,8 +309,8 @@ class AppStoreAndLandingTest {
         )
         val concertsState = store.state.value.landings["concerts"]
         assertNotNull(concertsState?.skeleton)
-        assertEquals(5, concertsState?.blocks?.get("CONCERTS_BIG")?.cards?.size)
-        assertEquals(2, concertsState?.blocks?.get("CONCERTS_GRID")?.cards?.size)
+        assertEquals(5, concertsState.blocks["CONCERTS_BIG"]?.cards?.size)
+        assertEquals(2, concertsState.blocks["CONCERTS_GRID"]?.cards?.size)
         api.close()
     }
 

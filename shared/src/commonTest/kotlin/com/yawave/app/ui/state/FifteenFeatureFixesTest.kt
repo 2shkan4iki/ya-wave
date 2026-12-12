@@ -84,7 +84,7 @@ class FifteenFeatureFixesTest {
         )
         val parsedCustom = LandingParser.parseBlock("YEAR_RESULTS_BANNER", customYearBlock)
         assertNotNull(parsedCustom.banner)
-        assertEquals("https://music.yandex.ru/rewind/2026", parsedCustom.banner?.url)
+        assertEquals("https://music.yandex.ru/rewind/2026", parsedCustom.banner.url)
 
         // 3. Unknown custom item inside items array is preserved as LCard
         val customItemsBlock = Json.parseToJsonElement(

@@ -521,7 +521,7 @@ class AppStore(
                 if (tracks.isNotEmpty() && _state.value.player.currentTrack == null && playbackGeneration == 0L && !_state.value.player.isPlaying) {
                     val current = tracks.first()
                     val isWaveHistory = latestGroup?.kind == com.yawave.app.network.model.HistoryKind.Wave
-                    val station = if (isWaveHistory) latestGroup?.target?.ifBlank { WAVE } ?: WAVE else ""
+                    val station = if (isWaveHistory) latestGroup.target.ifBlank { WAVE } else ""
 
                     val header = when (latestGroup?.kind) {
                         com.yawave.app.network.model.HistoryKind.Wave -> latestGroup.subtitle.ifBlank { strings.myWave }

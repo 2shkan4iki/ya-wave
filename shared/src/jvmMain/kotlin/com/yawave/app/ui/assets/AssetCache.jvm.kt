@@ -146,6 +146,7 @@ private class HighQualitySkiaDecoder(
     private val source: ImageSource,
     private val options: Options,
 ) : Decoder {
+    @OptIn(coil3.annotation.ExperimentalCoilApi::class)
     override suspend fun decode(): DecodeResult {
         val bytes = source.source().use { it.readByteArray() }
         val skiaImage = SkiaImage.makeFromEncoded(bytes)

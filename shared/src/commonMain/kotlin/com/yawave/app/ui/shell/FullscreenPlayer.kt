@@ -1437,8 +1437,8 @@ internal fun SyncedLyricsPanel(
                     if (!lyrics?.writers.isNullOrBlank() || !lyrics?.source.isNullOrBlank()) {
                         item(key = "credits") {
                             LyricsCreditsFooter(
-                                writers = lyrics?.writers.orEmpty(),
-                                source = lyrics?.source.orEmpty(),
+                                writers = lyrics.writers.orEmpty(),
+                                source = lyrics.source.orEmpty(),
                                 modifier = Modifier.padding(top = 36.dp),
                             )
                         }

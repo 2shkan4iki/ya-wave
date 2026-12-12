@@ -206,6 +206,7 @@ class TwelveFixesVerificationTest {
         api.close()
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
     fun recordSearchClickUpdatesLocalHistoryAndSendsFeedback() = runTest {
         var feedbackBody: String? = null

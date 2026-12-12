@@ -335,7 +335,7 @@ class YaMusicApi(
         val isYandexApi = host == "api.music.yandex.net" || host == "api.music.yandex.ru"
         val activeProxy = _apiProxy
         val isProxiedRequest = activeProxy != null && targetUrl.startsWith(activeProxy)
-        val proxiedRest: String? = if (isProxiedRequest && activeProxy != null) {
+        val proxiedRest: String? = if (isProxiedRequest) {
             targetUrl.removePrefix(activeProxy).takeIf { it.startsWith("/") }
         } else {
             null
