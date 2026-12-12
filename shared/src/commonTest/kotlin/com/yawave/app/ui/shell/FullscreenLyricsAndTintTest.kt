@@ -138,37 +138,42 @@ class FullscreenLyricsAndTintTest {
         })
         val store = AppStore(api = YaMusicApi(client = client), scope = this)
 
-        // Opening Queue while fullscreen is closed opens fullscreen with Queue panel
-        store.toggleSidePanel(PlayerSidePanel.Queue)
-        assertTrue(store.state.value.player.fullscreenOpen)
-        assertEquals(PlayerSidePanel.Queue, store.state.value.player.sidePanel)
+        try {
+            // Opening Queue while fullscreen is closed opens fullscreen with Queue panel
+            store.toggleSidePanel(PlayerSidePanel.Queue)
+            assertTrue(store.state.value.player.fullscreenOpen)
+            assertEquals(PlayerSidePanel.Queue, store.state.value.player.sidePanel)
 
-        // Closing fullscreen resets sidePanel to None
-        store.setFullscreen(false)
-        assertFalse(store.state.value.player.fullscreenOpen)
-        assertEquals(PlayerSidePanel.None, store.state.value.player.sidePanel)
+            // Closing fullscreen resets sidePanel to None
+            store.setFullscreen(false)
+            assertFalse(store.state.value.player.fullscreenOpen)
+            assertEquals(PlayerSidePanel.None, store.state.value.player.sidePanel)
 
-        // Opening Queue again while closed must re-open fullscreen with Queue (not toggle to None)
-        store.toggleSidePanel(PlayerSidePanel.Queue)
-        assertTrue(store.state.value.player.fullscreenOpen)
-        assertEquals(PlayerSidePanel.Queue, store.state.value.player.sidePanel)
+            // Opening Queue again while closed must re-open fullscreen with Queue (not toggle to None)
+            store.toggleSidePanel(PlayerSidePanel.Queue)
+            assertTrue(store.state.value.player.fullscreenOpen)
+            assertEquals(PlayerSidePanel.Queue, store.state.value.player.sidePanel)
 
-        // Toggling Queue while already open closes only the side panel, keeps fullscreen open
-        store.toggleSidePanel(PlayerSidePanel.Queue)
-        assertTrue(store.state.value.player.fullscreenOpen)
-        assertEquals(PlayerSidePanel.None, store.state.value.player.sidePanel)
+            // Toggling Queue while already open closes only the side panel, keeps fullscreen open
+            store.toggleSidePanel(PlayerSidePanel.Queue)
+            assertTrue(store.state.value.player.fullscreenOpen)
+            assertEquals(PlayerSidePanel.None, store.state.value.player.sidePanel)
 
-        // Switching to Lyrics opens Lyrics panel
-        store.toggleSidePanel(PlayerSidePanel.Lyrics)
-        assertTrue(store.state.value.player.fullscreenOpen)
-        assertEquals(PlayerSidePanel.Lyrics, store.state.value.player.sidePanel)
+            // Switching to Lyrics opens Lyrics panel
+            store.toggleSidePanel(PlayerSidePanel.Lyrics)
+            assertTrue(store.state.value.player.fullscreenOpen)
+            assertEquals(PlayerSidePanel.Lyrics, store.state.value.player.sidePanel)
 
-        // Navigating to another route (e.g. from TrackDropdownMenu inside FullscreenPlayer) closes fullscreen
-        store.navigate(AppRoute.Artist("42"))
-        assertFalse(store.state.value.player.fullscreenOpen)
-        assertEquals(PlayerSidePanel.None, store.state.value.player.sidePanel)
-        assertEquals(AppRoute.Artist("42"), store.state.value.route)
-        runCurrent()
+            // Navigating to another route (e.g. from TrackDropdownMenu inside FullscreenPlayer) closes fullscreen
+            store.navigate(AppRoute.Artist("42"))
+            assertFalse(store.state.value.player.fullscreenOpen)
+            assertEquals(PlayerSidePanel.None, store.state.value.player.sidePanel)
+            assertEquals(AppRoute.Artist("42"), store.state.value.route)
+            runCurrent()
+        } finally {
+            store.release()
+            client.close()
+        }
     }
 
     @Test

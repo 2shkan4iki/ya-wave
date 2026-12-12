@@ -23,11 +23,13 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
@@ -42,14 +44,18 @@ class UiAndPlaybackFixesTest {
     }
 
     private fun mockApi(
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
         onRequest: (String) -> String = { """{"result":{}}""" },
     ): YaMusicApi {
-        val engine = MockEngine { req ->
-            respond(
-                content = onRequest(req.url.encodedPath),
-                status = HttpStatusCode.OK,
-                headers = headersOf(HttpHeaders.ContentType, "application/json"),
-            )
+        val engine = MockEngine.create {
+            this.dispatcher = dispatcher
+            addHandler { req ->
+                respond(
+                    content = onRequest(req.url.encodedPath),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            }
         }
         return YaMusicApi(HttpClient(engine))
     }
@@ -172,7 +178,7 @@ class UiAndPlaybackFixesTest {
 
     @Test
     fun bootstrapFallsBackToHistoryWhenNoLocalLastTrackExists() = runTest {
-        val api = mockApi { path ->
+        val api = mockApi(StandardTestDispatcher(testScheduler)) { path ->
             when {
                 path.contains("/music-history") -> """
                     {
