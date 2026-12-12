@@ -317,6 +317,14 @@ object RuStrings : AppStrings {
     override val settingsNetworkErrorLogs: String = "Логи ошибок"
     override val settingsNetworkErrorLogsDesc: String = "Открыть файл лога ошибок без токена Яндекса"
     override val errorLogEmpty: String = "Ошибок не зафиксировано."
+    override val settingsDownloadSpeedLimit: String = "Ограничение скорости загрузки"
+    override val settingsDownloadSpeedLimitDesc: String = "Максимальная общая скорость скачивания треков"
+    override val settingsDownloadSpeedUnlimited: String = "Без ограничений"
+    override fun formatDownloadSpeedLimit(kbps: Int): String = when {
+        kbps <= 0 -> settingsDownloadSpeedUnlimited
+        kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} МБ/с"
+        else -> "$kbps КБ/с"
+    }
     override val settingsWaveMotion: String = "Движение волны"
     override val settingsWaveMotionDesc: String = "Пятно «Моей волны» откликается на музыку"
     override val settingsSidebarSections: String = "Разделы боковой панели"
@@ -459,6 +467,8 @@ object RuStrings : AppStrings {
     override val offlineDownloading: String = "Скачивается..."
     override val offlineRemoveTrack: String = "Удалить из офлайна"
     override val offlineDownloadAll: String = "Скачать"
+    override val offlineStopDownload: String = "Остановить"
+    override val offlineDownloadStoppedToast: String = "Загрузка остановлена"
     override val offlineDownloaded: String = "Скачано"
     override val offlineClearAll: String = "Очистить загрузки"
     override val offlineEmpty: String = "Нет сохранённых треков"

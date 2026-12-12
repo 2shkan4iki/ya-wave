@@ -317,6 +317,14 @@ object EnStrings : AppStrings {
     override val settingsNetworkErrorLogs: String = "Error logs"
     override val settingsNetworkErrorLogsDesc: String = "Open the error log file without your Yandex token"
     override val errorLogEmpty: String = "No errors recorded."
+    override val settingsDownloadSpeedLimit: String = "Download speed limit"
+    override val settingsDownloadSpeedLimitDesc: String = "Maximum total track download speed"
+    override val settingsDownloadSpeedUnlimited: String = "Unlimited"
+    override fun formatDownloadSpeedLimit(kbps: Int): String = when {
+        kbps <= 0 -> settingsDownloadSpeedUnlimited
+        kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} MB/s"
+        else -> "$kbps KB/s"
+    }
     override val settingsWaveMotion: String = "Vibe motion"
     override val settingsWaveMotionDesc: String = "My Vibe blob reacts to music"
     override val settingsSidebarSections: String = "Sidebar sections"
@@ -459,6 +467,8 @@ object EnStrings : AppStrings {
     override val offlineDownloading: String = "Downloading..."
     override val offlineRemoveTrack: String = "Remove from offline"
     override val offlineDownloadAll: String = "Download"
+    override val offlineStopDownload: String = "Stop"
+    override val offlineDownloadStoppedToast: String = "Download stopped"
     override val offlineDownloaded: String = "Downloaded"
     override val offlineClearAll: String = "Clear downloads"
     override val offlineEmpty: String = "No downloaded tracks"

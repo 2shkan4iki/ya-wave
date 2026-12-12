@@ -1,5 +1,6 @@
 package com.yawave.app.ui.state
 
+import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.LandingParser
 import com.yawave.app.network.OfflineAlbumMeta
 import com.yawave.app.network.OfflineIndexCodec
@@ -27,8 +28,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 
 class LinksOfflineAndWavePreviewTest {
 
@@ -400,5 +404,90 @@ class LinksOfflineAndWavePreviewTest {
         assertEquals(HttpStatusCode.OK, fbStatus)
         assertTrue(directCalled)
         fallbackApi.close()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun downloadSpeedLimiterPacesLimitedTrafficAndSkipsUnlimited() = runTest {
+        val limiter = DownloadSpeedLimiter(nowMs = { currentTime })
+
+        // Unlimited (<= 0) returns immediately without advancing virtual time
+        limiter.throttle(64 * 1024) { 0 }
+        assertEquals(0L, currentTime)
+        limiter.throttle(64 * 1024) { -50 }
+        assertEquals(0L, currentTime)
+
+        // At 100 KB/s, 50 KB takes 500ms.
+        // 1st chunk schedules [0..500) -> no wait.
+        limiter.throttle(50 * 1024) { 100 }
+        assertEquals(0L, currentTime)
+
+        // 2nd chunk schedules [500..1000) -> waits 500ms.
+        limiter.throttle(50 * 1024) { 100 }
+        assertEquals(500L, currentTime)
+
+        // 3rd chunk (100 KB = 1000ms) schedules [1000..2000) -> waits 500ms.
+        limiter.throttle(100 * 1024) { 100 }
+        assertEquals(1000L, currentTime)
+
+        // After reset(), pacing starts fresh from current time without waiting for 2000ms.
+        limiter.reset()
+        limiter.throttle(50 * 1024) { 100 }
+        assertEquals(1000L, currentTime)
+    }
+
+    @Test
+    fun persistedSettingsRoundTripsDownloadSpeedLimitKbps() {
+        val encoded = PersistedSettings.encode(PersistedSettings(downloadSpeedLimitKbps = 512))
+        val decoded = PersistedSettings.decodeOrDefault(encoded)
+        assertEquals(512, decoded.downloadSpeedLimitKbps)
+
+        val negativeDecoded = PersistedSettings.decodeOrDefault("""{"downloadSpeedLimitKbps":-10}""")
+        assertEquals(0, negativeDecoded.downloadSpeedLimitKbps)
+    }
+
+    @Test
+    fun formatDownloadSpeedLimitFormatsRuAndEnStrings() {
+        assertEquals("Без ограничений", RuStrings.formatDownloadSpeedLimit(0))
+        assertEquals("Без ограничений", RuStrings.formatDownloadSpeedLimit(-10))
+        assertEquals("512 КБ/с", RuStrings.formatDownloadSpeedLimit(512))
+        assertEquals("1 МБ/с", RuStrings.formatDownloadSpeedLimit(1024))
+        assertEquals("1536 КБ/с", RuStrings.formatDownloadSpeedLimit(1536))
+        assertEquals("2 МБ/с", RuStrings.formatDownloadSpeedLimit(2048))
+
+        assertEquals("Unlimited", EnStrings.formatDownloadSpeedLimit(0))
+        assertEquals("Unlimited", EnStrings.formatDownloadSpeedLimit(-1))
+        assertEquals("512 KB/s", EnStrings.formatDownloadSpeedLimit(512))
+        assertEquals("1 MB/s", EnStrings.formatDownloadSpeedLimit(1024))
+        assertEquals("1536 KB/s", EnStrings.formatDownloadSpeedLimit(1536))
+        assertEquals("2 MB/s", EnStrings.formatDownloadSpeedLimit(2048))
+    }
+
+    @Test
+    fun fetchBytesStreamingReportsChunksAndAssemblesPayload() = runBlocking {
+        val payload = ByteArray(40 * 1024) { (it % 251).toByte() }
+        val mockClient = HttpClient(MockEngine {
+            respond(
+                content = payload,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentLength, payload.size.toString()),
+            )
+        })
+        val api = YaMusicApi(client = mockClient)
+        try {
+            val reportedTotals = mutableListOf<Long>()
+            var reportedLength = -1L
+            val bytes = api.fetchBytesStreaming("https://cdn.example.com/track.mp3") { chunkBytes, totalRead, contentLength ->
+                assertTrue(chunkBytes > 0)
+                reportedTotals += totalRead
+                reportedLength = contentLength
+            }.getOrThrow()
+
+            assertTrue(bytes.contentEquals(payload))
+            assertEquals(payload.size.toLong(), reportedLength)
+            assertEquals(payload.size.toLong(), reportedTotals.last())
+        } finally {
+            api.close()
+        }
     }
 }

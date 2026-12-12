@@ -315,6 +315,10 @@ interface AppStrings {
     val settingsInterfaceLanguage: String
     val settingsClearCache: String
     val cacheCleared: String
+    val settingsDownloadSpeedLimit: String
+    val settingsDownloadSpeedLimitDesc: String
+    val settingsDownloadSpeedUnlimited: String
+    fun formatDownloadSpeedLimit(kbps: Int): String
 
     // Hotkeys
     fun hotkeyLabel(action: HotkeyAction): String
@@ -429,6 +433,8 @@ interface AppStrings {
     val offlineDownloading: String
     val offlineRemoveTrack: String
     val offlineDownloadAll: String
+    val offlineStopDownload: String
+    val offlineDownloadStoppedToast: String
     val offlineDownloaded: String
     val offlineClearAll: String
     val offlineEmpty: String
