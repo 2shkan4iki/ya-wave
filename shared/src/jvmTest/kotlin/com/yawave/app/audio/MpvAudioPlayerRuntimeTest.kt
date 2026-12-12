@@ -7,9 +7,61 @@ import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class MpvAudioPlayerRuntimeTest {
+
+    @Test
+    fun unusedMpvBeatPacerWaitsWithoutPeriodicWakeups() {
+        val existingThreads = Thread.getAllStackTraces().keys
+        val player = MpvAudioPlayer()
+        try {
+            assertTrue(waitUntil(1_000L) {
+                Thread.getAllStackTraces().keys.any {
+                    it !in existingThreads && it.name == "yawave-mpv-beat-pacer" && it.state == Thread.State.WAITING
+                }
+            }, "Unused beat pacer should wait for an event instead of waking on a timer")
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun mpvBeatCaptureFollowsSettingDuringPlayback() {
+        val previousCapture = BassMeterBus.captureEnabled
+        BassMeterBus.captureEnabled = false
+        val player = createAudioPlayer()
+        if (player !is MpvAudioPlayer) {
+            player.release()
+            BassMeterBus.captureEnabled = previousCapture
+            return
+        }
+        val wav = createKickWavFile(durationSeconds = 8.0)
+        try {
+            BassMeterBus.clearPcmTap()
+            player.setMuted(true)
+            player.load(wav.toString(), autoPlay = true)
+            assertTrue(waitUntil(6_000L) { player.state.value.status == PlaybackStatus.Playing })
+            Thread.sleep(400L)
+            assertFalse(BassMeterBus.hasLivePcmTap, "Disabled effects should not analyze audio")
+
+            BassMeterBus.captureEnabled = true
+            assertTrue(waitUntil(2_000L) { BassMeterBus.currentTargetEnergy() > 0.35f },
+                "Enabling the effect should attach audio analysis to the current track")
+
+            BassMeterBus.captureEnabled = false
+            assertTrue(waitUntil(1_000L) { !BassMeterBus.hasLivePcmTap },
+                "Disabling the effect should detach audio analysis and clear its result")
+            assertEquals(0f, BassMeterBus.currentTargetEnergy())
+            assertEquals(PlaybackStatus.Playing, player.state.value.status)
+        } finally {
+            player.release()
+            BassMeterBus.captureEnabled = previousCapture
+            BassMeterBus.clearPcmTap()
+            Files.deleteIfExists(wav)
+        }
+    }
 
     private fun createSilentWavFile(durationSeconds: Double = 2.0): java.nio.file.Path {
         val sampleRate = 44_100
@@ -214,9 +266,12 @@ class MpvAudioPlayerRuntimeTest {
 
     @Test
     fun mpvPlayerPublishesRealBeatEnergyForKickWavAndZeroForSilence() {
+        val previousCapture = BassMeterBus.captureEnabled
+        BassMeterBus.captureEnabled = true
         val player = createAudioPlayer()
         if (player !is MpvAudioPlayer) {
             player.release()
+            BassMeterBus.captureEnabled = previousCapture
             return
         }
         val kickWav = createKickWavFile(durationSeconds = 2.4)
@@ -274,6 +329,7 @@ class MpvAudioPlayerRuntimeTest {
             assertEquals(PlaybackStatus.Idle, player.state.value.status)
         } finally {
             player.release()
+            BassMeterBus.captureEnabled = previousCapture
             BassMeterBus.reset()
             Files.deleteIfExists(kickWav)
             Files.deleteIfExists(silentWav)
@@ -330,9 +386,12 @@ class MpvAudioPlayerRuntimeTest {
 
     @Test
     fun mpvPlayerDelaysEarlyDecodedKickUntilAudiblePlaybackTime() {
+        val previousCapture = BassMeterBus.captureEnabled
+        BassMeterBus.captureEnabled = true
         val player = createAudioPlayer()
         if (player !is MpvAudioPlayer) {
             player.release()
+            BassMeterBus.captureEnabled = previousCapture
             return
         }
         // Build a 2.2s WAV: quiet 80Hz bed until 1.0s, then a single strong kick at 1.00s..1.14s
@@ -400,6 +459,7 @@ class MpvAudioPlayerRuntimeTest {
             player.stop()
         } finally {
             player.release()
+            BassMeterBus.captureEnabled = previousCapture
             BassMeterBus.reset()
             Files.deleteIfExists(wav)
         }

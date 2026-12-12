@@ -87,6 +87,10 @@ internal class MpvAudioPlayer : AudioPlayer {
     private val beatResetPending = AtomicBoolean(false)
     private val beatTimeline = MpvBeatTimeline(leadSec = VISUAL_SYNC_LEAD_SEC)
     private val beatPacerLock = Object()
+    private val beatFilterUpdateQueued = AtomicBoolean(false)
+    @Volatile
+    private var beatCaptureEnabled = false
+    private var activeExtraFilter: String? = null
     private val requestId = AtomicInteger(1)
     private val ipcSessionId = AtomicLong(0L)
     private val loadSeq = AtomicLong(0L)
@@ -156,21 +160,20 @@ internal class MpvAudioPlayer : AudioPlayer {
         runCatching { Runtime.getRuntime().addShutdownHook(shutdownHook) }
         Thread({
             while (!released.get()) {
-                val active = desiredPlaying && !mpvPaused && !awaitingFileLoaded
-                if (!active) {
-                    synchronized(beatPacerLock) {
-                        runCatching { beatPacerLock.wait(100L) }
-                    }
-                    continue
-                }
-                val nowNanos = System.nanoTime()
-                val dueTarget = beatTimeline.pollDueTarget(nowNanos)
-                if (dueTarget != null) {
-                    BassMeterBus.publishTargetEnergy(dueTarget)
-                }
-                val waitMs = beatTimeline.millisUntilNext(nowNanos).coerceIn(1L, 12L)
                 synchronized(beatPacerLock) {
-                    runCatching { beatPacerLock.wait(waitMs) }
+                    val active = beatCaptureEnabled && BassMeterBus.captureEnabled &&
+                        desiredPlaying && !mpvPaused && !awaitingFileLoaded
+                    if (!released.get() && !active) {
+                        runCatching { beatPacerLock.wait() }
+                    } else if (!released.get()) {
+                        val nowNanos = System.nanoTime()
+                        val dueTarget = beatTimeline.pollDueTarget(nowNanos)
+                        if (dueTarget != null) {
+                            BassMeterBus.publishTargetEnergy(dueTarget)
+                        }
+                        val waitMs = beatTimeline.millisUntilNext(nowNanos).coerceIn(1L, 12L)
+                        runCatching { beatPacerLock.wait(waitMs) }
+                    }
                 }
             }
         }, "yawave-mpv-beat-pacer").apply {
@@ -507,6 +510,7 @@ internal class MpvAudioPlayer : AudioPlayer {
     }
 
     private fun applyEqLocked(extraFilter: String? = null) {
+        activeExtraFilter = extraFilter
         val eq = eqSettings
         val parts = buildList {
             if (extraFilter != null) {
@@ -524,8 +528,29 @@ internal class MpvAudioPlayer : AudioPlayer {
             }
         }
         val prefix = parts.joinToString(",")
-        val graph = if (prefix.isEmpty()) MPV_BEAT_TAP_FILTER else "$prefix,$MPV_BEAT_TAP_FILTER"
-        sendCommand("af", "set", "lavfi=[$graph]")
+        beatCaptureEnabled = BassMeterBus.captureEnabled
+        val graph = if (beatCaptureEnabled) {
+            if (prefix.isEmpty()) MPV_BEAT_TAP_FILTER else "$prefix,$MPV_BEAT_TAP_FILTER"
+        } else {
+            beatTimeline.reset()
+            BassMeterBus.clearPcmTap()
+            prefix
+        }
+        beatResetPending.set(true)
+        if (graph.isEmpty()) sendCommand("af", "clr") else sendCommand("af", "set", "lavfi=[$graph]")
+        wakeBeatPacer()
+    }
+
+    private fun syncBeatCaptureSetting() {
+        if (released.get() || beatCaptureEnabled == BassMeterBus.captureEnabled ||
+            !beatFilterUpdateQueued.compareAndSet(false, true)
+        ) return
+        commandExecutor.execute {
+            beatFilterUpdateQueued.set(false)
+            if (!released.get() && writer != null && beatCaptureEnabled != BassMeterBus.captureEnabled) {
+                applyEqLocked(activeExtraFilter)
+            }
+        }
     }
 
     override fun release() {
@@ -597,7 +622,7 @@ internal class MpvAudioPlayer : AudioPlayer {
                 started.inputStream.bufferedReader().use { r ->
                     while (true) {
                         val line = r.readLine() ?: break
-                        if (released.get() || process !== started) continue
+                        if (released.get() || process !== started || !beatCaptureEnabled || !BassMeterBus.captureEnabled) continue
                         if (beatResetPending.compareAndSet(true, false)) {
                             meter.reset()
                             pendingLow = null
@@ -776,10 +801,11 @@ internal class MpvAudioPlayer : AudioPlayer {
 
                     "time-pos" -> {
                         if (awaitingFileLoaded || _state.value.status == PlaybackStatus.Idle) return
+                        syncBeatCaptureSetting()
                         if (System.currentTimeMillis() - lastSeekAtMs < 180L) return
                         val sec = data?.jsonPrimitive?.doubleOrNull?.toFloat() ?: return
                         if (sec >= 0f) {
-                            if (!mpvPaused && desiredPlaying) {
+                            if (beatCaptureEnabled && BassMeterBus.captureEnabled && !mpvPaused && desiredPlaying) {
                                 beatTimeline.updatePlaybackClock(sec.toDouble(), System.nanoTime())
                                 wakeBeatPacer()
                             }
