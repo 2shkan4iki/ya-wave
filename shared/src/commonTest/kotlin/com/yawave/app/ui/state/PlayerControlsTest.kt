@@ -19,6 +19,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -115,25 +117,28 @@ class PlayerControlsTest {
         }
     }
 
-    private fun mockStreamApi(): YaMusicApi {
-        val engine = MockEngine { req ->
-            val path = req.url.encodedPath
+    private fun mockStreamApi(dispatcher: CoroutineDispatcher): YaMusicApi {
+        val engine = MockEngine.create {
+            this.dispatcher = dispatcher
+            addHandler { req ->
+                val path = req.url.encodedPath
 
-            val body = when {
-                path.endsWith("/get-file-info") -> {
-                    val trackId = req.url.parameters["trackId"] ?: "0"
-                    """{"result":{"downloadInfo":{"trackId":"$trackId","codec":"flac-mp4","url":"https://cdn.example/track-$trackId.flac"}}}"""
+                val body = when {
+                    path.endsWith("/get-file-info") -> {
+                        val trackId = req.url.parameters["trackId"] ?: "0"
+                        """{"result":{"downloadInfo":{"trackId":"$trackId","codec":"flac-mp4","url":"https://cdn.example/track-$trackId.flac"}}}"""
+                    }
+                    path.contains("/download-info") -> {
+                        """{"result":[]}"""
+                    }
+                    else -> """{"result":{}}"""
                 }
-                path.contains("/download-info") -> {
-                    """{"result":[]}"""
-                }
-                else -> """{"result":{}}"""
+                respond(
+                    content = body,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
             }
-            respond(
-                content = body,
-                status = HttpStatusCode.OK,
-                headers = headersOf(HttpHeaders.ContentType, "application/json"),
-            )
         }
         return YaMusicApi(HttpClient(engine))
     }
@@ -150,7 +155,7 @@ class PlayerControlsTest {
 
     @Test
     fun playPauseSeekVolumeAndMuteDriveAudioPlayer() = runTest {
-        val api = mockStreamApi()
+        val api = mockStreamApi(StandardTestDispatcher(testScheduler))
         val fake = FakeAudioPlayer()
         val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
         val t1 = sampleTrack("10", durationMs = 100_000L)
@@ -206,7 +211,7 @@ class PlayerControlsTest {
 
     @Test
     fun repeatModesAndAutoEndWorkWithAudioPlayer() = runTest {
-        val api = mockStreamApi()
+        val api = mockStreamApi(StandardTestDispatcher(testScheduler))
         val fake = FakeAudioPlayer()
         val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
         val tracks = listOf(sampleTrack("1"), sampleTrack("2"))
@@ -262,7 +267,7 @@ class PlayerControlsTest {
 
     @Test
     fun shuffleVisitsEveryTrackAndSupportsPrevNavigation() = runTest {
-        val api = mockStreamApi()
+        val api = mockStreamApi(StandardTestDispatcher(testScheduler))
         val fake = FakeAudioPlayer()
         val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
         val tracks = (1..4).map { sampleTrack("$it") }
@@ -321,7 +326,7 @@ class PlayerControlsTest {
             }
         }
 
-        val api1 = mockStreamApi()
+        val api1 = mockStreamApi(StandardTestDispatcher(testScheduler))
         val fake1 = FakeAudioPlayer()
         val store1 = AppStore(api = api1, scope = backgroundScope, audioPlayer = fake1, settingsStorage = memStorage)
 
@@ -341,7 +346,7 @@ class PlayerControlsTest {
         api1.close()
 
         // New AppStore instance simulates app restart
-        val api2 = mockStreamApi()
+        val api2 = mockStreamApi(StandardTestDispatcher(testScheduler))
         val fake2 = FakeAudioPlayer()
         val store2 = AppStore(api = api2, scope = backgroundScope, audioPlayer = fake2, settingsStorage = memStorage)
         val restored = store2.state.value
@@ -502,7 +507,7 @@ class PlayerControlsTest {
 
     @Test
     fun playOrToggleQueueTrackWithAudioPlayerPausesResumesAndRestartsAfterEnded() = runTest {
-        val api = mockStreamApi()
+        val api = mockStreamApi(StandardTestDispatcher(testScheduler))
         val fake = FakeAudioPlayer()
         val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
         val t1 = sampleTrack("101")
@@ -556,7 +561,7 @@ class PlayerControlsTest {
 
     @Test
     fun externalAudioInterruptionPauseAndResumeSyncsStoreIsPlaying() = runTest {
-        val api = mockStreamApi()
+        val api = mockStreamApi(StandardTestDispatcher(testScheduler))
         val fake = FakeAudioPlayer()
         val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
 
