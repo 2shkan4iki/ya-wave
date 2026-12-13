@@ -232,7 +232,7 @@ private object AndroidProcessRuntime {
                         // Bucket position to 5s steps so MediaSession stays in sync without
                         // flooding notification updates on every tick.
                         val coarseSec = (st.player.positionSec.toLong() / 5L) * 5L
-                        val coverUrl = track.cover?.takeIf { it.isNotBlank() }?.let { pic(it, 600) }
+                        val coverUrl = track.cover?.takeIf { it.isNotBlank() }?.let { pic(it, 300) }
                         val isLiked = track.id in st.likedTrackIds ||
                             track.id.substringBefore(':') in st.likedTrackIds
                         MediaPlaybackSnapshot(
@@ -266,6 +266,15 @@ private object AndroidProcessRuntime {
         currentStoreKey = null
         authController.logout()
     }
+
+    fun trimMemoryCaches() {
+        currentStore?.trimMemoryCaches()
+        com.yawave.app.ui.components.MobileWaveBlobCache.clear()
+    }
+}
+
+fun trimAndroidRuntimeMemoryCaches() {
+    AndroidProcessRuntime.trimMemoryCaches()
 }
 
 @Composable

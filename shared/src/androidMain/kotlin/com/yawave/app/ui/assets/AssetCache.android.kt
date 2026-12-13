@@ -147,3 +147,8 @@ actual fun createFontFamilyFromSfnt(
 }.getOrNull()
 
 actual fun ComponentRegistry.Builder.addPlatformImageDecoders() = Unit
+
+fun trimAndroidMemoryCaches(context: Context) {
+    runCatching { coil3.SingletonImageLoader.get(context).memoryCache?.clear() }
+    com.yawave.app.trimAndroidRuntimeMemoryCaches()
+}

@@ -26,8 +26,9 @@ internal object MobileWaveBlobCache {
     private const val WIDTH_DP = 134f
     private const val HEIGHT_DP = 160f
     private const val DENSITY = 2f
+    private const val MAX_CACHE_ENTRIES = 12
 
-    private val cache = mutableMapOf<RgbColor, ImageBitmap>()
+    private val cache = LinkedHashMap<RgbColor, ImageBitmap>()
 
     fun tintFor(coverRgb: ApiRgbColor?): RgbColor {
         val themeRgb = coverRgb?.let { RgbColor(it.r, it.g, it.b) }
@@ -35,7 +36,19 @@ internal object MobileWaveBlobCache {
     }
 
     fun getOrRender(color: RgbColor): ImageBitmap {
-        return cache.getOrPut(color) { render(color) }
+        cache.remove(color)?.let { hit ->
+            cache[color] = hit
+            return hit
+        }
+        while (cache.size >= MAX_CACHE_ENTRIES) {
+            val oldest = cache.keys.firstOrNull() ?: break
+            cache.remove(oldest)
+        }
+        return render(color).also { cache[color] = it }
+    }
+
+    fun clear() {
+        cache.clear()
     }
 
     private fun render(color: RgbColor): ImageBitmap {

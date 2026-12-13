@@ -129,7 +129,7 @@ enum class YaIconId(val symbolId: String) {
  * Official `sprite.svg` parser: extracts `<symbol id="...">` with resolution of `defs` and `currentColor`.
  */
 class SpriteSheet(private val src: String) {
-    private val cache = mutableMapOf<String, ByteArray?>()
+    private val cache = LinkedHashMap<String, ByteArray?>()
 
     private fun elementById(id: String): String? {
         if (id.isEmpty()) return null
@@ -268,9 +268,18 @@ class SpriteSheet(private val src: String) {
 
     fun svgBytes(id: String, vars: Map<String, String> = emptyMap()): ByteArray? {
         val key = if (vars.isEmpty()) id else "$id|${vars.entries.sortedBy { it.key }.joinToString(",")}"
-        return cache.getOrPut(key) {
-            svgString(id, vars)?.encodeToByteArray()
+        if (cache.containsKey(key)) {
+            val hit = cache.remove(key)
+            cache[key] = hit
+            return hit
         }
+        val computed = svgString(id, vars)?.encodeToByteArray()
+        while (cache.size >= 128) {
+            val oldest = cache.keys.firstOrNull() ?: break
+            cache.remove(oldest)
+        }
+        cache[key] = computed
+        return computed
     }
 }
 
@@ -400,11 +409,12 @@ fun createYaWaveImageLoader(
 ): ImageLoader = ImageLoader.Builder(context)
     .memoryCache {
         val heapBudget = MemoryCache.Builder()
-            .maxSizePercent(context, 0.08)
+            .maxSizePercent(context, 0.05)
             .build()
             .maxSize
         MemoryCache.Builder()
-            .maxSizeBytes(minOf(heapBudget, 24L * 1024 * 1024))
+            .maxSizeBytes(minOf(heapBudget, 12L * 1024 * 1024))
+            .weakReferencesEnabled(false)
             .build()
     }
     .components {

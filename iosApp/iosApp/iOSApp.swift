@@ -159,6 +159,13 @@ private final class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         OfflineReserveBackgroundManager.shared.register()
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainViewControllerKt.onIosMemoryWarning()
+        }
         return true
     }
 }

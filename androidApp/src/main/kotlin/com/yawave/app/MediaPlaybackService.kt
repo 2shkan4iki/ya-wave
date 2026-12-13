@@ -138,6 +138,9 @@ class MediaPlaybackService : Service() {
         lastMetadataArtwork = null
         lastNotificationSnapshot = null
         lastNotificationArtwork = null
+        cachedCoverBitmap = null
+        cachedCoverUrl = null
+        requestedCoverUrl = null
         super.onDestroy()
     }
 
@@ -212,8 +215,11 @@ class MediaPlaybackService : Service() {
         }
         try {
             if (conn.responseCode in 200..299) {
+                val opts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
                 conn.inputStream.use { stream ->
-                    BitmapFactory.decodeStream(stream)
+                    BitmapFactory.decodeStream(stream, null, opts)
                 }
             } else {
                 null

@@ -7,3 +7,8 @@ fun MainViewController() = ComposeUIViewController { App() }.also { controller -
     IosPlatformAppearance.rootController = controller
     applyPlatformTheme(createAppSettingsStorage().load().parsedThemeMode())
 }
+
+fun onIosMemoryWarning() {
+    runCatching { coil3.SingletonImageLoader.get(coil3.PlatformContext.INSTANCE).memoryCache?.clear() }
+    com.yawave.app.ui.components.MobileWaveBlobCache.clear()
+}

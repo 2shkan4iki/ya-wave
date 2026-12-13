@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -31,6 +32,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.yawave.app.network.model.pic
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.i18n.LocalStrings
@@ -75,8 +79,24 @@ fun CoverImage(
     val density = LocalDensity.current.density
     val shape: Shape = if (round) CircleShape else RoundedCornerShape(cornerRadius)
     val effectivePx = resolveEffectiveCoverPx(size, density, requestPx)
+    val decodePx = if (size != null) {
+        val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+        (size.value * safeDensity).roundToInt().coerceIn(48, 800)
+    } else {
+        effectivePx.coerceAtMost(800)
+    }
     val resolvedUrl = resolveCoverUrl(url, effectivePx)
     val clearBackdrop = transparentBackground && !resolvedUrl.isNullOrBlank()
+    val platformContext = LocalPlatformContext.current
+    val imageRequest = remember(platformContext, resolvedUrl, decodePx) {
+        resolvedUrl?.let { targetUrl ->
+            ImageRequest.Builder(platformContext)
+                .data(targetUrl)
+                .size(decodePx, decodePx)
+                .precision(Precision.INEXACT)
+                .build()
+        }
+    }
 
     val boxModifier = (if (size != null) modifier.size(size) else modifier)
         .then(if (clearBackdrop) Modifier else Modifier.clip(shape).background(colors.controlsColorSecondaryDefaultEnabled))
@@ -90,9 +110,9 @@ fun CoverImage(
             )
         }
 
-        if (!resolvedUrl.isNullOrBlank()) {
+        if (imageRequest != null) {
             AsyncImage(
-                model = resolvedUrl,
+                model = imageRequest,
                 contentDescription = contentDescription,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = if (clearBackdrop) ContentScale.Fit else ContentScale.Crop,
@@ -127,7 +147,21 @@ fun LikesCover(
     val strings = LocalStrings.current
     val density = LocalDensity.current.density
     val effectivePx = resolveEffectiveCoverPx(size, density, requestPx)
+    val decodePx = run {
+        val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+        (size.value * safeDensity).roundToInt().coerceIn(48, 800)
+    }
     val resolvedUrl = resolveCoverUrl(url, effectivePx)
+    val platformContext = LocalPlatformContext.current
+    val imageRequest = remember(platformContext, resolvedUrl, decodePx) {
+        resolvedUrl?.let { targetUrl ->
+            ImageRequest.Builder(platformContext)
+                .data(targetUrl)
+                .size(decodePx, decodePx)
+                .precision(Precision.INEXACT)
+                .build()
+        }
+    }
 
     Box(
         modifier = modifier
@@ -142,9 +176,9 @@ fun LikesCover(
             tint = Color.White,
         )
 
-        if (!resolvedUrl.isNullOrBlank()) {
+        if (imageRequest != null) {
             AsyncImage(
-                model = resolvedUrl,
+                model = imageRequest,
                 contentDescription = strings.likesTitle,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,

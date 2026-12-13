@@ -89,6 +89,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.ArtistFull
@@ -321,10 +324,18 @@ fun FullscreenPlayer(
             },
     ) {
         if (blurredBg) {
-            val coverUrl = resolveCoverUrl(track?.cover, 400)
+            val coverUrl = resolveCoverUrl(track?.cover, 100)
             if (coverUrl != null) {
+                val platformContext = LocalPlatformContext.current
+                val blurredRequest = remember(platformContext, coverUrl) {
+                    ImageRequest.Builder(platformContext)
+                        .data(coverUrl)
+                        .size(100, 100)
+                        .precision(Precision.INEXACT)
+                        .build()
+                }
                 AsyncImage(
-                    model = coverUrl,
+                    model = blurredRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier

@@ -1,9 +1,11 @@
 package com.yawave.app
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import com.yawave.app.applyPlatformTheme
 import com.yawave.app.network.OfflineDownloadBridge
 import com.yawave.app.ui.assets.PlatformAssetStorage
+import com.yawave.app.ui.assets.trimAndroidMemoryCaches
 import com.yawave.app.offline.OfflineReserveBackgroundScheduler
 import com.yawave.app.ui.state.createAppSettingsStorage
 
@@ -22,5 +24,18 @@ class YaWaveApplication : Application() {
             },
         )
         OfflineReserveBackgroundScheduler.refresh()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            trimAndroidMemoryCaches(this)
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        trimAndroidMemoryCaches(this)
     }
 }
