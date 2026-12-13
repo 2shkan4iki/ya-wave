@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Build, Packaging & CI
 
-- **Linux Packaging**: Updated Flatpak runtime/SDK from EOL `24.08` to `26.08` and added validated AppStream metadata (`ya-wave.appdata.xml`) to AppImage builds.
+- **Linux Packaging**: Updated Flatpak runtime/SDK from EOL `24.08` to `26.08` and added validated AppStream metadata (`io.github.kajitsy.YaWave.appdata.xml`) to AppImage builds.
 - **Desktop ProGuard**: Eliminated all 92 duplicate resource/class warnings and the unknown Android-only `coil3.target.GenericViewTarget` note while keeping `joinOutputJars` enabled, and added JNA `Callback`/`Structure` keep rules.
 - **Compiler & CI Cleanup**: Upgraded GitHub Actions workflow actions to Node.js 24 versions, set a stable iOS `Shared.framework` bundle ID (`com.yawave.app.shared`), fixed 3 Clang Objective-C warnings in `YWAnimatedArtworkManager.m`, and removed unused `Unit` expressions in `OfflineMusicStore.android.kt` and `LinuxTrayConnectionTest.kt`.
 
