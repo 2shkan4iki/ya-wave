@@ -12,9 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### DJ Studio & Playback
 
 - **DJ v2 Engine**: Introduced the new DJ v2 crossover engine with dedicated **DJ Studio** settings, **Auto** and **Manual** modes, full-track dual-analysis planning (JVM, Android, iOS), non-end/non-start cue points, tempo/pitch sync, and live transition curve preview.
-- **Dual-Track Mix Map & Transition Markers**:
+- **Dual-Track Mix Map, Transition Markers & Mix Animation**:
   - Added a dual-track mix map showing outgoing/incoming waveforms, cue windows, BPM, gain trim, and vocal-clash score, colored dynamically using each track's artwork palette.
+  - Aligned Auto DJ mix-out and mix-in scope windows (`Full Track`, `Club Set`, `Highlights / Party`, `Custom Window`) between `AutoDjPlanner` and the DJ Studio sliders, and filtered structural cues to the configured window.
   - Added a transition-start marker on playback progress bars (desktop bar, mini player, fullscreen player, mobile fullscreen player, and My Wave capsule).
+  - Added a toggleable dual-color mix transition animation (in both Appearance and DJ Studio settings) that blends outgoing and incoming track colors across player bars and fullscreen players during transitions.
 - **Smooth Transition Audio Fixes**:
   - Eliminated transition crackling/distortion on Desktop (`MpvAudioPlayer` now updates persistent labeled `lavfi` filters via `af-command` instead of rebuilding the filter graph mid-fade, prefers `pipewire,pulse,alsa` on Linux, and caps dual-deck headroom; `FfmpegAudioPlayer` preserves unaligned PCM frame bytes with a carry buffer, synchronizes stream handoff, and increases the audio line buffer).
   - Reduced Android DJ transition jitter/clicks by caching and throttling `Equalizer` IPC and `playbackParams` updates, awaiting `OnSeekCompleteListener` on cue-in, and scaling dual-player headroom.
