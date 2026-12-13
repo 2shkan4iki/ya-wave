@@ -279,10 +279,16 @@ fun trimAndroidRuntimeMemoryCaches() {
 
 @Composable
 @Preview
-fun App(windowTheme: @Composable () -> Unit = {}) {
+fun App(
+    onStoreChanged: (AppStore?) -> Unit = {},
+    windowTheme: @Composable () -> Unit = {},
+) {
     val platform = remember { getPlatform() }
     val isAndroid = platform.isAndroid
-    val composeScope = rememberCoroutineScope()
+    // Desktop playback and queue advancement must not wait for a hidden window to draw a frame.
+    val composeScope = rememberCoroutineScope {
+        if (platform.isMobile) kotlin.coroutines.EmptyCoroutineContext else Dispatchers.Main.immediate
+    }
     val connectivityMonitor = remember(isAndroid) {
         if (isAndroid) null else createPlatformConnectivityMonitor()
     }
@@ -450,7 +456,11 @@ fun App(windowTheme: @Composable () -> Unit = {}) {
                     }
                     if (!isAndroid) {
                         DisposableEffect(appStore) {
-                            onDispose { appStore.release() }
+                            onStoreChanged(appStore)
+                            onDispose {
+                                onStoreChanged(null)
+                                appStore.release()
+                            }
                         }
                         LaunchedEffect(appStore, connectivityMonitor) {
                             connectivityMonitor?.networkAvailable?.collect(appStore::updateNetworkAvailability)

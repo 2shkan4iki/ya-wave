@@ -1,6 +1,9 @@
 package com.yawave.app
 
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -10,6 +13,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.yawave.app.ui.shell.DesktopWindowController
 import com.yawave.app.ui.shell.WindowsTitleBarEffect
 import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.OnboardingLaunchConfig
@@ -65,40 +69,44 @@ fun main(args: Array<String>) {
     }
 
     application {
-    val initialSettings = createAppSettingsStorage().load()
-    val initialWindowBg = when (initialSettings.parsedThemeMode()) {
-        ThemeMode.Light -> AwtColor.WHITE
-        ThemeMode.Dark, ThemeMode.System -> AwtColor.BLACK
-    }
-
-    val windowIcon = remember {
-        runCatching {
-            val stream = Thread.currentThread().contextClassLoader
-                ?.getResourceAsStream("yawave-icon.png")
-                ?: return@runCatching null
-            stream.use { input ->
-                ImageIO.read(input)?.toComposeImageBitmap()?.let(::BitmapPainter)
-            }
-        }.getOrNull()
-    }
-
-    val windowState = rememberWindowState(
-        width = 1200.dp,
-        height = 800.dp,
-        position = WindowPosition.Aligned(Alignment.Center),
-    )
-
-    Window(
-        onCloseRequest = ::exitApplication,
-        state = windowState,
-        title = "YaWave",
-        icon = windowIcon,
-    ) {
-        LaunchedEffect(window) {
-            window.background = initialWindowBg
-            window.contentPane.background = initialWindowBg
+        val settings = remember { createAppSettingsStorage().load() }
+        val initialWindowBg = when (settings.parsedThemeMode()) {
+            ThemeMode.Light -> AwtColor.WHITE
+            ThemeMode.Dark, ThemeMode.System -> AwtColor.BLACK
         }
-        App { WindowsTitleBarEffect(window) }
-    }
+        val iconImage = remember {
+            runCatching {
+                DesktopWindowController::class.java.getResourceAsStream("/yawave-icon.png")?.use(ImageIO::read)
+            }.getOrNull()
+        }
+        val windowIcon = remember(iconImage) { iconImage?.toComposeImageBitmap()?.let(::BitmapPainter) }
+        val windowState = rememberWindowState(
+            width = 1200.dp,
+            height = 800.dp,
+            position = WindowPosition.Aligned(Alignment.Center),
+        )
+        val controller = remember {
+            DesktopWindowController(windowState, settings.runInBackground, settings.lang, ::exitApplication)
+        }
+        var trayAvailable by remember { mutableStateOf(false) }
+        DisposableEffect(controller) {
+            trayAvailable = iconImage?.let(controller.tray::install) == true
+            onDispose { controller.tray.dispose() }
+        }
+        Window(
+            onCloseRequest = { controller.requestClose(trayAvailable) },
+            visible = controller.visible,
+            state = windowState,
+            title = "YaWave",
+            icon = windowIcon,
+        ) {
+            DisposableEffect(window) {
+                window.background = initialWindowBg
+                window.contentPane.background = initialWindowBg
+                controller.window = window
+                onDispose { controller.window = null }
+            }
+            App(onStoreChanged = controller::bind) { WindowsTitleBarEffect(window) }
+        }
     }
 }
