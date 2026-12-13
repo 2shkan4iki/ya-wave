@@ -25,11 +25,23 @@ import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.update.AppUpdateManager
 
 class MainActivity : AppCompatActivity() {
+    private var notificationPermissionRequested: Boolean = false
+
     private val requestAudioVisualizerPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
     private val requestNotificationsPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                val appCtx = applicationContext
+                OfflineDownloadBridge.latestSnapshot
+                    ?.takeIf { it.isActive }
+                    ?.let { OfflineDownloadService.sync(appCtx, it) }
+                MediaPlaybackBridge.latestSnapshot
+                    ?.takeIf { it.isPlaying }
+                    ?.let { MediaPlaybackService.sync(appCtx, it) }
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -135,9 +147,6 @@ class MainActivity : AppCompatActivity() {
     companion object {
         @Volatile
         private var notificationPermissionRequester: (() -> Unit)? = null
-
-        @Volatile
-        private var notificationPermissionRequested: Boolean = false
     }
 }
 

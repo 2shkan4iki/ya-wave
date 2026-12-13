@@ -47,11 +47,6 @@ actual object OfflineDownloadBridge {
         currentTrackArtist: String,
         isActive: Boolean,
     ) {
-        if (!isActive) {
-            latestSnapshot = null
-            serviceStopListener?.invoke()
-            return
-        }
         val snapshot = OfflineDownloadSnapshot(
             activeCount = activeCount,
             completedCount = completedCount,
@@ -59,8 +54,13 @@ actual object OfflineDownloadBridge {
             overallProgress = overallProgress.coerceIn(0f, 1f),
             currentTrackTitle = currentTrackTitle,
             currentTrackArtist = currentTrackArtist,
-            isActive = true,
+            isActive = isActive,
         )
+        if (!isActive) {
+            latestSnapshot = null
+            serviceUpdateListener?.invoke(snapshot)
+            return
+        }
         latestSnapshot = snapshot
         serviceUpdateListener?.invoke(snapshot)
     }

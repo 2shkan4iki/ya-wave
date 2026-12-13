@@ -2843,6 +2843,8 @@ class AppStore(
     private var offlineBatchSaved: Int = 0
     private var offlineBatchFailed: Int = 0
     private var offlineBatchHasManualDownloads: Boolean = false
+    private var lastCompletedDownloadTitle: String = ""
+    private var lastCompletedDownloadArtist: String = ""
     private var lastBridgeUpdateMs: Long = 0L
     private var lastBridgeProgress: Float = -1f
     private var lastBridgeTrackId: String? = null
@@ -2854,10 +2856,16 @@ class AppStore(
         val totalCount = offlineBatchTotal.coerceAtLeast(completedCount + activeCount)
         val currentTrack = activeDownloadRequests.values.firstOrNull()?.track
             ?: offlineDownloadQueue.firstOrNull()?.track
-        val currentTrackTitle = currentTrack?.title.orEmpty()
-        val currentTrackArtist = currentTrack?.let { t ->
-            t.artists.ifBlank { t.artistList.joinToString(", ") { it.name } }
-        }.orEmpty()
+        val currentTrackTitle = when {
+            currentTrack != null -> currentTrack.title
+            !isActive -> lastCompletedDownloadTitle
+            else -> ""
+        }
+        val currentTrackArtist = when {
+            currentTrack != null -> currentTrack.artists.ifBlank { currentTrack.artistList.joinToString(", ") { it.name } }
+            !isActive -> lastCompletedDownloadArtist
+            else -> ""
+        }
         val overallProgress = if (!isActive) {
             if (completedCount > 0) 1f else 0f
         } else if (totalCount > 0) {
@@ -3080,6 +3088,8 @@ class AppStore(
             val res = downloadSingleTrackInternal(request)
             if (res.isSuccess) {
                 offlineBatchSaved++
+                lastCompletedDownloadTitle = track.title
+                lastCompletedDownloadArtist = track.artists.ifBlank { track.artistList.joinToString(", ") { it.name } }
                 refreshOfflineDownloads()
             } else {
                 val err = res.exceptionOrNull()
@@ -3132,6 +3142,8 @@ class AppStore(
         offlineBatchSaved = 0
         offlineBatchTotal = 0
         offlineBatchFailed = 0
+        lastCompletedDownloadTitle = ""
+        lastCompletedDownloadArtist = ""
         if (!notify) return
         if (saved > 0) {
             showToast(if (total <= 1) strings.offlineSavedToast else strings.offlineBatchDone(saved))
@@ -3166,6 +3178,8 @@ class AppStore(
             offlineBatchTotal = 0
             offlineBatchSaved = 0
             offlineBatchFailed = 0
+            lastCompletedDownloadTitle = ""
+            lastCompletedDownloadArtist = ""
             OfflineCollectionsStore.savePendingTracks(emptyList())
             offlineBatchHasManualDownloads = false
             notifyOfflineDownloadBridge(isActive = false, force = true)
@@ -3196,6 +3210,8 @@ class AppStore(
                 offlineBatchTotal = 0
                 offlineBatchSaved = 0
                 offlineBatchFailed = 0
+                lastCompletedDownloadTitle = ""
+                lastCompletedDownloadArtist = ""
                 offlineBatchHasManualDownloads = false
                 notifyOfflineDownloadBridge(isActive = false, force = true)
             }
@@ -3221,6 +3237,8 @@ class AppStore(
         offlineBatchTotal = 0
         offlineBatchFailed = 0
         offlineBatchHasManualDownloads = false
+        lastCompletedDownloadTitle = ""
+        lastCompletedDownloadArtist = ""
         _state.update {
             it.copy(
                 downloadingTrackIds = emptySet(),

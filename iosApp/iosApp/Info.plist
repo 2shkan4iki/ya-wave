@@ -19,6 +19,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.yawave.app.ya-wave.offline-download</string>
+		<string>com.yawave.app.ya-wave.manual-download</string>
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>

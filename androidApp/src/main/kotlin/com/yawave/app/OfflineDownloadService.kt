@@ -55,6 +55,7 @@ class OfflineDownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CANCEL -> {
+                cancelledByUser = true
                 OfflineDownloadBridge.cancelHandler?.invoke()
                 stopForegroundAndSelf()
                 return START_NOT_STICKY
@@ -167,7 +168,12 @@ class OfflineDownloadService : Service() {
         val contentIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java).apply {
+            Intent(
+                Intent.ACTION_VIEW,
+                android.net.Uri.parse("yandexmusic://offline"),
+                this,
+                MainActivity::class.java,
+            ).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -183,6 +189,7 @@ class OfflineDownloadService : Service() {
         val total = snapshot.totalCount.coerceAtLeast(snapshot.completedCount + snapshot.activeCount).coerceAtLeast(1)
         val completed = snapshot.completedCount.coerceIn(0, total)
         val percent = (snapshot.overallProgress * 100f).roundToInt().coerceIn(0, 100)
+        val isIndeterminate = snapshot.overallProgress <= 0f && completed == 0
 
         val title = if (total > 1) {
             "Скачивание треков ($completed/$total)"
@@ -192,7 +199,7 @@ class OfflineDownloadService : Service() {
         val text = listOf(snapshot.currentTrackArtist.trim(), snapshot.currentTrackTitle.trim())
             .filter { it.isNotEmpty() }
             .joinToString(" — ")
-            .ifEmpty { "$percent%" }
+            .ifEmpty { if (isIndeterminate) "Подготовка..." else "$percent%" }
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
@@ -205,13 +212,19 @@ class OfflineDownloadService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText(text)
-            .setSubText("$percent%")
-            .setProgress(100, percent, false)
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
+
+        if (isIndeterminate) {
+            builder.setProgress(0, 0, true)
+        } else {
+            builder
+                .setSubText("$percent%")
+                .setProgress(100, percent, false)
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             builder.addAction(
@@ -227,24 +240,14 @@ class OfflineDownloadService : Service() {
     }
 
     private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        if (nm.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Загрузка треков",
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = "Фоновая загрузка треков для офлайн-прослушивания"
-            setShowBadge(false)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        }
-        nm.createNotificationChannel(channel)
+        ensureNotificationChannels(this)
     }
 
     companion object {
         private const val CHANNEL_ID = "yawave_offline_download"
+        private const val CHANNEL_COMPLETE_ID = "yawave_offline_download_complete"
         private const val NOTIFICATION_ID = 4102
+        private const val COMPLETION_NOTIFICATION_ID = 4103
 
         const val ACTION_SYNC = "com.yawave.app.action.DOWNLOAD_SYNC"
         const val ACTION_CANCEL = "com.yawave.app.action.DOWNLOAD_CANCEL"
@@ -255,14 +258,107 @@ class OfflineDownloadService : Service() {
         @Volatile
         private var activeInstance: OfflineDownloadService? = null
 
+        @Volatile
+        private var cancelledByUser: Boolean = false
+
+        private fun ensureNotificationChannels(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                val progressChannel = NotificationChannel(
+                    CHANNEL_ID,
+                    "Загрузка треков",
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description = "Фоновая загрузка треков для офлайн-прослушивания"
+                    setShowBadge(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(progressChannel)
+            }
+            if (nm.getNotificationChannel(CHANNEL_COMPLETE_ID) == null) {
+                val completeChannel = NotificationChannel(
+                    CHANNEL_COMPLETE_ID,
+                    "Завершение загрузки",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = "Уведомления о завершении скачивания треков"
+                    setShowBadge(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(completeChannel)
+            }
+        }
+
+        private fun postCompletionNotification(context: Context, snapshot: OfflineDownloadSnapshot) {
+            ensureNotificationChannels(context)
+            val contentIntent = PendingIntent.getActivity(
+                context,
+                2,
+                Intent(
+                    Intent.ACTION_VIEW,
+                    android.net.Uri.parse("yandexmusic://offline"),
+                    context,
+                    MainActivity::class.java,
+                ).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            val title = if (snapshot.completedCount == 1 && snapshot.totalCount <= 1) {
+                "Трек скачан"
+            } else {
+                "Загрузка завершена"
+            }
+            val trackLabel = listOf(snapshot.currentTrackArtist.trim(), snapshot.currentTrackTitle.trim())
+                .filter { it.isNotEmpty() }
+                .joinToString(" — ")
+            val text = if (snapshot.completedCount == 1 && trackLabel.isNotEmpty()) {
+                trackLabel
+            } else {
+                "Скачано треков: ${snapshot.completedCount}"
+            }
+
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(context, CHANNEL_COMPLETE_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(context)
+            }
+
+            val notification = builder
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true)
+                .setCategory(Notification.CATEGORY_STATUS)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .build()
+
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.notify(COMPLETION_NOTIFICATION_ID, notification)
+        }
+
         fun sync(context: Context, snapshot: OfflineDownloadSnapshot?) {
             val appCtx = context.applicationContext
             mainHandler.post {
                 val running = activeInstance
                 if (snapshot == null || !snapshot.isActive) {
-                    running?.stopForegroundAndSelf()
+                    if (running != null) {
+                        running.stopForegroundAndSelf()
+                    } else {
+                        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                        nm?.cancel(NOTIFICATION_ID)
+                    }
+                    if (snapshot != null && snapshot.completedCount > 0 && !cancelledByUser) {
+                        postCompletionNotification(appCtx, snapshot)
+                    }
+                    cancelledByUser = false
                     return@post
                 }
+                cancelledByUser = false
                 if (running != null) {
                     running.syncFromBridge()
                     return@post

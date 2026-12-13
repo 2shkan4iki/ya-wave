@@ -46,8 +46,8 @@ struct DownloadLiveActivityWidget: Widget {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
-                            if !state.trackArtist.isEmpty {
-                                Text(state.trackArtist)
+                            if let subtitle = displaySubtitle(for: state) {
+                                Text(subtitle)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -64,9 +64,15 @@ struct DownloadLiveActivityWidget: Widget {
                 Image(systemName: state.isFinished ? "checkmark.circle.fill" : "arrow.down.circle.fill")
                     .foregroundStyle(.green)
             } compactTrailing: {
-                Text("\(percent)%")
-                    .font(.caption2.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.green)
+                if state.isFinished {
+                    Image(systemName: "checkmark")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.green)
+                } else {
+                    Text("\(percent)%")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.green)
+                }
             } minimal: {
                 ZStack {
                     Circle()
@@ -105,8 +111,8 @@ private struct LockScreenDownloadView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                    if !state.trackArtist.isEmpty {
-                        Text(state.trackArtist)
+                    if let subtitle = displaySubtitle(for: state) {
+                        Text(subtitle)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -135,8 +141,27 @@ private struct LockScreenDownloadView: View {
 }
 
 private func displayTitle(for state: DownloadActivityAttributes.ContentState) -> String {
+    if state.isFinished {
+        if state.totalCount <= 1 && !state.trackTitle.isEmpty {
+            return state.trackTitle
+        }
+        return "Загрузка завершена"
+    }
     if !state.trackTitle.isEmpty {
         return state.trackTitle
     }
-    return state.isFinished ? "Download complete" : "Downloading..."
+    return "Скачивание..."
+}
+
+private func displaySubtitle(for state: DownloadActivityAttributes.ContentState) -> String? {
+    if state.isFinished {
+        if state.totalCount > 1 {
+            return "Скачано \(state.completedCount) из \(state.totalCount)"
+        }
+        if !state.trackArtist.isEmpty {
+            return "\(state.trackArtist) • Загрузка завершена"
+        }
+        return "Загрузка завершена"
+    }
+    return state.trackArtist.isEmpty ? nil : state.trackArtist
 }
