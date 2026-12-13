@@ -2,7 +2,6 @@ package com.yawave.app.audio
 
 import java.io.BufferedReader
 import java.io.BufferedWriter
-import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.StandardProtocolFamily
@@ -41,44 +40,17 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 actual fun createAudioPlayer(): AudioPlayer {
-    val isWindows = System.getProperty("os.name").orEmpty().lowercase().contains("win")
-    if (!isWindows && isExecutableAvailable("mpv")) {
-        return MpvAudioPlayer()
-    }
-    if (isExecutableAvailable("ffmpeg")) {
-        return FfmpegAudioPlayer()
-    }
-    return UnavailableAudioPlayer()
-}
-
-private fun isExecutableAvailable(name: String): Boolean {
-    val candidates = mutableListOf(name)
-    if (System.getProperty("os.name").orEmpty().lowercase().contains("win")) {
-        candidates.add("$name.exe")
-    }
-    val pathEnv = System.getenv("PATH").orEmpty()
-    for (dir in pathEnv.split(File.pathSeparatorChar)) {
-        if (dir.isBlank()) continue
-        for (bin in candidates) {
-            val f = File(dir, bin)
-            if (f.isFile && f.canExecute()) return true
-        }
-    }
-    val extraDirs = listOf("/usr/bin", "/usr/local/bin", "/opt/homebrew/bin")
-    for (dir in extraDirs) {
-        for (bin in candidates) {
-            val f = File(dir, bin)
-            if (f.isFile && f.canExecute()) return true
-        }
-    }
-    return false
+    val tools = DesktopMediaTools()
+    tools.mpv()?.let { return MpvAudioPlayer(it) }
+    tools.ffmpeg()?.let { return FfmpegAudioPlayer(it) }
+    return UnavailableAudioPlayer(tools.windows)
 }
 
 /**
  * Audio player backed by `mpv` over a Unix JSON IPC socket.
  * Supports FLAC, MP4-wrapped FLAC, MP3, AAC, HE-AAC, instant seeking, and smooth volume.
  */
-internal class MpvAudioPlayer : AudioPlayer {
+internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPlayer {
     private val _state = MutableStateFlow(AudioPlaybackState())
     override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
 
@@ -601,7 +573,7 @@ internal class MpvAudioPlayer : AudioPlayer {
 
         val isLinux = System.getProperty("os.name").orEmpty().lowercase().contains("linux")
         val cmd = mutableListOf(
-            "mpv",
+            executable,
             "--no-config",
             "--no-video",
             "--no-terminal",
@@ -1018,7 +990,7 @@ internal class MpvAudioPlayer : AudioPlayer {
 /**
  * Fallback audio player backed by `ffmpeg` and `javax.sound.sampled.SourceDataLine`.
  */
-internal class FfmpegAudioPlayer : AudioPlayer {
+internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
     private val _state = MutableStateFlow(AudioPlaybackState())
     override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
 
@@ -1193,28 +1165,8 @@ internal class FfmpegAudioPlayer : AudioPlayer {
         var proc: Process? = null
         var line: SourceDataLine? = null
         try {
-            val cmd = mutableListOf("ffmpeg", "-nostdin", "-loglevel", "error")
-            if (userAgent.isNotEmpty()) {
-                cmd += listOf("-user_agent", userAgent)
-            }
-            if (startSec > 0.05f) {
-                cmd += listOf("-ss", startSec.toString())
-            }
-            val af = if (normalizeVolume) {
-                "dynaudnorm=f=150:g=15:p=0.9,aresample=resampler=soxr:precision=28"
-            } else {
-                "aresample=resampler=soxr:precision=28"
-            }
-            cmd += listOf(
-                "-i", url,
-                "-af", af,
-                "-f", "s16le",
-                "-acodec", "pcm_s16le",
-                "-ar", "48000",
-                "-ac", "2",
-                "pipe:1",
-            )
-            proc = ProcessBuilder(cmd).start()
+            val cmd = ffmpegAudioCommand(executable, url, userAgent, startSec, normalizeVolume)
+            proc = ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD).start()
             activeProcess = proc
 
             val info = DataLine.Info(SourceDataLine::class.java, format)
@@ -1371,7 +1323,7 @@ internal class FfmpegAudioPlayer : AudioPlayer {
     }
 }
 
-private class UnavailableAudioPlayer : AudioPlayer {
+private class UnavailableAudioPlayer(private val windows: Boolean) : AudioPlayer {
     private val _state = MutableStateFlow(AudioPlaybackState())
     override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
     private var playbackInstanceId = 0L
@@ -1379,7 +1331,11 @@ private class UnavailableAudioPlayer : AudioPlayer {
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Error,
-            error = "Не найден системный аудиодвижок mpv или ffmpeg",
+            error = if (windows) {
+                "FFmpeg не найден. Переустановите YaWave или добавьте FFmpeg в PATH."
+            } else {
+                "Не найден системный аудиодвижок mpv или ffmpeg"
+            },
             playbackInstanceId = ++playbackInstanceId,
         )
     }

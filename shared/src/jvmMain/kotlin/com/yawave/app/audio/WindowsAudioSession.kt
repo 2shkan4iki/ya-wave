@@ -12,7 +12,7 @@ import java.util.UUID
 
 /** Java Sound uses DirectSound's default process session. Label it after opening each output line. */
 internal fun labelWindowsAudioSession() {
-    if (!System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)) return
+    if (!isWindowsDesktop) return
     // An unavailable native library or disconnected endpoint must never interrupt playback.
     runCatching {
         val ole = Native.load("ole32", AudioSessionOle32::class.java)

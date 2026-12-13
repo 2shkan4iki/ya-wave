@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import com.yawave.app.audio.DesktopMediaTools
 import java.io.BufferedInputStream
 import java.io.EOFException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -41,7 +42,7 @@ actual fun rememberWaveClipFrame(
         val thread = Thread({
             try {
                 val cmd = listOf(
-                    "ffmpeg",
+                    DesktopMediaTools().ffmpeg() ?: return@Thread,
                     "-nostdin",
                     "-loglevel", "error",
                     "-stream_loop", "-1",
@@ -52,7 +53,7 @@ actual fun rememberWaveClipFrame(
                     "-vcodec", "ppm",
                     "pipe:1",
                 )
-                val proc = ProcessBuilder(cmd).start()
+                val proc = ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD).start()
                 process = proc
                 val input = BufferedInputStream(proc.inputStream, 1 shl 16)
 
