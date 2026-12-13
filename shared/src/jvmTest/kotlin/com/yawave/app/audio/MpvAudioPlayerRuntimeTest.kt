@@ -1,8 +1,16 @@
 package com.yawave.app.audio
 
+import java.io.BufferedWriter
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.StringWriter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.test.Test
@@ -466,6 +474,202 @@ class MpvAudioPlayerRuntimeTest {
             BassMeterBus.captureEnabled = previousCapture
             BassMeterBus.reset()
             Files.deleteIfExists(wav)
+        }
+    }
+
+    @Test
+    fun mpvCrossfadeStopsOutgoingProcessImmediatelyOnLoadStopAndSeek() {
+        val player = createAudioPlayer()
+        if (player !is MpvAudioPlayer) {
+            player.release()
+            return
+        }
+        val wavA = createSilentWavFile(durationSeconds = 6.0)
+        val wavB = createSilentWavFile(durationSeconds = 6.0)
+        val wavC = createSilentWavFile(durationSeconds = 6.0)
+        val outgoingFadeField = MpvAudioPlayer::class.java.getDeclaredField("outgoingFade").apply { isAccessible = true }
+        val fadeInFactorField = MpvAudioPlayer::class.java.getDeclaredField("fadeInGainFactor").apply { isAccessible = true }
+        try {
+            player.setMuted(true)
+            player.load(wavA.toAbsolutePath().toString(), autoPlay = true)
+            assertTrue(waitUntil(6_000L) { player.state.value.status == PlaybackStatus.Playing })
+
+            // 1) crossfadeTo -> load() must immediately kill outgoing process and restore fadeInGainFactor
+            player.crossfadeTo(wavB.toAbsolutePath().toString(), durationSec = 8.0f, djMode = true)
+            assertTrue(waitUntil(3_000L) { outgoingFadeField.get(player) != null })
+            val session1 = outgoingFadeField.get(player)!!
+            val proc1 = session1.javaClass.getDeclaredMethod("getProcess").apply { isAccessible = true }.invoke(session1) as Process
+            assertTrue(proc1.isAlive)
+
+            player.load(wavC.toAbsolutePath().toString(), autoPlay = true)
+            assertEquals(null, outgoingFadeField.get(player))
+            assertTrue(waitUntil(1_500L) { !proc1.isAlive }, "Outgoing mpv process should exit immediately on load()")
+            assertTrue(waitUntil(6_000L) { player.state.value.status == PlaybackStatus.Playing })
+            assertEquals(1f, fadeInFactorField.getFloat(player), 0.001f)
+
+            // 2) crossfadeTo -> seekTo() must immediately kill outgoing process and restore fadeInGainFactor
+            player.crossfadeTo(wavA.toAbsolutePath().toString(), durationSec = 8.0f, djMode = true)
+            assertTrue(waitUntil(3_000L) { outgoingFadeField.get(player) != null })
+            val session2 = outgoingFadeField.get(player)!!
+            val proc2 = session2.javaClass.getDeclaredMethod("getProcess").apply { isAccessible = true }.invoke(session2) as Process
+            assertTrue(waitUntil(6_000L) { player.state.value.status == PlaybackStatus.Playing })
+
+            player.seekTo(1.0f)
+            assertEquals(null, outgoingFadeField.get(player))
+            assertTrue(waitUntil(1_500L) { !proc2.isAlive }, "Outgoing mpv process should exit immediately on seekTo()")
+            assertTrue(waitUntil(1_500L) { fadeInFactorField.getFloat(player) >= 0.999f })
+
+            // 3) crossfadeTo -> stop() must immediately kill outgoing process
+            player.crossfadeTo(wavB.toAbsolutePath().toString(), durationSec = 8.0f, djMode = false)
+            assertTrue(waitUntil(3_000L) { outgoingFadeField.get(player) != null })
+            val session3 = outgoingFadeField.get(player)!!
+            val proc3 = session3.javaClass.getDeclaredMethod("getProcess").apply { isAccessible = true }.invoke(session3) as Process
+
+            player.stop()
+            assertEquals(null, outgoingFadeField.get(player))
+            assertTrue(waitUntil(1_500L) { !proc3.isAlive }, "Outgoing mpv process should exit immediately on stop()")
+            assertEquals(PlaybackStatus.Idle, player.state.value.status)
+        } finally {
+            player.release()
+            Files.deleteIfExists(wavA)
+            Files.deleteIfExists(wavB)
+            Files.deleteIfExists(wavC)
+        }
+    }
+
+    @Test
+    fun mpvCrossfadePausesAndResumesOutgoingAndFadeIn() {
+        val player = createAudioPlayer()
+        if (player !is MpvAudioPlayer) {
+            player.release()
+            return
+        }
+        val wavA = createSilentWavFile(durationSeconds = 6.0)
+        val wavB = createSilentWavFile(durationSeconds = 6.0)
+        val outgoingFadeField = MpvAudioPlayer::class.java.getDeclaredField("outgoingFade").apply { isAccessible = true }
+        val fadeInFactorField = MpvAudioPlayer::class.java.getDeclaredField("fadeInGainFactor").apply { isAccessible = true }
+        try {
+            player.setMuted(true)
+            player.load(wavA.toAbsolutePath().toString(), autoPlay = true)
+            assertTrue(waitUntil(6_000L) { player.state.value.status == PlaybackStatus.Playing })
+
+            player.crossfadeTo(wavB.toAbsolutePath().toString(), durationSec = 4.0f, djMode = false)
+            assertTrue(waitUntil(3_000L) { outgoingFadeField.get(player) != null })
+            assertTrue(waitUntil(6_000L) { player.state.value.status == PlaybackStatus.Playing })
+
+            val session = outgoingFadeField.get(player)!!
+            val getPaused = session.javaClass.getDeclaredMethod("getPaused").apply { isAccessible = true }
+            val proc = session.javaClass.getDeclaredMethod("getProcess").apply { isAccessible = true }.invoke(session) as Process
+
+            player.pause()
+            assertTrue(waitUntil(2_000L) { player.state.value.status == PlaybackStatus.Paused })
+            assertTrue(getPaused.invoke(session) as Boolean)
+            assertTrue(proc.isAlive)
+
+            val factorWhenPaused = fadeInFactorField.getFloat(player)
+            Thread.sleep(350L)
+            assertEquals(
+                factorWhenPaused,
+                fadeInFactorField.getFloat(player),
+                0.001f,
+                "Incoming fade-in should freeze while paused",
+            )
+            assertTrue(proc.isAlive, "Paused outgoing session should remain alive until resumed or stopped")
+
+            player.play()
+            assertTrue(waitUntil(2_000L) { player.state.value.status == PlaybackStatus.Playing })
+            assertFalse(getPaused.invoke(session) as Boolean)
+
+            player.stop()
+            assertTrue(waitUntil(1_500L) { !proc.isAlive })
+        } finally {
+            player.release()
+            Files.deleteIfExists(wavA)
+            Files.deleteIfExists(wavB)
+        }
+    }
+
+    @Test
+    fun mpvOutgoingFadeSessionRespondsToPauseMuteVolumeAndLoadWithoutMpvBinary() {
+        val player = MpvAudioPlayer()
+        val alive = AtomicBoolean(true)
+        val fakeProc = object : Process() {
+            override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+            override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+            override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+            override fun waitFor(): Int = 0
+            override fun exitValue(): Int = if (alive.get()) throw IllegalThreadStateException() else 0
+            override fun destroy() { alive.set(false) }
+            override fun destroyForcibly(): Process {
+                alive.set(false)
+                return this
+            }
+            override fun isAlive(): Boolean = alive.get()
+        }
+        val commands = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val lineWriter = object : java.io.Writer() {
+            private val buf = StringBuilder()
+            override fun write(cbuf: CharArray, off: Int, len: Int) {
+                synchronized(commands) {
+                    buf.appendRange(cbuf, off, off + len)
+                }
+            }
+            override fun flush() {
+                synchronized(commands) {
+                    var idx = buf.indexOf('\n')
+                    while (idx >= 0) {
+                        val line = buf.substring(0, idx).trim()
+                        if (line.isNotEmpty()) commands.add(line)
+                        buf.delete(0, idx + 1)
+                        idx = buf.indexOf('\n')
+                    }
+                }
+            }
+            override fun close() = flush()
+        }
+        val bufferedWriter = BufferedWriter(lineWriter)
+        val outgoingFadeField = MpvAudioPlayer::class.java.getDeclaredField("outgoingFade").apply { isAccessible = true }
+        val spawnMethod = MpvAudioPlayer::class.java.getDeclaredMethod(
+            "spawnMpvFadeOut",
+            Process::class.java,
+            BufferedWriter::class.java,
+            java.nio.channels.SocketChannel::class.java,
+            Path::class.java,
+            Float::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+        val loadSeqField = MpvAudioPlayer::class.java.getDeclaredField("loadSeq").apply { isAccessible = true }
+
+        try {
+            val seq = (loadSeqField.get(player) as java.util.concurrent.atomic.AtomicLong).get()
+            spawnMethod.invoke(player, fakeProc, bufferedWriter, null, null, 6.0f, false, seq, false)
+            assertTrue(waitUntil(1_000L) { outgoingFadeField.get(player) != null })
+
+            player.setMuted(true)
+            assertTrue(waitUntil(1_000L) { synchronized(commands) { commands.any { it.contains(""""mute",true""") } } })
+
+            player.setMuted(false)
+            player.setVolume(0.5f)
+            assertTrue(waitUntil(1_000L) { synchronized(commands) { commands.any { it.contains(""""mute",false""") } } })
+
+            player.pause()
+            assertTrue(waitUntil(1_000L) { synchronized(commands) { commands.any { it.contains(""""pause",true""") } } })
+            Thread.sleep(60L)
+            val countWhilePaused = synchronized(commands) { commands.size }
+            Thread.sleep(200L)
+            assertEquals(countWhilePaused, synchronized(commands) { commands.size }, "Fade-out must not send gain steps while paused")
+
+            player.play()
+            assertTrue(waitUntil(1_000L) { synchronized(commands) { commands.any { it.contains(""""pause",false""") } } })
+
+            player.stop()
+            assertEquals(null, outgoingFadeField.get(player))
+            assertFalse(alive.get(), "stop() must destroy outgoing process")
+            assertTrue(synchronized(commands) { commands.any { it.contains(""""quit"""") } })
+        } finally {
+            player.release()
         }
     }
 }

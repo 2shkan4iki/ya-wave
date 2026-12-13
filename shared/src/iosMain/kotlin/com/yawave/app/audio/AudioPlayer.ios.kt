@@ -375,12 +375,7 @@ internal class IosAudioPlayer : AudioPlayer {
         }
 
         fallbackDownloadAttempted = true
-        if (outgoingPlayer != null) {
-            fadeJob?.cancel()
-            fadeJob = null
-            fadeElapsedMs = 0L
-            applyCrossfadeProgress(0f)
-        }
+        finishCrossfade()
         clearItemObservers()
         incomingTapState?.let {
             it.disableDjBands()
@@ -530,6 +525,8 @@ internal class IosAudioPlayer : AudioPlayer {
             if (prepareJob?.isActive == true) {
                 wasPlayingBeforeInterruption = false
                 desiredPlaying = true
+                configureAudioSession()
+                outgoingPlayer?.play()
                 _state.update { it.copy(status = PlaybackStatus.Loading, error = null, buffering = true) }
             }
             return
