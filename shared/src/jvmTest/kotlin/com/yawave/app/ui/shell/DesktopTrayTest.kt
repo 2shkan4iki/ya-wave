@@ -77,6 +77,16 @@ class DesktopTrayTest {
     }
 
     @Test
+    fun everyTrayUsesTheSameCommandsAndAvailability() {
+        val signedOut = desktopTrayState(null).menuEntries()
+        assertEquals(TrayAction.entries.toList(), signedOut.mapNotNull { it.action })
+        assertEquals(listOf(TrayAction.Show, TrayAction.Exit), signedOut.filter { it.enabled }.mapNotNull { it.action })
+        val playing = desktopTrayState(AppUiState(player = player)).menuEntries()
+        assertEquals(listOf(TrayAction.Next), playing.filterNot { it.enabled }.mapNotNull { it.action })
+        assertEquals("Пауза", playing.single { it.action == TrayAction.PlayPause }.label)
+    }
+
+    @Test
     fun unavailableTrayDoesNotPreventStartupOrCleanup() {
         if (SystemTray.isSupported()) return
         val tray = DesktopTray(onShow = {}, onExit = {})

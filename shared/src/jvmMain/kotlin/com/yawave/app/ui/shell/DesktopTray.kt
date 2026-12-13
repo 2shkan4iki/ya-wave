@@ -62,6 +62,24 @@ internal fun desktopTrayState(state: AppUiState?, lang: String = "ru"): DesktopT
     )
 }
 
+internal enum class TrayAction { Show, Previous, PlayPause, Stop, Next, Like, Dislike, Exit }
+
+internal data class TrayEntry(val action: TrayAction?, val label: String = "", val enabled: Boolean = true)
+
+internal fun DesktopTrayState.menuEntries() = listOf(
+    TrayEntry(TrayAction.Show, show),
+    TrayEntry(null),
+    TrayEntry(TrayAction.Previous, previous, hasTrack),
+    TrayEntry(TrayAction.PlayPause, playPause, canPlay),
+    TrayEntry(TrayAction.Stop, stop, canStop),
+    TrayEntry(TrayAction.Next, next, canGoNext),
+    TrayEntry(null),
+    TrayEntry(TrayAction.Like, like, hasTrack),
+    TrayEntry(TrayAction.Dislike, dislike, hasTrack),
+    TrayEntry(null),
+    TrayEntry(TrayAction.Exit, exit),
+)
+
 /** Owned by the desktop application on the AWT event thread, independently of window visibility. */
 class DesktopTray(private val onShow: () -> Unit, private val onExit: () -> Unit) {
     private var store: AppStore? = null
@@ -115,24 +133,28 @@ class DesktopTray(private val onShow: () -> Unit, private val onExit: () -> Unit
         menu = null
     }
 
-    private inner class TrayMenu(image: Image) {
-        private val popup = PopupMenu()
-        private fun item(action: () -> Unit) = MenuItem().apply {
-            addActionListener { action() }
-            popup.add(this)
+    private fun activate(action: TrayAction) {
+        when (action) {
+            TrayAction.Show -> onShow()
+            TrayAction.Previous -> store?.prevTrack()
+            TrayAction.PlayPause -> store?.togglePlayPause()
+            TrayAction.Stop -> store?.stopPlayback()
+            TrayAction.Next -> store?.nextTrack()
+            TrayAction.Like -> store?.let { it.state.value.player.currentTrack?.let(it::toggleLike) }
+            TrayAction.Dislike -> store?.let { it.state.value.player.currentTrack?.let(it::toggleDislike) }
+            TrayAction.Exit -> onExit()
         }
+    }
 
-        private val show = item(onShow)
-        init { popup.addSeparator() }
-        private val previous = item { store?.prevTrack() }
-        private val playPause = item { store?.togglePlayPause() }
-        private val stop = item { store?.stopPlayback() }
-        private val next = item { store?.nextTrack() }
-        init { popup.addSeparator() }
-        private val like = item { store?.let { it.state.value.player.currentTrack?.let(it::toggleLike) } }
-        private val dislike = item { store?.let { it.state.value.player.currentTrack?.let(it::toggleDislike) } }
-        init { popup.addSeparator() }
-        private val exit = item(onExit)
+    private inner class TrayMenu(image: Image) {
+        private val popup = PopupMenu().apply {
+            for (entry in desktopTrayState(null, language).menuEntries()) {
+                val action = entry.action
+                if (action == null) addSeparator() else add(MenuItem().apply {
+                    addActionListener { activate(action) }
+                })
+            }
+        }
         val icon = TrayIcon(image, "YaWave", popup).apply {
             isImageAutoSize = true
             addMouseListener(object : MouseAdapter() {
@@ -144,20 +166,14 @@ class DesktopTray(private val onShow: () -> Unit, private val onExit: () -> Unit
 
         fun update(state: DesktopTrayState) {
             icon.toolTip = state.tooltip
-            show.label = state.show
-            previous.label = state.previous
-            previous.isEnabled = state.hasTrack
-            playPause.label = state.playPause
-            playPause.isEnabled = state.canPlay
-            stop.label = state.stop
-            stop.isEnabled = state.canStop
-            next.label = state.next
-            next.isEnabled = state.canGoNext
-            like.label = state.like
-            like.isEnabled = state.hasTrack
-            dislike.label = state.dislike
-            dislike.isEnabled = state.hasTrack
-            exit.label = state.exit
+            state.menuEntries().forEachIndexed { index, entry ->
+                if (entry.action != null) {
+                    popup.getItem(index).apply {
+                        label = entry.label
+                        isEnabled = entry.enabled
+                    }
+                }
+            }
         }
     }
 }
