@@ -6,15 +6,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowDecoration
+import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.yawave.app.ui.shell.DesktopWindowController
-import com.yawave.app.ui.shell.WindowsTitleBarEffect
+import com.yawave.app.ui.shell.WindowsTitleBar
+import com.yawave.app.ui.shell.usesIntegratedTitleBar
 import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.OnboardingLaunchConfig
 import com.yawave.app.ui.state.ThemeMode
@@ -22,8 +26,10 @@ import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.update.AppUpdateManager
 import java.awt.Color as AwtColor
 import java.awt.Desktop
+import java.awt.Dimension
 import javax.imageio.ImageIO
 
+@OptIn(ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
     val forceOnboardingEnv = System.getenv("YAWAVE_FORCE_ONBOARDING")
         ?.trim()
@@ -93,8 +99,15 @@ fun main(args: Array<String>) {
             trayAvailable = iconImage?.let(controller.tray::install) == true
             onDispose { controller.tray.dispose() }
         }
+        val integrated = remember { usesIntegratedTitleBar() }
+        val requestClose = { controller.requestClose(trayAvailable) }
         Window(
-            onCloseRequest = { controller.requestClose(trayAvailable) },
+            onCloseRequest = requestClose,
+            decoration = if (integrated) {
+                WindowDecoration.Undecorated(
+                    resizerThickness = if (windowState.placement == WindowPlacement.Maximized) 0.dp else 5.dp,
+                )
+            } else WindowDecoration.SystemDefault,
             visible = controller.visible,
             state = windowState,
             title = "YaWave",
@@ -103,10 +116,16 @@ fun main(args: Array<String>) {
             DisposableEffect(window) {
                 window.background = initialWindowBg
                 window.contentPane.background = initialWindowBg
+                if (integrated) window.minimumSize = Dimension(360, 420)
                 controller.window = window
                 onDispose { controller.window = null }
             }
-            App(onStoreChanged = controller::bind) { WindowsTitleBarEffect(window) }
+            App(
+                onStoreChanged = controller::bind,
+                windowControls = if (integrated) {
+                    { hasSidebar -> WindowsTitleBar(windowState, hasSidebar, requestClose) }
+                } else null,
+            )
         }
     }
 }

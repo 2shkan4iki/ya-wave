@@ -74,6 +74,7 @@ import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.localizeWaveText
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileTopBarController
+import com.yawave.app.ui.shell.LocalWindowControlsHeight
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -168,7 +169,7 @@ fun ModalOverlay(
             modifier = Modifier
                 .padding(
                     start = 24.dp,
-                    top = 24.dp,
+                    top = maxOf(24.dp, LocalWindowControlsHeight.current),
                     end = 24.dp,
                     bottom = if (modal is ActiveModal.SoundSettings) 104.dp else 24.dp,
                 )

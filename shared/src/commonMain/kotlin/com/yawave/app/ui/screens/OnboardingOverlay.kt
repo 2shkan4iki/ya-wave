@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaWaveLogoMark
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.shell.LocalWindowControlsHeight
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.SettingsSection
@@ -122,8 +123,10 @@ fun OnboardingOverlay(
                 .fillMaxSize()
                 .background(colors.backgroundColorPrimaryEnabledBasic)
                 .safeDrawingPadding()
+                .padding(top = LocalWindowControlsHeight.current)
         } else {
             Modifier
+                .padding(top = LocalWindowControlsHeight.current)
                 .padding(24.dp)
                 .widthIn(max = 720.dp)
                 .heightIn(max = 760.dp)

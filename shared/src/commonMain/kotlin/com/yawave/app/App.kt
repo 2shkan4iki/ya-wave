@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -65,7 +66,9 @@ import com.yawave.app.ui.screens.SettingsPage
 import com.yawave.app.ui.screens.WavePage
 import com.yawave.app.ui.shell.AppRouteTransition
 import com.yawave.app.ui.shell.AppShell
+import com.yawave.app.ui.shell.LocalWindowControlsHeight
 import com.yawave.app.ui.shell.SplashScreenHost
+import com.yawave.app.ui.shell.WINDOW_CONTROLS_HEIGHT
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppSettingsStorage
 import com.yawave.app.ui.state.AppStore
@@ -281,7 +284,7 @@ fun trimAndroidRuntimeMemoryCaches() {
 @Preview
 fun App(
     onStoreChanged: (AppStore?) -> Unit = {},
-    windowTheme: @Composable () -> Unit = {},
+    windowControls: (@Composable (hasSidebar: Boolean) -> Unit)? = null,
 ) {
     val platform = remember { getPlatform() }
     val isAndroid = platform.isAndroid
@@ -386,6 +389,7 @@ fun App(
         CompositionLocalProvider(
             LocalSpriteSheet provides sprite,
             LocalStrings provides initialStrings,
+            LocalWindowControlsHeight provides if (windowControls == null) 0.dp else WINDOW_CONTROLS_HEIGHT,
         ) {
             when (val state = authState) {
                 AuthUiState.CheckingSession -> {
@@ -395,7 +399,6 @@ fun App(
                         bodyFontFamily = fonts.body,
                         headlineFontFamily = fonts.headline,
                     ) {
-                        windowTheme()
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -404,6 +407,7 @@ fun App(
                         ) {
                             YaSpinner(color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled)
                         }
+                        windowControls?.invoke(false)
                     }
                 }
 
@@ -414,13 +418,13 @@ fun App(
                         bodyFontFamily = fonts.body,
                         headlineFontFamily = fonts.headline,
                     ) {
-                        windowTheme()
                         LoginScreen(
                             state = state,
                             onStartDeviceFlow = authController::startDeviceFlow,
                             onCancelDeviceFlow = authController::cancelDeviceFlow,
                             onOpenVerificationUrl = authController::openVerificationPage,
                         )
+                        windowControls?.invoke(false)
                     }
                 }
 
@@ -533,7 +537,6 @@ fun App(
                         bodyFontFamily = fonts.body,
                         headlineFontFamily = fonts.headline,
                     ) {
-                        windowTheme()
                         Box(modifier = Modifier.fillMaxSize()) {
                             AppShell(
                                 state = uiState,
@@ -580,6 +583,7 @@ fun App(
                                 )
                             }
                         }
+                        windowControls?.invoke(!uiState.player.fullscreenOpen && !uiState.showOnboarding)
                     }
                     }
                     }

@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,6 +106,11 @@ internal class MouseNavDebounce(
         return true
     }
 }
+
+internal val WINDOW_CONTROLS_HEIGHT = 38.dp
+internal val DESKTOP_LAYOUT_MIN_WIDTH = 680.dp
+internal val DESKTOP_NAVBAR_WIDTH = 204.dp
+internal val LocalWindowControlsHeight = staticCompositionLocalOf { 0.dp }
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
@@ -393,7 +399,8 @@ fun AppShell(
                 },
     ) {
         val shellWidth = maxWidth
-        val narrow = shellWidth < 680.dp
+        val narrow = shellWidth < DESKTOP_LAYOUT_MIN_WIDTH
+        val windowTop = LocalWindowControlsHeight.current
 
         CompositionLocalProvider(LocalIsMobileLayout provides narrow) {
         if (narrow) {
@@ -402,7 +409,7 @@ fun AppShell(
             val safePadding = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
             val showBottomBar = !state.route.isSettingsDestination()
             val showMiniPlayer = showBottomBar && state.route !is AppRoute.Wave
-            val topOverlayPadding = MOBILE_TOP_BAR_HEIGHT + safePadding.calculateTopPadding()
+            val topOverlayPadding = MOBILE_TOP_BAR_HEIGHT + safePadding.calculateTopPadding() + windowTop
             val bottomOverlayPadding = (if (showBottomBar) 60.dp else 0.dp) +
                 (if (showMiniPlayer) 68.dp else 0.dp) + safePadding.calculateBottomPadding()
             val canHandleMobileBack = state.activeModal != null ||
@@ -476,7 +483,7 @@ fun AppShell(
                     }
 
                     if (!state.player.fullscreenOpen) {
-                        Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                        Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = windowTop)) {
                             MobileTopBar(
                                 state = state,
                                 controller = mobileTopBarController,
@@ -591,6 +598,7 @@ fun AppShell(
                                             .clip(frameShape)
                                             .background(colors.backgroundColorPrimaryEnabledContent)
                                             .border(1.dp, colors.outlineColorPrimaryDisabled, frameShape)
+                                            .padding(top = windowTop)
                                     },
                                 ),
                         ) {
@@ -607,9 +615,9 @@ fun AppShell(
                                 .fillMaxHeight()
                                 .then(
                                     if (isWave) {
-                                        Modifier.padding(top = 8.dp, end = 12.dp, bottom = 12.dp)
+                                        Modifier.padding(top = 8.dp + windowTop, end = 12.dp, bottom = 12.dp)
                                     } else {
-                                        Modifier
+                                        Modifier.padding(top = windowTop)
                                     },
                                 )
                                 .width(if (shellWidth < 1100.dp) 310.dp else 356.dp),
@@ -780,6 +788,7 @@ fun AppShell(
                         .fillMaxSize()
                         .background(Color.Black.copy(alpha = 0.5f))
                         .safeDrawingPadding()
+                        .padding(top = windowTop)
                         .padding(12.dp),
                 ) {
                     TrackInfoSidePanel(
@@ -863,7 +872,7 @@ fun AppShell(
             client = store.api.client,
             visibleWhen = state.activeModal == null && !state.player.fullscreenOpen,
             narrow = narrow,
-            modifier = Modifier.align(if (narrow) Alignment.TopCenter else Alignment.TopEnd),
+            modifier = Modifier.align(if (narrow) Alignment.TopCenter else Alignment.TopEnd).padding(top = windowTop),
         )
 
         var lastToast by remember { mutableStateOf(state.toast) }

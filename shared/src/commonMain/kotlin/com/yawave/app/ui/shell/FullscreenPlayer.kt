@@ -364,8 +364,9 @@ fun FullscreenPlayer(
         }
 
         val containerMaxWidth = maxWidth
-        val containerMaxHeight = maxHeight
-        Box(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
+        val windowTop = LocalWindowControlsHeight.current
+        val containerMaxHeight = (maxHeight - windowTop).coerceAtLeast(0.dp)
+        Box(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(top = windowTop)) {
             if (narrow) {
                 MobileFullscreenPlayerView(
                     player = player,

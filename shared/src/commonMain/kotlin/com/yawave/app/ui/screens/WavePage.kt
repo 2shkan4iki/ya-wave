@@ -142,6 +142,7 @@ import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.localizeWaveText
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.LocalWindowControlsHeight
 import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.shell.horizontalTrackSwipe
 import com.yawave.app.ui.shell.isPrimaryPointerPress
@@ -363,12 +364,16 @@ internal data class WaveDesktopLayout(
     val auraCenterY: Float,
 )
 
-internal fun computeWaveDesktopLayout(maxHeight: Dp, canPinWave: Boolean): WaveDesktopLayout {
+internal fun computeWaveDesktopLayout(
+    maxHeight: Dp,
+    canPinWave: Boolean,
+    windowTop: Dp = 0.dp,
+): WaveDesktopLayout {
     val wh = maxHeight + 20.dp
     val dpShift = maxOf(wh - 248.dp, minOf(wh - 200.dp, 600.dp)) - 600.dp
     val dbShift = maxOf(wh / 2f - 458.dp, minOf(wh / 2f - 442.dp, (-42).dp)) + 42.dp
     val auraCenterY = if (maxHeight > 0.dp) ((284.dp + dbShift) / maxHeight).coerceIn(0.25f, 0.65f) else 0.42f
-    val defaultHeaderY = if (canPinWave) 24.dp else 38.dp
+    val defaultHeaderY = maxOf(windowTop + 4.dp, if (canPinWave) 24.dp else 38.dp)
     val defaultTitleTop = if (canPinWave) 84.dp else 98.dp
     val defaultCoverY = (384.dp + dpShift).coerceAtLeast(defaultTitleTop + 96.dp)
     val defaultPillY = defaultCoverY + 112.dp
@@ -391,7 +396,7 @@ internal fun computeWaveDesktopLayout(maxHeight: Dp, canPinWave: Boolean): WaveD
         )
     }
 
-    val headerY = if (maxHeight < 480.dp) 12.dp else 20.dp
+    val headerY = maxOf(windowTop + 4.dp, if (maxHeight < 480.dp) 12.dp else 20.dp)
     val tuneY = (maxHeight - bottomMargin - tunePillHeight).coerceAtLeast(180.dp)
     val transportGap = if (maxHeight < 480.dp) 10.dp else 18.dp
     val transportY = (tuneY - 64.dp - transportGap).coerceAtLeast(108.dp)
@@ -1215,7 +1220,7 @@ fun WavePage(
         // Desktop: Exact yamusic-rs vertical layout formulas with responsive compression so buttons never disappear
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val pageWidth = maxWidth
-            val layout = computeWaveDesktopLayout(maxHeight = maxHeight, canPinWave = canPinWave)
+            val layout = computeWaveDesktopLayout(maxHeight, canPinWave, LocalWindowControlsHeight.current)
 
             val wheelWeight = when {
                 pageWidth < 520.dp -> 0.26f

@@ -146,7 +146,7 @@ fun DesktopNavbar(
     val strings = LocalStrings.current
 
     val width by animateDpAsState(
-        targetValue = if (collapsed) 72.dp else 204.dp,
+        targetValue = if (collapsed) 72.dp else DESKTOP_NAVBAR_WIDTH,
         animationSpec = tween(durationMillis = 150),
     )
     var sidebarHovered by remember { mutableStateOf(false) }
