@@ -155,15 +155,12 @@ fun SettingsPage(
             onClick = { store.setAddToEnd(!state.addToEnd) },
         )
 
-        SettingItemRow(
-            title = strings.settingsClearCache,
-            onClick = store::clearCache,
-        )
-
-        SettingItemRow(
-            title = strings.hotkeys,
-            onClick = { store.openModal(ActiveModal.Shortcuts) },
-        )
+        if (remember { !getPlatform().isMobile }) {
+            SettingItemRow(
+                title = strings.hotkeys,
+                onClick = { store.openModal(ActiveModal.Shortcuts) },
+            )
+        }
 
         SettingItemRow(
             title = strings.settingsNetwork,
