@@ -18,6 +18,7 @@ import com.yawave.app.network.OfflineLyricsData
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
+import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.YnisonApi
 import com.yawave.app.network.YnisonPlaying
@@ -235,6 +236,7 @@ class AppStore(
         OfflineReserveRuntime(uid, api, this.scope, offlineWaveStorage,
             canRun = { !released && !_state.value.offlineMode && _state.value.networkAvailable && activeDownloadJobs.isEmpty() && offlineDownloadQueue.isEmpty() },
             isAccountActive = { !released && _state.value.uid == uid },
+            isManualDownloadActive = { activeDownloadJobs.isNotEmpty() || offlineDownloadQueue.isNotEmpty() },
             onCatalogChanged = {
                 refreshOfflineDownloads()
                 _state.value.player.currentTrack?.id?.let(::maybeSwitchCurrentTrackToOfflineFile)
@@ -278,6 +280,7 @@ class AppStore(
     private var activeAudioGen: Long = -1L
     private var trackEndedHandledForGen: Long = -1L
     private var crossfadeTriggeredForGen: Long = -1L
+    private var crossfadeActiveUntilMs: Long = 0L
     private var trailerLimitHandledForGen: Long = -1L
     private var sloplessCheckJob: Job? = null
     private var sleepTimerJob: Job? = null
@@ -434,6 +437,7 @@ class AppStore(
         notifyOfflineDownloadBridge(isActive = false, force = true)
         persistSettingsNow()
         clearPreloadedNext()
+        crossfadeActiveUntilMs = 0L
         remainingUncensoredUrls.clear()
         activeUncensoredUrl = null
         audioPlayer?.stop()
@@ -1716,6 +1720,7 @@ class AppStore(
         wavePlayJob?.cancel()
         waveMoreJob?.cancel()
         clearPreloadedNext()
+        crossfadeActiveUntilMs = 0L
         stopUnavailablePlayback()
         _state.update {
             it.copy(
@@ -2185,6 +2190,20 @@ class AppStore(
             clearPreloadedNext()
             return
         }
+        if (!st.offlineMode &&
+            st.networkAvailable &&
+            !st.player.trailerMode &&
+            isAutoDownloadEnabled(st) &&
+            isTrackLiked(nextTrack.id, st.likedTrackIds) &&
+            !OfflineMusicStore.isDownloaded(nextTrack.id, st.uid)
+        ) {
+            enqueueTrackDownload(
+                track = nextTrack,
+                automatic = true,
+                prioritize = false,
+                owner = likedAutoDownloadOwner(st),
+            )
+        }
         val existing = preloadedNext
         if (existing != null &&
             existing.trackId == nextTrack.id &&
@@ -2356,15 +2375,21 @@ class AppStore(
         pendingSeekSec = startPositionSec.takeIf { it > 0f }
         streamLoadJob?.cancel()
         val preloadHit = consumeMatchingPreload(track.id)
-        if (preloadHit == null) {
+        if (preloadHit == null && !preserveFeedbackState) {
             clearPreloadedNext()
         }
         if (crossfadeSec <= 0f) {
+            crossfadeActiveUntilMs = 0L
             if (preloadHit == null) {
                 audioPlayer?.stop()
             }
             releasePlaybackFiles()
         } else {
+            crossfadeActiveUntilMs = if (_state.value.player.isPlaying) {
+                currentEpochMillis() + (crossfadeSec * 1000f).toLong() + 300L
+            } else {
+                0L
+            }
             activePlaybackFile?.let(outgoingPlaybackFiles::add)
             activePlaybackFile = null
             playbackFileReleaseJob?.cancel()
@@ -2392,9 +2417,15 @@ class AppStore(
             isTrackLiked(track.id, stForAutoDl.likedTrackIds) &&
             !OfflineMusicStore.isDownloaded(track.id, stForAutoDl.uid)
         ) {
-            enqueueTrackDownload(track, automatic = true, prioritize = true)
+            enqueueTrackDownload(
+                track = track,
+                automatic = true,
+                prioritize = true,
+                owner = likedAutoDownloadOwner(stForAutoDl),
+            )
         }
         streamLoadJob = scope.launch {
+            var stoppedForSwitch = crossfadeSec > 0f || preloadHit == null
             val offlinePath = OfflineMusicStore.acquireTrack(track.id, _state.value.uid)
             val localReplacementPath = com.yawave.app.network.LocalAudioReplacements.localAudioPath(track.id)
             if (offlinePath != null && (_state.value.offlineMode ||
@@ -2497,6 +2528,10 @@ class AppStore(
                     expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
                 }
                 return@launch
+            }
+            if (!stoppedForSwitch) {
+                audioPlayer?.stop()
+                stoppedForSwitch = true
             }
             val uncensoredUrls = if (_state.value.uncensoredTracks) {
                 runCatching { com.yawave.app.network.FckCensorService.ensureLoaded(api.client) }
@@ -2832,6 +2867,7 @@ class AppStore(
         tickerJob?.cancel()
         updateListenedTime(false)
         clearPreloadedNext()
+        crossfadeActiveUntilMs = 0L
         remainingUncensoredUrls.clear()
         activeUncensoredUrl = null
         audioPlayer?.stop()
@@ -3328,10 +3364,21 @@ class AppStore(
         return "$countText • $mbText"
     }
 
-    private data class OfflineDownloadRequest(val track: Track, var automatic: Boolean = false)
+    private data class OfflineDownloadRequest(
+        val track: Track,
+        var automatic: Boolean = false,
+        var owner: OfflineTrackOwner = if (automatic) OfflineTrackOwner.AutoWave else OfflineTrackOwner.Manual,
+    )
 
     private fun isAutoDownloadEnabled(st: AppUiState = _state.value): Boolean =
         st.autoDownloadListened || st.offlineWaveSettings.autoLikesEnabled
+
+    private fun likedAutoDownloadOwner(st: AppUiState = _state.value): OfflineTrackOwner =
+        if (st.offlineWaveSettings.autoLikesEnabled && !st.autoDownloadListened) {
+            OfflineTrackOwner.AutoLikes
+        } else {
+            OfflineTrackOwner.AutoWave
+        }
 
     private fun isTrackLiked(trackId: String, likedIds: Set<String>): Boolean =
         trackId in likedIds || trackId.substringBefore(':') in likedIds
@@ -3348,6 +3395,7 @@ class AppStore(
                 track = track,
                 automatic = true,
                 prioritize = (st.player.currentTrack?.id == track.id),
+                owner = likedAutoDownloadOwner(st),
             )
         }
     }
@@ -3504,22 +3552,29 @@ class AppStore(
             .filter { it.automatic && it.track.id in trackIds }
         promoted.forEach {
             it.automatic = false
+            it.owner = OfflineTrackOwner.Manual
             offlineBatchHasManualDownloads = true
         }
         if (promoted.isNotEmpty()) persistPendingDownloadQueue()
         OfflineMusicStore.loadIndex().filter { it.id in trackIds && it.isAutoDownloaded }.forEach {
-            OfflineMusicStore.addOwner(it.id, com.yawave.app.network.OfflineTrackOwner.Manual, it.accountUid)
+            OfflineMusicStore.addOwner(it.id, OfflineTrackOwner.Manual, it.accountUid)
         }
     }
 
     fun downloadTrack(track: Track) = enqueueTrackDownload(track, automatic = false)
 
-    private fun enqueueTrackDownload(track: Track, automatic: Boolean, prioritize: Boolean = false) {
+    private fun enqueueTrackDownload(
+        track: Track,
+        automatic: Boolean,
+        prioritize: Boolean = false,
+        owner: OfflineTrackOwner = if (automatic) OfflineTrackOwner.AutoWave else OfflineTrackOwner.Manual,
+    ) {
         val trackId = track.id
         if (trackId.isBlank()) return
         if (!automatic) markDownloadsManual(setOf(trackId))
         if (OfflineMusicStore.isDownloaded(trackId, _state.value.uid)) {
-            if (!automatic) OfflineMusicStore.addOwner(trackId, com.yawave.app.network.OfflineTrackOwner.Manual, _state.value.uid)
+            val ownerToAdd = if (!automatic) OfflineTrackOwner.Manual else owner
+            OfflineMusicStore.addOwner(trackId, ownerToAdd, _state.value.uid)
             refreshOfflineDownloads()
             if (!automatic) showToast(strings.offlineSavedToast)
             return
@@ -3529,13 +3584,17 @@ class AppStore(
         }
         val existingIdx = offlineDownloadQueue.indexOfFirst { it.track.id == trackId }
         if (existingIdx >= 0) {
+            val existing = offlineDownloadQueue[existingIdx]
+            if (existing.automatic && owner == OfflineTrackOwner.AutoLikes) {
+                existing.owner = owner
+            }
             if (prioritize && existingIdx > 0) {
-                val existing = offlineDownloadQueue.removeAt(existingIdx)
+                offlineDownloadQueue.removeAt(existingIdx)
                 offlineDownloadQueue.addFirst(existing)
             }
             return
         }
-        val req = OfflineDownloadRequest(track, automatic)
+        val req = OfflineDownloadRequest(track, automatic, owner)
         if (prioritize) {
             offlineDownloadQueue.addFirst(req)
         } else {
@@ -3600,7 +3659,8 @@ class AppStore(
                 if (request.automatic && (!isAutoDownloadEnabled(_state.value) || _state.value.offlineMode || !_state.value.networkAvailable)) continue
                 if (track.id.isBlank() || track.id in activeDownloadJobs) continue
                 if (OfflineMusicStore.isDownloaded(track.id, _state.value.uid)) {
-                    OfflineMusicStore.addOwner(track.id, com.yawave.app.network.OfflineTrackOwner.Manual, _state.value.uid)
+                    val ownerToAdd = if (!request.automatic) OfflineTrackOwner.Manual else request.owner
+                    OfflineMusicStore.addOwner(track.id, ownerToAdd, _state.value.uid)
                     refreshOfflineDownloads()
                     continue
                 }
@@ -3746,6 +3806,9 @@ class AppStore(
 
     fun removeDownloadedTrack(trackId: String) {
         if (trackId.isBlank()) return
+        if (preloadedNext?.trackId == trackId || preloadNextJob?.isActive == true) {
+            clearPreloadedNext()
+        }
         offlineReserve?.removePending(trackId)
         val removedFromQueue = offlineDownloadQueue.removeAll { it.track.id == trackId }
         val cancelledJob = activeDownloadJobs.remove(trackId)?.also { it.cancel() } != null
@@ -3779,6 +3842,7 @@ class AppStore(
     }
 
     fun clearOfflineDownloads() {
+        clearPreloadedNext()
         offlineReserve?.clearPending()
         val jobsToCancel = activeDownloadJobs.values.toList()
         activeDownloadJobs.clear()
@@ -3814,7 +3878,17 @@ class AppStore(
         if (cur.id != downloadedTrackId || p.trailerMode || activePlaybackFile != null || p.formatLabel == "OFFLINE") return
         if (com.yawave.app.network.LocalAudioReplacements.localAudioPath(cur.id) != null) return
         if (!OfflineMusicStore.isDownloaded(cur.id, st.uid)) return
-        val currentPos = audioPlayer?.state?.value?.positionSec?.takeIf { it >= 0f } ?: p.positionSec
+        val audio = audioPlayer?.state?.value
+        if (currentEpochMillis() < crossfadeActiveUntilMs) return
+        if (audio?.status == PlaybackStatus.Ended) return
+        val isPaused = !p.isPlaying
+        val isStalledOrLoading = audio != null && (
+            audio.status == PlaybackStatus.Loading ||
+            audio.status == PlaybackStatus.Error ||
+            audio.buffering
+        )
+        if (!isPaused && !isStalledOrLoading) return
+        val currentPos = audio?.positionSec?.takeIf { it >= 0f } ?: p.positionSec
         startTrackPlayback(
             track = cur,
             startPositionSec = currentPos,
@@ -3925,9 +3999,9 @@ class AppStore(
             savedAtMs = currentEpochMillis(),
             isAutoDownloaded = request.automatic,
             lyrics = lyrics,
-        )
+        ).withOwners(setOf(request.owner)).copy(accountUid = _state.value.uid)
         currentCoroutineContext().ensureActive()
-        val localPath = OfflineMusicStore.saveTrack(meta.copy(accountUid = _state.value.uid), bytes).getOrThrow()
+        val localPath = OfflineMusicStore.saveTrack(meta, bytes).getOrThrow()
         coverBytes?.let { OfflineMusicStore.saveArtwork(OfflineArtwork.trackKey(track.id), it) }
         artistBytes.forEach { (artistId, artwork) ->
             artwork?.let { OfflineMusicStore.saveArtwork(OfflineArtwork.artistKey(artistId), it) }

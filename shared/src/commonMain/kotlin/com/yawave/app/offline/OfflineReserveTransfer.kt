@@ -67,7 +67,7 @@ internal suspend fun downloadOfflineReserveTrack(
     }
 
     currentCoroutineContext().ensureActive()
-    val file = withContext(NonCancellable) { stagingFile() }
+    var file = withContext(NonCancellable) { stagingFile() }
     var succeeded = false
     try {
         currentCoroutineContext().ensureActive()
@@ -77,6 +77,25 @@ internal suspend fun downloadOfflineReserveTrack(
         val chunk = ByteArray(32 * 1024)
         var lastError: Throwable? = null
         var completed = false
+
+        suspend fun resetStagingFile() {
+            withContext(NonCancellable) {
+                val previous = file
+                val next = stagingFile()
+                if (next === previous) {
+                    error("Staging file factory returned an already-open instance")
+                }
+                file = next
+                try {
+                    previous.close()
+                } finally {
+                    previous.delete()
+                }
+            }
+            size = 0L
+            expectedTotalLength = -1L
+            prefix.clear()
+        }
 
         for (currentUrl in candidateUrls) {
             var urlAttempt = 0
@@ -107,11 +126,16 @@ internal suspend fun downloadOfflineReserveTrack(
                             requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
                         }
                     }.execute { response ->
-                        if (response.status == HttpStatusCode.RequestedRangeNotSatisfiable &&
-                            size > 0L && expectedTotalLength > 0L && size >= expectedTotalLength
-                        ) {
-                            completedBy416 = true
-                            return@execute
+                        if (response.status == HttpStatusCode.RequestedRangeNotSatisfiable) {
+                            if (size > 0L && expectedTotalLength > 0L && size >= expectedTotalLength) {
+                                completedBy416 = true
+                                return@execute
+                            }
+                            if (size > 0L) {
+                                nonRetryableStatus = true
+                                resetStagingFile()
+                                error("Audio HTTP 416")
+                            }
                         }
                         if (!response.status.isSuccess()) {
                             val code = response.status.value
@@ -121,27 +145,34 @@ internal suspend fun downloadOfflineReserveTrack(
                             error("Audio HTTP $code")
                         }
                         if (size > 0L) {
-                            if (response.status != HttpStatusCode.PartialContent) {
+                            if (response.status == HttpStatusCode.PartialContent) {
+                                val range = YaMusicApi.parseContentRange(response.headers[HttpHeaders.ContentRange])
+                                if (range != null) {
+                                    if (range.total > 0L && expectedTotalLength > 0L && range.total != expectedTotalLength) {
+                                        nonRetryableStatus = true
+                                        resetStagingFile()
+                                        error("Audio Content-Range total mismatch: ${range.total} != $expectedTotalLength")
+                                    }
+                                    if (range.start != size) {
+                                        nonRetryableStatus = true
+                                        resetStagingFile()
+                                        error("Audio Content-Range start mismatch: ${range.start} != $size")
+                                    }
+                                    if (expectedTotalLength <= 0L && range.total > 0L) {
+                                        expectedTotalLength = range.total
+                                    }
+                                } else if (expectedTotalLength <= 0L) {
+                                    response.contentLength()?.takeIf { it > 0L }?.let { rem ->
+                                        expectedTotalLength = size + rem
+                                    }
+                                }
+                            } else if (response.status == HttpStatusCode.OK) {
+                                // Server ignored Range (returned 200 OK): restart cleanly from byte 0.
+                                resetStagingFile()
+                                expectedTotalLength = response.contentLength() ?: -1L
+                            } else {
                                 nonRetryableStatus = true
                                 error("Incomplete audio download: server ignored Range (HTTP ${response.status.value})")
-                            }
-                            val range = YaMusicApi.parseContentRange(response.headers[HttpHeaders.ContentRange])
-                            if (range != null) {
-                                if (range.total > 0L && expectedTotalLength > 0L && range.total != expectedTotalLength) {
-                                    nonRetryableStatus = true
-                                    error("Audio Content-Range total mismatch: ${range.total} != $expectedTotalLength")
-                                }
-                                if (range.start != size) {
-                                    nonRetryableStatus = true
-                                    error("Audio Content-Range start mismatch: ${range.start} != $size")
-                                }
-                                if (expectedTotalLength <= 0L && range.total > 0L) {
-                                    expectedTotalLength = range.total
-                                }
-                            } else if (expectedTotalLength <= 0L) {
-                                response.contentLength()?.takeIf { it > 0L }?.let { rem ->
-                                    expectedTotalLength = size + rem
-                                }
                             }
                         } else {
                             expectedTotalLength = response.contentLength() ?: -1L

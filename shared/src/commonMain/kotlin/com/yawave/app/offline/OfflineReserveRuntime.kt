@@ -33,6 +33,7 @@ class OfflineReserveRuntime(
     progress: (Track?, Float) -> Unit = { _, _ -> },
     catalog: OfflineReserveCatalog = PlatformOfflineReserveCatalog(uid),
     downloader: (suspend (Track, OfflineTrackOwner) -> OfflineReserveDownload)? = null,
+    private val isManualDownloadActive: () -> Boolean = { false },
 ) {
     @Volatile private var closed = false
     private var loop: Job? = null
@@ -47,7 +48,7 @@ class OfflineReserveRuntime(
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val bridgeReporter = OfflineReserveDownloadBridgeReporter(
         canEmitProgress = { !closed && canRun() },
-        canEmitEnd = { canRun() },
+        canEmitEnd = { !isManualDownloadActive() },
     )
     private val coordinator = OfflineReserveCoordinator(
         uid = uid, store = store, catalog = catalog,

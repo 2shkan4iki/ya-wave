@@ -7,6 +7,7 @@ import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.getPlatform
 import com.yawave.app.network.FckCensorService
 import com.yawave.app.network.OfflineMusicStore
+import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
@@ -114,6 +115,10 @@ class PreloadAndAutoDownloadTest {
         fun emitPosition(sec: Float) {
             _state.update { it.copy(positionSec = sec) }
         }
+
+        fun emitBuffering(buffering: Boolean, status: PlaybackStatus = _state.value.status) {
+            _state.update { it.copy(status = status, buffering = buffering) }
+        }
     }
 
     private fun sampleTrack(id: String): Track = Track(
@@ -211,7 +216,7 @@ class PreloadAndAutoDownloadTest {
     }
 
     @Test
-    fun likedTrackPlaybackAutoDownloadsImmediatelyAndHotSwitchesToOfflinePreservingState() = runTest {
+    fun likedTrackPlaybackAutoDownloadsWithoutInterruptingSmoothPlayback() = runTest {
         val uidNum = 900_000L + (currentEpochMillis() % 100_000L)
         val uid = uidNum.toString()
         val downloadGate = CompletableDeferred<Unit>()
@@ -274,18 +279,184 @@ class PreloadAndAutoDownloadTest {
             runCurrent()
             assertEquals(42.5f, store.state.value.player.positionSec)
 
-            // Finish download; active playback must hot-switch to the local OFFLINE file at 42.5s.
+            // Finish download while smoothly playing; must NOT reload/interrupt active playback (zero hiccup).
             downloadGate.complete(Unit)
             runCurrent()
 
             if (!getPlatform().isAndroid) {
                 assertTrue(OfflineMusicStore.isDownloaded("201", uid))
-                assertEquals("OFFLINE", store.state.value.player.formatLabel)
+                val meta = OfflineMusicStore.loadIndex(uid).first { it.id == "201" }
+                assertEquals(setOf(OfflineTrackOwner.AutoLikes), meta.owners)
+                assertEquals(1, fake.loadedUrls.size)
                 assertTrue(store.state.value.player.isPlaying)
                 assertEquals(42.5f, store.state.value.player.positionSec)
+
+                // Replaying/selecting the track afterwards uses the local OFFLINE file directly.
+                store.playQueue(listOf(likedTrack), 0)
+                runCurrent()
+                assertEquals("OFFLINE", store.state.value.player.formatLabel)
                 assertEquals(2, fake.loadedUrls.size)
                 assertFalse(fake.loadedUrls.last().startsWith("http"))
-                assertEquals(42.5f, fake.seeks.last())
+            }
+        } finally {
+            store.release()
+            OfflineMusicStore.clearAccount(uid)
+            api.close()
+        }
+    }
+
+    @Test
+    fun stalledPlaybackSwitchesToOfflineOnceDownloadCompletes() = runTest {
+        val uidNum = 850_000L + (currentEpochMillis() % 100_000L)
+        val uid = uidNum.toString()
+        val downloadGate = CompletableDeferred<Unit>()
+        val audioPayload = fakeMp3Bytes()
+
+        val engine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { req ->
+                val url = req.url.toString()
+                when {
+                    req.url.encodedPath.endsWith("/get-file-info") -> {
+                        val trackId = req.url.parameters["trackId"] ?: "0"
+                        respond(
+                            """{"result":{"downloadInfo":{"trackId":"$trackId","codec":"mp3","url":"https://cdn.example/track-$trackId.mp3"}}}""",
+                            HttpStatusCode.OK,
+                            headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    url == "https://cdn.example/track-302.mp3" -> {
+                        downloadGate.await()
+                        respond(
+                            content = audioPayload,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(
+                                HttpHeaders.ContentType to listOf("audio/mpeg"),
+                                HttpHeaders.ContentLength to listOf(audioPayload.size.toString()),
+                            ),
+                        )
+                    }
+                    else -> respond("""{"result":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine)).apply { quality = 1 }
+        val fake = FakeAudioPlayer()
+        val waveStore = InMemoryOfflineWaveStore()
+        waveStore.update(uid) { it.copy(settings = OfflineWaveSettings(autoLikesEnabled = true)) }
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(account = AccountInfo(uid = uidNum)),
+            audioPlayer = fake,
+            offlineWaveStorage = waveStore,
+            offlineReactionStorage = InMemoryOfflineReactionStorage(),
+        )
+        try {
+            val likedTrack = sampleTrack("302")
+            store.setAutoLikedDownloads(true)
+            runCurrent()
+            store._state.update { it.copy(likedTrackIds = setOf("302")) }
+
+            store.playQueue(listOf(likedTrack), 0)
+            runCurrent()
+            assertEquals(listOf("https://cdn.example/track-302.mp3"), fake.loadedUrls)
+            assertTrue("302" in store.state.value.downloadingTrackIds)
+
+            fake.emitPosition(21f)
+            fake.emitBuffering(buffering = true, status = PlaybackStatus.Loading)
+            runCurrent()
+
+            downloadGate.complete(Unit)
+            runCurrent()
+
+            if (!getPlatform().isAndroid) {
+                assertTrue(OfflineMusicStore.isDownloaded("302", uid))
+                assertEquals("OFFLINE", store.state.value.player.formatLabel)
+                assertTrue(store.state.value.player.isPlaying)
+                assertEquals(21f, store.state.value.player.positionSec)
+                assertEquals(2, fake.loadedUrls.size)
+                assertFalse(fake.loadedUrls.last().startsWith("http"))
+                assertEquals(21f, fake.seeks.last())
+            }
+        } finally {
+            store.release()
+            OfflineMusicStore.clearAccount(uid)
+            api.close()
+        }
+    }
+
+    @Test
+    fun preloadingUpcomingLikedTrackStartsAutoDownload() = runTest {
+        val uidNum = 860_000L + (currentEpochMillis() % 100_000L)
+        val uid = uidNum.toString()
+        val downloadGate = CompletableDeferred<Unit>()
+        val audioPayload = fakeMp3Bytes()
+
+        val engine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { req ->
+                val url = req.url.toString()
+                when {
+                    req.url.encodedPath.endsWith("/get-file-info") -> {
+                        val trackId = req.url.parameters["trackId"] ?: "0"
+                        respond(
+                            """{"result":{"downloadInfo":{"trackId":"$trackId","codec":"mp3","url":"https://cdn.example/track-$trackId.mp3"}}}""",
+                            HttpStatusCode.OK,
+                            headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    url == "https://cdn.example/track-502.mp3" -> {
+                        downloadGate.await()
+                        respond(
+                            content = audioPayload,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(
+                                HttpHeaders.ContentType to listOf("audio/mpeg"),
+                                HttpHeaders.ContentLength to listOf(audioPayload.size.toString()),
+                            ),
+                        )
+                    }
+                    else -> respond("""{"result":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine)).apply { quality = 1 }
+        val fake = FakeAudioPlayer()
+        val waveStore = InMemoryOfflineWaveStore()
+        waveStore.update(uid) { it.copy(settings = OfflineWaveSettings(autoLikesEnabled = true)) }
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(account = AccountInfo(uid = uidNum)),
+            audioPlayer = fake,
+            offlineWaveStorage = waveStore,
+            offlineReactionStorage = InMemoryOfflineReactionStorage(),
+        )
+        try {
+            store.setAutoLikedDownloads(true)
+            runCurrent()
+            store._state.update { it.copy(likedTrackIds = setOf("502")) }
+
+            val queue = listOf(sampleTrack("501"), sampleTrack("502"))
+            store.playQueue(queue, 0)
+            runCurrent()
+
+            // Preload scheduling for upcoming liked track 502 must enqueue its auto-download immediately.
+            assertTrue("502" in store.state.value.downloadingTrackIds)
+
+            downloadGate.complete(Unit)
+            runCurrent()
+
+            if (!getPlatform().isAndroid) {
+                assertTrue(OfflineMusicStore.isDownloaded("502", uid))
+                val meta = OfflineMusicStore.loadIndex(uid).first { it.id == "502" }
+                assertEquals(setOf(OfflineTrackOwner.AutoLikes), meta.owners)
+
+                store.nextTrack()
+                runCurrent()
+                assertEquals("OFFLINE", store.state.value.player.formatLabel)
+                assertFalse(fake.loadedUrls.last().startsWith("http"))
             }
         } finally {
             store.release()

@@ -168,6 +168,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
     private var preloadedUrl: String? = null
 
     private val shutdownHook = Thread {
+        runCatching { finishOutgoingCrossfade() }
         runCatching { destroyProcess() }
     }
 
@@ -350,7 +351,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             val thread = Thread({
                 val steps = (fadeSec * 20f).toInt().coerceIn(10, 240)
                 val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
-                var bassRestored = !djMode
+                val bassRestored = AtomicBoolean(!djMode)
                 for (step in 1..steps) {
                     while ((fadeInPaused || !desiredPlaying) && !released.get() && fadeInGen == myFadeGen) {
                         runCatching { Thread.sleep(40L) }
@@ -378,12 +379,11 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                         p.coerceIn(0.01f, 1f)
                     }
                     fadeInGainFactor = factor
-                    val restoreBassNow = !bassRestored && p >= 0.48f
-                    if (restoreBassNow) bassRestored = true
                     commandExecutor.execute {
                         if (released.get() || writer == null || fadeInGen != myFadeGen || fadeInPaused || !desiredPlaying) return@execute
                         applyGainLocked()
-                        if (restoreBassNow) {
+                        if (!bassRestored.get() && activeExtraFilter != null && p >= 0.48f) {
+                            bassRestored.set(true)
                             applyEqLocked()
                         }
                     }

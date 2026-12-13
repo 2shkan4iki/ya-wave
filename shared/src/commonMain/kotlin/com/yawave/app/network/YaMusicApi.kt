@@ -128,6 +128,7 @@ class YaMusicApi(
             val start = rangePart.substring(0, dashIdx).trim().toLongOrNull() ?: return null
             val end = rangePart.substring(dashIdx + 1).trim().toLongOrNull() ?: return null
             val total = if (totalPart == "*") -1L else totalPart.toLongOrNull() ?: return null
+            if (start < 0L || end < start || (total != -1L && total <= end)) return null
             return ContentRange(start = start, end = end, total = total)
         }
 

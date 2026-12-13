@@ -76,11 +76,13 @@ import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.allowsExternalPlayback
 import platform.AVFoundation.asset
 import platform.AVFoundation.audioMix
+import platform.AVFoundation.automaticallyWaitsToMinimizeStalling
 import platform.AVFoundation.cancelLoading
 import platform.AVFoundation.cancelPendingSeeks
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.duration
+import platform.AVFoundation.loadValuesAsynchronouslyForKeys
 import platform.AVFoundation.mediaType
 import platform.AVFoundation.muted
 import platform.AVFoundation.pause
@@ -160,6 +162,7 @@ internal class IosAudioPlayer : AudioPlayer {
     private var outgoingTempFilePath: String? = null
     private var preloadedUrl: String? = null
     private var preloadedItem: AVPlayerItem? = null
+    private var preloadPlayer: AVPlayer? = null
     private var preloadJob: Job? = null
     private var desiredPlaying: Boolean = false
     private var wasPlayingBeforeInterruption: Boolean = false
@@ -258,6 +261,7 @@ internal class IosAudioPlayer : AudioPlayer {
             preloadedItem = null
             preloadJob?.cancel()
             preloadJob = null
+            preloadPlayer?.replaceCurrentItemWithPlayerItem(null)
         } else {
             clearPreload()
         }
@@ -279,7 +283,9 @@ internal class IosAudioPlayer : AudioPlayer {
         }
 
         OfflineDownloadBridge.isMusicPlaying = autoPlay
-        configureAudioSession()
+        if (autoPlay) {
+            configureAudioSession()
+        }
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
             buffering = autoPlay,
@@ -366,7 +372,9 @@ internal class IosAudioPlayer : AudioPlayer {
             return
         }
         clearItemObservers()
-        configureAudioSession()
+        if (autoPlay || desiredPlaying) {
+            configureAudioSession()
+        }
 
         val item = readyItem ?: createPlayerItem(
             nsUrl = nsUrl,
@@ -726,11 +734,13 @@ internal class IosAudioPlayer : AudioPlayer {
         val isRemote = !isLocalPath && (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
         preloadedUrl = url
         if (!isRemote || hasRecognizedAudioExtension(url)) {
-            preloadedItem = createPlayerItem(
-                nsUrl = nsUrl,
-                userAgent = if (isRemote) userAgent else "",
-                overrideMimeType = null,
-                forwardBufferDurationSec = 10.0,
+            preparePreloadedItem(
+                createPlayerItem(
+                    nsUrl = nsUrl,
+                    userAgent = if (isRemote) userAgent else "",
+                    overrideMimeType = null,
+                    forwardBufferDurationSec = 10.0,
+                ),
             )
             return
         }
@@ -738,20 +748,42 @@ internal class IosAudioPlayer : AudioPlayer {
         preloadJob = scope.launch {
             val probed = probeRemoteFormat(url, userAgent, expectFlac)
             if (!isActive || preloadedUrl != url) return@launch
-            preloadedItem = createPlayerItem(
-                nsUrl = nsUrl,
-                userAgent = userAgent,
-                overrideMimeType = probed?.mimeType,
-                forwardBufferDurationSec = 10.0,
+            preparePreloadedItem(
+                createPlayerItem(
+                    nsUrl = nsUrl,
+                    userAgent = userAgent,
+                    overrideMimeType = probed?.mimeType,
+                    forwardBufferDurationSec = 10.0,
+                ),
             )
             preloadJob = null
         }
     }
 
+    private fun preparePreloadedItem(item: AVPlayerItem) {
+        item.preferredForwardBufferDuration = 10.0
+        item.asset.loadValuesAsynchronouslyForKeys(listOf("playable", "duration"), completionHandler = null)
+        val warmPlayer = preloadPlayer ?: AVPlayer().also {
+            it.muted = true
+            it.automaticallyWaitsToMinimizeStalling = true
+            it.pause()
+            preloadPlayer = it
+        }
+        warmPlayer.muted = true
+        warmPlayer.automaticallyWaitsToMinimizeStalling = true
+        warmPlayer.pause()
+        warmPlayer.replaceCurrentItemWithPlayerItem(item)
+        warmPlayer.pause()
+        preloadedItem = item
+    }
+
     override fun clearPreload() {
         preloadJob?.cancel()
         preloadJob = null
+        preloadPlayer?.pause()
+        preloadPlayer?.replaceCurrentItemWithPlayerItem(null)
         preloadedItem?.let(::evictPlayerItem)
+        preloadPlayer = null
         preloadedUrl = null
         preloadedItem = null
     }
