@@ -16,8 +16,7 @@ internal fun labelWindowsAudioSession() {
     // An unavailable native library or disconnected endpoint must never interrupt playback.
     runCatching {
         val ole = Native.load("ole32", AudioSessionOle32::class.java)
-        val launcher = System.getProperty("jpackage.app-path")?.takeIf { it.endsWith(".exe", ignoreCase = true) }
-        setMixerIdentity(ole, launcher) { receiver, slot, args ->
+        setMixerIdentity(ole, windowsLauncher?.absolutePath) { receiver, slot, args ->
             val address = receiver.getPointer(0).getPointer(slot.toLong() * Native.POINTER_SIZE)
             Function.getFunction(address, Function.ALT_CONVENTION).invokeInt(arrayOf(receiver, *args))
         }

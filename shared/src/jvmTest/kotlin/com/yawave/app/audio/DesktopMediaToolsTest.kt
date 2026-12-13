@@ -22,6 +22,20 @@ class DesktopMediaToolsTest {
     }
 
     @Test
+    fun windowsFindsResourcesBesideLauncherWhenJvmOptionLostUnicode() = withTestDir { root ->
+        val launcher = executable(root, "Моя музыка/YaWave/YaWave.exe")
+        val bundled = executable(launcher.parentFile, "app/resources/ffmpeg/ffmpeg.exe")
+        val external = executable(root, "external/ffmpeg.exe")
+        val tools = DesktopMediaTools(
+            windows = true,
+            resources = root.resolve("??? ??????/YaWave/app/resources").path,
+            path = external.parent,
+            launcher = launcher,
+        )
+        assertEquals(bundled.absolutePath, tools.ffmpeg())
+    }
+
+    @Test
     fun windowsSupportsQuotedPathEntriesAndSkipsMissingOrIncompatibleTools() = withTestDir { root ->
         val external = executable(root, "Program Files/ffmpeg/bin/ffmpeg.exe")
         executable(root, "mpv.exe")
