@@ -615,7 +615,8 @@ internal class MpvAudioPlayer : AudioPlayer {
             "--audio-buffer=0.2",
             "--replaygain=no",
             "--cache=yes",
-            "--demuxer-max-bytes=64MiB",
+            "--demuxer-max-bytes=8MiB",
+            "--demuxer-max-back-bytes=2MiB",
             "--input-ipc-server=$sock",
         )
         if (isLinux) {

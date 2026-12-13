@@ -35,6 +35,16 @@ val desktopPackageVersion: String = run {
 compose.desktop {
     application {
         mainClass = "com.yawave.app.MainKt"
+        jvmArgs += listOf(
+            "-Xms24m",
+            "-Xmx192m",
+            "-XX:+UseG1GC",
+            "-XX:MinHeapFreeRatio=10",
+            "-XX:MaxHeapFreeRatio=25",
+            "-XX:G1PeriodicGCInterval=30000",
+            "-XX:SoftRefLRUPolicyMSPerMB=0",
+            "-XX:+UseStringDeduplication",
+        )
         buildTypes.release.proguard {
             // The optimizer emits unverifiable Okio bytecode; retain shrinking only.
             optimize.set(false)

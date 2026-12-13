@@ -47,18 +47,18 @@ actual fun rememberWaveClipFrame(
                     "-stream_loop", "-1",
                     "-i", videoUrl,
                     "-an", "-sn", "-dn",
-                    "-vf", "scale='min(960,iw)':'min(960,ih)':force_original_aspect_ratio=decrease:flags=lanczos,fps=24",
+                    "-vf", "scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease:flags=lanczos,fps=20",
                     "-f", "image2pipe",
                     "-vcodec", "ppm",
                     "pipe:1",
                 )
                 val proc = ProcessBuilder(cmd).start()
                 process = proc
-                val input = BufferedInputStream(proc.inputStream, 1 shl 18)
+                val input = BufferedInputStream(proc.inputStream, 1 shl 16)
 
                 var rgbBuf = ByteArray(0)
                 var rgbaBuf = ByteArray(0)
-                val frameIntervalMs = 41L
+                val frameIntervalMs = 50L
                 var nextFrameAt = System.currentTimeMillis()
 
                 while (!stopped.get()) {
@@ -74,7 +74,7 @@ actual fun rememberWaveClipFrame(
                     if (rgbLen <= 0 || w > 1920 || h > 1920) break
                     if (rgbBuf.size < rgbLen) rgbBuf = ByteArray(rgbLen)
                     val rgbaLen = w * h * 4
-                    if (rgbaBuf.size < rgbaLen) rgbaBuf = ByteArray(rgbaLen)
+                    if (rgbaBuf.size != rgbaLen) rgbaBuf = ByteArray(rgbaLen)
 
                     readFully(input, rgbBuf, rgbLen)
 
@@ -90,7 +90,7 @@ actual fun rememberWaveClipFrame(
                     }
 
                     val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.OPAQUE)
-                    val skiaImage = Image.makeRaster(info, rgbaBuf.copyOf(rgbaLen), w * 4)
+                    val skiaImage = Image.makeRaster(info, rgbaBuf, w * 4)
                     val bitmap = skiaImage.toComposeImageBitmap()
                     if (!stopped.get()) {
                         frame = bitmap
