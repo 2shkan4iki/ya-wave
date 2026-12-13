@@ -1,9 +1,6 @@
 package com.yawave.app
 
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -94,13 +91,12 @@ fun main(args: Array<String>) {
         val controller = remember {
             DesktopWindowController(windowState, settings.runInBackground, settings.lang, ::exitApplication)
         }
-        var trayAvailable by remember { mutableStateOf(false) }
         DisposableEffect(controller) {
-            trayAvailable = iconImage?.let(controller.tray::install) == true
+            iconImage?.let(controller.tray::install)
             onDispose { controller.tray.dispose() }
         }
         val integrated = remember { usesIntegratedTitleBar() }
-        val requestClose = { controller.requestClose(trayAvailable) }
+        val requestClose = { controller.requestClose() }
         Window(
             onCloseRequest = requestClose,
             decoration = if (integrated) {

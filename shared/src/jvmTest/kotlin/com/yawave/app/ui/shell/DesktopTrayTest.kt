@@ -87,12 +87,13 @@ class DesktopTrayTest {
     }
 
     @Test
-    fun unavailableTrayDoesNotPreventStartupOrCleanup() {
+    fun pendingNativeRegistrationDoesNotEnableHidingAndCanBeDisposedTwice() {
         if (SystemTray.isSupported()) return
         val tray = DesktopTray(onShow = {}, onExit = {})
         tray.bind(null, "ru")
         assertFalse(tray.install(BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB)))
         tray.dispose()
         tray.dispose()
+        assertFalse(tray.isAvailable)
     }
 }

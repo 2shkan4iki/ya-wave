@@ -18,7 +18,11 @@ class DesktopWindowController(
         private set
     var window: Window? = null
     private var store: AppStore? = null
-    val tray = DesktopTray(onShow = ::show, onExit = exit).apply { bind(null, language) }
+    val tray = DesktopTray(
+        onShow = ::show,
+        onExit = exit,
+        onUnavailable = { if (!visible) show() },
+    ).apply { bind(null, language) }
 
     fun bind(store: AppStore?) {
         // Keep the latest preferences on the login screen after logout.
@@ -30,7 +34,7 @@ class DesktopWindowController(
         tray.bind(store, language)
     }
 
-    fun requestClose(trayAvailable: Boolean) {
+    fun requestClose(trayAvailable: Boolean = tray.isAvailable) {
         if (trayAvailable && (store?.state?.value?.runInBackground ?: runInBackground)) {
             visible = false
         } else {

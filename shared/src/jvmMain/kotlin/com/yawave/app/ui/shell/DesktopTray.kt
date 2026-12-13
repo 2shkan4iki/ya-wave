@@ -81,27 +81,65 @@ internal fun DesktopTrayState.menuEntries() = listOf(
 )
 
 /** Owned by the desktop application on the AWT event thread, independently of window visibility. */
-class DesktopTray(private val onShow: () -> Unit, private val onExit: () -> Unit) {
+class DesktopTray(
+    private val onShow: () -> Unit,
+    private val onExit: () -> Unit,
+    private val onUnavailable: () -> Unit = {},
+) {
     private var store: AppStore? = null
     private var language = "ru"
     private var menu: TrayMenu? = null
     private var updates: Job? = null
 
+    private var linux: LinuxTray? = null
+    private var linuxAvailable = false
+    val isAvailable: Boolean get() = menu != null || linuxAvailable
+
     fun install(image: Image): Boolean {
-        if (menu != null) return true
-        return runCatching {
-            if (!SystemTray.isSupported()) return false
-            val tray = SystemTray.getSystemTray()
+        if (menu != null || linux != null) return isAvailable
+        val path = if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            runCatching { parseDbusSessionUnixPath() }.getOrNull()
+        } else null
+        if (path == null || System.getenv("WAYLAND_DISPLAY").isNullOrBlank()) installAwt(image)
+        if (path != null && menu == null) {
+            runCatching {
+                lateinit var backend: LinuxTray
+                backend = LinuxTray(
+                    image, desktopTrayState(store?.state?.value, language),
+                    activate = { action -> EventQueue.invokeLater { if (linux === backend) activate(action) } },
+                    availability = { ready ->
+                        EventQueue.invokeLater {
+                            if (linux === backend) {
+                                val wasAvailable = isAvailable
+                                linuxAvailable = ready
+                                if (ready) removeAwt() else installAwt(image)
+                                if (wasAvailable && !isAvailable) onUnavailable()
+                            }
+                        }
+                    },
+                )
+                linux = backend
+                backend.start(path)
+            }.onFailure { installAwt(image) }
+        }
+        observePlayer()
+        return isAvailable
+    }
+
+    private fun installAwt(image: Image) {
+        if (menu != null) return
+        runCatching {
+            if (!SystemTray.isSupported()) return
             val installed = TrayMenu(image)
             installed.update(desktopTrayState(store?.state?.value, language))
-            tray.add(installed.icon)
+            SystemTray.getSystemTray().add(installed.icon)
             menu = installed
-            observePlayer()
-            true
-        }.getOrElse {
-            dispose()
-            false
         }
+    }
+
+    private fun removeAwt() {
+        menu?.let { runCatching { SystemTray.getSystemTray().remove(it.icon) } }
+        menu = null
     }
 
     fun bind(store: AppStore?, lang: String) {
@@ -113,15 +151,19 @@ class DesktopTray(private val onShow: () -> Unit, private val onExit: () -> Unit
 
     private fun observePlayer() {
         updates?.cancel()
-        val activeMenu = menu ?: return
+        if (menu == null && linux == null) return
+        fun update(state: DesktopTrayState) {
+            menu?.update(state)
+            linux?.update(state)
+        }
         val activeStore = store
         if (activeStore == null) {
-            activeMenu.update(desktopTrayState(null, language))
+            update(desktopTrayState(null, language))
             return
         }
         val edt = Executor(EventQueue::invokeLater).asCoroutineDispatcher()
         updates = CoroutineScope(edt).launch {
-            activeStore.state.map { desktopTrayState(it) }.distinctUntilChanged().collect(activeMenu::update)
+            activeStore.state.map { desktopTrayState(it) }.distinctUntilChanged().collect(::update)
         }
     }
 
@@ -129,8 +171,10 @@ class DesktopTray(private val onShow: () -> Unit, private val onExit: () -> Unit
         updates?.cancel()
         updates = null
         store = null
-        menu?.let { runCatching { SystemTray.getSystemTray().remove(it.icon) } }
-        menu = null
+        removeAwt()
+        linux?.close()
+        linux = null
+        linuxAvailable = false
     }
 
     private fun activate(action: TrayAction) {
