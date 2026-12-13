@@ -1,0 +1,78 @@
+package com.yawave.app.ui.shell
+
+import com.yawave.app.network.model.Track
+import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.PlayerUiState
+import com.yawave.app.ui.state.RepeatMode
+import java.awt.SystemTray
+import java.awt.image.BufferedImage
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class DesktopTrayTest {
+    private val track = Track(id = "1", title = "Свет", artists = "Группа")
+    private val player = PlayerUiState(queue = listOf(track), index = 0, isPlaying = true)
+
+    @Test
+    fun signedOutDisablesPlaybackAndClearsMetadata() {
+        val menu = desktopTrayState(null, "en")
+        assertEquals("YaWave", menu.tooltip)
+        assertEquals("Show window", menu.show)
+        assertEquals("Exit", menu.exit)
+        assertFalse(menu.canPlay)
+        assertFalse(menu.hasTrack)
+        assertFalse(menu.canGoNext)
+    }
+
+    @Test
+    fun playCanStartWaveWhenSignedInWithEmptyQueue() {
+        val menu = desktopTrayState(AppUiState())
+        assertEquals("Играть", menu.playPause)
+        assertTrue(menu.canPlay)
+        assertFalse(menu.hasTrack)
+        assertFalse(menu.canGoNext)
+    }
+
+    @Test
+    fun playerChangesUpdateLabelsWhilePositionTicksLeaveMenuAlone() {
+        val state = AppUiState(player = player, likedTrackIds = setOf(track.id))
+        val menu = desktopTrayState(state)
+        assertEquals("Пауза", menu.playPause)
+        assertEquals("Убрать лайк", menu.like)
+        assertEquals("Не нравится", menu.dislike)
+        assertTrue(menu.tooltip.contains("Группа — Свет"))
+        assertTrue(menu.hasTrack)
+        assertFalse(menu.canGoNext)
+        assertEquals(menu, desktopTrayState(state.copy(player = player.copy(positionSec = 5f))))
+
+        val paused = desktopTrayState(AppUiState(
+            player = player.copy(isPlaying = false), lang = "en", dislikedTrackIds = setOf(track.id),
+        ))
+        assertEquals("Play", paused.playPause)
+        assertEquals("Like", paused.like)
+        assertEquals(com.yawave.app.ui.i18n.EnStrings.removeFromDisliked, paused.dislike)
+    }
+
+    @Test
+    fun nextIsAvailableForQueuedTracksRepeatAndWave() {
+        for (p in listOf(
+            player.copy(queue = listOf(track, track.copy(id = "2"))),
+            player.copy(repeatMode = RepeatMode.All),
+            player.copy(isWaveQueue = true),
+        )) {
+            assertTrue(desktopTrayState(AppUiState(player = p)).canGoNext)
+        }
+    }
+
+    @Test
+    fun unavailableTrayDoesNotPreventStartupOrCleanup() {
+        if (SystemTray.isSupported()) return
+        val tray = DesktopTray(onShow = {}, onExit = {})
+        tray.bind(null, "ru")
+        assertFalse(tray.install(BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB)))
+        tray.dispose()
+        tray.dispose()
+    }
+}
