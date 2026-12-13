@@ -457,6 +457,8 @@ interface AppStrings {
     val settingsPlayerCoverShake: String
     val settingsPlayerCoverShakeDesc: String
     val settingsPlayerPulseSharpness: String
+    val settingsMixTransitionAnimation: String
+    val settingsMixTransitionAnimationDesc: String
     val settingsMyWaveScreenGroup: String
     val settingsWaveLiveAura: String
     val settingsWaveLiveAuraDesc: String

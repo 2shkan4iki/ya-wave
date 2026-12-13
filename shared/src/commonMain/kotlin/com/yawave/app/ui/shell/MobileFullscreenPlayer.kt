@@ -106,6 +106,7 @@ import com.yawave.app.ui.components.YaSwitch
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.state.ActiveMixVisual
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
@@ -301,6 +302,8 @@ internal fun MobileFullscreenPlayerView(
     onFetchArtistBrief: suspend (String) -> ArtistFull?,
     dismissOffsetY: Animatable<Float, *> = remember { Animatable(0f) },
     transitionStartFraction: Float? = null,
+    activeMixVisual: ActiveMixVisual? = null,
+    mixTransitionAnimation: Boolean = true,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -1231,6 +1234,13 @@ internal fun MobileFullscreenPlayerView(
                             coroutineScope.launch { scrollState.animateScrollTo(0) }
                         },
                 ) {
+                MixTransitionOverlay(
+                    activeMix = activeMixVisual,
+                    enabled = mixTransitionAnimation,
+                    isPlaying = player.isPlaying,
+                    surface = MixVisualSurface.MiniBar,
+                    modifier = Modifier.fillMaxSize(),
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxSize()

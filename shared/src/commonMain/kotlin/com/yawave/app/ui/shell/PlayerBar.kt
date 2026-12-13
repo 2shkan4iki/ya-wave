@@ -100,6 +100,7 @@ import com.yawave.app.ui.components.YaVerticalVolumeSlider
 import com.yawave.app.ui.components.nextHoverState
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.state.ActiveMixVisual
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
@@ -140,6 +141,8 @@ fun DesktopPlayerBar(
     onArtistClick: (String) -> Unit,
     onTrackTitleClick: (Track) -> Unit = {},
     transitionStartFraction: Float? = null,
+    activeMixVisual: ActiveMixVisual? = null,
+    mixTransitionAnimation: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -299,6 +302,14 @@ fun DesktopPlayerBar(
                     .background(Color.White.copy(alpha = 0.05f)),
             )
         }
+
+        MixTransitionOverlay(
+            activeMix = activeMixVisual,
+            enabled = mixTransitionAnimation,
+            isPlaying = player.isPlaying,
+            surface = MixVisualSurface.Bar,
+            modifier = Modifier.fillMaxSize(),
+        )
 
         Row(
             modifier = Modifier
@@ -943,6 +954,8 @@ fun MiniPlayer(
     onNext: () -> Unit = {},
     onSeek: (Float) -> Unit = {},
     transitionStartFraction: Float? = null,
+    activeMixVisual: ActiveMixVisual? = null,
+    mixTransitionAnimation: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -1148,6 +1161,13 @@ fun MiniPlayer(
                         .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.24f)),
                 )
             }
+            MixTransitionOverlay(
+                activeMix = activeMixVisual,
+                enabled = mixTransitionAnimation,
+                isPlaying = player.isPlaying,
+                surface = MixVisualSurface.MiniBar,
+                modifier = Modifier.fillMaxSize(),
+            )
             Column(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier

@@ -243,6 +243,16 @@ enum class NavDirection {
 }
 
 @Immutable
+data class ActiveMixVisual(
+    val id: Long,
+    val outgoingColor: RgbColor?,
+    val incomingColor: RgbColor?,
+    val startedAtMs: Long,
+    val durationMs: Long,
+    val isDjMix: Boolean,
+)
+
+@Immutable
 data class AppUiState(
     val offlineWaveSettings: com.yawave.app.offline.OfflineWaveSettings = com.yawave.app.offline.OfflineWaveSettings(),
     val route: AppRoute = AppRoute.Wave,
@@ -279,6 +289,8 @@ data class AppUiState(
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,
     val playerPulseSharpness: Int = 25,
+    val mixTransitionAnimation: Boolean = true,
+    val activeMixVisual: ActiveMixVisual? = null,
     val waveLiveAura: Boolean = false,
     val waveAuraPulse: Boolean = false,
     val waveVideoClips: Boolean = false,

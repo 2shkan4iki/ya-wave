@@ -553,6 +553,8 @@ object EnStrings : AppStrings {
     override val settingsPlayerCoverShake: String = "Cover shake"
     override val settingsPlayerCoverShakeDesc: String = "Cover smoothly pulses to the beat"
     override val settingsPlayerPulseSharpness: String = "Pulse sharpness"
+    override val settingsMixTransitionAnimation: String = "Mix transition animation"
+    override val settingsMixTransitionAnimationDesc: String = "Smooth dual-color glow and waves blending both tracks during transitions"
     override val settingsMyWaveScreenGroup: String = "My Vibe screen"
     override val settingsWaveLiveAura: String = "Live aura"
     override val settingsWaveLiveAuraDesc: String = "Replace the default wave background with a soft colored aura"

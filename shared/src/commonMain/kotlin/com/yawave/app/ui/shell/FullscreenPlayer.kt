@@ -118,6 +118,7 @@ import com.yawave.app.ui.components.rememberBeatLevel
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.state.ActiveMixVisual
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
@@ -260,6 +261,8 @@ fun FullscreenPlayer(
     onGetCachedArtistBrief: (String) -> ArtistFull? = { null },
     onFetchArtistBrief: suspend (String) -> ArtistFull? = { null },
     transitionStartFraction: Float? = null,
+    activeMixVisual: ActiveMixVisual? = null,
+    mixTransitionAnimation: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors
@@ -367,6 +370,13 @@ fun FullscreenPlayer(
                     .background(Color.Black.copy(alpha = 0.22f)),
             )
         }
+        MixTransitionOverlay(
+            activeMix = activeMixVisual,
+            enabled = mixTransitionAnimation,
+            isPlaying = player.isPlaying,
+            surface = MixVisualSurface.Fullscreen,
+            modifier = Modifier.fillMaxSize(),
+        )
 
         val containerMaxWidth = maxWidth
         val windowTop = LocalWindowControlsHeight.current
@@ -414,6 +424,8 @@ fun FullscreenPlayer(
                     onFetchArtistBrief = onFetchArtistBrief,
                     dismissOffsetY = mobileDismissOffsetY,
                     transitionStartFraction = transitionStartFraction,
+                    activeMixVisual = activeMixVisual,
+                    mixTransitionAnimation = mixTransitionAnimation,
                 )
             } else {
                 DesktopFullscreenContent(

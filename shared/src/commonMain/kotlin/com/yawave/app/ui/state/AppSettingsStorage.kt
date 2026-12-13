@@ -107,6 +107,7 @@ data class PersistedSettings(
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,
     val playerPulseSharpness: Int = 25,
+    val mixTransitionAnimation: Boolean = true,
     val waveLiveAura: Boolean = false,
     val waveAuraPulse: Boolean = false,
     val waveVideoClips: Boolean = false,

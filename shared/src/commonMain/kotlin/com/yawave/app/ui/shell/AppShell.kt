@@ -523,6 +523,8 @@ fun AppShell(
                                 onNext = store::nextTrack,
                                 onSeek = store::seekTo,
                                 transitionStartFraction = transitionStartFraction,
+                                activeMixVisual = state.activeMixVisual,
+                                mixTransitionAnimation = state.mixTransitionAnimation,
                             )
                         }
                         MobileNavbar(
@@ -709,6 +711,8 @@ fun AppShell(
                             onArtistClick = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
                             onTrackTitleClick = { track -> store.onTrackTitleClick(track) },
                             transitionStartFraction = transitionStartFraction,
+                            activeMixVisual = state.activeMixVisual,
+                            mixTransitionAnimation = state.mixTransitionAnimation,
                             modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                         )
                     }
@@ -736,6 +740,8 @@ fun AppShell(
                 beatPulse = state.playerBeatPulse,
                 coverShake = state.playerCoverShake,
                 pulseSharpness = state.playerPulseSharpness,
+                activeMixVisual = state.activeMixVisual,
+                mixTransitionAnimation = state.mixTransitionAnimation,
                 onClose = { store.setFullscreen(false) },
                 onTogglePlay = store::togglePlayPause,
                 onPrev = store::prevTrack,

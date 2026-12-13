@@ -287,6 +287,14 @@ internal fun DjSettingsContent(
                 onClick = { store.setDjMix(!state.djMix) },
             )
 
+            SettingItemRow(
+                title = strings.settingsMixTransitionAnimation,
+                description = strings.settingsMixTransitionAnimationDesc,
+                toggle = true,
+                checked = state.mixTransitionAnimation,
+                onClick = { store.setMixTransitionAnimation(!state.mixTransitionAnimation) },
+            )
+
             AnimatedVisibility(
                 visible = state.crossfade,
                 enter = expandVertically(tween(220)) + fadeIn(tween(220)),

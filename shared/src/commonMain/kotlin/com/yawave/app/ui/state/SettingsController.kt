@@ -385,6 +385,19 @@ internal class SettingsController(
         store.persistSettingsDebounced()
     }
 
+    fun setMixTransitionAnimation(enabled: Boolean) {
+        store._state.update {
+            it.copy(
+                mixTransitionAnimation = enabled,
+                activeMixVisual = if (enabled) it.activeMixVisual else null,
+            )
+        }
+        if (!enabled) {
+            store.clearMixVisual()
+        }
+        store.persistSettingsNow()
+    }
+
     fun setWaveLiveAura(enabled: Boolean) {
         // Wave aura was removed from the Wave screen; always keep disabled.
         store._state.update { it.copy(waveLiveAura = false) }

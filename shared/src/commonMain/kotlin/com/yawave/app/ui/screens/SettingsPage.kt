@@ -410,6 +410,14 @@ internal fun AppearanceSettingsContent(
                 onValueChange = store::setPlayerPulseSharpness,
             )
         }
+
+        SettingItemRow(
+            title = strings.settingsMixTransitionAnimation,
+            description = strings.settingsMixTransitionAnimationDesc,
+            toggle = true,
+            checked = state.mixTransitionAnimation,
+            onClick = { store.setMixTransitionAnimation(!state.mixTransitionAnimation) },
+        )
     }
 
     val waveMediaActive = state.waveVideoClips || state.waveTrackCover

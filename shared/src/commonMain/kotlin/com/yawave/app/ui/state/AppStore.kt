@@ -57,6 +57,7 @@ import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.Pin
 import com.yawave.app.network.model.Playlist
+import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.VibeRoom
 import com.yawave.app.network.model.WAVE
@@ -192,6 +193,7 @@ class AppStore(
             playerBeatPulse = initialSettings.playerBeatPulse,
             playerCoverShake = initialSettings.playerCoverShake,
             playerPulseSharpness = initialSettings.playerPulseSharpness,
+            mixTransitionAnimation = initialSettings.mixTransitionAnimation,
             waveLiveAura = false,
             waveAuraPulse = initialSettings.waveAuraPulse,
             waveVideoClips = initialSettings.waveVideoClips,
@@ -315,6 +317,8 @@ class AppStore(
     private var trackEndedHandledForGen: Long = -1L
     private var crossfadeTriggeredForGen: Long = -1L
     private var crossfadeActiveUntilMs: Long = 0L
+    private var mixVisualGen: Long = 0L
+    private var mixVisualClearJob: Job? = null
     private var trailerLimitHandledForGen: Long = -1L
     private var sloplessCheckJob: Job? = null
     private var sleepTimerJob: Job? = null
@@ -390,12 +394,20 @@ class AppStore(
                     val url = t.coverUrl(50) ?: return@collectLatest
                     val rgb = CoverColorSampler.sample(api.client, url) ?: return@collectLatest
                     _state.update { s ->
+                        val updatedActiveMix = s.activeMixVisual?.let { mix ->
+                            if (mix.incomingColor == null && s.player.currentTrack?.id == t.id) {
+                                mix.copy(incomingColor = rgb)
+                            } else {
+                                mix
+                            }
+                        }
                         s.copy(
                             player = s.player.copy(
                                 queue = s.player.queue.map { q ->
                                     if (q.id == t.id && q.color == null) q.copy(color = rgb) else q
                                 },
                             ),
+                            activeMixVisual = updatedActiveMix,
                         )
                     }
                 }
@@ -509,6 +521,7 @@ class AppStore(
         persistSettingsNow()
         clearPreloadedNext()
         crossfadeActiveUntilMs = 0L
+        clearMixVisual()
         remainingUncensoredUrls.clear()
         activeUncensoredUrl = null
         audioPlayer?.stop()
@@ -563,6 +576,7 @@ class AppStore(
             playerBeatPulse = st.playerBeatPulse,
             playerCoverShake = st.playerCoverShake,
             playerPulseSharpness = st.playerPulseSharpness,
+            mixTransitionAnimation = st.mixTransitionAnimation,
             waveLiveAura = st.waveLiveAura,
             waveAuraPulse = st.waveAuraPulse,
             waveVideoClips = st.waveVideoClips,
@@ -1456,6 +1470,7 @@ class AppStore(
     fun setPlayerBeatPulse(enabled: Boolean) = settingsController.setPlayerBeatPulse(enabled)
     fun setPlayerCoverShake(enabled: Boolean) = settingsController.setPlayerCoverShake(enabled)
     fun setPlayerPulseSharpness(value: Int) = settingsController.setPlayerPulseSharpness(value)
+    fun setMixTransitionAnimation(enabled: Boolean) = settingsController.setMixTransitionAnimation(enabled)
     fun setWaveLiveAura(enabled: Boolean) = settingsController.setWaveLiveAura(enabled)
     fun setWaveAuraPulse(enabled: Boolean) = settingsController.setWaveAuraPulse(enabled)
     fun setWaveVideoClips(enabled: Boolean) = settingsController.setWaveVideoClips(enabled)
@@ -1814,6 +1829,7 @@ class AppStore(
         updateDjAnalysisInProgress()
         djMixOutBypassedForGen = -1L
         crossfadeActiveUntilMs = 0L
+        clearMixVisual()
         stopUnavailablePlayback()
         _state.update {
             it.copy(
@@ -1837,6 +1853,7 @@ class AppStore(
             playbackPauseGeneration++
             playbackWatchdog?.cancel()
             updateListenedTime(false)
+            clearMixVisual()
             _state.update { it.copy(player = it.player.copy(isPlaying = false)) }
             if (audioPlayer != null) {
                 audioPlayer.pause()
@@ -2039,6 +2056,7 @@ class AppStore(
         if (p.shuffle && (shuffleOrder.size != p.queue.size || index !in shuffleOrder)) {
             shuffleOrder = buildShuffleOrder(p.queue.size, index)
         }
+        val outgoingColor = prevTrack?.color
         _state.update {
             it.copy(
                 player = it.player.copy(
@@ -2061,6 +2079,7 @@ class AppStore(
             outgoingBpm = outgoingBpm,
             incomingBpm = incomingBpm,
             incomingGainTrim = incomingGainTrim,
+            outgoingColor = outgoingColor,
         )
         loadTrackMetadata(track)
         if (p.isWaveQueue) {
@@ -2138,6 +2157,7 @@ class AppStore(
             }
         }
         trailerLimitHandledForGen = -1L
+        clearMixVisual()
         _state.update { it.copy(player = it.player.copy(positionSec = clamped)) }
         if (audioPlayer != null) {
             if (activeAudioGen == playbackGeneration) {
@@ -2864,6 +2884,50 @@ class AppStore(
         }
     }
 
+    internal fun clearMixVisual() {
+        mixVisualClearJob?.cancel()
+        mixVisualClearJob = null
+        mixVisualGen++
+        if (_state.value.activeMixVisual != null) {
+            _state.update { it.copy(activeMixVisual = null) }
+        }
+    }
+
+    private fun startMixVisual(
+        outgoingColor: RgbColor?,
+        incomingColor: RgbColor?,
+        crossfadeSec: Float,
+        isDjMix: Boolean,
+    ) {
+        mixVisualClearJob?.cancel()
+        mixVisualClearJob = null
+        val st = _state.value
+        if (crossfadeSec <= 0f || !st.mixTransitionAnimation || !st.player.isPlaying) {
+            if (st.activeMixVisual != null) {
+                mixVisualGen++
+                _state.update { it.copy(activeMixVisual = null) }
+            }
+            return
+        }
+        val gen = ++mixVisualGen
+        val durationMs = (crossfadeSec * 1000f).toLong().coerceAtLeast(800L)
+        val visual = ActiveMixVisual(
+            id = gen,
+            outgoingColor = outgoingColor,
+            incomingColor = incomingColor,
+            startedAtMs = currentEpochMillis(),
+            durationMs = durationMs,
+            isDjMix = isDjMix,
+        )
+        _state.update { it.copy(activeMixVisual = visual) }
+        mixVisualClearJob = scope.launch {
+            delay(durationMs + 150L)
+            _state.update { s ->
+                if (s.activeMixVisual?.id == gen) s.copy(activeMixVisual = null) else s
+            }
+        }
+    }
+
     internal fun startTrackPlayback(
         track: Track,
         startPositionSec: Float = 0f,
@@ -2876,6 +2940,7 @@ class AppStore(
         incomingGainTrim: Float? = null,
         preservePlayState: Boolean = false,
         preserveFeedbackState: Boolean = false,
+        outgoingColor: RgbColor? = null,
     ) {
         if (!waveController.validateOfflineSelection(track)) {
             clearPreloadedNext()
@@ -2940,6 +3005,7 @@ class AppStore(
         }
         if (crossfadeSec <= 0f) {
             crossfadeActiveUntilMs = 0L
+            clearMixVisual()
             if (preloadHit == null) {
                 audioPlayer?.stop()
             }
@@ -2951,6 +3017,12 @@ class AppStore(
             } else {
                 0L
             }
+            startMixVisual(
+                outgoingColor = outgoingColor,
+                incomingColor = track.color,
+                crossfadeSec = crossfadeSec,
+                isDjMix = djMode,
+            )
             activePlaybackFile?.let(outgoingPlaybackFiles::add)
             activePlaybackFile = null
             playbackFileReleaseJob?.cancel()
@@ -3643,6 +3715,7 @@ class AppStore(
         updateListenedTime(false)
         clearPreloadedNext()
         crossfadeActiveUntilMs = 0L
+        clearMixVisual()
         remainingUncensoredUrls.clear()
         activeUncensoredUrl = null
         audioPlayer?.stop()

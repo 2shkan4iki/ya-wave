@@ -553,6 +553,8 @@ object RuStrings : AppStrings {
     override val settingsPlayerCoverShake: String = "Тряска обложки"
     override val settingsPlayerCoverShakeDesc: String = "Обложка плавно пульсирует в такт биту"
     override val settingsPlayerPulseSharpness: String = "Резкость пульсации"
+    override val settingsMixTransitionAnimation: String = "Анимация сведения"
+    override val settingsMixTransitionAnimationDesc: String = "Плавное сияние и волны в цветах обоих треков во время перехода"
     override val settingsMyWaveScreenGroup: String = "Экран «Моя волна»"
     override val settingsWaveLiveAura: String = "Живая аура"
     override val settingsWaveLiveAuraDesc: String = "Заменить стандартный фон волны мягкой цветной аурой"
