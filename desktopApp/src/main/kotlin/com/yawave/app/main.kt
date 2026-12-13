@@ -10,6 +10,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.yawave.app.ui.shell.WindowsTitleBarEffect
 import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.OnboardingLaunchConfig
 import com.yawave.app.ui.state.ThemeMode
@@ -97,7 +98,7 @@ fun main(args: Array<String>) {
             window.background = initialWindowBg
             window.contentPane.background = initialWindowBg
         }
-        App()
+        App { WindowsTitleBarEffect(window) }
     }
     }
 }

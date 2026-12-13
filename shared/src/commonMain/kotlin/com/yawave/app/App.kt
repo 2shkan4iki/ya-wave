@@ -279,7 +279,7 @@ fun trimAndroidRuntimeMemoryCaches() {
 
 @Composable
 @Preview
-fun App() {
+fun App(windowTheme: @Composable () -> Unit = {}) {
     val platform = remember { getPlatform() }
     val isAndroid = platform.isAndroid
     val composeScope = rememberCoroutineScope()
@@ -389,6 +389,7 @@ fun App() {
                         bodyFontFamily = fonts.body,
                         headlineFontFamily = fonts.headline,
                     ) {
+                        windowTheme()
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -407,6 +408,7 @@ fun App() {
                         bodyFontFamily = fonts.body,
                         headlineFontFamily = fonts.headline,
                     ) {
+                        windowTheme()
                         LoginScreen(
                             state = state,
                             onStartDeviceFlow = authController::startDeviceFlow,
@@ -521,6 +523,7 @@ fun App() {
                         bodyFontFamily = fonts.body,
                         headlineFontFamily = fonts.headline,
                     ) {
+                        windowTheme()
                         Box(modifier = Modifier.fillMaxSize()) {
                             AppShell(
                                 state = uiState,
