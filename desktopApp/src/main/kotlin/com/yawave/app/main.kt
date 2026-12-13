@@ -1,7 +1,10 @@
 package com.yawave.app
 
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -15,6 +18,8 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.yawave.app.ui.shell.DesktopWindowController
 import com.yawave.app.ui.shell.WindowsTitleBar
+import com.yawave.app.ui.shell.initWindowsAppUserModelId
+import com.yawave.app.ui.shell.tryForwardToExistingWindowsInstance
 import com.yawave.app.ui.shell.usesIntegratedTitleBar
 import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.OnboardingLaunchConfig
@@ -25,9 +30,15 @@ import java.awt.Color as AwtColor
 import java.awt.Desktop
 import java.awt.Dimension
 import javax.imageio.ImageIO
+import kotlin.system.exitProcess
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
+    initWindowsAppUserModelId()
+    if (tryForwardToExistingWindowsInstance(args)) {
+        exitProcess(0)
+    }
+
     val forceOnboardingEnv = System.getenv("YAWAVE_FORCE_ONBOARDING")
         ?.trim()
         ?.lowercase() in setOf("1", "true", "yes")
@@ -89,19 +100,22 @@ fun main(args: Array<String>) {
             position = WindowPosition.Aligned(Alignment.Center),
         )
         val controller = remember {
-            DesktopWindowController(windowState, settings.runInBackground, settings.lang, ::exitApplication)
+            DesktopWindowController(windowState, settings.runInBackground, settings.lang, ::exitApplication).apply {
+                if (args.isNotEmpty()) handleLaunchArgs(args)
+            }
         }
         DisposableEffect(controller) {
             iconImage?.let(controller.tray::install)
-            onDispose { controller.tray.dispose() }
+            onDispose { controller.dispose() }
         }
         val integrated = remember { usesIntegratedTitleBar() }
+        var nativeChromeActive by remember { mutableStateOf(false) }
         val requestClose = { controller.requestClose() }
         Window(
             onCloseRequest = requestClose,
             decoration = if (integrated) {
                 WindowDecoration.Undecorated(
-                    resizerThickness = if (windowState.placement == WindowPlacement.Maximized) 0.dp else 5.dp,
+                    resizerThickness = if (nativeChromeActive || windowState.placement == WindowPlacement.Maximized) 0.dp else 5.dp,
                 )
             } else WindowDecoration.SystemDefault,
             visible = controller.visible,
@@ -113,14 +127,23 @@ fun main(args: Array<String>) {
                 window.background = initialWindowBg
                 window.contentPane.background = initialWindowBg
                 if (integrated) window.minimumSize = Dimension(360, 420)
-                controller.window = window
-                onDispose { controller.window = null }
+                nativeChromeActive = controller.attachWindow(window, installNativeChrome = integrated)
+                onDispose {
+                    nativeChromeActive = false
+                    controller.detachWindow()
+                }
             }
             App(
                 onStoreChanged = controller::bind,
                 windowControls = if (integrated) {
                     { hasSidebar, darkBackground ->
-                        WindowsTitleBar(windowState, hasSidebar, darkBackground, requestClose)
+                        WindowsTitleBar(
+                            state = windowState,
+                            hasSidebar = hasSidebar,
+                            darkBackground = darkBackground,
+                            onClose = requestClose,
+                            nativeChrome = controller.nativeChrome,
+                        )
                     }
                 } else null,
             )

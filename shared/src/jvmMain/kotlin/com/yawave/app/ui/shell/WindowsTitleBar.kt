@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -76,10 +77,12 @@ fun FrameWindowScope.WindowsTitleBar(
     hasSidebar: Boolean,
     darkBackground: Boolean,
     onClose: () -> Unit,
+    nativeChrome: WindowsWindowChromeController? = null,
 ) {
     val maximized = state.placement == WindowPlacement.Maximized
+    val nativeActive = nativeChrome?.isActive == true
     fun toggleMaximize() {
-        if (!maximized) {
+        if (!nativeActive && !maximized) {
             val screen = window.graphicsConfiguration
             window.maximizedBounds = windowWorkArea(screen.bounds, window.toolkit.getScreenInsets(screen))
         }
@@ -88,12 +91,19 @@ fun FrameWindowScope.WindowsTitleBar(
 
     BoxWithConstraints(Modifier.fillMaxWidth().height(WINDOW_CONTROLS_HEIGHT).zIndex(1003f)) {
         val start = if (hasSidebar && maxWidth >= DESKTOP_LAYOUT_MIN_WIDTH) DESKTOP_NAVBAR_WIDTH + 8.dp else 0.dp
+        SideEffect {
+            nativeChrome?.setDragStartDp(start.value)
+        }
         Row(Modifier.fillMaxWidth().fillMaxHeight().padding(start = start)) {
-            // The drag handler sees the down event before the outer double-tap handler consumes it.
-            val dragArea = Modifier.weight(1f).fillMaxHeight().pointerInput(maximized) {
-                detectTapGestures(onDoubleTap = { toggleMaximize() })
+            if (nativeActive) {
+                Box(Modifier.weight(1f).fillMaxHeight())
+            } else {
+                // The drag handler sees the down event before the outer double-tap handler consumes it.
+                val dragArea = Modifier.weight(1f).fillMaxHeight().pointerInput(maximized) {
+                    detectTapGestures(onDoubleTap = { toggleMaximize() })
+                }
+                if (maximized) Box(dragArea) else WindowDraggableArea(dragArea)
             }
-            if (maximized) Box(dragArea) else WindowDraggableArea(dragArea)
             WindowsCaptionButtons(
                 maximized = maximized,
                 onMinimize = { state.isMinimized = true },

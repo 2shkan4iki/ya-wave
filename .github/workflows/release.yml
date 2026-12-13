@@ -88,7 +88,7 @@ jobs:
         run: |
           ./gradlew :desktopApp:createReleaseDistributable :shared:jvmTest \
             --tests '*DesktopMediaToolsTest' --tests '*WindowsAudioSessionTest' --tests '*WindowsMediaSessionTest' --tests '*WindowsTitleBarTest' \
-            --tests '*DesktopTrayTest' --tests '*DesktopWindowTest' \
+            --tests '*WindowsShellIntegrationTest' --tests '*DesktopTrayTest' --tests '*DesktopWindowTest' \
             -PappVersion="${{ needs.prepare.outputs.version_name }}" \
             -PappVersionCode="${{ needs.prepare.outputs.version_code }}" \
             --no-daemon
