@@ -36,6 +36,16 @@ class DesktopTrayTest {
     }
 
     @Test
+    fun startingWaveCanBeStoppedBeforeAQueueIsAvailable() {
+        val initial = AppUiState()
+        val loading = desktopTrayState(initial.copy(wave = initial.wave.copy(loading = true, activeStation = "user:onyourwave")))
+        assertTrue(loading.canStop)
+        assertFalse(loading.hasTrack)
+        assertFalse(desktopTrayState(initial).canStop)
+        assertFalse(desktopTrayState(initial.copy(wave = initial.wave.copy(loading = true))).canStop)
+    }
+
+    @Test
     fun playerChangesUpdateLabelsWhilePositionTicksLeaveMenuAlone() {
         val state = AppUiState(player = player, likedTrackIds = setOf(track.id))
         val menu = desktopTrayState(state)

@@ -229,6 +229,43 @@ class PlayerControlsTest {
     }
 
     @Test
+    fun stopCancelsWaveBeforeTheFirstTrackArrives() = runTest {
+        val requested = CompletableDeferred<Unit>()
+        val response = CompletableDeferred<Unit>()
+        val engine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler {
+                requested.complete(Unit)
+                response.await()
+                respond(
+                    """{"radioSessionId":"s1","sequence":[{"track":{"id":"51","title":"Late track"}}]}""",
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine))
+        val fake = FakeAudioPlayer()
+        val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
+        try {
+            store.playWave()
+            runCurrent()
+            assertTrue(requested.isCompleted)
+            assertTrue(store.state.value.wave.loading)
+            store.stopPlayback()
+            response.complete(Unit)
+            runCurrent()
+            assertFalse(store.state.value.wave.loading)
+            assertFalse(store.state.value.player.isPlaying)
+            assertTrue(store.state.value.player.queue.isEmpty())
+            assertTrue(fake.loadedUrls.isEmpty())
+        } finally {
+            response.complete(Unit)
+            store.release()
+            api.close()
+        }
+    }
+
+    @Test
     fun playPauseSeekVolumeAndMuteDriveAudioPlayer() = runTest {
         val api = mockStreamApi(StandardTestDispatcher(testScheduler))
         val fake = FakeAudioPlayer()

@@ -31,6 +31,7 @@ internal data class DesktopTrayState(
     val dislike: String,
     val exit: String,
     val canPlay: Boolean,
+    val canStop: Boolean,
     val hasTrack: Boolean,
     val canGoNext: Boolean,
 )
@@ -55,6 +56,7 @@ internal fun desktopTrayState(state: AppUiState?, lang: String = "ru"): DesktopT
         } else strings.dislike,
         exit = if (english) "Exit" else "Выйти",
         canPlay = state != null,
+        canStop = metadata != null || (state?.wave?.loading == true && state.wave.activeStation.isNotBlank()),
         hasTrack = metadata != null,
         canGoNext = metadata?.canGoNext == true,
     )
@@ -148,7 +150,7 @@ class DesktopTray(private val onShow: () -> Unit, private val onExit: () -> Unit
             playPause.label = state.playPause
             playPause.isEnabled = state.canPlay
             stop.label = state.stop
-            stop.isEnabled = state.hasTrack
+            stop.isEnabled = state.canStop
             next.label = state.next
             next.isEnabled = state.canGoNext
             like.label = state.like
