@@ -57,10 +57,12 @@ class OfflineDownloadService : Service() {
             ACTION_CANCEL -> {
                 cancelledByUser = true
                 OfflineDownloadBridge.cancelHandler?.invoke()
+                ensureForegroundBeforeStop()
                 stopForegroundAndSelf()
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
+                ensureForegroundBeforeStop()
                 stopForegroundAndSelf()
                 return START_NOT_STICKY
             }
@@ -91,12 +93,37 @@ class OfflineDownloadService : Service() {
     private fun syncFromBridge() {
         val snapshot = OfflineDownloadBridge.latestSnapshot
         if (snapshot == null || !snapshot.isActive) {
+            ensureForegroundBeforeStop()
             stopForegroundAndSelf()
             return
         }
         acquireLocks()
         val notification = buildNotification(snapshot)
         startForegroundCompat(notification)
+    }
+
+    private fun ensureForegroundBeforeStop() {
+        if (!isInForeground) {
+            startForegroundCompat(buildFallbackStopNotification())
+        }
+    }
+
+    private fun buildFallbackStopNotification(): Notification {
+        ensureNotificationChannel()
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        return builder
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Загрузка завершена")
+            .setOngoing(false)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_PROGRESS)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .build()
     }
 
     private fun acquireLocks() {

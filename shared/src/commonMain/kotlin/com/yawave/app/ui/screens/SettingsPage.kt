@@ -714,8 +714,8 @@ internal fun NetworkSettingsContent(
             title = strings.settingsOfflineMode,
             description = strings.settingsOfflineModeDesc,
             toggle = true,
-            checked = state.manualOfflineMode,
-            onClick = { store.setOfflineMode(!state.manualOfflineMode) },
+            checked = state.offlineMode,
+            onClick = { store.setOfflineMode(!state.offlineMode) },
         )
 
         SettingItemRow(

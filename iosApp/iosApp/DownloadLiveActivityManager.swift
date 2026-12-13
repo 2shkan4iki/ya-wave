@@ -22,6 +22,7 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
     private var lastProgressNotificationDate: Date = .distantPast
     private var lastProgressNotificationPercent: Int = -1
     private var lastProgressNotificationCompleted: Int = -1
+    private var progressNotificationGeneration: Int = 0
 
     private override init() {
         super.init()
@@ -83,6 +84,7 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
                 requestNotificationAuthorizationIfNeeded()
             }
         } else {
+            progressNotificationGeneration += 1
             stopSilentAudioKeepAlive()
             endBackgroundTaskIfNeeded()
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.backgroundTaskIdentifier)
@@ -322,9 +324,15 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
                 content: content,
                 trigger: nil
             )
-            center.getNotificationSettings { settings in
+            let gen = progressNotificationGeneration
+            center.getNotificationSettings { [weak self] settings in
                 guard Self.isNotificationAuthorized(settings.authorizationStatus) else { return }
-                center.add(request) { _ in }
+                DispatchQueue.main.async {
+                    guard let self = self,
+                          self.isDownloadActive,
+                          self.progressNotificationGeneration == gen else { return }
+                    center.add(request) { _ in }
+                }
             }
             return
         }
@@ -363,6 +371,7 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
     }
 
     private func removeProgressNotification(center: UNUserNotificationCenter) {
+        progressNotificationGeneration += 1
         center.removeDeliveredNotifications(withIdentifiers: [Self.progressNotificationIdentifier])
         center.removePendingNotificationRequests(withIdentifiers: [Self.progressNotificationIdentifier])
     }
@@ -456,8 +465,12 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
                 allActivities.append(current)
             }
             currentActivity = nil
-            let activeToEnd = allActivities.filter {
-                $0.activityState == .active || $0.activityState == .stale
+            let activeToEnd = allActivities.filter { activity in
+                if #available(iOS 16.2, *) {
+                    return activity.activityState == .active || activity.activityState == .stale
+                } else {
+                    return activity.activityState == .active
+                }
             }
             let wasLiveActivityActive = hadLiveActivityForCurrentBatch || !activeToEnd.isEmpty
             guard !activeToEnd.isEmpty else {

@@ -894,8 +894,13 @@ fun AppShell(
         } else {
             if (isWave) 24.dp else 96.dp
         }
+        val showOfflineBanner = state.showOfflineModePrompt &&
+            state.activeModal == null &&
+            !state.player.fullscreenOpen &&
+            !state.trailerSheet.open &&
+            !(narrow && state.trackInfoPanel != null)
         AnimatedVisibility(
-            visible = state.showOfflineModePrompt && state.activeModal == null && !state.player.fullscreenOpen,
+            visible = showOfflineBanner,
             enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
                 slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 2 },
             exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
@@ -980,6 +985,11 @@ fun AppShell(
         if (state.toast != null) {
             lastToast = state.toast
         }
+        val toastBottomPadding = if (showOfflineBanner) {
+            maxOf(if (narrow) 132.dp else 96.dp, offlineBannerBottomPadding + 76.dp)
+        } else {
+            if (narrow) 132.dp else 96.dp
+        }
         AnimatedVisibility(
             visible = state.toast != null,
             enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 2 },
@@ -987,7 +997,7 @@ fun AppShell(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (narrow) 132.dp else 96.dp),
+                .padding(bottom = toastBottomPadding),
         ) {
             val msg = state.toast ?: lastToast.orEmpty()
             Box(

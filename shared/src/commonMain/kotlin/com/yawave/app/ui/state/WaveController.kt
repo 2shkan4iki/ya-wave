@@ -444,6 +444,7 @@ internal class WaveController(
         )
 
         val currentTrack = state.player.currentTrack
+        if (!state.player.isPlaying && currentTrack == null) return false
         val isCurrentLocal = currentTrack?.let {
             OfflineMusicStore.localFilePath(it.id, state.uid) != null
         } == true
@@ -451,7 +452,7 @@ internal class WaveController(
             it.status == PlaybackStatus.Playing && !it.buffering
         } ?: state.player.isPlaying
 
-        val shouldAdvance = !isCurrentLocal && !isAudioActive
+        val shouldAdvance = state.player.isPlaying && !isCurrentLocal && !isAudioActive
         offline.start(WAVE, keepCurrent = true, advance = shouldAdvance)
         return true
     }
@@ -517,7 +518,7 @@ internal class WaveController(
     }
 
     fun loadWaveSettings() {
-        if (store._state.value.offlineMode || store._state.value.wave.playbackMode == WavePlaybackMode.Offline) return
+        if (store._state.value.offlineMode || !store._state.value.networkAvailable || store._state.value.wave.playbackMode == WavePlaybackMode.Offline) return
         if (store._state.value.wave.settingsLoading) return
         store._state.update { it.copy(wave = it.wave.copy(settingsLoading = true, settingsError = null)) }
         store.waveSettingsJob?.cancel()

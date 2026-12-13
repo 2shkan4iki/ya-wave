@@ -115,14 +115,14 @@ class AppStore(
     internal val onReloadApp: () -> Unit = {},
     internal val offlineWaveDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Default,
     initialScreenLocked: Boolean = false,
-    private val isScreenLockedProvider: () -> Boolean = { false },
+    private val isScreenLockedProvider: (() -> Boolean)? = null,
 ) {
     internal val scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     private var released = false
     private var screenLocked: Boolean = initialScreenLocked
 
     private fun isEffectivelyScreenLocked(): Boolean =
-        screenLocked || isScreenLockedProvider()
+        isScreenLockedProvider?.invoke() ?: screenLocked
     internal var reactionEditGeneration = 0L
     private val router = AppRouter(AppRoute.Wave)
 
@@ -232,7 +232,7 @@ class AppStore(
         ?.let { OfflineReactions(offlineReactionStorage, it) }
     internal val offlineReserve = _state.value.uid.takeIf { it.isNotBlank() }?.let { uid ->
         OfflineReserveRuntime(uid, api, this.scope, offlineWaveStorage,
-            canRun = { !released && !_state.value.offlineMode && activeDownloadJobs.isEmpty() && offlineDownloadQueue.isEmpty() },
+            canRun = { !released && !_state.value.offlineMode && _state.value.networkAvailable && activeDownloadJobs.isEmpty() && offlineDownloadQueue.isEmpty() },
             isAccountActive = { !released && _state.value.uid == uid },
             onCatalogChanged = { refreshOfflineDownloads() },
             onSettings = { settings -> _state.update { it.copy(offlineWaveSettings = settings) } },
@@ -382,6 +382,12 @@ class AppStore(
         activeDownloadJobs.clear()
         activeDownloadRequests.clear()
         offlineDownloadQueue.clear()
+        offlineBatchSaved = 0
+        offlineBatchTotal = 0
+        offlineBatchFailed = 0
+        offlineBatchHasManualDownloads = false
+        lastCompletedDownloadTitle = ""
+        lastCompletedDownloadArtist = ""
         notifyOfflineDownloadBridge(isActive = false, force = true)
         persistSettingsNow()
         audioPlayer?.stop()
@@ -1138,7 +1144,7 @@ class AppStore(
         val trackToReload = playerState.currentTrack.takeIf { enabled && !before.offlineMode }
         settingsController.setOfflineMode(enabled)
         val after = _state.value
-        if (after.offlineMode) offlineReserve?.pause() else offlineReserve?.resume()
+        if (after.offlineMode || !after.networkAvailable) offlineReserve?.pause() else offlineReserve?.resume()
         checkCurrentTrackSlopless()
         if (trackToReload != null) {
             startTrackPlayback(trackToReload, startPositionSec = playerState.positionSec)
@@ -1229,7 +1235,6 @@ class AppStore(
             }
             return
         }
-        val wasOffline = current.offlineMode
         val nextOffline = current.manualOfflineMode
         _state.update {
             it.copy(
@@ -1268,12 +1273,10 @@ class AppStore(
         } else {
             val track = playerState.currentTrack
             if (track != null && playerState.isPlaying) {
-                val isLocal = OfflineMusicStore.localFilePath(track.id, st.uid) != null ||
-                    com.yawave.app.network.LocalAudioReplacements.localAudioPath(track.id) != null
                 val isStalled = audioPlayer?.state?.value?.let {
                     it.status == PlaybackStatus.Loading || it.buffering || it.status == PlaybackStatus.Error
                 } == true
-                if (!isLocal && isStalled) {
+                if (isStalled) {
                     startTrackPlayback(track, startPositionSec = playerState.positionSec)
                 }
             }
@@ -2014,9 +2017,9 @@ class AppStore(
     }
 
     internal fun preloadFckCensorCatalog() {
-        if (_state.value.offlineMode) return
+        if (_state.value.offlineMode || !_state.value.networkAvailable) return
         scope.launch {
-            if (!_state.value.offlineMode) {
+            if (!_state.value.offlineMode && _state.value.networkAvailable) {
                 runCatching { com.yawave.app.network.FckCensorService.ensureLoaded(api.client) }
             }
         }
@@ -2025,7 +2028,7 @@ class AppStore(
     internal fun checkCurrentTrackSlopless() {
         sloplessCheckJob?.cancel()
         sloplessCheckJob = null
-        if (_state.value.offlineMode) return
+        if (_state.value.offlineMode || !_state.value.networkAvailable) return
         val track = _state.value.player.currentTrack ?: return
         checkTrackSlopless(track, playbackGeneration)
     }
@@ -2034,7 +2037,7 @@ class AppStore(
         sloplessCheckJob?.cancel()
         sloplessCheckJob = null
         val st = _state.value
-        if (!st.sloplessEnabled || st.offlineMode) return
+        if (!st.sloplessEnabled || st.offlineMode || !st.networkAvailable) return
         val artistIds = track.artistList.map { it.id }.filter { it.isNotBlank() }
         val mode = st.sloplessMode
         val threshold = st.sloplessArtistThreshold
@@ -3258,11 +3261,18 @@ class AppStore(
     private fun finishOfflineBatchIfIdle() {
         if (activeDownloadJobs.isNotEmpty() || offlineDownloadQueue.isNotEmpty()) return
         OfflineCollectionsStore.savePendingTracks(emptyList())
-        notifyOfflineDownloadBridge(isActive = false, force = true)
         val saved = offlineBatchSaved
         val total = offlineBatchTotal
         val failed = offlineBatchFailed
         val notify = offlineBatchHasManualDownloads
+        if (!notify) {
+            offlineBatchSaved = 0
+            offlineBatchTotal = 0
+            offlineBatchFailed = 0
+            lastCompletedDownloadTitle = ""
+            lastCompletedDownloadArtist = ""
+        }
+        notifyOfflineDownloadBridge(isActive = false, force = true)
         offlineBatchHasManualDownloads = false
         offlineBatchSaved = 0
         offlineBatchTotal = 0

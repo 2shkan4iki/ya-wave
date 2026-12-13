@@ -62,7 +62,7 @@ private class IosConnectivityMonitor : PlatformConnectivityMonitor {
     private var monitorGeneration = 0
     private var monitor = createMonitor()
     private var probeClient: HttpClient? = null
-    private val _networkAvailable = MutableStateFlow(false)
+    private val _networkAvailable = MutableStateFlow(true)
     override val networkAvailable = _networkAvailable.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var started = false

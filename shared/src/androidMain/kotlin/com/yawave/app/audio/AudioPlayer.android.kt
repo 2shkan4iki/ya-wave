@@ -411,19 +411,9 @@ internal class AndroidAudioPlayer(
 
     private fun requestAudioFocus(): Int {
         if (hasAudioFocus) {
-            if (duckGain != 1f) {
-                duckGain = 1f
-                applyVolumeToPlayers()
-            }
             return AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }
-        val manager = audioManager() ?: run {
-            if (duckGain != 1f) {
-                duckGain = 1f
-                applyVolumeToPlayers()
-            }
-            return AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        }
+        val manager = audioManager() ?: return AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val request = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(audioAttributes)
@@ -442,10 +432,6 @@ internal class AndroidAudioPlayer(
             )
         }
         hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        if (hasAudioFocus && duckGain != 1f) {
-            duckGain = 1f
-            applyVolumeToPlayers()
-        }
         return result
     }
 

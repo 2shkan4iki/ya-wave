@@ -25,7 +25,6 @@ import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.update.AppUpdateManager
 
 class MainActivity : AppCompatActivity() {
-    private var notificationPermissionRequested: Boolean = false
 
     private val requestAudioVisualizerPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
@@ -145,6 +144,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        @Volatile
+        private var notificationPermissionRequested: Boolean = false
+
         @Volatile
         private var notificationPermissionRequester: (() -> Unit)? = null
     }

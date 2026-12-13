@@ -307,4 +307,76 @@ class OfflineStartupTest {
         api.offlineMode = false
         api.close()
     }
+
+    @Test
+    fun acceptingOfflinePromptWhileWavePausedDoesNotStartPlayback() = runTest {
+        val engine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler {
+                respond("""{"result":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine))
+        val onlineTrack = Track(id = "online-1", title = "Online Track")
+        val offlineTrack = Track(id = "offline-1", title = "Offline Track")
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(account = AccountInfo(uid = 42L, login = "user")),
+            initialNetworkAvailable = false,
+            offlineWaveStorage = InMemoryOfflineWaveStore(),
+            offlineWaveCandidates = { listOf(offlineTrack) },
+        )
+        store._state.value = store._state.value.copy(
+            player = PlayerUiState(
+                queue = listOf(onlineTrack),
+                index = 0,
+                isPlaying = false,
+                isWaveQueue = true,
+            ),
+            wave = WaveUiState(
+                activeStation = "user:onyourwave",
+                playbackMode = WavePlaybackMode.Online,
+                tracks = listOf(onlineTrack),
+            ),
+        )
+
+        store.acceptOfflineModeSuggestion()
+        val offlineState = store.state.first {
+            it.offlineMode &&
+                it.wave.playbackMode == WavePlaybackMode.Offline &&
+                it.player.queue.any { q -> q.id == "offline-1" }
+        }
+        assertTrue(offlineState.autoOfflineMode)
+        assertFalse(offlineState.player.isPlaying)
+
+        // Also ensure paused wave with no currentTrack does not start playback.
+        val storeIdle = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(account = AccountInfo(uid = 42L, login = "user")),
+            initialNetworkAvailable = false,
+            offlineWaveStorage = InMemoryOfflineWaveStore(),
+            offlineWaveCandidates = { listOf(offlineTrack) },
+        )
+        storeIdle._state.value = storeIdle._state.value.copy(
+            player = PlayerUiState(
+                queue = emptyList(),
+                index = 0,
+                isPlaying = false,
+                isWaveQueue = true,
+            ),
+            wave = WaveUiState(
+                activeStation = "user:onyourwave",
+                playbackMode = WavePlaybackMode.Online,
+            ),
+        )
+        storeIdle.acceptOfflineModeSuggestion()
+        runCurrent()
+        assertTrue(storeIdle.state.value.offlineMode)
+        assertFalse(storeIdle.state.value.player.isPlaying)
+
+        api.offlineMode = false
+        api.close()
+    }
 }

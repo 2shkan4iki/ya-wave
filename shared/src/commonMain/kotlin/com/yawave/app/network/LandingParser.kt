@@ -709,6 +709,7 @@ object LandingParser {
             "/wave", "/radio", "/my-wave" -> return "wave"
             "/search", "/search/history" -> return "search"
             "/settings" -> return "settings"
+            "/offline" -> return "offline"
             "/concerts" -> return "concerts"
             "/non-music", "/non_music" -> return "nonmusic"
             "/music-history", "/history" -> return "history"

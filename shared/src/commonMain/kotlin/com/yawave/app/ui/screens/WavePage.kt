@@ -2128,8 +2128,9 @@ internal fun WaveContextPill(
         targetValue = if (closeHovered || closePressed) palette.contextPillHoverBg else palette.contextPillBg,
         animationSpec = tween(150),
     )
+    val closeBaseTint = if (closeHovered || closePressed) palette.contextCloseHoverTint else palette.contextCloseTint
     val closeTint by animateColorAsState(
-        targetValue = if (closeHovered || closePressed) palette.contextCloseHoverTint else palette.contextCloseTint,
+        targetValue = if (loading) closeBaseTint.copy(alpha = closeBaseTint.alpha * 0.5f) else closeBaseTint,
         animationSpec = tween(150),
     )
 
