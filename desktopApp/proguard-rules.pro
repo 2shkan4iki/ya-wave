@@ -1,6 +1,10 @@
 # Compose's default rules already preserve Skiko JNI bindings and Kotlin serializers.
 # The desktop plugin does not load consumer rules embedded in dependency JARs.
 
+# JNA resolves native entry points and its own JNI bindings by name.
+-keep class com.sun.jna.** { *; }
+-keep interface * extends com.sun.jna.Library { *; }
+
 # OkHttp 5.5.1 selects these optional TLS providers only when explicitly installed.
 # The bundled JDK uses its built-in Jdk9Platform; Graal classes are native-image tooling.
 -dontwarn org.bouncycastle.**
