@@ -256,12 +256,13 @@ internal class IosAudioPlayer : AudioPlayer {
         fallbackDownloadAttempted = false
 
         val readyPreloadedItem = if (preloadedUrl == url) preloadedItem else null
-        if (readyPreloadedItem != null) {
+        val readyPreloadedPlayer = if (readyPreloadedItem != null) preloadPlayer else null
+        if (readyPreloadedItem != null && readyPreloadedPlayer != null) {
             preloadedUrl = null
             preloadedItem = null
+            preloadPlayer = null
             preloadJob?.cancel()
             preloadJob = null
-            preloadPlayer?.replaceCurrentItemWithPlayerItem(null)
         } else {
             clearPreload()
         }
@@ -277,6 +278,8 @@ internal class IosAudioPlayer : AudioPlayer {
             NSURL.URLWithString(url)
         }
         if (nsUrl == null) {
+            readyPreloadedPlayer?.pause()
+            readyPreloadedPlayer?.replaceCurrentItemWithPlayerItem(null)
             readyPreloadedItem?.let(::evictPlayerItem)
             reportError("Некорректная ссылка на аудио")
             return
@@ -292,7 +295,7 @@ internal class IosAudioPlayer : AudioPlayer {
             playbackInstanceId = gen,
         )
 
-        if (readyPreloadedItem != null) {
+        if (readyPreloadedItem != null && readyPreloadedPlayer != null) {
             readyPreloadedItem.preferredForwardBufferDuration = 15.0
             attachAndStartItem(
                 gen = gen,
@@ -301,6 +304,7 @@ internal class IosAudioPlayer : AudioPlayer {
                 overrideMimeType = null,
                 autoPlay = autoPlay,
                 readyItem = readyPreloadedItem,
+                readyPlayer = readyPreloadedPlayer,
             )
             return
         }
@@ -366,8 +370,11 @@ internal class IosAudioPlayer : AudioPlayer {
         overrideMimeType: String?,
         autoPlay: Boolean,
         readyItem: AVPlayerItem? = null,
+        readyPlayer: AVPlayer? = null,
     ) {
         if (gen != loadGeneration) {
+            readyPlayer?.pause()
+            readyPlayer?.replaceCurrentItemWithPlayerItem(null)
             readyItem?.let(::evictPlayerItem)
             return
         }
@@ -376,30 +383,54 @@ internal class IosAudioPlayer : AudioPlayer {
             configureAudioSession()
         }
 
-        val item = readyItem ?: createPlayerItem(
-            nsUrl = nsUrl,
-            userAgent = userAgent,
-            overrideMimeType = overrideMimeType,
-            forwardBufferDurationSec = 15.0,
-        )
-
-        val avPlayer = player ?: AVPlayer().also {
-            it.allowsExternalPlayback = true
-            player = it
-        }
-        avPlayer.pause()
-        avPlayer.currentItem?.let { oldItem ->
-            if (oldItem !== item) {
-                evictPlayerItem(oldItem)
+        val avPlayer: AVPlayer
+        val item: AVPlayerItem
+        if (readyPlayer != null && readyItem != null) {
+            // Promote the preloaded AVPlayer directly: AVFoundation throws
+            // NSInvalidArgumentException if an AVPlayerItem is attached to a second AVPlayer.
+            player?.let { oldPlayer ->
+                oldPlayer.pause()
+                oldPlayer.currentItem?.let(::evictPlayerItem)
+                oldPlayer.replaceCurrentItemWithPlayerItem(null)
             }
+            readyPlayer.allowsExternalPlayback = true
+            readyPlayer.pause()
+            player = readyPlayer
+            avPlayer = readyPlayer
+            item = readyItem
+        } else {
+            item = readyItem ?: createPlayerItem(
+                nsUrl = nsUrl,
+                userAgent = userAgent,
+                overrideMimeType = overrideMimeType,
+                forwardBufferDurationSec = 15.0,
+            )
+            avPlayer = player ?: AVPlayer().also {
+                it.allowsExternalPlayback = true
+                player = it
+            }
+            avPlayer.pause()
+            avPlayer.currentItem?.let { oldItem ->
+                if (oldItem !== item) {
+                    evictPlayerItem(oldItem)
+                }
+            }
+            avPlayer.replaceCurrentItemWithPlayerItem(item)
         }
-        avPlayer.replaceCurrentItemWithPlayerItem(item)
         avPlayer.volume = loudness.gainFor(volume) * incomingGain
         avPlayer.muted = muted
 
         observePlayerItem(item, gen)
 
-        if (!autoPlay) avPlayer.pause()
+        if (autoPlay && item.status == AVPlayerItemStatusReadyToPlay) {
+            tryAttachOptionalAudioTap(item, gen)
+            activeTapState?.isActive = BassMeterBus.captureEnabled
+            avPlayer.play()
+            playbackStartedGen = gen
+            startCrossfade()
+        } else if (!autoPlay) {
+            avPlayer.pause()
+        }
         startPolling(gen)
     }
 
@@ -761,19 +792,22 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     private fun preparePreloadedItem(item: AVPlayerItem) {
+        preloadPlayer?.let { oldPreload ->
+            oldPreload.pause()
+            oldPreload.currentItem?.let(::evictPlayerItem)
+            oldPreload.replaceCurrentItemWithPlayerItem(null)
+        }
         item.preferredForwardBufferDuration = 10.0
         item.asset.loadValuesAsynchronouslyForKeys(listOf("playable", "duration"), completionHandler = null)
-        val warmPlayer = preloadPlayer ?: AVPlayer().also {
+        val warmPlayer = AVPlayer().also {
+            it.allowsExternalPlayback = true
             it.muted = true
             it.automaticallyWaitsToMinimizeStalling = true
             it.pause()
-            preloadPlayer = it
         }
-        warmPlayer.muted = true
-        warmPlayer.automaticallyWaitsToMinimizeStalling = true
-        warmPlayer.pause()
         warmPlayer.replaceCurrentItemWithPlayerItem(item)
         warmPlayer.pause()
+        preloadPlayer = warmPlayer
         preloadedItem = item
     }
 
