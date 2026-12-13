@@ -5,6 +5,14 @@ All notable changes to **YaWave** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Windows
+
+- The native title bar follows the app theme. Windows 11 also uses the app's caption colors and accent border.
+- Windows x64 builds include FFmpeg for audio and video clips. Offline playback and normalization work with the bundled decoder.
+- The Windows volume mixer shows the YaWave name and icon during playback.
+
 ## [1.0.0-beta.1]
 
 First public beta release of **YaWave** — an unofficial cross-platform Yandex Music client built with Kotlin Multiplatform and Compose Multiplatform.

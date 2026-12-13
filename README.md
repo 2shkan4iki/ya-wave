@@ -70,7 +70,7 @@ VERSION="$(sed -n 's/^app\.version=//p' gradle.properties)"
 
 Release packages remove unused JVM code. On Linux, install `binutils` to also strip unused native symbols. Outputs are under `desktopApp/build/compose/binaries/main-release/`.
 
-For Windows, run `:desktopApp:createReleaseDistributable`, then build `packaging/windows/yawave.iss` with Inno Setup; its default source is the release app image.
+On Windows x64, run `gradlew.bat :desktopApp:createReleaseDistributable` and compile `packaging/windows/yawave.iss` with Inno Setup. Gradle verifies and bundles FFmpeg for playback and video clips. Users can play music without installing mpv or FFmpeg separately. While playing, YaWave appears in the Windows volume mixer.
 
 ## Disclaimer
 
@@ -78,4 +78,4 @@ This project is not affiliated with or endorsed by Yandex. Use at your own risk 
 
 ## License
 
-[MIT](LICENSE)
+YaWave is licensed under [MIT](LICENSE). The Windows installer includes a separate FFmpeg executable under [GPLv3](packaging/windows/ffmpeg/COPYING.GPLv3). See the [FFmpeg notice](packaging/windows/ffmpeg/NOTICE.txt) for build and source details.

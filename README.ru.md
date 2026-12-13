@@ -70,7 +70,7 @@ VERSION="$(sed -n 's/^app\.version=//p' gradle.properties)"
 
 Из release-пакетов удаляется неиспользуемый JVM-код. В Linux установите `binutils`, чтобы также удалить неиспользуемые нативные символы. Результаты находятся в `desktopApp/build/compose/binaries/main-release/`.
 
-Для Windows выполните `:desktopApp:createReleaseDistributable`, затем соберите `packaging/windows/yawave.iss` через Inno Setup: по умолчанию он использует release-образ приложения.
+В Windows x64 выполните `gradlew.bat :desktopApp:createReleaseDistributable` и соберите `packaging/windows/yawave.iss` через Inno Setup. Gradle проверит и упакует FFmpeg для воспроизведения музыки и клипов. Пользователям не нужно отдельно устанавливать mpv или FFmpeg. Во время воспроизведения YaWave появляется в микшере громкости Windows.
 
 ## Дисклеймер
 
@@ -78,4 +78,4 @@ VERSION="$(sed -n 's/^app\.version=//p' gradle.properties)"
 
 ## Лицензия
 
-[MIT](LICENSE)
+YaWave распространяется по лицензии [MIT](LICENSE). В установщик для Windows входит отдельный исполняемый файл FFmpeg под лицензией [GPLv3](packaging/windows/ffmpeg/COPYING.GPLv3). Сведения о сборке и ссылки на исходный код есть в [описании FFmpeg](packaging/windows/ffmpeg/NOTICE.txt).
