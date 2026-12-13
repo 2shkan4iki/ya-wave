@@ -313,6 +313,32 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         seekToSec: Float,
         outgoingBpm: Float?,
     ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+            djSettings = djSettings,
+            seekToSec = seekToSec,
+            outgoingBpm = outgoingBpm,
+            incomingBpm = null,
+            incomingGainTrim = null,
+        )
+    }
+
+    override fun crossfadeTo(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        durationSec: Float,
+        djMode: Boolean,
+        djSettings: DjMixSettings,
+        seekToSec: Float,
+        outgoingBpm: Float?,
+        incomingBpm: Float?,
+        incomingGainTrim: Float?,
+    ) {
         if (released.get()) return
         clearPreload()
         val myLoadSeq = loadSeq.incrementAndGet()
@@ -341,6 +367,13 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         } else {
             null
         }
+        val preIncomingBpm = if (isV2) incomingBpm?.takeIf { it.isFinite() && it > 20f } else null
+        val preIncomingGainTrim = if (isV2) {
+            incomingGainTrim?.takeIf { it.isFinite() }?.coerceIn(0.5f, 2.0f)
+        } else {
+            null
+        }
+        val initIncomingGainTrim = preIncomingGainTrim ?: 1f
         if (isV2) {
             DjTelemetryBus.resetTrack()
         }
@@ -389,9 +422,9 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                         fadeSec = fadeSec,
                         dj = cleanDj,
                         quantizedSwapPoint = quantizedSwapPoint,
-                        incomingGainTrim = 1f,
+                        incomingGainTrim = initIncomingGainTrim,
                         outgoingBpm = resolvedOutgoingBpm,
-                        incomingBpm = null,
+                        incomingBpm = preIncomingBpm,
                         myLoadSeq = myLoadSeq,
                         initialPaused = !desiredPlaying,
                     )
@@ -432,11 +465,11 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     settings = cleanDj,
                     progress = 0f,
                     outgoingBpm = resolvedOutgoingBpm,
-                    incomingBpm = null,
+                    incomingBpm = preIncomingBpm,
                     quantizedSwapPoint = quantizedSwapPoint,
-                    incomingGainTrim = 1f,
+                    incomingGainTrim = initIncomingGainTrim,
                 )
-                fadeInGainFactor = initPair.incoming.volume.coerceIn(0f, 1.6f)
+                fadeInGainFactor = initPair.incoming.volume.coerceIn(0f, 2.0f)
                 applyGainLocked()
                 val initFilter = buildMpvDjLavfi(initPair.incoming, includeEcho = false)
                 applyEqLocked(extraFilter = initFilter)
@@ -454,7 +487,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     sendCommand("set_property", "speed", 1.0)
                 }
                 if (cleanStartSec > 0.05f) {
-                    sendCommand("set_property", "start", cleanStartSec.toDouble())
+                    sendCommand("set_property", "start", String.format(Locale.US, "%.3f", cleanStartSec))
                 } else {
                     sendCommand("set_property", "start", "none")
                 }
@@ -472,8 +505,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     var lastFilterUpdateMs = System.currentTimeMillis()
                     var currentRate = lastRate
                     var currentPreservePitch = lastPreservePitch
-                    var currentIncomingGainTrim = 1f
-                    var incomingTrimLatched = false
+                    var currentIncomingGainTrim = initIncomingGainTrim
+                    var incomingTrimLatched = preIncomingGainTrim != null
                     for (step in 1..steps) {
                         while ((fadeInPaused || !desiredPlaying) && !released.get() && fadeInGen == myFadeGen) {
                             runCatching { Thread.sleep(40L) }
@@ -510,12 +543,12 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                             settings = cleanDj,
                             progress = p,
                             outgoingBpm = resolvedOutgoingBpm,
-                            incomingBpm = liveIncomingBpm,
+                            incomingBpm = preIncomingBpm ?: liveIncomingBpm,
                             quantizedSwapPoint = quantizedSwapPoint,
                             incomingGainTrim = currentIncomingGainTrim,
                         )
                         val inFrame = pair.incoming
-                        fadeInGainFactor = inFrame.volume.coerceIn(0f, 1.6f)
+                        fadeInGainFactor = inFrame.volume.coerceIn(0f, 2.0f)
                         DjTelemetryBus.onTransitionState(active = true, progress = p, style = cleanDj.transitionStyle)
 
                         val newGraph = buildMpvDjLavfi(inFrame, includeEcho = false)
@@ -578,7 +611,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 applyGainLocked()
                 applyEqLocked(extraFilter = if (djMode) "highpass=f=250" else null)
                 if (cleanStartSec > 0.05f) {
-                    sendCommand("set_property", "start", cleanStartSec.toDouble())
+                    sendCommand("set_property", "start", String.format(Locale.US, "%.3f", cleanStartSec))
                 } else {
                     sendCommand("set_property", "start", "none")
                 }
@@ -1131,7 +1164,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
 
     private fun effectiveGain(factor: Float): Float {
         if (muted) return 0f
-        return (loudness.gainFor(volume) * factor).coerceIn(0f, 1.6f)
+        return (loudness.gainFor(volume) * factor).coerceIn(0f, 2.0f)
     }
 
     private fun applyGainLocked() {
@@ -1861,6 +1894,32 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         seekToSec: Float,
         outgoingBpm: Float?,
     ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+            djSettings = djSettings,
+            seekToSec = seekToSec,
+            outgoingBpm = outgoingBpm,
+            incomingBpm = null,
+            incomingGainTrim = null,
+        )
+    }
+
+    override fun crossfadeTo(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        durationSec: Float,
+        djMode: Boolean,
+        djSettings: DjMixSettings,
+        seekToSec: Float,
+        outgoingBpm: Float?,
+        incomingBpm: Float?,
+        incomingGainTrim: Float?,
+    ) {
         if (released.get()) return
         currentUrl = url
         currentUserAgent = userAgent
@@ -1886,6 +1945,13 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         } else {
             null
         }
+        val preIncomingBpm = if (isV2) incomingBpm?.takeIf { it.isFinite() && it > 20f } else null
+        val preIncomingGainTrim = if (isV2) {
+            incomingGainTrim?.takeIf { it.isFinite() }?.coerceIn(0.5f, 2.0f)
+        } else {
+            null
+        }
+        val initIncomingGainTrim = preIncomingGainTrim ?: 1f
         if (isV2) {
             DjTelemetryBus.resetTrack()
         }
@@ -1926,10 +1992,11 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                 djMode = djMode,
                 activeDjSettings = cleanDj,
                 quantizedSwapPoint = quantizedSwap,
-                incomingGainTrim = 1f,
+                incomingGainTrim = initIncomingGainTrim,
+                incomingTrimPreLatched = preIncomingGainTrim != null,
                 outgoingRms = outgoingRms,
                 outgoingBpm = outBpm,
-                incomingBpm = null,
+                incomingBpm = preIncomingBpm,
                 initialOutgoingDeck = detachedDeck,
             )
         }, "yawave-ffmpeg-$gen").apply {
@@ -2044,6 +2111,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         activeDjSettings: DjMixSettings = DjMixSettings(),
         quantizedSwapPoint: Float? = null,
         incomingGainTrim: Float = 1f,
+        incomingTrimPreLatched: Boolean = false,
         outgoingRms: Float? = null,
         outgoingBpm: Float? = null,
         incomingBpm: Float? = null,
@@ -2100,8 +2168,9 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             var started = false
             var lastPosEmit = 0L
             var lastTelemetryEmitMs = 0L
+            val preIncomingBpm = incomingBpm?.takeIf { it.isFinite() && it > 20f }
             var currentIncomingGainTrim = incomingGainTrim
-            var incomingTrimLatched = false
+            var incomingTrimLatched = incomingTrimPreLatched
 
             while (generation.get() == gen && !released.get()) {
                 pauseLock.withLock {
@@ -2169,13 +2238,13 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                                     it.isFinite() && it > 20f && DjTelemetryBus.bpmConfidence >= 0.35f
                                 }
                             } else {
-                                incomingBpm
+                                null
                             }
                             val pair = DjMixEvaluator.evaluate(
                                 settings = activeDjSettings,
                                 progress = p,
                                 outgoingBpm = outgoingBpm,
-                                incomingBpm = liveIncomingBpm,
+                                incomingBpm = preIncomingBpm ?: liveIncomingBpm,
                                 quantizedSwapPoint = quantizedSwapPoint,
                                 incomingGainTrim = currentIncomingGainTrim,
                             )

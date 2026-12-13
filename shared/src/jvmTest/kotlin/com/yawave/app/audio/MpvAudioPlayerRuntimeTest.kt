@@ -277,6 +277,72 @@ class MpvAudioPlayerRuntimeTest {
     }
 
     @Test
+    fun mpvCrossfadeV2HonorsSeekToSecCueIn() {
+        val player = createAudioPlayer()
+        if (player !is MpvAudioPlayer) {
+            player.release()
+            return
+        }
+        val wav1 = createSilentWavFile(durationSeconds = 20.0)
+        val wav2 = createSilentWavFile(durationSeconds = 20.0)
+        try {
+            player.setMuted(true)
+            player.setVolume(0.5f)
+            player.load(wav1.toAbsolutePath().toString(), autoPlay = true)
+
+            assertTrue(
+                waitUntil(6_000L) { player.state.value.status == PlaybackStatus.Playing },
+                "Expected outgoing track to reach Playing, got ${player.state.value}",
+            )
+
+            player.crossfadeTo(
+                url = wav2.toAbsolutePath().toString(),
+                durationSec = 2.0f,
+                djMode = true,
+                djSettings = DjMixSettings.forPreset(DjPreset.Club, DjEngineVersion.V2),
+                seekToSec = 10.0f,
+                outgoingBpm = null,
+                incomingBpm = null,
+                incomingGainTrim = null,
+            )
+
+            assertTrue(
+                waitUntil(6_000L) {
+                    player.state.value.status == PlaybackStatus.Playing &&
+                        player.state.value.positionSec >= 9.0f
+                },
+                "Expected incoming track to start Playing cued at >= 9.0s, got ${player.state.value}",
+            )
+            Thread.sleep(300L)
+            assertTrue(
+                player.state.value.positionSec >= 9.0f,
+                "Expected incoming track position to stay >= 9.0s, got ${player.state.value}",
+            )
+
+            player.load(wav1.toAbsolutePath().toString(), autoPlay = true)
+            assertTrue(
+                waitUntil(6_000L) {
+                    player.state.value.status == PlaybackStatus.Playing &&
+                        player.state.value.positionSec < 3.0f
+                },
+                "Expected subsequent load() to reset start to none and start < 3.0s, got ${player.state.value}",
+            )
+            Thread.sleep(300L)
+            assertTrue(
+                player.state.value.positionSec < 3.0f,
+                "Expected subsequent load() position to remain < 3.0s, got ${player.state.value}",
+            )
+
+            player.stop()
+            assertEquals(PlaybackStatus.Idle, player.state.value.status)
+        } finally {
+            player.release()
+            Files.deleteIfExists(wav1)
+            Files.deleteIfExists(wav2)
+        }
+    }
+
+    @Test
     fun mpvPlayerPublishesRealBeatEnergyForKickWavAndZeroForSilence() {
         val previousCapture = BassMeterBus.captureEnabled
         BassMeterBus.captureEnabled = true

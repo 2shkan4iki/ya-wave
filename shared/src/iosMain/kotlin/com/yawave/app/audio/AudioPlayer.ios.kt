@@ -26,6 +26,7 @@ import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.readValue
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.set
 import kotlinx.cinterop.staticCFunction
@@ -107,6 +108,7 @@ import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.kCFAllocatorDefault
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMakeWithSeconds
+import platform.CoreMedia.kCMTimeZero
 import platform.Foundation.NSCachesDirectory
 import platform.Foundation.NSData
 import platform.Foundation.NSError
@@ -148,6 +150,7 @@ internal class IosAudioPlayer : AudioPlayer {
     private var fadeDjSettings: DjMixSettings = DjMixSettings()
     private var fadeQuantizedSwapPoint: Float? = null
     private var fadeOutgoingBpm: Float? = null
+    private var fadeIncomingBpm: Float? = null
     private var fadeIncomingGainTrim: Float = 1f
     private var incomingTrimLatched: Boolean = false
     private var pendingCueInSec: Float = 0f
@@ -247,6 +250,32 @@ internal class IosAudioPlayer : AudioPlayer {
         seekToSec: Float,
         outgoingBpm: Float?,
     ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+            djSettings = djSettings,
+            seekToSec = seekToSec,
+            outgoingBpm = outgoingBpm,
+            incomingBpm = null,
+            incomingGainTrim = null,
+        )
+    }
+
+    override fun crossfadeTo(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        durationSec: Float,
+        djMode: Boolean,
+        djSettings: DjMixSettings,
+        seekToSec: Float,
+        outgoingBpm: Float?,
+        incomingBpm: Float?,
+        incomingGainTrim: Float?,
+    ) {
         val current = player
         if (current == null || _state.value.status != PlaybackStatus.Playing ||
             !durationSec.isFinite() || durationSec <= 0f
@@ -259,13 +288,19 @@ internal class IosAudioPlayer : AudioPlayer {
         val cleanSettings = djSettings.sanitized()
         fadeDjSettings = cleanSettings
         fadeOutgoingBpm = outgoingBpm?.takeIf { it.isFinite() && it > 20f } ?: DjTelemetryBus.lastOutgoingBpm
+        fadeIncomingBpm = incomingBpm?.takeIf { it.isFinite() && it > 20f }
         fadeQuantizedSwapPoint = DjMixEvaluator.resolveQuantizedSwapPoint(
             settings = cleanSettings,
             beatPhase01 = DjTelemetryBus.beatPhase01,
             beatConfidence = DjTelemetryBus.bpmConfidence,
         )
-        fadeIncomingGainTrim = 1f
-        incomingTrimLatched = false
+        if (incomingGainTrim != null && incomingGainTrim.isFinite()) {
+            fadeIncomingGainTrim = incomingGainTrim.coerceIn(0.5f, 2.0f)
+            incomingTrimLatched = true
+        } else {
+            fadeIncomingGainTrim = 1f
+            incomingTrimLatched = false
+        }
         pendingCueInSec = if (seekToSec.isFinite() && seekToSec > 0f) seekToSec else 0f
         lastIncomingRate = 1f
         lastIncomingPreservePitch = true
@@ -657,7 +692,7 @@ internal class IosAudioPlayer : AudioPlayer {
             return
         }
 
-        val incomingBpm = DjTelemetryBus.detectedBpm.takeIf { it > 20f && DjTelemetryBus.bpmConfidence >= 0.30f }
+        val liveIncomingBpm = DjTelemetryBus.detectedBpm.takeIf { it.isFinite() && it > 20f && DjTelemetryBus.bpmConfidence >= 0.30f }
         if (!incomingTrimLatched && fadeDjSettings.autoGainMatch && fadeDjSettings.engineVersion == DjEngineVersion.V2) {
             val outRms = DjTelemetryBus.lastOutgoingRms
             val inRms = DjTelemetryBus.recentRms
@@ -670,7 +705,7 @@ internal class IosAudioPlayer : AudioPlayer {
             settings = fadeDjSettings,
             progress = progress,
             outgoingBpm = fadeOutgoingBpm,
-            incomingBpm = incomingBpm,
+            incomingBpm = fadeIncomingBpm ?: liveIncomingBpm,
             quantizedSwapPoint = fadeQuantizedSwapPoint,
             incomingGainTrim = fadeIncomingGainTrim,
         )
@@ -749,10 +784,14 @@ internal class IosAudioPlayer : AudioPlayer {
             val maxCue = (durSec - fadeDurSec - 2.0).coerceAtLeast(0.0)
             cue.toDouble().coerceIn(0.0, maxCue)
         } else {
-            cue.coerceIn(0f, 20f).toDouble()
+            cue.coerceIn(0f, 360f).toDouble()
         }
         if (clamped > 0.05) {
-            avPlayer.seekToTime(CMTimeMakeWithSeconds(clamped, 1000))
+            avPlayer.seekToTime(
+                CMTimeMakeWithSeconds(clamped, 1000),
+                toleranceBefore = kCMTimeZero.readValue(),
+                toleranceAfter = kCMTimeZero.readValue(),
+            )
         }
     }
 
@@ -783,6 +822,7 @@ internal class IosAudioPlayer : AudioPlayer {
         lastIncomingPreservePitch = true
         lastOutgoingRate = 1f
         lastOutgoingPreservePitch = true
+        fadeIncomingBpm = null
         player?.let { current ->
             current.currentItem?.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
             if (current.rate > 0f) {

@@ -54,6 +54,7 @@ internal class AndroidAudioPlayer(
     private var fadeDjSettings: DjMixSettings = DjMixSettings()
     private var fadeQuantizedSwapPoint: Float? = null
     private var fadeOutgoingBpm: Float? = null
+    private var fadeIncomingBpm: Float? = null
     private var fadeIncomingGainTrim: Float = 1f
     private var incomingTrimLatched: Boolean = false
     private var pendingCueInSec: Float = 0f
@@ -146,6 +147,32 @@ internal class AndroidAudioPlayer(
         seekToSec: Float,
         outgoingBpm: Float?,
     ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+            djSettings = djSettings,
+            seekToSec = seekToSec,
+            outgoingBpm = outgoingBpm,
+            incomingBpm = null,
+            incomingGainTrim = null,
+        )
+    }
+
+    override fun crossfadeTo(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        durationSec: Float,
+        djMode: Boolean,
+        djSettings: DjMixSettings,
+        seekToSec: Float,
+        outgoingBpm: Float?,
+        incomingBpm: Float?,
+        incomingGainTrim: Float?,
+    ) {
         val current = mediaPlayer
         if (!prepared || current == null || !runCatching { current.isPlaying }.getOrDefault(false) ||
             !durationSec.isFinite() || durationSec <= 0f
@@ -161,13 +188,19 @@ internal class AndroidAudioPlayer(
         val cleanSettings = djSettings.sanitized()
         fadeDjSettings = cleanSettings
         fadeOutgoingBpm = outgoingBpm?.takeIf { it.isFinite() && it > 20f } ?: DjTelemetryBus.lastOutgoingBpm
+        fadeIncomingBpm = incomingBpm?.takeIf { it.isFinite() && it > 20f }
         fadeQuantizedSwapPoint = DjMixEvaluator.resolveQuantizedSwapPoint(
             settings = cleanSettings,
             beatPhase01 = DjTelemetryBus.beatPhase01,
             beatConfidence = DjTelemetryBus.bpmConfidence,
         )
-        fadeIncomingGainTrim = 1f
-        incomingTrimLatched = false
+        if (incomingGainTrim != null && incomingGainTrim.isFinite()) {
+            fadeIncomingGainTrim = incomingGainTrim.coerceIn(0.5f, 2.0f)
+            incomingTrimLatched = true
+        } else {
+            fadeIncomingGainTrim = 1f
+            incomingTrimLatched = false
+        }
         pendingCueInSec = if (seekToSec.isFinite() && seekToSec > 0f) seekToSec else 0f
         lastIncomingRate = 1f
         lastIncomingPreservePitch = true
@@ -302,10 +335,16 @@ internal class AndroidAudioPlayer(
                 val maxCue = (dur - fadeDurSec - 2f).coerceAtLeast(0f)
                 cueIn.coerceIn(0f, maxCue)
             } else {
-                cueIn.coerceIn(0f, 20f)
+                cueIn.coerceIn(0f, 360f)
             }
             if (clamped > 0.05f) {
-                runCatching { player.seekTo((clamped * 1000f).toInt()) }
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        player.seekTo((clamped * 1000f).toLong(), MediaPlayer.SEEK_CLOSEST)
+                    } else {
+                        player.seekTo((clamped * 1000f).toInt())
+                    }
+                }
                 initialPosSec = clamped
             }
         }
@@ -697,12 +736,13 @@ internal class AndroidAudioPlayer(
             return
         }
 
-        val incomingBpm = DjTelemetryBus.detectedBpm.takeIf { it > 20f && DjTelemetryBus.bpmConfidence >= 0.30f }
+        val liveIncomingBpm = DjTelemetryBus.detectedBpm.takeIf { it > 20f && DjTelemetryBus.bpmConfidence >= 0.30f }
+        val resolvedIncomingBpm = fadeIncomingBpm ?: liveIncomingBpm
         var pair = DjMixEvaluator.evaluate(
             settings = fadeDjSettings,
             progress = progress,
             outgoingBpm = fadeOutgoingBpm,
-            incomingBpm = incomingBpm,
+            incomingBpm = resolvedIncomingBpm,
             quantizedSwapPoint = fadeQuantizedSwapPoint,
             incomingGainTrim = fadeIncomingGainTrim,
         )
@@ -718,7 +758,7 @@ internal class AndroidAudioPlayer(
                     settings = fadeDjSettings,
                     progress = progress,
                     outgoingBpm = fadeOutgoingBpm,
-                    incomingBpm = incomingBpm,
+                    incomingBpm = resolvedIncomingBpm,
                     quantizedSwapPoint = fadeQuantizedSwapPoint,
                     incomingGainTrim = fadeIncomingGainTrim,
                 )
@@ -915,6 +955,7 @@ internal class AndroidAudioPlayer(
         lastIncomingPreservePitch = true
         lastOutgoingRate = 1f
         lastOutgoingPreservePitch = true
+        fadeIncomingBpm = null
         incomingGain = 1f
         outgoingGain = 1f
         DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
