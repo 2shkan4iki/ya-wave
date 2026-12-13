@@ -12,7 +12,7 @@ plugins {
 }
 
 // Keep the Windows decoder out of the JVM classpath and other platforms' distributions.
-val windowsFfmpeg by configurations.creating {
+val windowsFfmpeg = configurations.create("windowsFfmpeg") {
     isCanBeConsumed = false
     isTransitive = false
 }
@@ -27,7 +27,7 @@ dependencies {
     implementation(libs.compose.uiToolingPreview)
 }
 
-val prepareWindowsFfmpeg by tasks.registering(Sync::class) {
+val prepareWindowsFfmpeg = tasks.register<Sync>("prepareWindowsFfmpeg") {
     into(layout.buildDirectory.dir("generated/windowsAppResources"))
     from(zipTree(windowsFfmpeg.elements.map { it.single().asFile })) {
         include("ws/schild/jave/nativebin/ffmpeg-amd64.exe")
@@ -118,8 +118,14 @@ compose.desktop {
     }
 }
 
-// Installers consume this app image, so remove unused ELF symbols once before packaging.
 tasks.withType<AbstractJPackageTask>().configureEach {
+    // Compose marks appResourcesDir as internal. Refresh the image when the decoder or notices change.
+    if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true) &&
+        targetFormat == TargetFormat.AppImage
+    ) {
+        inputs.dir(appResourcesDir).withPropertyName("windowsAppResources").withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+    // Installers consume this app image, so remove unused ELF symbols once before packaging.
     if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
         targetFormat == TargetFormat.AppImage
     ) {
