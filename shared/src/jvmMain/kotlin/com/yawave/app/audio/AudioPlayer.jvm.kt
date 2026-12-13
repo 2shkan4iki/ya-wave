@@ -1223,6 +1223,7 @@ internal class FfmpegAudioPlayer : AudioPlayer {
                 if (!paused) start()
             }
             activeLine = line
+            labelWindowsAudioSession()
 
             val input = proc.inputStream
             val buffer = ByteArray(4096)
