@@ -328,6 +328,7 @@ class BassMeter(
         val safeMid = if (rmsMid.isFinite() && rmsMid > 0f) rmsMid else 0f
         val energy = 0.72f * safeLow + 0.28f * safeMid
         val dt = (if (dtSec.isFinite()) dtSec else 0.023f).coerceIn(0.004f, 0.08f)
+        val realDtSec = if (dtSec.isFinite()) dtSec.coerceIn(0.001f, 0.5f) else dt
 
         var target = 0f
         var fluxForBpm = 0f
@@ -367,17 +368,18 @@ class BassMeter(
             }
         }
 
-        elapsedMs += dt.toDouble() * 1000.0
+        elapsedMs += realDtSec.toDouble() * 1000.0
         bpmTracker.onBandEnergy(safeLow, safeMid, fluxForBpm, elapsedMs.toLong())
+
+        if (BassMeterBus.captureEnabled) {
+            DjTelemetryBus.updateFromTracker(bpmTracker)
+        }
 
         lastTargetEnergy = target
         if (publishToBus) {
             BassMeterBus.publishTargetEnergy(target)
             val smoothed = internalSmoother.step(target, dt.toDouble(), sharpness)
             BassMeterBus.publishPcmLevel(smoothed)
-            if (BassMeterBus.captureEnabled) {
-                DjTelemetryBus.updateFromTracker(bpmTracker)
-            }
         }
         return target
     }

@@ -1,6 +1,7 @@
 package com.yawave.app.ui.state
 
 import com.yawave.app.audio.AudioEqSettings
+import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
@@ -99,6 +100,7 @@ data class PersistedSettings(
     val runInBackground: Boolean = true,
     val disableAds: Boolean = false,
     val djMix: Boolean = false,
+    val djSettings: DjMixSettings = DjMixSettings(),
     val trackColorAccent: Boolean = false,
     val accentColorHex: String = ColorExtractor.DEFAULT_ACCENT_HEX,
     val playerBlurredBg: Boolean = true,
@@ -143,7 +145,9 @@ data class PersistedSettings(
         repeatMode = parsedRepeatMode().name,
         themeMode = parsedThemeMode().name,
         waveAnimationStyle = parsedWaveAnimationStyle().name,
+        crossfade = if (djMix) false else crossfade,
         crossfadeSecs = crossfadeSecs.coerceIn(1, 10),
+        djSettings = djSettings.sanitized(),
         accentColorHex = accentColorHex.trim().let { hex ->
             when {
                 hex.isEmpty() -> ColorExtractor.DEFAULT_ACCENT_HEX

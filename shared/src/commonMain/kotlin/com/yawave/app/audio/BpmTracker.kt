@@ -25,11 +25,13 @@ class BpmTracker {
     var lowEnergySec: Float = 0f
         private set
 
+    private var firstTimestampMs: Long = -1L
     private var lastTimestampMs: Long = -1L
     private var lastOnsetMs: Long = -1L
     private var fluxEma: Float = 0f
     private var prevEnergy: Float = 0f
     private var prevEffectiveFlux: Float = 0f
+    private var trackAvgRms: Float = 0f
 
     private val ioiBpms = FloatArray(IOI_CAPACITY)
     private var ioiWriteIdx = 0
@@ -41,11 +43,13 @@ class BpmTracker {
         beatPhase01 = 0f
         recentRms = 0f
         lowEnergySec = 0f
+        firstTimestampMs = -1L
         lastTimestampMs = -1L
         lastOnsetMs = -1L
         fluxEma = 0f
         prevEnergy = 0f
         prevEffectiveFlux = 0f
+        trackAvgRms = 0f
         ioiBpms.fill(0f)
         ioiWriteIdx = 0
         ioiCount = 0
@@ -62,13 +66,29 @@ class BpmTracker {
             0f
         }
         val firstSample = lastTimestampMs < 0L
+        if (firstTimestampMs < 0L) {
+            firstTimestampMs = timestampMs
+        }
+        val elapsedMs = (timestampMs - firstTimestampMs).coerceAtLeast(0L)
         lastTimestampMs = timestampMs
 
         val energy = 0.72f * safeLow + 0.28f * safeMid
         val alphaRms = if (firstSample || dtSec <= 0f) 1f else (1f - exp(-dtSec / 0.15f))
         recentRms += alphaRms * (energy - recentRms)
 
-        if (recentRms < QUIET_RMS_THRESHOLD) {
+        if (recentRms > 0.01f) {
+            trackAvgRms = if (trackAvgRms <= 0f) {
+                recentRms
+            } else {
+                trackAvgRms + TRACK_AVG_ALPHA * (recentRms - trackAvgRms)
+            }
+        }
+
+        val quietThreshold = minOf(
+            QUIET_RMS_THRESHOLD,
+            if (trackAvgRms > 0.02f) trackAvgRms * 0.35f else QUIET_RMS_THRESHOLD,
+        )
+        if ((trackAvgRms > 0.015f || elapsedMs > 5000L) && recentRms < quietThreshold) {
             lowEnergySec += dtSec
         } else {
             lowEnergySec = 0f
@@ -181,6 +201,7 @@ class BpmTracker {
         private const val CLUSTER_TOLERANCE_BPM = 7.0f
         private const val MIN_FLUX_THRESHOLD = 0.15f
         private const val QUIET_RMS_THRESHOLD = 0.035f
+        private const val TRACK_AVG_ALPHA = 0.015f
     }
 }
 

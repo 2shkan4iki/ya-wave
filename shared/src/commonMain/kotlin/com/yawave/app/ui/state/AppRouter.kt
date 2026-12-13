@@ -4,6 +4,7 @@ import com.yawave.app.network.model.Card
 
 enum class SettingsSection {
     GeneralPlayback,
+    DjMix,
     Appearance,
     Slopless,
     Censorship,

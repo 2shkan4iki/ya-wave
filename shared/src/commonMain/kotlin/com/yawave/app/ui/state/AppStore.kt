@@ -3,6 +3,10 @@ package com.yawave.app.ui.state
 import com.yawave.app.audio.AudioLoudness
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
+import com.yawave.app.audio.DjEngineVersion
+import com.yawave.app.audio.DjMixSettings
+import com.yawave.app.audio.DjPreset
+import com.yawave.app.audio.DjTelemetryBus
 import com.yawave.app.audio.PlaybackStatus
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.auth.openBrowserUrl
@@ -175,6 +179,7 @@ class AppStore(
             runInBackground = initialSettings.runInBackground,
             disableAds = initialSettings.disableAds,
             djMix = initialSettings.djMix,
+            djSettings = initialSettings.djSettings.sanitized(),
             trackColorAccent = initialSettings.trackColorAccent,
             accentColorHex = initialSettings.accentColorHex,
             playerBlurredBg = initialSettings.playerBlurredBg,
@@ -342,8 +347,11 @@ class AppStore(
         api.lessAi = initialSettings.lessAi
         com.yawave.app.network.FckCensorService.enabled = initialSettings.uncensoredTracks
         com.yawave.app.audio.BassMeterBus.setSharpnessPercent(initialSettings.playerPulseSharpness)
+        val initialUi = _state.value
         com.yawave.app.audio.BassMeterBus.captureEnabled =
-            initialSettings.playerBeatPulse || initialSettings.waveAuraPulse
+            initialUi.playerBeatPulse ||
+            initialUi.waveAuraPulse ||
+            (initialUi.djMix && initialUi.djSettings.requiresAudioAnalysis())
         settingsController.applyBypass451ToApi()
         api.onAutoBypass451 = {
             if (!_state.value.bypass451) {
@@ -384,6 +392,7 @@ class AppStore(
             audioPlayer.setLoudness(if (st.logVolume) AudioLoudness.Decibels else AudioLoudness.Square)
             audioPlayer.setNormalizeVolume(st.normalizeVolume)
             audioPlayer.setEqualizer(st.eq)
+            audioPlayer.setDjSettings(st.djSettings, st.djMix)
             audioPlayer.setVolume(p.volume)
             audioPlayer.setMuted(p.muted)
             audioObserverJob = scope.launch {
@@ -477,6 +486,7 @@ class AppStore(
         remainingUncensoredUrls.clear()
         activeUncensoredUrl = null
         audioPlayer?.stop()
+        DjTelemetryBus.resetTrack()
         releasePlaybackFiles()
         scope.cancel()
     }
@@ -520,6 +530,7 @@ class AppStore(
             runInBackground = st.runInBackground,
             disableAds = st.disableAds,
             djMix = st.djMix,
+            djSettings = st.djSettings.sanitized(),
             trackColorAccent = st.trackColorAccent,
             accentColorHex = st.accentColorHex,
             playerBlurredBg = st.playerBlurredBg,
@@ -1407,6 +1418,11 @@ class AppStore(
     fun setAutoDownloadListened(enabled: Boolean) = settingsController.setAutoDownloadListened(enabled)
     fun setDisableAds(enabled: Boolean) = settingsController.setDisableAds(enabled)
     fun setDjMix(enabled: Boolean) = settingsController.setDjMix(enabled)
+    fun setDjEngineVersion(version: DjEngineVersion) = settingsController.setDjEngineVersion(version)
+    fun applyDjPreset(preset: DjPreset) = settingsController.applyDjPreset(preset)
+    fun updateDjSettings(debounced: Boolean = false, transform: (DjMixSettings) -> DjMixSettings) =
+        settingsController.updateDjSettings(debounced, transform)
+    fun resetDjSettings() = settingsController.resetDjSettings()
     fun setTrackColorAccent(enabled: Boolean) = settingsController.setTrackColorAccent(enabled)
     fun setAccentColorHex(hex: String) = settingsController.setAccentColorHex(hex)
     fun setPlayerBlurredBg(enabled: Boolean) = settingsController.setPlayerBlurredBg(enabled)
@@ -1845,7 +1861,7 @@ class AppStore(
             if (p.isWaveQueue) {
                 recordWaveFeedback("skip", p.currentTrack, p.positionSec)
             }
-            selectQueueIndexInternal(nextIdx, recordFeedback = false)
+            selectQueueIndexWithOptionalManualDjMix(nextIdx, recordFeedback = false)
         } else if (p.isWaveQueue) {
             recordWaveFeedback("skip", p.currentTrack, p.positionSec)
             maybeFetchMoreWaveTracks(advanceOnArrival = true)
@@ -1864,7 +1880,7 @@ class AppStore(
             seekTo(0f)
             return
         }
-        selectQueueIndex(prevIdx)
+        selectQueueIndexInternal(prevIdx, recordFeedback = true)
     }
 
     fun selectQueueIndex(index: Int) {
@@ -1872,7 +1888,52 @@ class AppStore(
             togglePlayPause()
             return
         }
-        selectQueueIndexInternal(index, recordFeedback = true)
+        selectQueueIndexWithOptionalManualDjMix(index, recordFeedback = true)
+    }
+
+    private fun computeSafeCueInSec(track: Track?, dj: DjMixSettings, fadeSec: Float): Float {
+        val skip = dj.cueInSkipSec.coerceAtLeast(0f)
+        if (skip <= 0f) return 0f
+        val nextDur = (track?.durationMs ?: 0L) / 1000f
+        return if (nextDur > 0f) {
+            minOf(skip, (nextDur - fadeSec - 5f).coerceAtLeast(0f), nextDur * 0.25f).coerceAtLeast(0f)
+        } else {
+            skip
+        }
+    }
+
+    private fun selectQueueIndexWithOptionalManualDjMix(
+        index: Int,
+        recordFeedback: Boolean,
+    ) {
+        val st = _state.value
+        val p = st.player
+        if (index in p.queue.indices &&
+            st.djMix &&
+            st.djSettings.engineVersion == DjEngineVersion.V2 &&
+            st.djSettings.mixOnManualSkip &&
+            p.isPlaying &&
+            !p.trailerMode
+        ) {
+            val dj = st.djSettings.sanitized()
+            val fadeSec = dj.manualSkipDurationSec
+            val cueInSec = computeSafeCueInSec(p.queue.getOrNull(index), dj, fadeSec)
+            DjTelemetryBus.snapshotOutgoingTelemetry()
+            val outgoingBpm = DjTelemetryBus.detectedBpm.takeIf {
+                it > 0f && DjTelemetryBus.bpmConfidence >= 0.35f
+            }
+            selectQueueIndexInternal(
+                index = index,
+                recordFeedback = recordFeedback,
+                crossfadeSec = fadeSec,
+                djMode = true,
+                djSettings = dj,
+                seekToSec = cueInSec,
+                outgoingBpm = outgoingBpm,
+            )
+        } else {
+            selectQueueIndexInternal(index, recordFeedback = recordFeedback)
+        }
     }
 
     private fun selectQueueIndexInternal(
@@ -1880,6 +1941,9 @@ class AppStore(
         recordFeedback: Boolean,
         crossfadeSec: Float = 0f,
         djMode: Boolean = false,
+        djSettings: DjMixSettings = DjMixSettings(),
+        seekToSec: Float = 0f,
+        outgoingBpm: Float? = null,
     ) {
         val p = _state.value.player
         if (index !in p.queue.indices) return
@@ -1900,7 +1964,7 @@ class AppStore(
                 player = it.player.copy(
                     index = index,
                     isPlaying = true,
-                    positionSec = 0f,
+                    positionSec = seekToSec.coerceAtLeast(0f),
                     formatLabel = "",
                     lyrics = null,
                     lyricsLoading = false,
@@ -1908,7 +1972,14 @@ class AppStore(
                 ),
             )
         }
-        startTrackPlayback(track, crossfadeSec = crossfadeSec, djMode = djMode)
+        startTrackPlayback(
+            track = track,
+            crossfadeSec = crossfadeSec,
+            djMode = djMode,
+            djSettings = djSettings,
+            seekToSec = seekToSec,
+            outgoingBpm = outgoingBpm,
+        )
         loadTrackMetadata(track)
         if (p.isWaveQueue) {
             maybeFetchMoreWaveTracks()
@@ -2377,11 +2448,46 @@ class AppStore(
         }
     }
 
+    private fun crossfadeToPlayer(
+        player: AudioPlayer,
+        url: String,
+        expectFlac: Boolean,
+        crossfadeSec: Float,
+        djMode: Boolean,
+        djSettings: DjMixSettings,
+        seekToSec: Float,
+        outgoingBpm: Float?,
+    ) {
+        if (djMode) {
+            player.crossfadeTo(
+                url = url,
+                userAgent = api.userAgent(),
+                expectFlac = expectFlac,
+                durationSec = crossfadeSec,
+                djMode = true,
+                djSettings = djSettings,
+                seekToSec = seekToSec,
+                outgoingBpm = outgoingBpm,
+            )
+        } else {
+            player.crossfadeTo(
+                url = url,
+                userAgent = api.userAgent(),
+                expectFlac = expectFlac,
+                durationSec = crossfadeSec,
+                djMode = false,
+            )
+        }
+    }
+
     internal fun startTrackPlayback(
         track: Track,
         startPositionSec: Float = 0f,
         crossfadeSec: Float = 0f,
         djMode: Boolean = false,
+        djSettings: DjMixSettings = DjMixSettings(),
+        seekToSec: Float = 0f,
+        outgoingBpm: Float? = null,
         preservePlayState: Boolean = false,
         preserveFeedbackState: Boolean = false,
     ) {
@@ -2422,6 +2528,7 @@ class AppStore(
             if (preloadHit == null) {
                 audioPlayer?.stop()
             }
+            DjTelemetryBus.resetTrack()
             releasePlaybackFiles()
         } else {
             crossfadeActiveUntilMs = if (_state.value.player.isPlaying) {
@@ -2481,12 +2588,15 @@ class AppStore(
                     activeAudioGen = gen
                     val shouldPlay = _state.value.player.isPlaying
                     if (crossfadeSec > 0f && shouldPlay) {
-                        audioPlayer.crossfadeTo(
+                        crossfadeToPlayer(
+                            player = audioPlayer,
                             url = offlinePath,
-                            userAgent = api.userAgent(),
                             expectFlac = false,
-                            durationSec = crossfadeSec,
+                            crossfadeSec = crossfadeSec,
                             djMode = djMode,
+                            djSettings = djSettings,
+                            seekToSec = seekToSec,
+                            outgoingBpm = outgoingBpm,
                         )
                     } else {
                         audioPlayer.load(offlinePath, api.userAgent(), shouldPlay, expectFlac = false)
@@ -2503,6 +2613,7 @@ class AppStore(
                     _state.update { it.copy(player = it.player.copy(isPlaying = false, formatLabel = "")) }
                 }
                 audioPlayer?.stop()
+                DjTelemetryBus.resetTrack()
                 showToast(strings.loadingError)
                 return@launch
             }
@@ -2517,12 +2628,15 @@ class AppStore(
                     activeAudioGen = gen
                     val shouldPlay = _state.value.player.isPlaying
                     if (crossfadeSec > 0f && shouldPlay) {
-                        audioPlayer.crossfadeTo(
+                        crossfadeToPlayer(
+                            player = audioPlayer,
                             url = localReplacementPath,
-                            userAgent = api.userAgent(),
                             expectFlac = false,
-                            durationSec = crossfadeSec,
+                            crossfadeSec = crossfadeSec,
                             djMode = djMode,
+                            djSettings = djSettings,
+                            seekToSec = seekToSec,
+                            outgoingBpm = outgoingBpm,
                         )
                     } else {
                         audioPlayer.load(
@@ -2549,12 +2663,15 @@ class AppStore(
                     activeAudioGen = gen
                     val shouldPlay = _state.value.player.isPlaying
                     if (crossfadeSec > 0f && shouldPlay) {
-                        audioPlayer.crossfadeTo(
+                        crossfadeToPlayer(
+                            player = audioPlayer,
                             url = preloadHit.url,
-                            userAgent = api.userAgent(),
                             expectFlac = preloadHit.expectFlac,
-                            durationSec = crossfadeSec,
+                            crossfadeSec = crossfadeSec,
                             djMode = djMode,
+                            djSettings = djSettings,
+                            seekToSec = seekToSec,
+                            outgoingBpm = outgoingBpm,
                         )
                     } else {
                         audioPlayer.load(
@@ -2602,12 +2719,15 @@ class AppStore(
                     activeAudioGen = gen
                     val shouldPlay = _state.value.player.isPlaying
                     if (crossfadeSec > 0f && shouldPlay) {
-                        audioPlayer.crossfadeTo(
+                        crossfadeToPlayer(
+                            player = audioPlayer,
                             url = primaryUrl,
-                            userAgent = api.userAgent(),
                             expectFlac = false,
-                            durationSec = crossfadeSec,
+                            crossfadeSec = crossfadeSec,
                             djMode = djMode,
+                            djSettings = djSettings,
+                            seekToSec = seekToSec,
+                            outgoingBpm = outgoingBpm,
                         )
                     } else {
                         audioPlayer.load(
@@ -2635,12 +2755,15 @@ class AppStore(
                     activeAudioGen = gen
                     val shouldPlay = _state.value.player.isPlaying
                     if (crossfadeSec > 0f && shouldPlay) {
-                        audioPlayer.crossfadeTo(
+                        crossfadeToPlayer(
+                            player = audioPlayer,
                             url = stream.url,
-                            userAgent = api.userAgent(),
                             expectFlac = expectsFlac,
-                            durationSec = crossfadeSec,
+                            crossfadeSec = crossfadeSec,
                             djMode = djMode,
+                            djSettings = djSettings,
+                            seekToSec = seekToSec,
+                            outgoingBpm = outgoingBpm,
                         )
                     } else {
                         audioPlayer.load(
@@ -2666,12 +2789,15 @@ class AppStore(
                         activeAudioGen = gen
                         val shouldPlay = _state.value.player.isPlaying
                         if (crossfadeSec > 0f && shouldPlay) {
-                            audioPlayer.crossfadeTo(
+                            crossfadeToPlayer(
+                                player = audioPlayer,
                                 url = offlinePath,
-                                userAgent = api.userAgent(),
                                 expectFlac = false,
-                                durationSec = crossfadeSec,
+                                crossfadeSec = crossfadeSec,
                                 djMode = djMode,
+                                djSettings = djSettings,
+                                seekToSec = seekToSec,
+                                outgoingBpm = outgoingBpm,
                             )
                         } else {
                             audioPlayer.load(
@@ -2790,27 +2916,66 @@ class AppStore(
                         p.repeatMode != RepeatMode.One &&
                         crossfadeTriggeredForGen != gen
                     ) {
-                        val fadeSec = if (st.djMix) {
-                            com.yawave.app.audio.DjCrossover.DJ_DURATION_SECS
-                        } else {
-                            st.crossfadeSecs.toFloat()
-                        }
                         val dur = p.durationSec
-                        if (dur > 3f * fadeSec && dur - audio.positionSec <= fadeSec) {
-                            val nextIdx = computeNextIndex(p, reshuffleOnWrap = true)
-                            if (nextIdx != null) {
-                                crossfadeTriggeredForGen = gen
-                                autoDownloadFinishedTrack()
-                                if (p.isWaveQueue) {
-                                    recordWaveFeedback("trackFinished", p.currentTrack, audio.positionSec)
+                        if (st.djMix && st.djSettings.engineVersion == DjEngineVersion.V2) {
+                            val dj = st.djSettings.sanitized()
+                            val fadeSec = dj.durationSec
+                            val earlyOffset = dj.earlyOutroOffsetSec
+                            if (dur >= dj.minTrackLengthSec && dur > fadeSec + earlyOffset + 5f) {
+                                val remaining = dur - audio.positionSec
+                                val normalTrigger = remaining <= fadeSec + earlyOffset
+                                val smartTrimTrigger = dj.smartOutroTrim &&
+                                    audio.positionSec >= maxOf(10f, dur * 0.4f) &&
+                                    remaining <= fadeSec + earlyOffset + 8f &&
+                                    DjTelemetryBus.lowEnergySec >= 1.2f
+                                if (normalTrigger || smartTrimTrigger) {
+                                    val nextIdx = computeNextIndex(p, reshuffleOnWrap = true)
+                                    if (nextIdx != null) {
+                                        crossfadeTriggeredForGen = gen
+                                        autoDownloadFinishedTrack()
+                                        if (p.isWaveQueue) {
+                                            recordWaveFeedback("trackFinished", p.currentTrack, audio.positionSec)
+                                        }
+                                        val cueInSec = computeSafeCueInSec(p.queue.getOrNull(nextIdx), dj, fadeSec)
+                                        DjTelemetryBus.snapshotOutgoingTelemetry()
+                                        val outgoingBpm = DjTelemetryBus.detectedBpm.takeIf {
+                                            it > 0f && DjTelemetryBus.bpmConfidence >= 0.35f
+                                        }
+                                        selectQueueIndexInternal(
+                                            index = nextIdx,
+                                            recordFeedback = false,
+                                            crossfadeSec = fadeSec,
+                                            djMode = true,
+                                            djSettings = dj,
+                                            seekToSec = cueInSec,
+                                            outgoingBpm = outgoingBpm,
+                                        )
+                                        return
+                                    }
                                 }
-                                selectQueueIndexInternal(
-                                    index = nextIdx,
-                                    recordFeedback = false,
-                                    crossfadeSec = fadeSec,
-                                    djMode = st.djMix,
-                                )
-                                return
+                            }
+                        } else {
+                            val fadeSec = if (st.djMix) {
+                                com.yawave.app.audio.DjCrossover.DJ_DURATION_SECS
+                            } else {
+                                st.crossfadeSecs.toFloat()
+                            }
+                            if (dur > 3f * fadeSec && dur - audio.positionSec <= fadeSec) {
+                                val nextIdx = computeNextIndex(p, reshuffleOnWrap = true)
+                                if (nextIdx != null) {
+                                    crossfadeTriggeredForGen = gen
+                                    autoDownloadFinishedTrack()
+                                    if (p.isWaveQueue) {
+                                        recordWaveFeedback("trackFinished", p.currentTrack, audio.positionSec)
+                                    }
+                                    selectQueueIndexInternal(
+                                        index = nextIdx,
+                                        recordFeedback = false,
+                                        crossfadeSec = fadeSec,
+                                        djMode = st.djMix,
+                                    )
+                                    return
+                                }
                             }
                         }
                     }
@@ -2910,6 +3075,7 @@ class AppStore(
         remainingUncensoredUrls.clear()
         activeUncensoredUrl = null
         audioPlayer?.stop()
+        DjTelemetryBus.resetTrack()
         releasePlaybackFiles()
     }
 

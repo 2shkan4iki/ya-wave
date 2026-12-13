@@ -3,6 +3,9 @@ package com.yawave.app.ui.state
 import com.yawave.app.audio.AudioEq
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.AudioLoudness
+import com.yawave.app.audio.DjEngineVersion
+import com.yawave.app.audio.DjMixSettings
+import com.yawave.app.audio.DjPreset
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.history
 import com.yawave.app.network.playlist
@@ -125,6 +128,13 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
+    internal fun syncBeatCaptureEnabled(state: AppUiState = store._state.value) {
+        com.yawave.app.audio.BassMeterBus.captureEnabled =
+            state.playerBeatPulse ||
+            state.waveAuraPulse ||
+            (state.djMix && state.djSettings.requiresAudioAnalysis())
+    }
+
     fun setCrossfade(enabled: Boolean) {
         store._state.update {
             it.copy(
@@ -132,6 +142,9 @@ internal class SettingsController(
                 djMix = if (enabled) false else it.djMix,
             )
         }
+        val next = store._state.value
+        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
+        syncBeatCaptureEnabled(next)
         store.persistSettingsNow()
     }
 
@@ -180,6 +193,75 @@ internal class SettingsController(
                 crossfade = if (enabled) false else it.crossfade,
             )
         }
+        val next = store._state.value
+        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
+        syncBeatCaptureEnabled(next)
+        store.persistSettingsNow()
+    }
+
+    fun setDjEngineVersion(version: DjEngineVersion) {
+        store._state.update {
+            it.copy(djSettings = it.djSettings.copy(engineVersion = version).sanitized())
+        }
+        val next = store._state.value
+        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
+        syncBeatCaptureEnabled(next)
+        store.persistSettingsNow()
+    }
+
+    fun applyDjPreset(preset: DjPreset) {
+        store._state.update {
+            val nextDj = if (preset == DjPreset.Custom) {
+                it.djSettings.copy(preset = DjPreset.Custom).sanitized()
+            } else {
+                DjMixSettings.forPreset(preset, version = it.djSettings.engineVersion).sanitized()
+            }
+            it.copy(djSettings = nextDj)
+        }
+        val next = store._state.value
+        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
+        syncBeatCaptureEnabled(next)
+        store.persistSettingsNow()
+    }
+
+    fun updateDjSettings(debounced: Boolean = false, transform: (DjMixSettings) -> DjMixSettings) {
+        store._state.update {
+            val cur = it.djSettings.sanitized()
+            val transformed = transform(cur).sanitized()
+            val tuningChanged =
+                transformed.copy(engineVersion = cur.engineVersion, preset = cur.preset) != cur
+            val finalDj = if (transformed.preset == cur.preset &&
+                transformed.preset != DjPreset.Custom &&
+                tuningChanged
+            ) {
+                transformed.copy(preset = DjPreset.Custom)
+            } else {
+                transformed
+            }
+            it.copy(djSettings = finalDj)
+        }
+        val next = store._state.value
+        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
+        syncBeatCaptureEnabled(next)
+        if (debounced) {
+            store.persistSettingsDebounced()
+        } else {
+            store.persistSettingsNow()
+        }
+    }
+
+    fun resetDjSettings() {
+        store._state.update {
+            it.copy(
+                djSettings = DjMixSettings.forPreset(
+                    DjPreset.Club,
+                    version = it.djSettings.engineVersion,
+                ).sanitized(),
+            )
+        }
+        val next = store._state.value
+        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
+        syncBeatCaptureEnabled(next)
         store.persistSettingsNow()
     }
 
@@ -223,8 +305,7 @@ internal class SettingsController(
                 playerCoverShake = if (!enabled) false else it.playerCoverShake,
             )
         }
-        val cur = store._state.value
-        com.yawave.app.audio.BassMeterBus.captureEnabled = cur.playerBeatPulse || cur.waveAuraPulse
+        syncBeatCaptureEnabled()
         store.persistSettingsNow()
     }
 
@@ -260,8 +341,7 @@ internal class SettingsController(
                 it.copy(waveAuraPulse = enabled)
             }
         }
-        val cur = store._state.value
-        com.yawave.app.audio.BassMeterBus.captureEnabled = cur.playerBeatPulse || cur.waveAuraPulse
+        syncBeatCaptureEnabled()
         store.persistSettingsNow()
     }
 

@@ -2,6 +2,7 @@ package com.yawave.app.ui.state
 
 import androidx.compose.runtime.Immutable
 import com.yawave.app.audio.AudioEqSettings
+import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.network.OfflineAlbumMeta
 import com.yawave.app.network.OfflineArtistSummary
 import com.yawave.app.network.OfflinePlaylistMeta
@@ -268,6 +269,7 @@ data class AppUiState(
     val runInBackground: Boolean = true,
     val disableAds: Boolean = false,
     val djMix: Boolean = false,
+    val djSettings: DjMixSettings = DjMixSettings(),
     val trackColorAccent: Boolean = false,
     val accentColorHex: String = ColorExtractor.DEFAULT_ACCENT_HEX,
     val playerBlurredBg: Boolean = true,

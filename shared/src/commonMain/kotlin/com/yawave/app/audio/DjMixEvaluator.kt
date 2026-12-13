@@ -272,10 +272,11 @@ object DjMixEvaluator {
         } else {
             s.filterSweepDepth
         }
-        val (outFilterMode, outCutoff, inFilterMode, inCutoff) = evaluateColorFilters(
+        val (outFilterMode, outCutoff, outFilterQ, inFilterMode, inCutoff) = evaluateColorFilters(
             type = s.filterType,
             p = p,
             depth = effectiveDepth,
+            baseQ = s.filterResonanceQ,
         )
 
         // Echo tail
@@ -327,7 +328,7 @@ object DjMixEvaluator {
             filterOrder24Db = s.filterOrder24Db,
             filterMode = outFilterMode,
             filterCutoffHz = outCutoff.finiteOr(20f),
-            filterQ = s.filterResonanceQ,
+            filterQ = outFilterQ.finiteOr(s.filterResonanceQ),
             playbackRate = outRate.finiteOr(1f),
             preservePitch = outPreservePitch,
             echoWet = outEchoWet.finiteOr(0f),
@@ -380,6 +381,7 @@ object DjMixEvaluator {
     private data class ColorFilterEval(
         val outMode: DjDeckFilterMode,
         val outCutoff: Float,
+        val outQ: Float,
         val inMode: DjDeckFilterMode,
         val inCutoff: Float,
     )
@@ -388,18 +390,20 @@ object DjMixEvaluator {
         type: DjColorFilterType,
         p: Float,
         depth: Float,
+        baseQ: Float,
     ): ColorFilterEval {
         if (type == DjColorFilterType.Off || depth <= 0.001f) {
-            return ColorFilterEval(DjDeckFilterMode.Bypass, 20f, DjDeckFilterMode.Bypass, 18_000f)
+            return ColorFilterEval(DjDeckFilterMode.Bypass, 20f, baseQ, DjDeckFilterMode.Bypass, 18_000f)
         }
         val sweep = (p * depth).coerceIn(0f, 1f)
         return when (type) {
             DjColorFilterType.Off ->
-                ColorFilterEval(DjDeckFilterMode.Bypass, 20f, DjDeckFilterMode.Bypass, 18_000f)
+                ColorFilterEval(DjDeckFilterMode.Bypass, 20f, baseQ, DjDeckFilterMode.Bypass, 18_000f)
             DjColorFilterType.HpfOut ->
                 ColorFilterEval(
                     outMode = DjDeckFilterMode.HighPass,
                     outCutoff = logSweepHz(25f, 3500f, sweep),
+                    outQ = baseQ,
                     inMode = DjDeckFilterMode.Bypass,
                     inCutoff = 18_000f,
                 )
@@ -407,6 +411,7 @@ object DjMixEvaluator {
                 ColorFilterEval(
                     outMode = DjDeckFilterMode.LowPass,
                     outCutoff = logSweepHz(18_000f, 220f, sweep),
+                    outQ = baseQ,
                     inMode = DjDeckFilterMode.Bypass,
                     inCutoff = 18_000f,
                 )
@@ -415,17 +420,31 @@ object DjMixEvaluator {
                 ColorFilterEval(
                     outMode = DjDeckFilterMode.HighPass,
                     outCutoff = logSweepHz(25f, 3200f, sweep),
+                    outQ = baseQ,
                     inMode = DjDeckFilterMode.LowPass,
                     inCutoff = logSweepHz(350f, 18_000f, inSweep),
                 )
             }
-            DjColorFilterType.BandpassWash ->
-                ColorFilterEval(
-                    outMode = DjDeckFilterMode.BandPass,
-                    outCutoff = logSweepHz(500f, 2800f, sweep),
-                    inMode = DjDeckFilterMode.Bypass,
-                    inCutoff = 18_000f,
-                )
+            DjColorFilterType.BandpassWash -> {
+                if (p <= 0.005f) {
+                    ColorFilterEval(
+                        outMode = DjDeckFilterMode.Bypass,
+                        outCutoff = 500f,
+                        outQ = 0.55f,
+                        inMode = DjDeckFilterMode.Bypass,
+                        inCutoff = 18_000f,
+                    )
+                } else {
+                    val qRamp = smoothstep(((p - 0.005f) / 0.175f).coerceIn(0f, 1f))
+                    ColorFilterEval(
+                        outMode = DjDeckFilterMode.BandPass,
+                        outCutoff = logSweepHz(500f, 2800f, sweep),
+                        outQ = lerp(0.55f, baseQ, qRamp),
+                        inMode = DjDeckFilterMode.Bypass,
+                        inCutoff = 18_000f,
+                    )
+                }
+            }
         }
     }
 
