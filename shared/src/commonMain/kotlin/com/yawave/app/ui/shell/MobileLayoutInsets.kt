@@ -2,6 +2,7 @@ package com.yawave.app.ui.shell
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -27,6 +28,15 @@ data class MobileTopBarSearchConfig(
     val clearOnCollapse: Boolean = false,
 )
 
+@Immutable
+data class MobileTopBarWaveContextPill(
+    val text: String,
+    val closeContentDescription: String,
+    val useDarkContent: Boolean,
+    val hasMediaBackdrop: Boolean,
+    val loading: Boolean = false,
+)
+
 private data class MobileTopBarRegistration(
     val route: AppRoute,
     val order: Long,
@@ -34,7 +44,7 @@ private data class MobileTopBarRegistration(
     val transparentBackground: Boolean,
     val lightIconsOnTransparent: Boolean,
     val searchConfig: MobileTopBarSearchConfig?,
-    val waveContextPill: (@Composable () -> Unit)?,
+    val waveContextPill: MobileTopBarWaveContextPill?,
     val trailingAction: (@Composable (iconTint: Color, buttonBg: Color) -> Unit)? = null,
     val contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)?,
     val onTitleClick: (() -> Unit)? = null,
@@ -43,6 +53,7 @@ private data class MobileTopBarRegistration(
 class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
     private var nextOrder = 1L
     private val registrations = mutableStateMapOf<Any, MobileTopBarRegistration>()
+    private val waveContextResetCallbacks = mutableMapOf<Any, () -> Unit>()
 
     var currentRoute: AppRoute by mutableStateOf(initialRoute)
         private set
@@ -69,8 +80,15 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
             config.copy(onQueryChange = ::updateSearchQuery)
         }
 
-    val waveContextPill: (@Composable () -> Unit)?
+    val waveContextPill: MobileTopBarWaveContextPill?
         get() = activeRegistration?.waveContextPill
+
+    val onWaveContextReset: (() -> Unit)?
+        get() {
+            val registration = activeRegistration ?: return null
+            val token = registrations.entries.firstOrNull { it.value === registration }?.key ?: return null
+            return waveContextResetCallbacks[token]
+        }
 
     val trailingAction: (@Composable (iconTint: Color, buttonBg: Color) -> Unit)?
         get() = activeRegistration?.trailingAction
@@ -107,13 +125,20 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
         transparentBackground: Boolean = false,
         lightIconsOnTransparent: Boolean = false,
         searchConfig: MobileTopBarSearchConfig? = null,
-        waveContextPill: (@Composable () -> Unit)? = null,
+        waveContextPill: MobileTopBarWaveContextPill? = null,
+        onWaveContextReset: (() -> Unit)? = null,
         trailingAction: (@Composable (iconTint: Color, buttonBg: Color) -> Unit)? = null,
         contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)? = null,
         onTitleClick: (() -> Unit)? = null,
     ) {
-        val existingOrder = registrations[token]?.order ?: nextOrder++
-        registrations[token] = MobileTopBarRegistration(
+        if (onWaveContextReset != null) {
+            waveContextResetCallbacks[token] = onWaveContextReset
+        } else {
+            waveContextResetCallbacks.remove(token)
+        }
+        val existing = registrations[token]
+        val existingOrder = existing?.order ?: nextOrder++
+        val updated = MobileTopBarRegistration(
             route = route,
             order = existingOrder,
             title = title,
@@ -125,14 +150,18 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
             contextMenu = contextMenu,
             onTitleClick = onTitleClick,
         )
-        if (route == currentRoute && searchConfig == null && currentRoute != AppRoute.Search) {
+        if (updated != existing) {
+            registrations[token] = updated
+        }
+        if (route == currentRoute && searchConfig == null && currentRoute != AppRoute.Search && searchExpanded) {
             searchExpanded = false
         }
     }
 
     fun clear(token: Any) {
+        waveContextResetCallbacks.remove(token)
         val removed = registrations.remove(token)
-        if (removed != null && removed.route == currentRoute && activeRegistration?.searchConfig == null && currentRoute != AppRoute.Search) {
+        if (removed != null && removed.route == currentRoute && activeRegistration?.searchConfig == null && currentRoute != AppRoute.Search && searchExpanded) {
             searchExpanded = false
         }
     }
@@ -156,7 +185,8 @@ fun RegisterMobileTopBar(
     transparentBackground: Boolean = false,
     lightIconsOnTransparent: Boolean = false,
     searchConfig: MobileTopBarSearchConfig? = null,
-    waveContextPill: (@Composable () -> Unit)? = null,
+    waveContextPill: MobileTopBarWaveContextPill? = null,
+    onWaveContextReset: (() -> Unit)? = null,
     trailingAction: (@Composable (iconTint: Color, buttonBg: Color) -> Unit)? = null,
     contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)? = null,
     onTitleClick: (() -> Unit)? = null,
@@ -176,6 +206,7 @@ fun RegisterMobileTopBar(
                 lightIconsOnTransparent = lightIconsOnTransparent,
                 searchConfig = searchConfig,
                 waveContextPill = waveContextPill,
+                onWaveContextReset = onWaveContextReset,
                 trailingAction = trailingAction,
                 contextMenu = contextMenu,
                 onTitleClick = onTitleClick,

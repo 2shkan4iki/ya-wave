@@ -33,8 +33,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,6 +49,8 @@ import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.screens.WaveContextPill
+import com.yawave.app.ui.screens.resolveWaveSurfacePalette
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.OfflineSection
@@ -155,15 +161,35 @@ fun MobileTopBar(
 
     val resolvedTitle = controller.title ?: defaultMobileRouteTitle(route, state, strings)
     val titleClickAction = if (!controller.searchExpanded && resolvedTitle.isNotBlank()) controller.onTitleClick else null
+    val waveContextPill = controller.waveContextPill
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .background(bgBrush)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { titleClickAction?.invoke() },
+            .then(
+                if (titleClickAction != null) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = titleClickAction,
+                    )
+                } else {
+                    // Consume only unconsumed tap transitions so empty bar space blocks page taps
+                    // underneath without attaching a clickable node that swallows child misses.
+                    Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                event.changes.forEach { change ->
+                                    if (!change.isConsumed && (change.changedToDown() || change.changedToUp())) {
+                                        change.consume()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
             )
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
     ) {
@@ -247,8 +273,21 @@ fun MobileTopBar(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    isWave && controller.waveContextPill != null -> {
-                        controller.waveContextPill?.invoke()
+                    isWave && waveContextPill != null -> {
+                        val palette = remember(waveContextPill.useDarkContent, waveContextPill.hasMediaBackdrop) {
+                            resolveWaveSurfacePalette(
+                                isDark = !waveContextPill.useDarkContent,
+                                hasMediaBackdrop = waveContextPill.hasMediaBackdrop,
+                            )
+                        }
+                        WaveContextPill(
+                            text = waveContextPill.text,
+                            onReset = remember(controller) { { controller.onWaveContextReset?.invoke() } },
+                            closeContentDescription = waveContextPill.closeContentDescription,
+                            palette = palette,
+                            compact = true,
+                            loading = waveContextPill.loading,
+                        )
                     }
                     else -> {
                         if (resolvedTitle.isNotBlank()) {

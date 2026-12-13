@@ -154,7 +154,16 @@ internal class WaveController(
             ?: item?.seeds?.takeIf { it.isNotEmpty() }
             ?: listOf(WAVE)
         val stationKey = seeds.joinToString(",")
-        if (store._state.value.offlineMode) {
+        val currentState = store._state.value
+        if (store.wavePlayJob?.isActive == true &&
+            currentState.wave.loading &&
+            currentState.wave.activeStation == stationKey &&
+            stationKey == WAVE &&
+            resetSettings
+        ) {
+            return
+        }
+        if (currentState.offlineMode) {
             offline.start(stationKey)
             return
         }
@@ -227,10 +236,18 @@ internal class WaveController(
                         isWave = true,
                     )
                     maybeFetchMoreWaveTracks()
+                } else {
+                    store._state.update { it.copy(wave = it.wave.copy(loading = false, error = store.strings.waveStartFailed)) }
+                    store.showToast(store.strings.waveStartFailed)
                 }
             }.onFailure { err ->
                 if (reqGen != store.waveGeneration || requestUid != store._state.value.uid) return@onFailure
-                if (stationKey == WAVE && store._state.value.uid.isNotBlank()) {
+                if (store._state.value.uid.isBlank()) {
+                    store._state.update { it.copy(wave = it.wave.copy(loading = false, error = store.strings.authRequired)) }
+                    store.showToast(store.strings.authRequired)
+                    return@onFailure
+                }
+                if (stationKey == WAVE) {
                     offline.start(stationKey)
                     return@onFailure
                 }

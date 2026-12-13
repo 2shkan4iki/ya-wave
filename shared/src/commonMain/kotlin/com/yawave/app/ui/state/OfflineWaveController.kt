@@ -82,6 +82,7 @@ internal class OfflineWaveController(private val store: AppStore) {
         if (station != WAVE || store._state.value.uid.isBlank()) {
             val error = if (station != WAVE) store.strings.offlineWavePersonalOnly else store.strings.authRequired
             store._state.update { it.copy(wave = it.wave.copy(loading = false, error = error)) }
+            store.showToast(error)
             return
         }
         store.wavePlayJob?.cancel()
@@ -108,7 +109,10 @@ internal class OfflineWaveController(private val store: AppStore) {
                         wave = it.wave.copy(error = store.strings.offlineWaveEmpty),
                         player = if (keepCurrent && !advance) it.player else it.player.copy(isPlaying = false),
                     ) }
-                    if (!keepCurrent || advance) store.stopUnavailablePlayback()
+                    if (!keepCurrent || advance) {
+                        store.showToast(store.strings.offlineWaveEmpty)
+                        store.stopUnavailablePlayback()
+                    }
                     return@launch
                 }
                 if (keepCurrent && current != null && store._state.value.player.isWaveQueue) {

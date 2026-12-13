@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -143,6 +144,7 @@ import com.yawave.app.ui.i18n.localizeWaveText
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.LocalWindowControlsHeight
+import com.yawave.app.ui.shell.MobileTopBarWaveContextPill
 import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.shell.horizontalTrackSwipe
 import com.yawave.app.ui.shell.isPrimaryPointerPress
@@ -587,6 +589,16 @@ fun WavePage(
         (state.waveTrackCover && resolvedCoverUrl != null)
     val stagePalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = hasMediaBackdrop)
     val wheelPalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = false)
+    val onResetWaveContext = remember(store, strings.myWave) {
+        {
+            store.playWave(
+                seedOverride = listOf(com.yawave.app.network.model.WAVE),
+                titleOverride = strings.myWave,
+                headerOverride = strings.myWave,
+                resetSettings = true,
+            )
+        }
+    }
 
     Box(
         modifier = modifier
@@ -596,32 +608,34 @@ fun WavePage(
         if (narrow) {
             val topOverlayPadding = LocalMobileTopOverlayPadding.current
             val bottomOverlayPadding = LocalMobileBottomOverlayPadding.current
+            val waveContextPill = remember(
+                showContextPill,
+                topHeaderLabel,
+                strings.backToMyWave,
+                stagePalette.useDarkContent,
+                hasMediaBackdrop,
+                wave.loading,
+            ) {
+                if (showContextPill) {
+                    MobileTopBarWaveContextPill(
+                        text = topHeaderLabel,
+                        closeContentDescription = strings.backToMyWave,
+                        useDarkContent = stagePalette.useDarkContent,
+                        hasMediaBackdrop = hasMediaBackdrop,
+                        loading = wave.loading,
+                    )
+                } else {
+                    null
+                }
+            }
 
             RegisterMobileTopBar(
                 enabled = true,
                 title = "",
                 transparentBackground = true,
                 lightIconsOnTransparent = !stagePalette.useDarkContent,
-                waveContextPill = if (showContextPill) {
-                    {
-                        WaveContextPill(
-                            text = topHeaderLabel,
-                            onReset = {
-                                store.playWave(
-                                    seedOverride = listOf(com.yawave.app.network.model.WAVE),
-                                    titleOverride = strings.myWave,
-                                    headerOverride = strings.myWave,
-                                    resetSettings = true,
-                                )
-                            },
-                            closeContentDescription = strings.backToMyWave,
-                            palette = stagePalette,
-                            compact = true,
-                        )
-                    }
-                } else {
-                    null
-                },
+                waveContextPill = waveContextPill,
+                onWaveContextReset = if (showContextPill) onResetWaveContext else null,
             )
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -1305,14 +1319,7 @@ fun WavePage(
                 if (showContextPill) {
                     WaveContextPill(
                         text = topHeaderLabel,
-                        onReset = {
-                            store.playWave(
-                                seedOverride = listOf(com.yawave.app.network.model.WAVE),
-                                titleOverride = strings.myWave,
-                                headerOverride = strings.myWave,
-                                resetSettings = true,
-                            )
-                        },
+                        onReset = onResetWaveContext,
                         closeContentDescription = strings.backToMyWave,
                         palette = stagePalette,
                         modifier = Modifier
@@ -2089,45 +2096,52 @@ internal fun FitWaveTitle(
 }
 
 @Composable
-private fun WaveContextPill(
+internal fun WaveContextPill(
     text: String,
     onReset: () -> Unit,
     closeContentDescription: String,
     modifier: Modifier = Modifier,
     palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
     compact: Boolean = false,
+    loading: Boolean = false,
 ) {
     val typo = YaWaveTheme.typography
     val pillHeight = if (compact) 36.dp else 48.dp
     val pillRadius = if (compact) 18.dp else 24.dp
     val pillHorizontalPadding = if (compact) 14.dp else 24.dp
     val pillMaxWidth = if (compact) 210.dp else 360.dp
+    val closeTouchSize = if (compact) 44.dp else pillHeight
+    val rowHeight = maxOf(pillHeight, closeTouchSize)
 
     val pillInteraction = remember { MutableInteractionSource() }
     val pillHovered by pillInteraction.collectIsHoveredAsState()
+    val pillPressed by pillInteraction.collectIsPressedAsState()
     val pillBg by animateColorAsState(
-        targetValue = if (pillHovered) palette.contextPillHoverBg else palette.contextPillBg,
+        targetValue = if (pillHovered || pillPressed) palette.contextPillHoverBg else palette.contextPillBg,
         animationSpec = tween(150),
     )
 
     val closeInteraction = remember { MutableInteractionSource() }
     val closeHovered by closeInteraction.collectIsHoveredAsState()
+    val closePressed by closeInteraction.collectIsPressedAsState()
     val closeBg by animateColorAsState(
-        targetValue = if (closeHovered) palette.contextPillHoverBg else palette.contextPillBg,
+        targetValue = if (closeHovered || closePressed) palette.contextPillHoverBg else palette.contextPillBg,
         animationSpec = tween(150),
     )
     val closeTint by animateColorAsState(
-        targetValue = if (closeHovered) palette.contextCloseHoverTint else palette.contextCloseTint,
+        targetValue = if (closeHovered || closePressed) palette.contextCloseHoverTint else palette.contextCloseTint,
         animationSpec = tween(150),
     )
 
     Row(
-        modifier = modifier.height(pillHeight),
+        modifier = modifier.height(rowHeight),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        // Compact close target is 44.dp around a 36.dp circle (4.dp inset), matching 4.dp visual gap.
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 4.dp),
     ) {
         Box(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .height(pillHeight)
                 .widthIn(max = pillMaxWidth)
                 .clip(RoundedCornerShape(pillRadius))
@@ -2137,6 +2151,7 @@ private fun WaveContextPill(
                 .clickable(
                     interactionSource = pillInteraction,
                     indication = null,
+                    role = Role.Button,
                     onClick = onReset,
                 )
                 .padding(horizontal = pillHorizontalPadding),
@@ -2155,24 +2170,32 @@ private fun WaveContextPill(
 
         Box(
             modifier = Modifier
-                .size(pillHeight)
+                .requiredSize(closeTouchSize)
                 .clip(CircleShape)
-                .background(closeBg)
                 .hoverable(closeInteraction)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .clickable(
                     interactionSource = closeInteraction,
                     indication = null,
+                    role = Role.Button,
                     onClick = onReset,
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            YaIcon(
-                icon = YaIconId.CloseSmall,
-                size = if (compact) 18.dp else 24.dp,
-                tint = closeTint,
-                contentDescription = closeContentDescription,
-            )
+            Box(
+                modifier = Modifier
+                    .size(pillHeight)
+                    .clip(CircleShape)
+                    .background(closeBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                YaIcon(
+                    icon = YaIconId.CloseSmall,
+                    size = if (compact) 18.dp else 24.dp,
+                    tint = closeTint,
+                    contentDescription = closeContentDescription,
+                )
+            }
         }
     }
 }
