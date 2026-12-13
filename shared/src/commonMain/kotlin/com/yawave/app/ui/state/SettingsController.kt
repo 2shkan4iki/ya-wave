@@ -511,6 +511,7 @@ internal class SettingsController(
         showToast(store.strings.qualityToast(q))
         if (changed) {
             store.clearPreloadedNext()
+            store.onAudioQualityChangedForDownloads()
         }
         if (changed && store.audioPlayer != null) {
             val p = store._state.value.player

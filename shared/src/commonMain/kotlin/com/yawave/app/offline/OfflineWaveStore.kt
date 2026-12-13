@@ -12,8 +12,8 @@ const val OFFLINE_RESERVE_UNLIMITED: Long = Long.MAX_VALUE
 
 @Serializable
 data class OfflineWaveSettings(
-    val autoWaveEnabled: Boolean = false,
-    val autoLikesEnabled: Boolean = false,
+    val autoWaveEnabled: Boolean = true,
+    val autoLikesEnabled: Boolean = true,
     val quotaBytes: Long = 1_000_000_000L,
 ) {
     init { require(quotaBytes > 0L) }

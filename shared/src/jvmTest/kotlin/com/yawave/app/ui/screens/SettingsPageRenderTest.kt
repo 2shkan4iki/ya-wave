@@ -292,6 +292,63 @@ class SettingsPageRenderTest {
     }
 
     @Test
+    fun steppedSliderRespondsToTapAndDragAndResolvesUnlimitedAtEnd() {
+        val speedOptions = listOf(256, 512, 1024, 2048, 5120, 0)
+        assertEquals(5, resolveDownloadSpeedLimitIndex(0, speedOptions))
+        assertEquals(5, resolveDownloadSpeedLimitIndex(-10, speedOptions))
+        assertEquals(0, resolveDownloadSpeedLimitIndex(256, speedOptions))
+        assertEquals(0, resolveDownloadSpeedLimitIndex(300, speedOptions))
+        assertEquals(4, resolveDownloadSpeedLimitIndex(9999, speedOptions))
+
+        val quotaOptions = listOf(
+            250_000_000L,
+            500_000_000L,
+            1_000_000_000L,
+            2_000_000_000L,
+            4_000_000_000L,
+            com.yawave.app.offline.OFFLINE_RESERVE_UNLIMITED,
+        )
+        assertEquals(5, resolveReserveQuotaIndex(com.yawave.app.offline.OFFLINE_RESERVE_UNLIMITED, quotaOptions))
+        assertEquals(2, resolveReserveQuotaIndex(1_000_000_000L, quotaOptions))
+        assertEquals(0, resolveReserveQuotaIndex(300_000_000L, quotaOptions))
+        assertEquals(4, resolveReserveQuotaIndex(10_000_000_000L, quotaOptions))
+
+        val labels = speedOptions.map(com.yawave.app.ui.i18n.RuStrings::formatDownloadSpeedLimit)
+        assertEquals("Без ограничений", labels.last())
+        var selected by mutableStateOf(0)
+        // Width 480dp: 1-line title (24dp) + 2dp + 1-line desc (18dp) + 8dp spacing = 52dp top of 24dp track (center y = 64f)
+        val scene = ImageComposeScene(width = 480, height = 140, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                SettingSteppedSlider(
+                    title = "Ограничение скорости загрузки",
+                    description = "Максимальная скорость",
+                    options = labels,
+                    selectedIndex = selected,
+                    onSelect = { selected = it },
+                )
+            }
+        }
+        try {
+            scene.render(0L)
+            // Tap near right end of track (x = 472f, y = 64f) -> should pick lastIndex (5 = Без ограничений)
+            scene.sendPointerEvent(PointerEventType.Press, Offset(472f, 64f), timeMillis = 10L)
+            scene.sendPointerEvent(PointerEventType.Release, Offset(472f, 64f), timeMillis = 20L)
+            scene.render(30_000_000L)
+            assertEquals(5, selected)
+
+            // Drag back to left end (x = 8f, y = 64f) -> should pick 0
+            scene.sendPointerEvent(PointerEventType.Press, Offset(472f, 64f), timeMillis = 100L)
+            scene.sendPointerEvent(PointerEventType.Move, Offset(240f, 64f), timeMillis = 120L)
+            scene.sendPointerEvent(PointerEventType.Move, Offset(8f, 64f), timeMillis = 140L)
+            scene.sendPointerEvent(PointerEventType.Release, Offset(8f, 64f), timeMillis = 160L)
+            scene.render(200_000_000L)
+            assertEquals(0, selected)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
     fun settingsPageListWidthIsCappedAt482DpOnWideViewport() {
         val sprite = loadRealSprite()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)

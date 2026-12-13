@@ -96,7 +96,7 @@ internal val AccentColorPresets: List<Pair<String, Color>> = listOf(
 )
 
 private val SloplessThresholdOptions = listOf(5, 10, 25, 50)
-private val DownloadSpeedLimitPresets = listOf(0, 256, 512, 1024, 2048, 5120)
+private val DownloadSpeedLimitPresets = listOf(256, 512, 1024, 2048, 5120, 0)
 
 internal fun shouldShowDesktopSettings(platform: Platform = getPlatform()): Boolean = !platform.isMobile
 
@@ -822,14 +822,6 @@ internal fun NetworkSettingsContent(
                 onClick = { store.setAutoDownloadListened(!state.autoDownloadListened) },
             )
             SettingItemRow(
-                title = strings.settingsAutoWaveDownloads,
-                description = strings.settingsOfflineReserveDesc,
-                toggle = true,
-                checked = state.offlineWaveSettings.autoWaveEnabled,
-                enabled = state.uid.isNotBlank(),
-                onClick = { store.setAutoWaveDownloads(!state.offlineWaveSettings.autoWaveEnabled) },
-            )
-            SettingItemRow(
                 title = strings.settingsAutoLikedDownloads,
                 description = strings.settingsOfflineReserveDesc,
                 toggle = true,
@@ -845,18 +837,19 @@ internal fun NetworkSettingsContent(
                 4_000_000_000L,
                 OFFLINE_RESERVE_UNLIMITED,
             )
-            SettingChipRow(
+            SettingSteppedSlider(
                 title = strings.settingsOfflineReserveQuota,
                 description = strings.settingsOfflineReserveQuotaDesc,
                 options = reserveQuotaPresets.map(strings::formatOfflineReserveQuota),
-                selectedIndex = reserveQuotaPresets.indexOf(state.offlineWaveSettings.quotaBytes),
+                selectedIndex = resolveReserveQuotaIndex(state.offlineWaveSettings.quotaBytes, reserveQuotaPresets),
+                enabled = state.uid.isNotBlank(),
                 onSelect = { idx -> reserveQuotaPresets.getOrNull(idx)?.let(store::setOfflineReserveQuota) },
             )
-            SettingChipRow(
+            SettingSteppedSlider(
                 title = strings.settingsDownloadSpeedLimit,
                 description = strings.settingsDownloadSpeedLimitDesc,
                 options = DownloadSpeedLimitPresets.map(strings::formatDownloadSpeedLimit),
-                selectedIndex = DownloadSpeedLimitPresets.indexOf(state.downloadSpeedLimitKbps),
+                selectedIndex = resolveDownloadSpeedLimitIndex(state.downloadSpeedLimitKbps),
                 onSelect = { idx ->
                     DownloadSpeedLimitPresets.getOrNull(idx)?.let(store::setDownloadSpeedLimitKbps)
                 },
@@ -1331,6 +1324,216 @@ private fun <T> SettingRadioGroup(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+internal fun resolveReserveQuotaIndex(
+    quotaBytes: Long,
+    presets: List<Long>,
+): Int {
+    if (presets.isEmpty()) return 0
+    if (quotaBytes == OFFLINE_RESERVE_UNLIMITED) {
+        return presets.indexOf(OFFLINE_RESERVE_UNLIMITED).takeIf { it >= 0 } ?: presets.lastIndex
+    }
+    val exact = presets.indexOf(quotaBytes)
+    if (exact >= 0) return exact
+    var bestIdx = 0
+    var bestDist = Long.MAX_VALUE
+    presets.forEachIndexed { idx, preset ->
+        if (preset == OFFLINE_RESERVE_UNLIMITED) return@forEachIndexed
+        val dist = kotlin.math.abs(preset - quotaBytes)
+        if (dist < bestDist) {
+            bestDist = dist
+            bestIdx = idx
+        }
+    }
+    return bestIdx
+}
+
+internal fun resolveDownloadSpeedLimitIndex(
+    kbps: Int,
+    presets: List<Int> = DownloadSpeedLimitPresets,
+): Int {
+    if (presets.isEmpty()) return 0
+    if (kbps <= 0) {
+        return presets.indexOf(0).takeIf { it >= 0 } ?: presets.lastIndex
+    }
+    val exact = presets.indexOf(kbps)
+    if (exact >= 0) return exact
+    var bestIdx = 0
+    var bestDist = Long.MAX_VALUE
+    presets.forEachIndexed { idx, preset ->
+        if (preset <= 0) return@forEachIndexed
+        val dist = kotlin.math.abs(preset.toLong() - kbps.toLong())
+        if (dist < bestDist) {
+            bestDist = dist
+            bestIdx = idx
+        }
+    }
+    return bestIdx
+}
+
+@Composable
+internal fun SettingSteppedSlider(
+    title: String,
+    description: String = "",
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    enabled: Boolean = true,
+) {
+    if (options.isEmpty()) return
+    val colors = YaWaveTheme.colors
+    val density = LocalDensity.current
+    val thumbSizeDp = 16.dp
+    val thumbPx = with(density) { thumbSizeDp.toPx() }
+    val maxIndex = options.lastIndex
+    val safeIndex = selectedIndex.coerceIn(0, maxIndex)
+    val fraction = if (maxIndex > 0) safeIndex.toFloat() / maxIndex.toFloat() else 0f
+    val currentIndex by rememberUpdatedState(safeIndex)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.42f,
+        animationSpec = tween(200),
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(contentAlpha),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = 16.sp,
+                    lineHeight = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (description.isNotEmpty()) {
+                    Text(
+                        text = description,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+            Text(
+                text = options[safeIndex],
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val trackWidthPx = with(density) { maxWidth.toPx() }
+            val usablePx = (trackWidthPx - thumbPx).coerceAtLeast(1f)
+            val currentUsablePx by rememberUpdatedState(usablePx)
+
+            fun pickFromX(xPx: Float) {
+                if (!enabled || maxIndex <= 0) return
+                val frac = ((xPx - thumbPx / 2f) / currentUsablePx).coerceIn(0f, 1f)
+                val picked = (frac * maxIndex).roundToInt().coerceIn(0, maxIndex)
+                if (picked != currentIndex) {
+                    currentOnSelect(picked)
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (enabled && maxIndex > 0) {
+                            Modifier
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .pointerInput(maxIndex) {
+                                    detectTapGestures { offset -> pickFromX(offset.x) }
+                                }
+                                .pointerInput(maxIndex) {
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { offset -> pickFromX(offset.x) },
+                                        onHorizontalDrag = { change, _ ->
+                                            change.consume()
+                                            pickFromX(change.position.x)
+                                        },
+                                    )
+                                }
+                        } else {
+                            Modifier
+                        },
+                    ),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = thumbSizeDp / 2)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(colors.controlsColorPrimaryDefaultDisabled),
+                )
+                val fillDp = with(density) { (usablePx * fraction).toDp() }
+                val thumbX = (usablePx * fraction).roundToInt()
+                Box(
+                    modifier = Modifier
+                        .padding(start = thumbSizeDp / 2)
+                        .width(fillDp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(colors.controlsColorPrimaryDefaultEnabled),
+                )
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(thumbX, 0) }
+                        .size(thumbSizeDp)
+                        .clip(CircleShape)
+                        .background(colors.controlsColorPrimaryDefaultEnabled)
+                        .border(2.dp, Color.White, CircleShape),
+                )
+            }
+        }
+
+        if (options.size > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = options.first(),
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = options.last(),
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                )
             }
         }
     }

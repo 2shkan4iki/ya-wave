@@ -36,6 +36,7 @@ class OfflineDownloadQueueTest {
         }
         val api = YaMusicApi(HttpClient(engine))
         val store = AppStore(api, backgroundScope)
+        store.setQuality(1)
         var restarted: AppStore? = null
         try {
             OfflineCollectionsStore.savePendingTracks(
@@ -46,8 +47,8 @@ class OfflineDownloadQueueTest {
             store.resumePendingOfflineDownloads()
             runCurrent()
 
-            assertEquals(tracks.take(3).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
-            assertEquals(tracks.drop(3).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
+            assertEquals(tracks.take(2).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
+            assertEquals(tracks.drop(2).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
             assertEquals(
                 tracks.associate { it.id to (it != tracks.first()) },
                 OfflineCollectionsStore.load().pendingTracks.associate { it.id to it.automatic },
@@ -81,6 +82,46 @@ class OfflineDownloadQueueTest {
         } finally {
             store.release()
             restarted?.release()
+            runCurrent()
+            OfflineCollectionsStore.save(originalCollections)
+            api.close()
+        }
+    }
+
+    @Test
+    fun losslessUsesSingleDownloadAndSwitchingQualityAwayStartsSecondImmediately() = runTest {
+        val originalCollections = OfflineCollectionsStore.load()
+        val tracks = List(4) {
+            Track(id = "quality-concurrency-${UUID.randomUUID()}", title = "Track $it", artists = "Artist")
+        }
+        val pending = CompletableDeferred<Unit>()
+        val engine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler {
+                pending.await()
+                respond("unavailable", HttpStatusCode.ServiceUnavailable)
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine))
+        val store = AppStore(api, backgroundScope)
+        try {
+            assertEquals(0, api.quality)
+            store._state.value = store.state.value.copy(uid = "queue-quality-test")
+            store.downloadTracks(tracks)
+            runCurrent()
+
+            assertEquals(tracks.take(1).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
+            assertEquals(tracks.drop(1).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
+
+            store.setQuality(1)
+            runCurrent()
+            assertEquals(tracks.take(2).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
+            assertEquals(tracks.drop(2).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
+
+            store.cancelAllOfflineDownloads()
+            runCurrent()
+        } finally {
+            store.release()
             runCurrent()
             OfflineCollectionsStore.save(originalCollections)
             api.close()

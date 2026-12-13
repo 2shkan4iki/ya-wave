@@ -115,7 +115,9 @@ class OfflineReserveBackgroundWorkTest {
         fixture.settings.value = fixture.settings.value.copy(offlineMode = true)
         assertTrue(fixture.run().cancelled)
         fixture.settings.value = fixture.settings.value.copy(offlineMode = false)
-        fixture.store.update("42") { it.copy(settings = OfflineWaveSettings()) }
+        fixture.store.update("42") {
+            it.copy(settings = OfflineWaveSettings(autoWaveEnabled = false, autoLikesEnabled = false))
+        }
         assertEquals(0, fixture.run().completed)
         assertEquals(0, fixture.clients)
     }

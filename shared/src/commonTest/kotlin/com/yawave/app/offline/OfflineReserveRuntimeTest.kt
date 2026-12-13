@@ -40,6 +40,7 @@ class OfflineReserveRuntimeTest {
     @Test
     fun enablingWaveQueuesPreviouslyOfferedTracksAndNewOffersWakeImmediately() = runTest {
         val store = InMemoryOfflineWaveStore()
+        store.update("42") { it.copy(settings = OfflineWaveSettings(autoWaveEnabled = false, autoLikesEnabled = false)) }
         val catalog = Catalog()
         val api = YaMusicApi(client = HttpClient(MockEngine { respond("{}") }))
         var changes = 0

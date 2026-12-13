@@ -91,6 +91,7 @@ class OfflineReserveCoordinatorTest {
     @Test
     fun autoDownloadRequiresSeparateOptInAndDeduplicatesDurableJobs() = runTest {
         val store = InMemoryOfflineWaveStore()
+        enable(store, wave = false, likes = false)
         val catalog = Catalog()
         var downloads = 0
         val coordinator = OfflineReserveCoordinator(

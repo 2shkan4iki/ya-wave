@@ -283,7 +283,7 @@ data class AppUiState(
     val sloplessMode: SloplessMode = SloplessMode.Balanced,
     val sloplessArtistThreshold: Int = 10,
     val sloplessAiTrackIds: Set<String> = emptySet(),
-    val uncensoredTracks: Boolean = false,
+    val uncensoredTracks: Boolean = true,
     val bypass451: Boolean = false,
     val bypass451Mode: Bypass451Mode = Bypass451Mode.BuiltIn,
     val bypass451CustomUrl: String = "",

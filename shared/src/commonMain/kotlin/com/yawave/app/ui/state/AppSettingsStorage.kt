@@ -113,7 +113,7 @@ data class PersistedSettings(
     val sloplessBlockEnabled: Boolean = false,
     val sloplessMode: String = SloplessMode.Balanced.name,
     val sloplessArtistThreshold: Int = 10,
-    val uncensoredTracks: Boolean = false,
+    val uncensoredTracks: Boolean = true,
     val bypass451: Boolean = false,
     val bypass451Mode: String = Bypass451Mode.BuiltIn.name,
     val bypass451CustomUrl: String = "",

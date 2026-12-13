@@ -3438,10 +3438,10 @@ class AppStore(
     private val activeDownloadJobs = LinkedHashMap<String, Job>()
     private val activeDownloadRequests = LinkedHashMap<String, OfflineDownloadRequest>()
     private val downloadSpeedLimiter = DownloadSpeedLimiter()
-    private val maxConcurrentDownloads = when {
-        com.yawave.app.getPlatform().isIos -> 1
-        com.yawave.app.getPlatform().isAndroid -> 2
-        else -> 3
+    private fun maxConcurrentDownloads(): Int = if (api.quality == 0) 1 else 2
+
+    internal fun onAudioQualityChangedForDownloads() {
+        pumpOfflineDownloads()
     }
     private var isPumpingDownloads: Boolean = false
     private var offlineBatchTotal: Int = 0
@@ -3702,7 +3702,7 @@ class AppStore(
         val toStart = mutableListOf<Job>()
         var refreshedAny = false
         try {
-            while (activeDownloadJobs.size < maxConcurrentDownloads && offlineDownloadQueue.isNotEmpty()) {
+            while (activeDownloadJobs.size < maxConcurrentDownloads() && offlineDownloadQueue.isNotEmpty()) {
                 val request = offlineDownloadQueue.removeFirst()
                 val track = request.track
                 if (request.automatic && (!isAutoDownloadEnabled(_state.value) || _state.value.offlineMode || !_state.value.networkAvailable)) continue
@@ -3730,7 +3730,7 @@ class AppStore(
             finishOfflineBatchIfIdle()
         } else {
             notifyOfflineDownloadBridge(isActive = true, force = true)
-            if (activeDownloadJobs.size < maxConcurrentDownloads && offlineDownloadQueue.isNotEmpty()) {
+            if (activeDownloadJobs.size < maxConcurrentDownloads() && offlineDownloadQueue.isNotEmpty()) {
                 pumpOfflineDownloads()
             }
         }
