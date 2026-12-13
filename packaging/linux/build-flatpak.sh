@@ -59,6 +59,7 @@ Terminal=false
 StartupWMClass=com-yawave-app-MainKt
 EOF
 
+RELEASE_DATE="$(date -u +%Y-%m-%d)"
 cat > "$SRC_DIR/$APP_ID.metainfo.xml" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
@@ -67,9 +68,17 @@ cat > "$SRC_DIR/$APP_ID.metainfo.xml" <<EOF
   <summary>Cross-platform Yandex Music client</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
+  <description>
+    <p>YaWave is an unofficial cross-platform Yandex Music client with My Wave, lossless audio, DJ crossover mixing, synchronized lyrics, and offline downloads.</p>
+  </description>
   <launchable type="desktop-id">$APP_ID.desktop</launchable>
+  <url type="homepage">https://github.com/2shkan4iki/ya-wave</url>
+  <developer id="io.github.kajitsy">
+    <name>YaWave</name>
+  </developer>
+  <content_rating type="oars-1.1" />
   <releases>
-    <release version="$VERSION" />
+    <release version="$VERSION" date="$RELEASE_DATE" />
   </releases>
 </component>
 EOF
