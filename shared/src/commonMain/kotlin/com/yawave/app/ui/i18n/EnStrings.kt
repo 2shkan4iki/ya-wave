@@ -1,7 +1,14 @@
 package com.yawave.app.ui.i18n
 
+import com.yawave.app.audio.DjAutoIntensity
+import com.yawave.app.audio.DjAutoScope
 import com.yawave.app.audio.DjColorFilterType
+import com.yawave.app.audio.DjCuePointKind
+import com.yawave.app.audio.DjInPhraseTarget
 import com.yawave.app.audio.DjLimiterMode
+import com.yawave.app.audio.DjMixInMode
+import com.yawave.app.audio.DjMixOutMode
+import com.yawave.app.audio.DjPhraseZone
 import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjTempoSyncMode
 import com.yawave.app.audio.DjTransitionStyle
@@ -277,7 +284,8 @@ object EnStrings : AppStrings {
     override val settingsDjMixDesc: String = "Smooth beat-matched transitions with tempo adjustment and bass swap"
     override val settingsDjStatusOff: String = "Off"
     override val settingsDjStatusV1: String = "v1 · Classic (8 s)"
-    override fun settingsDjStatusV2(preset: String, durationText: String): String = "v2 Pro · $preset · $durationText"
+    override fun settingsDjStatusV2Auto(scope: String): String = "v2 · Auto · $scope"
+    override fun settingsDjStatusV2(preset: String, durationText: String): String = "v2 · Manual · $preset · $durationText"
     override val settingsDjOpenStudio: String = "Open Pro DJ Studio"
     override val settingsDjOpenStudioDesc: String = "Engine v1/v2, mix curves, 3-band isolator & FX"
     override val settingsDjCrossfadeConflict: String = "Standard crossfade is active — it disables DJ mix."
@@ -292,6 +300,104 @@ object EnStrings : AppStrings {
     override val settingsDjEngineV1Subtitle: String = "Fixed 3-band 8 s crossover"
     override val settingsDjEngineV2Title: String = "v2 · Pro DJ Studio"
     override val settingsDjEngineV2Subtitle: String = "Curves, isolator, Color FX, echo, tempo & limiter"
+    override val settingsDjV2ModeTitle: String = "v2 Studio mode"
+    override val settingsDjV2ModeAutoTitle: String = "Auto"
+    override val settingsDjV2ModeAutoSubtitle: String = "Full dual-track analysis"
+    override val settingsDjV2ModeManualTitle: String = "Manual"
+    override val settingsDjV2ModeManualSubtitle: String = "Full Pro Console (34+ controls)"
+    override val settingsDjMixMapTitle: String = "Dual-Track Mix Map"
+    override val settingsDjMixMapStatusFull: String = "Full analysis"
+    override val settingsDjMixMapStatusAnalyzing: String = "Analyzing…"
+    override val settingsDjMixMapStatusDemo: String = "Demo preview"
+    override val settingsDjMixMapStatusMetadata: String = "Metadata"
+    override val settingsDjMixMapTrackADemo: String = "Track A (Demo)"
+    override val settingsDjMixMapTrackBDemo: String = "Track B (Demo)"
+    override fun settingsDjMixMapOutBadge(timeText: String, kindLabel: String): String = "Out: $timeText · $kindLabel"
+    override fun settingsDjMixMapInBadge(timeText: String, kindLabel: String): String = "In: $timeText · $kindLabel"
+    override val settingsDjUnitBeats: String = "beats"
+    override fun settingsDjMixMapVocalClash(pct: Int): String = "Vocal clash: $pct%"
+    override fun djCuePointKindLabel(kind: DjCuePointKind): String = when (kind) {
+        DjCuePointKind.Start -> "Start"
+        DjCuePointKind.IntroBeat -> "Intro Beat"
+        DjCuePointKind.FirstDrop -> "First Drop"
+        DjCuePointKind.PeakHook -> "Peak / Chorus"
+        DjCuePointKind.Breakdown -> "Breakdown"
+        DjCuePointKind.PhraseEnd -> "Phrase End"
+        DjCuePointKind.Outro -> "Outro"
+        DjCuePointKind.CustomTime -> "Timestamp"
+        DjCuePointKind.CustomPercent -> "Percent"
+    }
+    override val settingsDjAutoStrategyTitle: String = "Auto strategy & range"
+    override val settingsDjAutoScope: String = "Track scope"
+    override val settingsDjAutoScopeDesc: String = "Where Auto DJ searches for optimal mix-out and mix-in phrases"
+    override fun djAutoScopeLabel(scope: DjAutoScope): String = when (scope) {
+        DjAutoScope.FullTrack -> "Full Track"
+        DjAutoScope.ClubSet -> "Club Set"
+        DjAutoScope.HighlightParty -> "Highlights / Party"
+        DjAutoScope.CustomWindow -> "Custom Window"
+    }
+    override val settingsDjAutoIntensity: String = "Mix intensity"
+    override val settingsDjAutoIntensityDesc: String = "Controls transition duration, volume curve, and filter energy"
+    override fun djAutoIntensityLabel(intensity: DjAutoIntensity): String = when (intensity) {
+        DjAutoIntensity.Smooth -> "Smooth"
+        DjAutoIntensity.Balanced -> "Balanced"
+        DjAutoIntensity.Club -> "Club"
+        DjAutoIntensity.Wild -> "Wild"
+    }
+    override val settingsDjAutoAllowMidOut: String = "Mix out before track end"
+    override val settingsDjAutoAllowMidOutDesc: String = "Can leave Track A mid-track at a chorus or breakdown"
+    override val settingsDjAutoAllowMidIn: String = "Mix in past track start"
+    override val settingsDjAutoAllowMidInDesc: String = "Can drop straight into Track B's beat, drop, or chorus"
+    override val settingsDjAutoOutWindow: String = "Track A mix-out window"
+    override val settingsDjAutoOutWindowDesc: String = "Allowed position range in Track A to start mixing out"
+    override val settingsDjAutoInWindow: String = "Track B mix-in window"
+    override val settingsDjAutoInWindowDesc: String = "Allowed position range in Track B for the cue-in point"
+    override val settingsDjAutoFxTitle: String = "Adaptive FX & behavior"
+    override val settingsDjAutoAllowTempoSync: String = "Auto tempo sync (BPM)"
+    override val settingsDjAutoAllowTempoSyncDesc: String = "Smoothly matches BPM when tracks are within tempo range"
+    override val settingsDjAutoAllowColorFx: String = "Allow Color FX & echo"
+    override val settingsDjAutoAllowColorFxDesc: String = "Automatically picks filters and echo tail to fit the pair"
+    override val settingsDjAutoAllowVinylBrake: String = "Allow Vinyl Brake"
+    override val settingsDjAutoAllowVinylBrakeDesc: String = "Uses turntable brake in Wild mode on large BPM gaps"
+    override val settingsDjMixOutMode: String = "Mix-out mode (Track A)"
+    override val settingsDjMixOutModeDesc: String = "How to anchor when the outgoing track starts mixing out"
+    override fun djMixOutModeLabel(mode: DjMixOutMode): String = when (mode) {
+        DjMixOutMode.FromEnd -> "From End"
+        DjMixOutMode.Percent -> "Track %"
+        DjMixOutMode.Timestamp -> "Timestamp"
+        DjMixOutMode.SmartPhrase -> "Smart Phrase"
+    }
+    override val settingsDjMixOutPercent: String = "Mix-out position (% of track)"
+    override val settingsDjMixOutPercentDesc: String = "Fraction of Track A's duration where the transition starts"
+    override val settingsDjMixOutTimestamp: String = "Mix-out timestamp"
+    override val settingsDjMixOutTimestampDesc: String = "Exact timestamp in Track A to start the transition"
+    override val settingsDjMixOutPhraseZone: String = "Mix-out phrase zone"
+    override val settingsDjMixOutPhraseZoneDesc: String = "Snaps mix-out to the nearest phrase or breakdown in the chosen zone"
+    override fun djPhraseZoneLabel(zone: DjPhraseZone): String = when (zone) {
+        DjPhraseZone.Early -> "Early"
+        DjPhraseZone.Mid -> "Mid"
+        DjPhraseZone.Late -> "Late"
+        DjPhraseZone.Outro -> "Outro"
+    }
+    override val settingsDjMixInMode: String = "Mix-in mode (Track B)"
+    override val settingsDjMixInModeDesc: String = "Where to cue into the incoming track"
+    override fun djMixInModeLabel(mode: DjMixInMode): String = when (mode) {
+        DjMixInMode.FromStart -> "From Start"
+        DjMixInMode.Percent -> "Track %"
+        DjMixInMode.Timestamp -> "Timestamp"
+        DjMixInMode.SmartPhrase -> "Smart Phrase"
+    }
+    override val settingsDjMixInPercent: String = "Mix-in position (% of track)"
+    override val settingsDjMixInPercentDesc: String = "Fraction of Track B's duration where it enters the mix"
+    override val settingsDjMixInTimestamp: String = "Mix-in timestamp"
+    override val settingsDjMixInTimestampDesc: String = "Exact timestamp in Track B where the incoming deck enters"
+    override val settingsDjMixInPhraseTarget: String = "Mix-in phrase target"
+    override val settingsDjMixInPhraseTargetDesc: String = "Cues directly into Track B's first beat, first drop, or main chorus"
+    override fun djInPhraseTargetLabel(target: DjInPhraseTarget): String = when (target) {
+        DjInPhraseTarget.FirstBeat -> "First Beat"
+        DjInPhraseTarget.FirstDrop -> "First Drop"
+        DjInPhraseTarget.PeakHook -> "Peak / Chorus"
+    }
     override val settingsDjV1CardTitle: String = "Classic Engine v1"
     override val settingsDjV1CardDesc: String = "Uses the fixed 3-band crossover algorithm with zero manual tuning."
     override val settingsDjV1SpecDurationLabel: String = "Duration"

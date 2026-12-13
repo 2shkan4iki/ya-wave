@@ -14,10 +14,18 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import com.yawave.app.audio.AudioEqSettings
+import com.yawave.app.audio.AutoDjPlanner
+import com.yawave.app.audio.DjAutoScope
 import com.yawave.app.audio.DjEngineVersion
+import com.yawave.app.audio.DjInPhraseTarget
+import com.yawave.app.audio.DjMixInMode
+import com.yawave.app.audio.DjMixOutMode
 import com.yawave.app.audio.DjMixSettings
+import com.yawave.app.audio.DjPhraseZone
 import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjTransitionStyle
+import com.yawave.app.audio.DjV2Mode
+import com.yawave.app.audio.TrackAudioProfile
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.ui.assets.LocalSpriteSheet
 import com.yawave.app.ui.assets.PlatformAssetStorage
@@ -825,14 +833,68 @@ class SettingsPageRenderTest {
         val api = dummyApi()
         val store = AppStore(api = api, scope = scope)
 
-        val variants = listOf(
-            DjMixSettings(engineVersion = DjEngineVersion.V1) to false,
-            DjMixSettings.forPreset(DjPreset.Club, DjEngineVersion.V2) to false,
-            DjMixSettings.forPreset(DjPreset.DnB, DjEngineVersion.V2) to true,
-            DjMixSettings.forPreset(DjPreset.Vinyl, DjEngineVersion.V2) to true,
+        val demoPlan = AutoDjPlanner.plan(
+            currentProfile = TrackAudioProfile.demoProfile(outgoing = true),
+            nextProfile = TrackAudioProfile.demoProfile(outgoing = false),
+            settings = DjMixSettings(engineVersion = DjEngineVersion.V2, v2Mode = DjV2Mode.Auto),
         )
 
-        for ((djSettings, narrow) in variants) {
+        val variants = listOf(
+            Triple(DjMixSettings(engineVersion = DjEngineVersion.V1), false, null),
+            Triple(
+                DjMixSettings(
+                    engineVersion = DjEngineVersion.V2,
+                    v2Mode = DjV2Mode.Auto,
+                    autoScope = DjAutoScope.CustomWindow,
+                    autoAllowMidTrackOut = true,
+                    autoAllowMidTrackIn = true,
+                    mixOnManualSkip = true,
+                ),
+                false,
+                demoPlan,
+            ),
+            Triple(
+                DjMixSettings(
+                    engineVersion = DjEngineVersion.V2,
+                    v2Mode = DjV2Mode.Auto,
+                    autoScope = DjAutoScope.ClubSet,
+                ),
+                true,
+                null,
+            ),
+            Triple(
+                DjMixSettings.forPreset(DjPreset.Club, DjEngineVersion.V2, DjV2Mode.Manual).copy(
+                    mixOutMode = DjMixOutMode.Percent,
+                    mixOutPercent = 0.65f,
+                    mixInMode = DjMixInMode.SmartPhrase,
+                    mixInPhraseTarget = DjInPhraseTarget.FirstDrop,
+                ),
+                false,
+                null,
+            ),
+            Triple(
+                DjMixSettings.forPreset(DjPreset.DnB, DjEngineVersion.V2, DjV2Mode.Manual).copy(
+                    mixOutMode = DjMixOutMode.SmartPhrase,
+                    mixOutPhraseZone = DjPhraseZone.Mid,
+                    mixInMode = DjMixInMode.Percent,
+                    mixInPercent = 0.28f,
+                ),
+                true,
+                null,
+            ),
+            Triple(
+                DjMixSettings.forPreset(DjPreset.Vinyl, DjEngineVersion.V2, DjV2Mode.Manual).copy(
+                    mixOutMode = DjMixOutMode.Timestamp,
+                    mixOutTimestampSec = 95f,
+                    mixInMode = DjMixInMode.Timestamp,
+                    mixInTimestampSec = 30f,
+                ),
+                true,
+                null,
+            ),
+        )
+
+        for ((djSettings, narrow, activePlan) in variants) {
             val dims = if (narrow) 390 to 844 else 1024 to 800
             for (lang in listOf("ru", "en")) {
                 for (dark in listOf(true, false)) {
@@ -851,6 +913,8 @@ class SettingsPageRenderTest {
                                         lang = lang,
                                         djMix = true,
                                         djSettings = djSettings,
+                                        activeDjPlan = activePlan,
+                                        djAnalysisInProgress = activePlan == null && djSettings.v2Mode == DjV2Mode.Auto,
                                     ),
                                     store = store,
                                     narrow = narrow,
@@ -876,6 +940,39 @@ class SettingsPageRenderTest {
         assertEquals(DjEngineVersion.V1, store.state.value.djSettings.engineVersion)
         store.setDjEngineVersion(DjEngineVersion.V2)
         assertEquals(DjEngineVersion.V2, store.state.value.djSettings.engineVersion)
+
+        // Verify V2 mode switching (Auto <-> Manual)
+        store.setDjV2Mode(DjV2Mode.Manual)
+        assertEquals(DjV2Mode.Manual, store.state.value.djSettings.v2Mode)
+        store.setDjV2Mode(DjV2Mode.Auto)
+        assertEquals(DjV2Mode.Auto, store.state.value.djSettings.v2Mode)
+
+        // Verify status formatting for Off, V1, V2 Auto, and V2 Manual
+        val enStrings = com.yawave.app.ui.i18n.stringsForLang("en")
+        assertEquals(enStrings.settingsDjStatusOff, formatDjSettingsStatus(AppUiState(djMix = false), enStrings))
+        assertEquals(
+            enStrings.settingsDjStatusV1,
+            formatDjSettingsStatus(AppUiState(djMix = true, djSettings = DjMixSettings(engineVersion = DjEngineVersion.V1)), enStrings),
+        )
+        assertEquals(
+            "v2 · Auto · Club Set",
+            formatDjSettingsStatus(
+                AppUiState(
+                    djMix = true,
+                    djSettings = DjMixSettings(engineVersion = DjEngineVersion.V2, v2Mode = DjV2Mode.Auto, autoScope = DjAutoScope.ClubSet),
+                ),
+                enStrings,
+            ),
+        )
+        assertTrue(
+            formatDjSettingsStatus(
+                AppUiState(
+                    djMix = true,
+                    djSettings = DjMixSettings.forPreset(DjPreset.Club, DjEngineVersion.V2, DjV2Mode.Manual),
+                ),
+                enStrings,
+            ).startsWith("v2 · Manual · "),
+        )
 
         // Verify preset selection updates settings
         store.applyDjPreset(DjPreset.DnB)

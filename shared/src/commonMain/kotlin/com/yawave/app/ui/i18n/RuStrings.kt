@@ -1,7 +1,14 @@
 package com.yawave.app.ui.i18n
 
+import com.yawave.app.audio.DjAutoIntensity
+import com.yawave.app.audio.DjAutoScope
 import com.yawave.app.audio.DjColorFilterType
+import com.yawave.app.audio.DjCuePointKind
+import com.yawave.app.audio.DjInPhraseTarget
 import com.yawave.app.audio.DjLimiterMode
+import com.yawave.app.audio.DjMixInMode
+import com.yawave.app.audio.DjMixOutMode
+import com.yawave.app.audio.DjPhraseZone
 import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjTempoSyncMode
 import com.yawave.app.audio.DjTransitionStyle
@@ -277,7 +284,8 @@ object RuStrings : AppStrings {
     override val settingsDjMixDesc: String = "Плавное сведение с подстройкой темпа, совмещением битов и обменом басами"
     override val settingsDjStatusOff: String = "Выключено"
     override val settingsDjStatusV1: String = "v1 · Классический (8 с)"
-    override fun settingsDjStatusV2(preset: String, durationText: String): String = "v2 Pro · $preset · $durationText"
+    override fun settingsDjStatusV2Auto(scope: String): String = "v2 · Авто · $scope"
+    override fun settingsDjStatusV2(preset: String, durationText: String): String = "v2 · Ручной · $preset · $durationText"
     override val settingsDjOpenStudio: String = "Открыть Pro DJ Studio"
     override val settingsDjOpenStudioDesc: String = "Движок v1/v2, кривые сведения, 3-полосный изолятор и эффекты"
     override val settingsDjCrossfadeConflict: String = "Включён обычный кроссфейд — он блокирует DJ-сведение."
@@ -292,6 +300,104 @@ object RuStrings : AppStrings {
     override val settingsDjEngineV1Subtitle: String = "Фиксированный 3-полосный кроссовер 8 с"
     override val settingsDjEngineV2Title: String = "v2 · Pro DJ Studio"
     override val settingsDjEngineV2Subtitle: String = "Кривые, изолятор, Color FX, эхо, темп и лимитер"
+    override val settingsDjV2ModeTitle: String = "Режим v2 Studio"
+    override val settingsDjV2ModeAutoTitle: String = "Авто"
+    override val settingsDjV2ModeAutoSubtitle: String = "Анализ обоих треков целиком"
+    override val settingsDjV2ModeManualTitle: String = "Ручной"
+    override val settingsDjV2ModeManualSubtitle: String = "Полная Pro-консоль (34+ параметра)"
+    override val settingsDjMixMapTitle: String = "Карта сведения треков"
+    override val settingsDjMixMapStatusFull: String = "Полный анализ"
+    override val settingsDjMixMapStatusAnalyzing: String = "Анализ…"
+    override val settingsDjMixMapStatusDemo: String = "Демо-превью"
+    override val settingsDjMixMapStatusMetadata: String = "Метаданные"
+    override val settingsDjMixMapTrackADemo: String = "Трек A (Демо)"
+    override val settingsDjMixMapTrackBDemo: String = "Трек B (Демо)"
+    override fun settingsDjMixMapOutBadge(timeText: String, kindLabel: String): String = "Выход: $timeText · $kindLabel"
+    override fun settingsDjMixMapInBadge(timeText: String, kindLabel: String): String = "Вход: $timeText · $kindLabel"
+    override val settingsDjUnitBeats: String = "бит"
+    override fun settingsDjMixMapVocalClash(pct: Int): String = "Вокал-конфликт: $pct%"
+    override fun djCuePointKindLabel(kind: DjCuePointKind): String = when (kind) {
+        DjCuePointKind.Start -> "Старт"
+        DjCuePointKind.IntroBeat -> "Первый бит"
+        DjCuePointKind.FirstDrop -> "Первый дроп"
+        DjCuePointKind.PeakHook -> "Пик / припев"
+        DjCuePointKind.Breakdown -> "Яма / брейкдаун"
+        DjCuePointKind.PhraseEnd -> "Конец фразы"
+        DjCuePointKind.Outro -> "Аутро"
+        DjCuePointKind.CustomTime -> "Таймкод"
+        DjCuePointKind.CustomPercent -> "Процент"
+    }
+    override val settingsDjAutoStrategyTitle: String = "Авто-стратегия и диапазон"
+    override val settingsDjAutoScope: String = "Охват трека"
+    override val settingsDjAutoScopeDesc: String = "Где Auto DJ ищет лучшие фразы для выхода и входа"
+    override fun djAutoScopeLabel(scope: DjAutoScope): String = when (scope) {
+        DjAutoScope.FullTrack -> "Полный трек"
+        DjAutoScope.ClubSet -> "Клубный сет"
+        DjAutoScope.HighlightParty -> "Хайлайты / Party"
+        DjAutoScope.CustomWindow -> "Свой диапазон"
+    }
+    override val settingsDjAutoIntensity: String = "Характер сведения"
+    override val settingsDjAutoIntensityDesc: String = "Определяет длительность, кривую громкости и агрессивность фильтров"
+    override fun djAutoIntensityLabel(intensity: DjAutoIntensity): String = when (intensity) {
+        DjAutoIntensity.Smooth -> "Мягко"
+        DjAutoIntensity.Balanced -> "Баланс"
+        DjAutoIntensity.Club -> "Клуб"
+        DjAutoIntensity.Wild -> "Жёстко"
+    }
+    override val settingsDjAutoAllowMidOut: String = "Сводить не с конца трека"
+    override val settingsDjAutoAllowMidOutDesc: String = "Может уводить текущий трек в середине — на припеве или в яме"
+    override val settingsDjAutoAllowMidIn: String = "Сводить не к началу следующего"
+    override val settingsDjAutoAllowMidInDesc: String = "Может входить сразу в бит, первый дроп или припев следующего трека"
+    override val settingsDjAutoOutWindow: String = "Окно выхода из трека A"
+    override val settingsDjAutoOutWindowDesc: String = "Допустимый диапазон позиции трека A для начала перехода"
+    override val settingsDjAutoInWindow: String = "Окно входа в трек B"
+    override val settingsDjAutoInWindowDesc: String = "Допустимый диапазон позиции трека B для точки входа"
+    override val settingsDjAutoFxTitle: String = "Адаптивные эффекты и поведение"
+    override val settingsDjAutoAllowTempoSync: String = "Автоподстройка темпа (BPM)"
+    override val settingsDjAutoAllowTempoSyncDesc: String = "Плавно согласует BPM, если разница темпов в допустимом пределе"
+    override val settingsDjAutoAllowColorFx: String = "Разрешить Color FX и эхо"
+    override val settingsDjAutoAllowColorFxDesc: String = "Автоматически подбирает фильтры и эхо-хвост под энергию пары"
+    override val settingsDjAutoAllowVinylBrake: String = "Разрешить Vinyl Brake"
+    override val settingsDjAutoAllowVinylBrakeDesc: String = "Использует эффект остановки винила в режиме «Жёстко» при большом разрыве BPM"
+    override val settingsDjMixOutMode: String = "Режим точки выхода (Трек A)"
+    override val settingsDjMixOutModeDesc: String = "Как определять момент начала ухода текущего трека"
+    override fun djMixOutModeLabel(mode: DjMixOutMode): String = when (mode) {
+        DjMixOutMode.FromEnd -> "С конца"
+        DjMixOutMode.Percent -> "% трека"
+        DjMixOutMode.Timestamp -> "Таймкод"
+        DjMixOutMode.SmartPhrase -> "Умная фраза"
+    }
+    override val settingsDjMixOutPercent: String = "Позиция выхода (% трека)"
+    override val settingsDjMixOutPercentDesc: String = "Доля длительности трека A, с которой начинается переход"
+    override val settingsDjMixOutTimestamp: String = "Таймкод выхода"
+    override val settingsDjMixOutTimestampDesc: String = "Точное время в треке A, на котором начинается сведение"
+    override val settingsDjMixOutPhraseZone: String = "Зона фразы для выхода"
+    override val settingsDjMixOutPhraseZoneDesc: String = "Привязывает выход к ближайшей музыкальной фразе или яме в выбранной зоне"
+    override fun djPhraseZoneLabel(zone: DjPhraseZone): String = when (zone) {
+        DjPhraseZone.Early -> "Рано"
+        DjPhraseZone.Mid -> "Середина"
+        DjPhraseZone.Late -> "Поздно"
+        DjPhraseZone.Outro -> "Аутро"
+    }
+    override val settingsDjMixInMode: String = "Режим точки входа (Трек B)"
+    override val settingsDjMixInModeDesc: String = "С какого места начинать воспроизведение следующего трека"
+    override fun djMixInModeLabel(mode: DjMixInMode): String = when (mode) {
+        DjMixInMode.FromStart -> "С начала"
+        DjMixInMode.Percent -> "% трека"
+        DjMixInMode.Timestamp -> "Таймкод"
+        DjMixInMode.SmartPhrase -> "Умная фраза"
+    }
+    override val settingsDjMixInPercent: String = "Позиция входа (% трека)"
+    override val settingsDjMixInPercentDesc: String = "Доля длительности трека B, с которой он вступает в микс"
+    override val settingsDjMixInTimestamp: String = "Таймкод входа"
+    override val settingsDjMixInTimestampDesc: String = "Точное время в треке B для старта входящей деки"
+    override val settingsDjMixInPhraseTarget: String = "Целевая фраза входа"
+    override val settingsDjMixInPhraseTargetDesc: String = "Входит точно в первый бит, первый дроп или главный припев трека B"
+    override fun djInPhraseTargetLabel(target: DjInPhraseTarget): String = when (target) {
+        DjInPhraseTarget.FirstBeat -> "Первый бит"
+        DjInPhraseTarget.FirstDrop -> "Первый дроп"
+        DjInPhraseTarget.PeakHook -> "Пик / припев"
+    }
     override val settingsDjV1CardTitle: String = "Классический движок v1"
     override val settingsDjV1CardDesc: String = "Использует фиксированный 3-полосный кроссовер без ручной подстройки."
     override val settingsDjV1SpecDurationLabel: String = "Длительность"

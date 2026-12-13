@@ -1,8 +1,15 @@
 package com.yawave.app.ui.i18n
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.yawave.app.audio.DjAutoIntensity
+import com.yawave.app.audio.DjAutoScope
 import com.yawave.app.audio.DjColorFilterType
+import com.yawave.app.audio.DjCuePointKind
+import com.yawave.app.audio.DjInPhraseTarget
 import com.yawave.app.audio.DjLimiterMode
+import com.yawave.app.audio.DjMixInMode
+import com.yawave.app.audio.DjMixOutMode
+import com.yawave.app.audio.DjPhraseZone
 import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjTempoSyncMode
 import com.yawave.app.audio.DjTransitionStyle
@@ -256,6 +263,7 @@ interface AppStrings {
     val settingsDjMixDesc: String
     val settingsDjStatusOff: String
     val settingsDjStatusV1: String
+    fun settingsDjStatusV2Auto(scope: String): String
     fun settingsDjStatusV2(preset: String, durationText: String): String
     val settingsDjOpenStudio: String
     val settingsDjOpenStudioDesc: String
@@ -271,6 +279,65 @@ interface AppStrings {
     val settingsDjEngineV1Subtitle: String
     val settingsDjEngineV2Title: String
     val settingsDjEngineV2Subtitle: String
+    val settingsDjV2ModeTitle: String
+    val settingsDjV2ModeAutoTitle: String
+    val settingsDjV2ModeAutoSubtitle: String
+    val settingsDjV2ModeManualTitle: String
+    val settingsDjV2ModeManualSubtitle: String
+    val settingsDjMixMapTitle: String
+    val settingsDjMixMapStatusFull: String
+    val settingsDjMixMapStatusAnalyzing: String
+    val settingsDjMixMapStatusDemo: String
+    val settingsDjMixMapStatusMetadata: String
+    val settingsDjMixMapTrackADemo: String
+    val settingsDjMixMapTrackBDemo: String
+    fun settingsDjMixMapOutBadge(timeText: String, kindLabel: String): String
+    fun settingsDjMixMapInBadge(timeText: String, kindLabel: String): String
+    val settingsDjUnitBeats: String
+    fun settingsDjMixMapVocalClash(pct: Int): String
+    fun djCuePointKindLabel(kind: DjCuePointKind): String
+    val settingsDjAutoStrategyTitle: String
+    val settingsDjAutoScope: String
+    val settingsDjAutoScopeDesc: String
+    fun djAutoScopeLabel(scope: DjAutoScope): String
+    val settingsDjAutoIntensity: String
+    val settingsDjAutoIntensityDesc: String
+    fun djAutoIntensityLabel(intensity: DjAutoIntensity): String
+    val settingsDjAutoAllowMidOut: String
+    val settingsDjAutoAllowMidOutDesc: String
+    val settingsDjAutoAllowMidIn: String
+    val settingsDjAutoAllowMidInDesc: String
+    val settingsDjAutoOutWindow: String
+    val settingsDjAutoOutWindowDesc: String
+    val settingsDjAutoInWindow: String
+    val settingsDjAutoInWindowDesc: String
+    val settingsDjAutoFxTitle: String
+    val settingsDjAutoAllowTempoSync: String
+    val settingsDjAutoAllowTempoSyncDesc: String
+    val settingsDjAutoAllowColorFx: String
+    val settingsDjAutoAllowColorFxDesc: String
+    val settingsDjAutoAllowVinylBrake: String
+    val settingsDjAutoAllowVinylBrakeDesc: String
+    val settingsDjMixOutMode: String
+    val settingsDjMixOutModeDesc: String
+    fun djMixOutModeLabel(mode: DjMixOutMode): String
+    val settingsDjMixOutPercent: String
+    val settingsDjMixOutPercentDesc: String
+    val settingsDjMixOutTimestamp: String
+    val settingsDjMixOutTimestampDesc: String
+    val settingsDjMixOutPhraseZone: String
+    val settingsDjMixOutPhraseZoneDesc: String
+    fun djPhraseZoneLabel(zone: DjPhraseZone): String
+    val settingsDjMixInMode: String
+    val settingsDjMixInModeDesc: String
+    fun djMixInModeLabel(mode: DjMixInMode): String
+    val settingsDjMixInPercent: String
+    val settingsDjMixInPercentDesc: String
+    val settingsDjMixInTimestamp: String
+    val settingsDjMixInTimestampDesc: String
+    val settingsDjMixInPhraseTarget: String
+    val settingsDjMixInPhraseTargetDesc: String
+    fun djInPhraseTargetLabel(target: DjInPhraseTarget): String
     val settingsDjV1CardTitle: String
     val settingsDjV1CardDesc: String
     val settingsDjV1SpecDurationLabel: String

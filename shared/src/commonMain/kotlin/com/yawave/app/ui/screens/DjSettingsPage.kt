@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -63,6 +64,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -72,18 +74,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yawave.app.audio.AutoDjPlanner
+import com.yawave.app.audio.AutoDjTransitionPlan
+import com.yawave.app.audio.DjAutoIntensity
+import com.yawave.app.audio.DjAutoScope
 import com.yawave.app.audio.DjColorFilterType
 import com.yawave.app.audio.DjDeckFilterMode
 import com.yawave.app.audio.DjEngineVersion
+import com.yawave.app.audio.DjInPhraseTarget
 import com.yawave.app.audio.DjLimiterMode
 import com.yawave.app.audio.DjMixEvaluator
+import com.yawave.app.audio.DjMixInMode
+import com.yawave.app.audio.DjMixOutMode
 import com.yawave.app.audio.DjMixSettings
+import com.yawave.app.audio.DjPhraseZone
 import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjTelemetryBus
 import com.yawave.app.audio.DjTempoSyncMode
 import com.yawave.app.audio.DjTransitionPair
 import com.yawave.app.audio.DjTransitionStyle
+import com.yawave.app.audio.DjV2Mode
 import com.yawave.app.audio.DjVolumeCurve
+import com.yawave.app.audio.TrackAudioProfile
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
@@ -95,6 +107,7 @@ import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.ln
+import kotlin.math.log10
 import kotlin.math.roundToInt
 
 private val ColorOutVol = Color(0xFFFF6B4A)
@@ -108,6 +121,9 @@ internal fun formatDjSettingsStatus(state: AppUiState, strings: AppStrings): Str
     if (!state.djMix) return strings.settingsDjStatusOff
     val dj = state.djSettings
     if (dj.engineVersion == DjEngineVersion.V1) return strings.settingsDjStatusV1
+    if (dj.v2Mode == DjV2Mode.Auto) {
+        return strings.settingsDjStatusV2Auto(strings.djAutoScopeLabel(dj.autoScope))
+    }
     return strings.settingsDjStatusV2(
         preset = strings.djPresetLabel(dj.preset),
         durationText = formatDjSeconds(dj.durationSec, strings, alwaysDecimal = false),
@@ -168,7 +184,7 @@ internal fun DjSettingsContent(
             )
         } else {
             DjV2StudioConsole(
-                dj = dj,
+                state = state,
                 store = store,
             )
         }
@@ -569,6 +585,718 @@ private fun DjSpecRow(label: String, value: String) {
 
 @Composable
 private fun DjV2StudioConsole(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val dj = state.djSettings
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        DjV2ModeSwitcher(
+            selected = dj.v2Mode,
+            onSelect = store::setDjV2Mode,
+        )
+
+        if (dj.v2Mode == DjV2Mode.Auto) {
+            DjV2AutoStudio(
+                state = state,
+                store = store,
+            )
+        } else {
+            DjV2ManualStudio(
+                dj = dj,
+                store = store,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DjV2ModeSwitcher(
+    selected: DjV2Mode,
+    onSelect: (DjV2Mode) -> Unit,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val outerShape = RoundedCornerShape(16.dp)
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = strings.settingsDjV2ModeTitle,
+            color = colors.controlsColorPrimaryTextEnabled,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(outerShape)
+                .background(colors.controlsColorSecondaryDefaultEnabled)
+                .border(1.dp, colors.outlineColorPrimaryDisabled, outerShape)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            DjEngineTab(
+                title = strings.settingsDjV2ModeAutoTitle,
+                subtitle = strings.settingsDjV2ModeAutoSubtitle,
+                active = selected == DjV2Mode.Auto,
+                onClick = { onSelect(DjV2Mode.Auto) },
+                modifier = Modifier.weight(1f),
+            )
+            DjEngineTab(
+                title = strings.settingsDjV2ModeManualTitle,
+                subtitle = strings.settingsDjV2ModeManualSubtitle,
+                active = selected == DjV2Mode.Manual,
+                onClick = { onSelect(DjV2Mode.Manual) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DjV2AutoStudio(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+    val dj = state.djSettings
+    val isDemoPlan = state.activeDjPlan == null
+    val demoOutProfile = remember { TrackAudioProfile.demoProfile(outgoing = true) }
+    val demoInProfile = remember { TrackAudioProfile.demoProfile(outgoing = false) }
+    val displayPlan = state.activeDjPlan ?: remember(dj, demoOutProfile, demoInProfile) {
+        AutoDjPlanner.plan(
+            currentProfile = demoOutProfile,
+            nextProfile = demoInProfile,
+            settings = dj,
+        )
+    }
+
+    val trackATitle = if (!isDemoPlan) {
+        state.player.currentTrack?.title?.takeIf { it.isNotBlank() } ?: strings.settingsDjMixMapTrackADemo
+    } else {
+        strings.settingsDjMixMapTrackADemo
+    }
+    val nextQueueTrack = if (!isDemoPlan) {
+        state.player.queue.firstOrNull { it.id == displayPlan.nextTrackId }
+            ?: state.player.queue.getOrNull(state.player.index + 1)
+    } else {
+        null
+    }
+    val trackBTitle = nextQueueTrack?.title?.takeIf { it.isNotBlank() } ?: strings.settingsDjMixMapTrackBDemo
+
+    val playbackFractionState = rememberUpdatedState(
+        if (!isDemoPlan &&
+            state.player.currentTrack?.id == displayPlan.currentTrackId &&
+            displayPlan.currentProfile.durationSec > 0f
+        ) {
+            (state.player.positionSec / displayPlan.currentProfile.durationSec).coerceIn(0f, 1f)
+        } else {
+            null
+        },
+    )
+    val playbackFractionProvider = remember { { playbackFractionState.value } }
+
+    fun editAutoDebounced(transform: (DjMixSettings) -> DjMixSettings) {
+        store.updateDjSettings(debounced = true) { cur -> transform(cur).sanitized() }
+    }
+
+    fun editAutoImmediate(transform: (DjMixSettings) -> DjMixSettings) {
+        store.updateDjSettings(debounced = false) { cur -> transform(cur).sanitized() }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        DjAutoMixMapCard(
+            djAnalysisInProgress = state.djAnalysisInProgress,
+            trackATitle = trackATitle,
+            trackBTitle = trackBTitle,
+            displayPlan = displayPlan,
+            isDemoPlan = isDemoPlan,
+            playbackFractionProvider = playbackFractionProvider,
+        )
+
+        // Auto strategy & range controls
+        DjStudioCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = strings.settingsDjAutoStrategyTitle,
+                    color = YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = 16.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                DjCompactResetButton(
+                    label = strings.reset,
+                    onClick = store::resetDjSettings,
+                )
+            }
+
+            SettingChipRow(
+                title = strings.settingsDjAutoScope,
+                description = strings.settingsDjAutoScopeDesc,
+                options = DjAutoScope.entries.map(strings::djAutoScopeLabel),
+                selectedIndex = DjAutoScope.entries.indexOf(dj.autoScope).coerceAtLeast(0),
+                onSelect = { idx ->
+                    DjAutoScope.entries.getOrNull(idx)?.let { scope ->
+                        editAutoImmediate { cur ->
+                            when (scope) {
+                                DjAutoScope.FullTrack -> cur.copy(
+                                    autoScope = scope,
+                                    autoMixOutMinPct = 0.72f,
+                                    autoMixOutMaxPct = 0.94f,
+                                    autoMixInMinPct = 0.00f,
+                                    autoMixInMaxPct = 0.18f,
+                                )
+                                DjAutoScope.ClubSet -> cur.copy(
+                                    autoScope = scope,
+                                    autoMixOutMinPct = 0.50f,
+                                    autoMixOutMaxPct = 0.88f,
+                                    autoMixInMinPct = 0.00f,
+                                    autoMixInMaxPct = 0.35f,
+                                )
+                                DjAutoScope.HighlightParty -> cur.copy(
+                                    autoScope = scope,
+                                    autoMixOutMinPct = 0.30f,
+                                    autoMixOutMaxPct = 0.68f,
+                                    autoMixInMinPct = 0.08f,
+                                    autoMixInMaxPct = 0.50f,
+                                )
+                                DjAutoScope.CustomWindow -> cur.copy(autoScope = scope)
+                            }
+                        }
+                    }
+                },
+            )
+
+            SettingChipRow(
+                title = strings.settingsDjAutoIntensity,
+                description = strings.settingsDjAutoIntensityDesc,
+                options = DjAutoIntensity.entries.map(strings::djAutoIntensityLabel),
+                selectedIndex = DjAutoIntensity.entries.indexOf(dj.autoIntensity).coerceAtLeast(0),
+                onSelect = { idx ->
+                    DjAutoIntensity.entries.getOrNull(idx)?.let { intensity ->
+                        editAutoImmediate { it.copy(autoIntensity = intensity) }
+                    }
+                },
+            )
+
+            SettingItemRow(
+                title = strings.settingsDjAutoAllowMidOut,
+                description = strings.settingsDjAutoAllowMidOutDesc,
+                toggle = true,
+                checked = dj.autoAllowMidTrackOut,
+                onClick = { editAutoImmediate { it.copy(autoAllowMidTrackOut = !it.autoAllowMidTrackOut) } },
+            )
+
+            AnimatedVisibility(
+                visible = dj.autoAllowMidTrackOut,
+                enter = expandVertically(tween(200)) + fadeIn(tween(200)),
+                exit = shrinkVertically(tween(160)) + fadeOut(tween(160)),
+            ) {
+                DjRangeSlider(
+                    title = strings.settingsDjAutoOutWindow,
+                    description = strings.settingsDjAutoOutWindowDesc,
+                    startValue = dj.autoMixOutMinPct,
+                    endValue = dj.autoMixOutMaxPct,
+                    min = 0.15f,
+                    max = 0.98f,
+                    minGap = 0.08f,
+                    step = 0.01f,
+                    valueLabel = "${formatPercent(dj.autoMixOutMinPct)} — ${formatPercent(dj.autoMixOutMaxPct)}",
+                    minLabel = "15%",
+                    maxLabel = "98%",
+                    onRangeChange = { minPct, maxPct ->
+                        editAutoDebounced {
+                            it.copy(
+                                autoScope = DjAutoScope.CustomWindow,
+                                autoAllowMidTrackOut = true,
+                                autoMixOutMinPct = minPct,
+                                autoMixOutMaxPct = maxPct,
+                            )
+                        }
+                    },
+                )
+            }
+
+            SettingItemRow(
+                title = strings.settingsDjAutoAllowMidIn,
+                description = strings.settingsDjAutoAllowMidInDesc,
+                toggle = true,
+                checked = dj.autoAllowMidTrackIn,
+                onClick = { editAutoImmediate { it.copy(autoAllowMidTrackIn = !it.autoAllowMidTrackIn) } },
+            )
+
+            AnimatedVisibility(
+                visible = dj.autoAllowMidTrackIn,
+                enter = expandVertically(tween(200)) + fadeIn(tween(200)),
+                exit = shrinkVertically(tween(160)) + fadeOut(tween(160)),
+            ) {
+                DjRangeSlider(
+                    title = strings.settingsDjAutoInWindow,
+                    description = strings.settingsDjAutoInWindowDesc,
+                    startValue = dj.autoMixInMinPct,
+                    endValue = dj.autoMixInMaxPct,
+                    min = 0.0f,
+                    max = 0.75f,
+                    minGap = 0.05f,
+                    step = 0.01f,
+                    valueLabel = "${formatPercent(dj.autoMixInMinPct)} — ${formatPercent(dj.autoMixInMaxPct)}",
+                    minLabel = "0%",
+                    maxLabel = "75%",
+                    onRangeChange = { minPct, maxPct ->
+                        editAutoDebounced {
+                            it.copy(
+                                autoScope = DjAutoScope.CustomWindow,
+                                autoAllowMidTrackIn = true,
+                                autoMixInMinPct = minPct,
+                                autoMixInMaxPct = maxPct,
+                            )
+                        }
+                    },
+                )
+            }
+        }
+
+        // Compact FX & behavior toggles
+        DjStudioCard {
+            Text(
+                text = strings.settingsDjAutoFxTitle,
+                color = YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight.Bold,
+            )
+
+            SettingItemRow(
+                title = strings.settingsDjAutoAllowTempoSync,
+                description = strings.settingsDjAutoAllowTempoSyncDesc,
+                toggle = true,
+                checked = dj.autoAllowTempoSync,
+                onClick = { editAutoImmediate { it.copy(autoAllowTempoSync = !it.autoAllowTempoSync) } },
+            )
+
+            SettingItemRow(
+                title = strings.settingsDjAutoAllowColorFx,
+                description = strings.settingsDjAutoAllowColorFxDesc,
+                toggle = true,
+                checked = dj.autoAllowColorFx,
+                onClick = { editAutoImmediate { it.copy(autoAllowColorFx = !it.autoAllowColorFx) } },
+            )
+
+            SettingItemRow(
+                title = strings.settingsDjAutoAllowVinylBrake,
+                description = strings.settingsDjAutoAllowVinylBrakeDesc,
+                toggle = true,
+                checked = dj.autoAllowVinylBrake,
+                onClick = { editAutoImmediate { it.copy(autoAllowVinylBrake = !it.autoAllowVinylBrake) } },
+            )
+
+            SettingItemRow(
+                title = strings.settingsDjMixOnManualSkip,
+                description = strings.settingsDjMixOnManualSkipDesc,
+                toggle = true,
+                checked = dj.mixOnManualSkip,
+                onClick = { editAutoImmediate { it.copy(mixOnManualSkip = !it.mixOnManualSkip) } },
+            )
+
+            AnimatedVisibility(
+                visible = dj.mixOnManualSkip,
+                enter = expandVertically(tween(200)) + fadeIn(tween(200)),
+                exit = shrinkVertically(tween(160)) + fadeOut(tween(160)),
+            ) {
+                DjFloatSlider(
+                    title = strings.settingsDjManualSkipDuration,
+                    description = strings.settingsDjManualSkipDurationDesc,
+                    value = dj.manualSkipDurationSec,
+                    min = 1f,
+                    max = 8f,
+                    step = 0.5f,
+                    valueLabel = formatDjSeconds(dj.manualSkipDurationSec, strings, alwaysDecimal = true),
+                    minLabel = formatDjSeconds(1f, strings, false),
+                    maxLabel = formatDjSeconds(8f, strings, false),
+                    onValueChange = { v -> editAutoDebounced { it.copy(manualSkipDurationSec = v) } },
+                )
+            }
+        }
+
+        // Live curve preview of synthesized transition settings
+        DjTransitionVisualizer(dj = displayPlan.resolvedSettings)
+    }
+}
+
+@Composable
+private fun DjStudioCard(
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val shape = RoundedCornerShape(16.dp)
+    val cardBg = if (YaWaveTheme.isDark) {
+        colors.surfaceColorPrimaryEnabledList
+    } else {
+        colors.backgroundColorPrimaryEnabledBasic
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(cardBg)
+            .border(1.dp, colors.outlineColorPrimaryDisabled, shape)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+        content = content,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DjAutoMixMapCard(
+    djAnalysisInProgress: Boolean,
+    trackATitle: String,
+    trackBTitle: String,
+    displayPlan: AutoDjTransitionPlan,
+    isDemoPlan: Boolean,
+    playbackFractionProvider: () -> Float?,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val isDark = YaWaveTheme.isDark
+    val containerShape = RoundedCornerShape(16.dp)
+    val surfaceBg = if (isDark) Color(0xFF0E0E13) else Color(0xFFF5F6FA)
+
+    val statusText: String
+    val statusHighlight: Boolean
+    when {
+        djAnalysisInProgress -> {
+            statusText = strings.settingsDjMixMapStatusAnalyzing
+            statusHighlight = true
+        }
+        isDemoPlan -> {
+            statusText = strings.settingsDjMixMapStatusDemo
+            statusHighlight = false
+        }
+        displayPlan.fullTrackAnalyzed -> {
+            statusText = strings.settingsDjMixMapStatusFull
+            statusHighlight = true
+        }
+        else -> {
+            statusText = strings.settingsDjMixMapStatusMetadata
+            statusHighlight = false
+        }
+    }
+
+    val bpmPill = when {
+        displayPlan.outgoingBpm != null && displayPlan.incomingBpm != null ->
+            "${displayPlan.outgoingBpm.roundToInt()} → ${displayPlan.incomingBpm.roundToInt()} BPM"
+        displayPlan.outgoingBpm != null || displayPlan.incomingBpm != null ->
+            "~${(displayPlan.outgoingBpm ?: displayPlan.incomingBpm)!!.roundToInt()} BPM"
+        else -> strings.settingsDjBpmUnknown
+    }
+
+    val gainDb = 20f * log10(displayPlan.incomingGainTrim.coerceIn(0.1f, 4f))
+    val gainLabel = "${formatSignedOneDecimal(gainDb)} ${strings.settingsUnitDb}"
+    val clashPct = (displayPlan.vocalClashScore * 100f).roundToInt().coerceIn(0, 100)
+    val (clashBg, clashBorder, clashText) = when {
+        displayPlan.vocalClashScore > 0.45f -> Triple(
+            ColorOutVol.copy(alpha = 0.18f),
+            ColorOutVol.copy(alpha = 0.55f),
+            ColorOutVol,
+        )
+        displayPlan.vocalClashScore > 0.25f -> Triple(
+            ColorOutBass.copy(alpha = 0.16f),
+            ColorOutBass.copy(alpha = 0.50f),
+            ColorOutBass,
+        )
+        else -> Triple(
+            ColorInBass.copy(alpha = 0.16f),
+            ColorInBass.copy(alpha = 0.50f),
+            ColorInBass,
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(containerShape)
+            .background(surfaceBg)
+            .border(1.dp, colors.outlineColorPrimaryDisabled, containerShape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = strings.settingsDjMixMapTitle,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+            )
+            DjStatusBadge(
+                text = statusText,
+                bgColor = if (statusHighlight) {
+                    colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f)
+                } else {
+                    colors.controlsColorSecondaryDefaultEnabled
+                },
+                borderColor = if (statusHighlight) {
+                    colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.50f)
+                } else {
+                    colors.outlineColorPrimaryDisabled
+                },
+                textColor = if (statusHighlight) {
+                    colors.controlsColorPrimaryDefaultEnabled
+                } else {
+                    colors.controlsColorPrimaryTextEnabledVariant
+                },
+            )
+        }
+
+        DjMixMapTrackBar(
+            title = trackATitle,
+            cueBadge = strings.settingsDjMixMapOutBadge(
+                timeText = formatDjTimestamp(displayPlan.mixOutSec),
+                kindLabel = strings.djCuePointKindLabel(displayPlan.mixOutKind),
+            ),
+            profile = displayPlan.currentProfile,
+            windowStartSec = displayPlan.mixOutSec,
+            windowDurationSec = displayPlan.durationSec,
+            markerSec = displayPlan.mixOutSec,
+            accentColor = ColorOutVol,
+            playbackFractionProvider = playbackFractionProvider,
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DjStatusBadge(
+                text = strings.djTransitionStyleLabel(displayPlan.resolvedSettings.transitionStyle),
+                bgColor = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.16f),
+                borderColor = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.45f),
+                textColor = colors.controlsColorPrimaryDefaultEnabled,
+            )
+            DjStatusBadge(
+                text = "${displayPlan.beatCount} ${strings.settingsDjUnitBeats} · ${formatDjSeconds(displayPlan.durationSec, strings, alwaysDecimal = true)}",
+                bgColor = colors.controlsColorSecondaryDefaultEnabled,
+                borderColor = colors.outlineColorPrimaryDisabled,
+                textColor = colors.controlsColorPrimaryTextEnabledVariant,
+            )
+            DjStatusBadge(
+                text = bpmPill,
+                bgColor = colors.controlsColorSecondaryDefaultEnabled,
+                borderColor = colors.outlineColorPrimaryDisabled,
+                textColor = colors.controlsColorPrimaryTextEnabledVariant,
+            )
+            DjStatusBadge(
+                text = gainLabel,
+                bgColor = colors.controlsColorSecondaryDefaultEnabled,
+                borderColor = colors.outlineColorPrimaryDisabled,
+                textColor = colors.controlsColorPrimaryTextEnabledVariant,
+            )
+            DjStatusBadge(
+                text = strings.settingsDjMixMapVocalClash(clashPct),
+                bgColor = clashBg,
+                borderColor = clashBorder,
+                textColor = clashText,
+            )
+        }
+
+        DjMixMapTrackBar(
+            title = trackBTitle,
+            cueBadge = strings.settingsDjMixMapInBadge(
+                timeText = formatDjTimestamp(displayPlan.mixInSec),
+                kindLabel = strings.djCuePointKindLabel(displayPlan.mixInKind),
+            ),
+            profile = displayPlan.nextProfile,
+            windowStartSec = displayPlan.mixInSec,
+            windowDurationSec = displayPlan.durationSec,
+            markerSec = displayPlan.mixInSec,
+            accentColor = ColorInVol,
+            playbackFractionProvider = null,
+        )
+    }
+}
+
+@Composable
+private fun DjMixMapTrackBar(
+    title: String,
+    cueBadge: String,
+    profile: TrackAudioProfile,
+    windowStartSec: Float,
+    windowDurationSec: Float,
+    markerSec: Float,
+    accentColor: Color,
+    playbackFractionProvider: (() -> Float?)? = null,
+) {
+    val colors = YaWaveTheme.colors
+    val isDark = YaWaveTheme.isDark
+    val waveBg = if (isDark) Color(0xFF07070A) else Color(0xFFFFFFFF)
+    val dur = profile.durationSec.takeIf { it.isFinite() && it > 0f } ?: 1f
+
+    val badge: @Composable (Modifier) -> Unit = { badgeModifier ->
+        Box(
+            modifier = badgeModifier
+                .clip(RoundedCornerShape(100.dp))
+                .background(accentColor.copy(alpha = if (isDark) 0.18f else 0.12f))
+                .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(100.dp))
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+        ) {
+            Text(
+                text = cueBadge,
+                color = accentColor,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val availWidth = maxWidth
+            if (availWidth < 360.dp) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = title,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    badge(Modifier.widthIn(max = availWidth))
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = title,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    badge(Modifier.widthIn(max = availWidth * 0.62f))
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(waveBg)
+                .border(1.dp, colors.outlineColorPrimaryDisabled, RoundedCornerShape(10.dp)),
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .graphicsLayer(),
+            ) {
+                val w = size.width
+                val h = size.height
+                if (w <= 1f || h <= 1f) return@Canvas
+
+                val energy = profile.energyCurve
+                val bass = profile.bassCurve
+                val bins = maxOf(energy.size, bass.size).coerceAtLeast(1)
+                val binW = w / bins.toFloat()
+                val barW = (binW * 0.72f).coerceAtLeast(1f)
+                val padV = 4.dp.toPx()
+                val usableH = (h - padV * 2f).coerceAtLeast(1f)
+
+                for (i in 0 until bins) {
+                    val x = i * binW
+                    val e = energy.getOrNull(i)?.let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f } ?: 0f
+                    val b = bass.getOrNull(i)?.let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f } ?: 0f
+                    val eh = (usableH * e).coerceAtLeast(1.dp.toPx())
+                    drawRect(
+                        color = accentColor.copy(alpha = 0.28f),
+                        topLeft = Offset(x, h - padV - eh),
+                        size = Size(barW, eh),
+                    )
+                    val bh = (usableH * b).coerceAtLeast(1.dp.toPx())
+                    drawRect(
+                        color = accentColor,
+                        topLeft = Offset(x, h - padV - bh),
+                        size = Size(barW, bh),
+                    )
+                }
+
+                // Shaded transition window
+                val winStartFrac = (windowStartSec / dur).coerceIn(0f, 1f)
+                val winEndFrac = ((windowStartSec + windowDurationSec) / dur).coerceIn(winStartFrac, 1f)
+                val winLeft = w * winStartFrac
+                val winRight = w * winEndFrac
+                drawRect(
+                    color = accentColor.copy(alpha = if (isDark) 0.22f else 0.16f),
+                    topLeft = Offset(winLeft, 0f),
+                    size = Size((winRight - winLeft).coerceAtLeast(3.dp.toPx()), h),
+                )
+
+                // Sharp vertical cue marker
+                val markerX = (w * (markerSec / dur).coerceIn(0f, 1f)).coerceIn(1.5.dp.toPx(), w - 1.5.dp.toPx())
+                drawLine(
+                    color = accentColor,
+                    start = Offset(markerX, 0f),
+                    end = Offset(markerX, h),
+                    strokeWidth = 2.dp.toPx(),
+                )
+                drawCircle(
+                    color = accentColor,
+                    radius = 3.dp.toPx(),
+                    center = Offset(markerX, 4.dp.toPx()),
+                )
+            }
+
+            if (playbackFractionProvider != null) {
+                Canvas(
+                    modifier = Modifier.matchParentSize(),
+                ) {
+                    val playbackFraction = playbackFractionProvider() ?: return@Canvas
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 1f || h <= 1f) return@Canvas
+                    val playX = (w * playbackFraction.coerceIn(0f, 1f)).coerceIn(1.dp.toPx(), w - 1.dp.toPx())
+                    drawLine(
+                        color = if (isDark) Color.White else Color(0xFF111116),
+                        start = Offset(playX, 0f),
+                        end = Offset(playX, h),
+                        strokeWidth = 1.5.dp.toPx(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DjV2ManualStudio(
     dj: DjMixSettings,
     store: AppStore,
 ) {
@@ -584,6 +1312,19 @@ private fun DjV2StudioConsole(
         store.updateDjSettings(debounced = false) { cur ->
             transform(cur).copy(preset = DjPreset.Custom).sanitized()
         }
+    }
+
+    val outSummary = when (dj.mixOutMode) {
+        DjMixOutMode.FromEnd -> "-${formatDjSeconds(dj.earlyOutroOffsetSec, strings, false)}"
+        DjMixOutMode.Percent -> formatPercent(dj.mixOutPercent)
+        DjMixOutMode.Timestamp -> formatDjTimestamp(dj.mixOutTimestampSec)
+        DjMixOutMode.SmartPhrase -> strings.djPhraseZoneLabel(dj.mixOutPhraseZone)
+    }
+    val inSummary = when (dj.mixInMode) {
+        DjMixInMode.FromStart -> "+${formatDjSeconds(dj.cueInSkipSec, strings, false)}"
+        DjMixInMode.Percent -> formatPercent(dj.mixInPercent)
+        DjMixInMode.Timestamp -> formatDjTimestamp(dj.mixInTimestampSec)
+        DjMixInMode.SmartPhrase -> strings.djInPhraseTargetLabel(dj.mixInPhraseTarget)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -622,7 +1363,7 @@ private fun DjV2StudioConsole(
         // Section 1: Timing & Cueing (expanded by default)
         DjCollapsibleSection(
             title = strings.settingsDjSectionTiming,
-            summary = "${formatDjSeconds(dj.durationSec, strings, false)} · -${formatDjSeconds(dj.earlyOutroOffsetSec, strings, false)} / +${formatDjSeconds(dj.cueInSkipSec, strings, false)}",
+            summary = "${formatDjSeconds(dj.durationSec, strings, false)} · $outSummary / $inSummary",
             initiallyExpanded = true,
         ) {
             DjFloatSlider(
@@ -638,31 +1379,145 @@ private fun DjV2StudioConsole(
                 onValueChange = { v -> editDebounced { it.copy(durationSec = v) } },
             )
 
-            DjFloatSlider(
-                title = strings.settingsDjEarlyOutro,
-                description = strings.settingsDjEarlyOutroDesc,
-                value = dj.earlyOutroOffsetSec,
-                min = 0f,
-                max = 15f,
-                step = 0.5f,
-                valueLabel = formatDjSeconds(dj.earlyOutroOffsetSec, strings, alwaysDecimal = true),
-                minLabel = formatDjSeconds(0f, strings, false),
-                maxLabel = formatDjSeconds(15f, strings, false),
-                onValueChange = { v -> editDebounced { it.copy(earlyOutroOffsetSec = v) } },
+            SettingChipRow(
+                title = strings.settingsDjMixOutMode,
+                description = strings.settingsDjMixOutModeDesc,
+                options = DjMixOutMode.entries.map(strings::djMixOutModeLabel),
+                selectedIndex = DjMixOutMode.entries.indexOf(dj.mixOutMode).coerceAtLeast(0),
+                onSelect = { idx ->
+                    DjMixOutMode.entries.getOrNull(idx)?.let { mode ->
+                        editImmediate { it.copy(mixOutMode = mode) }
+                    }
+                },
             )
 
-            DjFloatSlider(
-                title = strings.settingsDjCueInSkip,
-                description = strings.settingsDjCueInSkipDesc,
-                value = dj.cueInSkipSec,
-                min = 0f,
-                max = 20f,
-                step = 0.5f,
-                valueLabel = formatDjSeconds(dj.cueInSkipSec, strings, alwaysDecimal = true),
-                minLabel = formatDjSeconds(0f, strings, false),
-                maxLabel = formatDjSeconds(20f, strings, false),
-                onValueChange = { v -> editDebounced { it.copy(cueInSkipSec = v) } },
+            when (dj.mixOutMode) {
+                DjMixOutMode.FromEnd -> {
+                    DjFloatSlider(
+                        title = strings.settingsDjEarlyOutro,
+                        description = strings.settingsDjEarlyOutroDesc,
+                        value = dj.earlyOutroOffsetSec,
+                        min = 0f,
+                        max = 90f,
+                        step = 0.5f,
+                        valueLabel = formatDjSeconds(dj.earlyOutroOffsetSec, strings, alwaysDecimal = true),
+                        minLabel = formatDjSeconds(0f, strings, false),
+                        maxLabel = formatDjSeconds(90f, strings, false),
+                        onValueChange = { v -> editDebounced { it.copy(earlyOutroOffsetSec = v) } },
+                    )
+                }
+                DjMixOutMode.Percent -> {
+                    DjFloatSlider(
+                        title = strings.settingsDjMixOutPercent,
+                        description = strings.settingsDjMixOutPercentDesc,
+                        value = dj.mixOutPercent,
+                        min = 0.15f,
+                        max = 0.95f,
+                        step = 0.01f,
+                        valueLabel = formatPercent(dj.mixOutPercent),
+                        minLabel = "15%",
+                        maxLabel = "95%",
+                        onValueChange = { v -> editDebounced { it.copy(mixOutPercent = v) } },
+                    )
+                }
+                DjMixOutMode.Timestamp -> {
+                    DjFloatSlider(
+                        title = strings.settingsDjMixOutTimestamp,
+                        description = strings.settingsDjMixOutTimestampDesc,
+                        value = dj.mixOutTimestampSec,
+                        min = 15f,
+                        max = 360f,
+                        step = 5f,
+                        valueLabel = formatDjTimestamp(dj.mixOutTimestampSec),
+                        minLabel = formatDjTimestamp(15f),
+                        maxLabel = formatDjTimestamp(360f),
+                        onValueChange = { v -> editDebounced { it.copy(mixOutTimestampSec = v) } },
+                    )
+                }
+                DjMixOutMode.SmartPhrase -> {
+                    SettingChipRow(
+                        title = strings.settingsDjMixOutPhraseZone,
+                        description = strings.settingsDjMixOutPhraseZoneDesc,
+                        options = DjPhraseZone.entries.map(strings::djPhraseZoneLabel),
+                        selectedIndex = DjPhraseZone.entries.indexOf(dj.mixOutPhraseZone).coerceAtLeast(0),
+                        onSelect = { idx ->
+                            DjPhraseZone.entries.getOrNull(idx)?.let { zone ->
+                                editImmediate { it.copy(mixOutPhraseZone = zone) }
+                            }
+                        },
+                    )
+                }
+            }
+
+            SettingChipRow(
+                title = strings.settingsDjMixInMode,
+                description = strings.settingsDjMixInModeDesc,
+                options = DjMixInMode.entries.map(strings::djMixInModeLabel),
+                selectedIndex = DjMixInMode.entries.indexOf(dj.mixInMode).coerceAtLeast(0),
+                onSelect = { idx ->
+                    DjMixInMode.entries.getOrNull(idx)?.let { mode ->
+                        editImmediate { it.copy(mixInMode = mode) }
+                    }
+                },
             )
+
+            when (dj.mixInMode) {
+                DjMixInMode.FromStart -> {
+                    DjFloatSlider(
+                        title = strings.settingsDjCueInSkip,
+                        description = strings.settingsDjCueInSkipDesc,
+                        value = dj.cueInSkipSec,
+                        min = 0f,
+                        max = 90f,
+                        step = 0.5f,
+                        valueLabel = formatDjSeconds(dj.cueInSkipSec, strings, alwaysDecimal = true),
+                        minLabel = formatDjSeconds(0f, strings, false),
+                        maxLabel = formatDjSeconds(90f, strings, false),
+                        onValueChange = { v -> editDebounced { it.copy(cueInSkipSec = v) } },
+                    )
+                }
+                DjMixInMode.Percent -> {
+                    DjFloatSlider(
+                        title = strings.settingsDjMixInPercent,
+                        description = strings.settingsDjMixInPercentDesc,
+                        value = dj.mixInPercent,
+                        min = 0.0f,
+                        max = 0.75f,
+                        step = 0.01f,
+                        valueLabel = formatPercent(dj.mixInPercent),
+                        minLabel = "0%",
+                        maxLabel = "75%",
+                        onValueChange = { v -> editDebounced { it.copy(mixInPercent = v) } },
+                    )
+                }
+                DjMixInMode.Timestamp -> {
+                    DjFloatSlider(
+                        title = strings.settingsDjMixInTimestamp,
+                        description = strings.settingsDjMixInTimestampDesc,
+                        value = dj.mixInTimestampSec,
+                        min = 0f,
+                        max = 240f,
+                        step = 5f,
+                        valueLabel = formatDjTimestamp(dj.mixInTimestampSec),
+                        minLabel = formatDjTimestamp(0f),
+                        maxLabel = formatDjTimestamp(240f),
+                        onValueChange = { v -> editDebounced { it.copy(mixInTimestampSec = v) } },
+                    )
+                }
+                DjMixInMode.SmartPhrase -> {
+                    SettingChipRow(
+                        title = strings.settingsDjMixInPhraseTarget,
+                        description = strings.settingsDjMixInPhraseTargetDesc,
+                        options = DjInPhraseTarget.entries.map(strings::djInPhraseTargetLabel),
+                        selectedIndex = DjInPhraseTarget.entries.indexOf(dj.mixInPhraseTarget).coerceAtLeast(0),
+                        onSelect = { idx ->
+                            DjInPhraseTarget.entries.getOrNull(idx)?.let { target ->
+                                editImmediate { it.copy(mixInPhraseTarget = target) }
+                            }
+                        },
+                    )
+                }
+            }
 
             DjIntSlider(
                 title = strings.settingsDjMinTrackLength,
@@ -677,13 +1532,19 @@ private fun DjV2StudioConsole(
                 onValueChange = { v -> editDebounced { it.copy(minTrackLengthSec = v) } },
             )
 
-            SettingItemRow(
-                title = strings.settingsDjSmartOutroTrim,
-                description = strings.settingsDjSmartOutroTrimDesc,
-                toggle = true,
-                checked = dj.smartOutroTrim,
-                onClick = { editImmediate { it.copy(smartOutroTrim = !it.smartOutroTrim) } },
-            )
+            AnimatedVisibility(
+                visible = dj.mixOutMode == DjMixOutMode.FromEnd,
+                enter = expandVertically(tween(200)) + fadeIn(tween(200)),
+                exit = shrinkVertically(tween(160)) + fadeOut(tween(160)),
+            ) {
+                SettingItemRow(
+                    title = strings.settingsDjSmartOutroTrim,
+                    description = strings.settingsDjSmartOutroTrimDesc,
+                    toggle = true,
+                    checked = dj.smartOutroTrim,
+                    onClick = { editImmediate { it.copy(smartOutroTrim = !it.smartOutroTrim) } },
+                )
+            }
 
             SettingItemRow(
                 title = strings.settingsDjMixOnManualSkip,
@@ -1898,6 +2759,200 @@ private fun DjBaseSlider(
     }
 }
 
+@Composable
+private fun DjRangeSlider(
+    title: String,
+    description: String,
+    startValue: Float,
+    endValue: Float,
+    min: Float,
+    max: Float,
+    minGap: Float,
+    step: Float,
+    valueLabel: String,
+    minLabel: String,
+    maxLabel: String,
+    onRangeChange: (Float, Float) -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val density = LocalDensity.current
+    val thumbSizeDp = 16.dp
+    val thumbPx = with(density) { thumbSizeDp.toPx() }
+    val span = (max - min).coerceAtLeast(1e-4f)
+    val safeStart = startValue.coerceIn(min, (max - minGap).coerceAtLeast(min))
+    val safeEnd = endValue.coerceIn((safeStart + minGap).coerceAtMost(max), max)
+    val startFraction = ((safeStart - min) / span).coerceIn(0f, 1f)
+    val endFraction = ((safeEnd - min) / span).coerceIn(startFraction, 1f)
+
+    val currentStart by rememberUpdatedState(safeStart)
+    val currentEnd by rememberUpdatedState(safeEnd)
+    val currentOnChange by rememberUpdatedState(onRangeChange)
+    var draggingStartThumb by remember { mutableStateOf(true) }
+
+    fun snap(raw: Float): Float {
+        val steps = ((raw - min) / step).roundToInt()
+        return (((min + steps * step) * 1000f).roundToInt() / 1000f).coerceIn(min, max)
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (description.isNotEmpty()) {
+                    Text(
+                        text = description,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+            Text(
+                text = valueLabel,
+                color = colors.controlsColorPrimaryDefaultEnabled,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val trackWidthPx = with(density) { maxWidth.toPx() }
+            val usablePx = (trackWidthPx - thumbPx).coerceAtLeast(1f)
+            val currentUsablePx by rememberUpdatedState(usablePx)
+
+            fun valueAtX(xPx: Float): Float {
+                val frac = ((xPx - thumbPx / 2f) / currentUsablePx).coerceIn(0f, 1f)
+                return min + frac * span
+            }
+
+            fun applyThumbMove(isStart: Boolean, rawVal: Float) {
+                if (isStart) {
+                    val clamped = snap(rawVal).coerceIn(min, (currentEnd - minGap).coerceAtLeast(min))
+                    if (abs(clamped - currentStart) > 1e-4f) {
+                        currentOnChange(clamped, currentEnd)
+                    }
+                } else {
+                    val clamped = snap(rawVal).coerceIn((currentStart + minGap).coerceAtMost(max), max)
+                    if (abs(clamped - currentEnd) > 1e-4f) {
+                        currentOnChange(currentStart, clamped)
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            val rawVal = valueAtX(offset.x)
+                            val pickStart = abs(rawVal - currentStart) <= abs(rawVal - currentEnd)
+                            applyThumbMove(pickStart, rawVal)
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                val rawVal = valueAtX(offset.x)
+                                draggingStartThumb = abs(rawVal - currentStart) <= abs(rawVal - currentEnd)
+                                applyThumbMove(draggingStartThumb, rawVal)
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                val rawVal = valueAtX(change.position.x)
+                                applyThumbMove(draggingStartThumb, rawVal)
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = thumbSizeDp / 2)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(colors.controlsColorPrimaryDefaultDisabled),
+                )
+                val startOffsetPx = usablePx * startFraction
+                val endOffsetPx = usablePx * endFraction
+                val startOffsetDp = with(density) { startOffsetPx.toDp() }
+                val fillWidthDp = with(density) { (endOffsetPx - startOffsetPx).coerceAtLeast(0f).toDp() }
+
+                Box(
+                    modifier = Modifier
+                        .padding(start = thumbSizeDp / 2 + startOffsetDp)
+                        .width(fillWidthDp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(colors.controlsColorPrimaryDefaultEnabled),
+                )
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(startOffsetPx.roundToInt(), 0) }
+                        .size(thumbSizeDp)
+                        .clip(CircleShape)
+                        .background(colors.controlsColorPrimaryDefaultEnabled)
+                        .border(2.dp, Color.White, CircleShape),
+                )
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(endOffsetPx.roundToInt(), 0) }
+                        .size(thumbSizeDp)
+                        .clip(CircleShape)
+                        .background(colors.controlsColorPrimaryDefaultEnabled)
+                        .border(2.dp, Color.White, CircleShape),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = minLabel,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = maxLabel,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
 private fun freqToNorm(hz: Float): Float {
     val minLn = ln(20.0)
     val maxLn = ln(20_000.0)
@@ -1947,4 +3002,20 @@ private fun formatPlaybackSpeed(rate: Float): String {
 private fun formatPitchShiftPct(pct: Float): String {
     val tenths = (pct * 10f).roundToInt()
     return if (tenths % 10 == 0) "±${tenths / 10}%" else "±${formatOneDecimal(pct)}%"
+}
+
+private fun formatDjTimestamp(sec: Float): String {
+    val totalSec = sec.coerceAtLeast(0f).roundToInt()
+    val mins = totalSec / 60
+    val rem = totalSec % 60
+    return "$mins:${rem.toString().padStart(2, '0')}"
+}
+
+private fun formatSignedOneDecimal(value: Float): String {
+    val tenths = (value * 10f).roundToInt()
+    return when {
+        tenths > 0 -> "+${formatOneDecimal(tenths / 10f)}"
+        tenths == 0 -> "0.0"
+        else -> formatOneDecimal(tenths / 10f)
+    }
 }
