@@ -1,9 +1,22 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.Classpath
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
+import org.jetbrains.compose.desktop.application.tasks.AbstractProguardTask
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 plugins {
     alias(libs.plugins.kotlinJvm)
@@ -156,6 +169,124 @@ tasks.withType<AbstractJPackageTask>().configureEach {
                 check(process.waitFor() == 0) { "Linux native symbol stripping failed: $output" }
                 logger.lifecycle("Stripped unused symbols from ${nativeFiles.size} Linux native files.")
             }
+        }
+    }
+}
+
+abstract class PrepareProguardInputsTask : DefaultTask() {
+    @get:InputFiles
+    @get:Classpath
+    abstract val inputFiles: ConfigurableFileCollection
+
+    @get:InputFile
+    @get:Classpath
+    abstract val mainJar: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun prepare() {
+        val outRoot = outputDir.get().asFile
+        outRoot.deleteRecursively()
+        outRoot.mkdirs()
+
+        val mainJarFile = mainJar.get().asFile.canonicalFile
+        val rawFiles = inputFiles.files.filter { it.canonicalFile != mainJarFile }
+        val (jarFiles, nonJarFiles) = rawFiles.partition {
+            it.isFile && it.name.endsWith(".jar", ignoreCase = true)
+        }
+
+        // Collect non-manifest entries from JARs that contain classes so we can drop empty
+        // transitional org.jetbrains.androidx.* stub JARs already superseded by androidx.* JARs.
+        val classJarEntries = HashSet<String>()
+        val jarHasClasses = HashMap<File, Boolean>(jarFiles.size)
+        for (jar in jarFiles) {
+            var hasClasses = false
+            ZipFile(jar).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (!entry.isDirectory && entry.name.endsWith(".class") && !entry.name.startsWith("META-INF/versions/")) {
+                        hasClasses = true
+                        break
+                    }
+                }
+            }
+            jarHasClasses[jar] = hasClasses
+            if (hasClasses) {
+                ZipFile(jar).use { zip ->
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val entry = entries.nextElement()
+                        if (!entry.isDirectory && entry.name != "META-INF/MANIFEST.MF") {
+                            classJarEntries.add(entry.name)
+                        }
+                    }
+                }
+            }
+        }
+
+        for (file in nonJarFiles) {
+            val target = outRoot.resolve(file.name)
+            if (file.isDirectory) {
+                file.copyRecursively(target, overwrite = true)
+            } else {
+                file.copyTo(target, overwrite = true)
+            }
+        }
+
+        jarFiles.forEachIndexed { index, jar ->
+            if (jarHasClasses[jar] != true) {
+                val hasUniqueNonManifestEntry = ZipFile(jar).use { zip ->
+                    zip.entries().asSequence().any { entry ->
+                        !entry.isDirectory &&
+                            entry.name != "META-INF/MANIFEST.MF" &&
+                            entry.name !in classJarEntries
+                    }
+                }
+                if (!hasUniqueNonManifestEntry) return@forEachIndexed
+            }
+
+            // Strip dependency META-INF/MANIFEST.MF so joinOutputJars keeps only mainJar's manifest.
+            val outJar = outRoot.resolve("$index-${jar.name}")
+            val seenEntries = HashSet<String>()
+            ZipOutputStream(outJar.outputStream().buffered()).use { zos ->
+                ZipFile(jar).use { zip ->
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val entry = entries.nextElement()
+                        if (entry.name == "META-INF/MANIFEST.MF" || !seenEntries.add(entry.name)) {
+                            continue
+                        }
+                        val outEntry = ZipEntry(entry.name).apply { time = 0L }
+                        zos.putNextEntry(outEntry)
+                        if (!entry.isDirectory) {
+                            zip.getInputStream(entry).use { it.copyTo(zos) }
+                        }
+                        zos.closeEntry()
+                    }
+                }
+            }
+        }
+    }
+}
+
+val proguardOriginalInputs = objects.fileCollection()
+val proguardOriginalMainJar = objects.fileProperty()
+
+val prepareProguardReleaseJarsInputs = tasks.register<PrepareProguardInputsTask>("prepareProguardReleaseJarsInputs") {
+    inputFiles.from(proguardOriginalInputs)
+    mainJar.set(proguardOriginalMainJar)
+    outputDir.set(layout.buildDirectory.dir("compose/tmp/proguardReleaseJarsInputs"))
+}
+
+afterEvaluate {
+    tasks.withType<AbstractProguardTask>().configureEach {
+        if (name == "proguardReleaseJars") {
+            proguardOriginalInputs.from(inputFiles.from.toList())
+            proguardOriginalMainJar.set(mainJar)
+            inputFiles.setFrom(prepareProguardReleaseJarsInputs.flatMap { it.outputDir }.map { it.asFileTree })
         }
     }
 }

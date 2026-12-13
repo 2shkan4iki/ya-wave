@@ -25,13 +25,13 @@
 # Provider named by ktor-serialization-kotlinx-json's META-INF/services entry.
 -keep class * implements io.ktor.serialization.kotlinx.KotlinxSerializationExtensionProvider { *; }
 
-# Coil 3.6.3: META-INF/proguard/proguard-rules.pro and shrinker-rules.pro.
+# Coil 3.7.0: META-INF/proguard/proguard-rules.pro.
 -keep class coil3.util.DecoderServiceLoaderTarget { *; }
 -keep class coil3.util.FetcherServiceLoaderTarget { *; }
 -keep class coil3.util.ServiceLoaderComponentRegistry { *; }
 -keep class * implements coil3.util.DecoderServiceLoaderTarget { *; }
 -keep class * implements coil3.util.FetcherServiceLoaderTarget { *; }
--keep class * extends coil3.target.GenericViewTarget { *; }
+-keepclassmembers class coil3.** { volatile <fields>; }
 
 # Coroutines 1.11.0 GC anchors, in addition to Compose's default coroutines rules.
 -keepclassmembers class kotlinx.coroutines.flow.ReadonlySharedFlow {
