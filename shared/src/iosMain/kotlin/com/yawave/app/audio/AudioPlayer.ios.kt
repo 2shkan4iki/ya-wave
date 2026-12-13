@@ -2,6 +2,7 @@
 
 package com.yawave.app.audio
 
+import com.yawave.app.network.OfflineDownloadBridge
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -75,6 +76,8 @@ import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.allowsExternalPlayback
 import platform.AVFoundation.asset
 import platform.AVFoundation.audioMix
+import platform.AVFoundation.cancelLoading
+import platform.AVFoundation.cancelPendingSeeks
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.duration
@@ -82,6 +85,7 @@ import platform.AVFoundation.mediaType
 import platform.AVFoundation.muted
 import platform.AVFoundation.pause
 import platform.AVFoundation.play
+import platform.AVFoundation.preferredForwardBufferDuration
 import platform.AVFoundation.replaceCurrentItemWithPlayerItem
 import platform.AVFoundation.seekToTime
 import platform.AVFoundation.tracks
@@ -153,6 +157,10 @@ internal class IosAudioPlayer : AudioPlayer {
     private var currentDetectedFormat: DetectedAudioFormat? = null
     private var fallbackDownloadAttempted: Boolean = false
     private var lastTempFilePath: String? = null
+    private var outgoingTempFilePath: String? = null
+    private var preloadedUrl: String? = null
+    private var preloadedItem: AVPlayerItem? = null
+    private var preloadJob: Job? = null
     private var desiredPlaying: Boolean = false
     private var wasPlayingBeforeInterruption: Boolean = false
     private var volume: Float = 0.8f
@@ -200,6 +208,8 @@ internal class IosAudioPlayer : AudioPlayer {
         }
         finishCrossfade()
         outgoingPlayer = current
+        outgoingTempFilePath = lastTempFilePath
+        lastTempFilePath = null
         outgoingTapState = activeTapState
         if (djMode && outgoingTapState == null) {
             current.currentItem?.let(::attachBeatAudioTap)
@@ -242,6 +252,20 @@ internal class IosAudioPlayer : AudioPlayer {
         currentDetectedFormat = null
         fallbackDownloadAttempted = false
 
+        val readyPreloadedItem = if (preloadedUrl == url) preloadedItem else null
+        if (readyPreloadedItem != null) {
+            preloadedUrl = null
+            preloadedItem = null
+            preloadJob?.cancel()
+            preloadJob = null
+        } else {
+            clearPreload()
+        }
+        if (!preserveOutgoing) {
+            deleteTempFile(lastTempFilePath)
+            lastTempFilePath = null
+        }
+
         val isLocalPath = url.startsWith("/") || url.startsWith("file://", ignoreCase = true)
         val nsUrl = if (url.startsWith("/")) {
             NSURL.fileURLWithPath(url)
@@ -249,16 +273,31 @@ internal class IosAudioPlayer : AudioPlayer {
             NSURL.URLWithString(url)
         }
         if (nsUrl == null) {
+            readyPreloadedItem?.let(::evictPlayerItem)
             reportError("Некорректная ссылка на аудио")
             return
         }
 
+        OfflineDownloadBridge.isMusicPlaying = autoPlay
         configureAudioSession()
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
             buffering = autoPlay,
             playbackInstanceId = gen,
         )
+
+        if (readyPreloadedItem != null) {
+            readyPreloadedItem.preferredForwardBufferDuration = 15.0
+            attachAndStartItem(
+                gen = gen,
+                nsUrl = nsUrl,
+                userAgent = "",
+                overrideMimeType = null,
+                autoPlay = autoPlay,
+                readyItem = readyPreloadedItem,
+            )
+            return
+        }
 
         val isRemote = !isLocalPath && (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
         if (!isRemote || hasRecognizedAudioExtension(url)) {
@@ -290,17 +329,12 @@ internal class IosAudioPlayer : AudioPlayer {
         }
     }
 
-    private fun attachAndStartItem(
-        gen: Long,
+    private fun createPlayerItem(
         nsUrl: NSURL,
         userAgent: String,
         overrideMimeType: String?,
-        autoPlay: Boolean,
-    ) {
-        if (gen != loadGeneration) return
-        clearItemObservers()
-        configureAudioSession()
-
+        forwardBufferDurationSec: Double,
+    ): AVPlayerItem {
         val options = buildMap<Any?, Any?> {
             if (userAgent.isNotBlank()) {
                 put("AVURLAssetHTTPHeaderFieldsKey", mapOf("User-Agent" to userAgent))
@@ -315,12 +349,42 @@ internal class IosAudioPlayer : AudioPlayer {
         } else {
             AVPlayerItem.playerItemWithURL(nsUrl)
         }
+        item.preferredForwardBufferDuration = forwardBufferDurationSec
+        return item
+    }
+
+    private fun attachAndStartItem(
+        gen: Long,
+        nsUrl: NSURL,
+        userAgent: String,
+        overrideMimeType: String?,
+        autoPlay: Boolean,
+        readyItem: AVPlayerItem? = null,
+    ) {
+        if (gen != loadGeneration) {
+            readyItem?.let(::evictPlayerItem)
+            return
+        }
+        clearItemObservers()
+        configureAudioSession()
+
+        val item = readyItem ?: createPlayerItem(
+            nsUrl = nsUrl,
+            userAgent = userAgent,
+            overrideMimeType = overrideMimeType,
+            forwardBufferDurationSec = 15.0,
+        )
 
         val avPlayer = player ?: AVPlayer().also {
             it.allowsExternalPlayback = true
             player = it
         }
         avPlayer.pause()
+        avPlayer.currentItem?.let { oldItem ->
+            if (oldItem !== item) {
+                evictPlayerItem(oldItem)
+            }
+        }
         avPlayer.replaceCurrentItemWithPlayerItem(item)
         avPlayer.volume = loudness.gainFor(volume) * incomingGain
         avPlayer.muted = muted
@@ -512,7 +576,10 @@ internal class IosAudioPlayer : AudioPlayer {
         val outgoing = outgoingPlayer
         outgoingPlayer = null
         outgoing?.pause()
+        outgoing?.currentItem?.let(::evictPlayerItem)
         outgoing?.replaceCurrentItemWithPlayerItem(null)
+        deleteTempFile(outgoingTempFilePath)
+        outgoingTempFilePath = null
         incomingGain = 1f
         outgoingGain = 1f
         player?.volume = loudness.gainFor(volume)
@@ -525,6 +592,7 @@ internal class IosAudioPlayer : AudioPlayer {
             if (prepareJob?.isActive == true) {
                 wasPlayingBeforeInterruption = false
                 desiredPlaying = true
+                OfflineDownloadBridge.isMusicPlaying = true
                 configureAudioSession()
                 outgoingPlayer?.play()
                 _state.update { it.copy(status = PlaybackStatus.Loading, error = null, buffering = true) }
@@ -537,6 +605,7 @@ internal class IosAudioPlayer : AudioPlayer {
         }
         wasPlayingBeforeInterruption = false
         desiredPlaying = true
+        OfflineDownloadBridge.isMusicPlaying = true
         configureAudioSession()
         outgoingPlayer?.play()
         if (_state.value.status == PlaybackStatus.Ended) {
@@ -568,6 +637,7 @@ internal class IosAudioPlayer : AudioPlayer {
     override fun pause() {
         wasPlayingBeforeInterruption = false
         desiredPlaying = false
+        OfflineDownloadBridge.isMusicPlaying = false
         player?.pause()
         fadeJob?.cancel()
         fadeJob = null
@@ -582,17 +652,24 @@ internal class IosAudioPlayer : AudioPlayer {
 
     override fun stop() {
         finishCrossfade()
+        clearPreload()
         loadGeneration++
         prepareJob?.cancel()
         prepareJob = null
         wasPlayingBeforeInterruption = false
         desiredPlaying = false
+        OfflineDownloadBridge.isMusicPlaying = false
         clearItemObservers()
         activeTapState?.isActive = false
         activeTapState = null
         BassMeterBus.reset()
         player?.pause()
+        player?.currentItem?.let(::evictPlayerItem)
         player?.replaceCurrentItemWithPlayerItem(null)
+        deleteTempFile(lastTempFilePath)
+        lastTempFilePath = null
+        deleteTempFile(outgoingTempFilePath)
+        outgoingTempFilePath = null
         _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = loadGeneration)
     }
 
@@ -635,26 +712,83 @@ internal class IosAudioPlayer : AudioPlayer {
         outgoingPlayer?.muted = muted
     }
 
+    override fun preloadNext(url: String, userAgent: String, expectFlac: Boolean) {
+        if (url.isBlank() || url == currentLoadUrl || url == preloadedUrl) return
+        clearPreload()
+
+        val isLocalPath = url.startsWith("/") || url.startsWith("file://", ignoreCase = true)
+        val nsUrl = if (url.startsWith("/")) {
+            NSURL.fileURLWithPath(url)
+        } else {
+            NSURL.URLWithString(url)
+        } ?: return
+
+        val isRemote = !isLocalPath && (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
+        preloadedUrl = url
+        if (!isRemote || hasRecognizedAudioExtension(url)) {
+            preloadedItem = createPlayerItem(
+                nsUrl = nsUrl,
+                userAgent = if (isRemote) userAgent else "",
+                overrideMimeType = null,
+                forwardBufferDurationSec = 10.0,
+            )
+            return
+        }
+
+        preloadJob = scope.launch {
+            val probed = probeRemoteFormat(url, userAgent, expectFlac)
+            if (!isActive || preloadedUrl != url) return@launch
+            preloadedItem = createPlayerItem(
+                nsUrl = nsUrl,
+                userAgent = userAgent,
+                overrideMimeType = probed?.mimeType,
+                forwardBufferDurationSec = 10.0,
+            )
+            preloadJob = null
+        }
+    }
+
+    override fun clearPreload() {
+        preloadJob?.cancel()
+        preloadJob = null
+        preloadedItem?.let(::evictPlayerItem)
+        preloadedUrl = null
+        preloadedItem = null
+    }
+
     override fun release() {
         finishCrossfade()
+        clearPreload()
         loadGeneration++
         prepareJob?.cancel()
         prepareJob = null
+        OfflineDownloadBridge.isMusicPlaying = false
         clearItemObservers()
         clearSessionObservers()
         activeTapState?.isActive = false
         activeTapState = null
         BassMeterBus.reset()
         player?.pause()
+        player?.currentItem?.let(::evictPlayerItem)
         player?.replaceCurrentItemWithPlayerItem(null)
         player = null
-        lastTempFilePath?.let { path ->
-            runCatching { NSFileManager.defaultManager.removeItemAtPath(path, error = null) }
-        }
+        deleteTempFile(lastTempFilePath)
         lastTempFilePath = null
+        deleteTempFile(outgoingTempFilePath)
+        outgoingTempFilePath = null
         runCatching { httpClient.close() }
         deactivateAudioSession()
         scope.cancel()
+    }
+
+    private fun evictPlayerItem(item: AVPlayerItem) {
+        item.cancelPendingSeeks()
+        (item.asset as? AVURLAsset)?.cancelLoading()
+    }
+
+    private fun deleteTempFile(path: String?) {
+        if (path == null) return
+        runCatching { NSFileManager.defaultManager.removeItemAtPath(path, error = null) }
     }
 
     private fun configureAudioSession() {
@@ -705,6 +839,7 @@ internal class IosAudioPlayer : AudioPlayer {
                     wasPlayingBeforeInterruption = wasActive
                     if (wasActive) {
                         desiredPlaying = false
+                        OfflineDownloadBridge.isMusicPlaying = false
                         player?.pause()
                         fadeJob?.cancel()
                         fadeJob = null
@@ -748,6 +883,7 @@ internal class IosAudioPlayer : AudioPlayer {
         finishCrossfade()
         desiredPlaying = false
         wasPlayingBeforeInterruption = false
+        OfflineDownloadBridge.isMusicPlaying = false
         positionJob?.cancel()
         clearItemObservers()
         player?.pause()
@@ -771,6 +907,7 @@ internal class IosAudioPlayer : AudioPlayer {
             if (gen != loadGeneration) return@addObserverForName
             finishCrossfade()
             desiredPlaying = false
+            OfflineDownloadBridge.isMusicPlaying = false
             positionJob?.cancel()
             activeTapState?.isActive = false
             BassMeterBus.reset()

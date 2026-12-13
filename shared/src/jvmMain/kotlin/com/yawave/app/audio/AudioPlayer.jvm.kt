@@ -164,6 +164,9 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
     @Volatile
     private var readerThread: Thread? = null
 
+    @Volatile
+    private var preloadedUrl: String? = null
+
     private val shutdownHook = Thread {
         runCatching { destroyProcess() }
     }
@@ -200,8 +203,18 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         }
     }
 
+    override fun preloadNext(url: String, userAgent: String, expectFlac: Boolean) {
+        if (released.get() || url.isBlank() || url == preloadedUrl) return
+        preloadedUrl = url
+    }
+
+    override fun clearPreload() {
+        preloadedUrl = null
+    }
+
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
         if (released.get()) return
+        clearPreload()
         val myLoadSeq = loadSeq.incrementAndGet()
         finishOutgoingCrossfade()
         cancelFadeIn()
@@ -244,6 +257,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             sendCommand("set_property", "replaygain", if (normalizeVolume) "track" else "no")
             // Keep paused while expecting FLAC until the actual codec is verified
             sendCommand("set_property", "pause", if (expectFlac) true else !autoPlay)
+            sendCommand("playlist-clear")
             sendCommand("loadfile", url, "replace")
         }
     }
@@ -256,6 +270,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         djMode: Boolean,
     ) {
         if (released.get()) return
+        clearPreload()
         val myLoadSeq = loadSeq.incrementAndGet()
         finishOutgoingCrossfade()
         cancelFadeIn()
@@ -329,6 +344,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             applyEqLocked(extraFilter = if (djMode) "highpass=f=250" else null)
             sendCommand("set_property", "replaygain", if (normalizeVolume) "track" else "no")
             sendCommand("set_property", "pause", if (expectFlac || !desiredPlaying) true else false)
+            sendCommand("playlist-clear")
             sendCommand("loadfile", url, "replace")
 
             val thread = Thread({
@@ -429,10 +445,10 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             outgoingFade = null
             current?.also { it.cancelled = true }
         } ?: return
-        session.fadeThread?.interrupt()
         if (session.process.isAlive) {
             sendOutgoingCommand(session, """{"command":["quit"]}""", allowWhenCancelled = true)
         }
+        session.fadeThread?.interrupt()
         cleanupOutgoingSession(session)
     }
 
@@ -598,6 +614,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
 
     override fun stop() {
         if (released.get()) return
+        clearPreload()
         val myLoadSeq = loadSeq.incrementAndGet()
         finishOutgoingCrossfade()
         cancelFadeIn()
@@ -614,6 +631,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             cancelFadeIn()
             if (writer != null) {
                 sendCommand("stop")
+                sendCommand("playlist-clear")
             }
         }
     }
@@ -756,6 +774,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
 
     override fun release() {
         if (!released.compareAndSet(false, true)) return
+        clearPreload()
         finishOutgoingCrossfade()
         cancelFadeIn()
         beatTimeline.reset()
@@ -807,7 +826,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             "--replaygain=no",
             "--cache=yes",
             "--demuxer-max-bytes=8MiB",
-            "--demuxer-max-back-bytes=2MiB",
+            "--demuxer-max-back-bytes=512KiB",
             "--input-ipc-server=$sock",
         )
         if (isLinux) {

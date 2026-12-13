@@ -40,6 +40,9 @@ internal class AndroidAudioPlayer(
     private var positionJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
     private var outgoingPlayer: MediaPlayer? = null
+    private var preloadedPlayer: MediaPlayer? = null
+    private var preloadedUrl: String? = null
+    private var preloadedPrepared: Boolean = false
     private var fadeJob: Job? = null
     private var fadeDurationMs = 0L
     private var fadeElapsedMs = 0L
@@ -122,6 +125,46 @@ internal class AndroidAudioPlayer(
         preparePlayer(url, autoPlay = true)
     }
 
+    override fun preloadNext(url: String, userAgent: String, expectFlac: Boolean) {
+        if (released || url.isBlank() || url == preloadedUrl) return
+        clearPreload()
+        val mp = mediaPlayerFactory()
+        preloadedPlayer = mp
+        preloadedUrl = url
+        preloadedPrepared = false
+        try {
+            mp.setAudioAttributes(audioAttributes)
+            mp.setDataSource(url)
+            mp.setVolume(0f, 0f)
+            mp.setOnPreparedListener { player ->
+                if (preloadedPlayer === player) {
+                    preloadedPrepared = true
+                }
+            }
+            mp.setOnErrorListener { player, _, _ ->
+                if (preloadedPlayer === player) {
+                    clearPreload()
+                }
+                true
+            }
+            mp.prepareAsync()
+        } catch (_: Exception) {
+            if (preloadedPlayer === mp) {
+                clearPreload()
+            } else {
+                releaseMediaPlayer(mp)
+            }
+        }
+    }
+
+    override fun clearPreload() {
+        val old = preloadedPlayer
+        preloadedPlayer = null
+        preloadedUrl = null
+        preloadedPrepared = false
+        old?.let(::releaseMediaPlayer)
+    }
+
     private fun preparePlayer(url: String, autoPlay: Boolean) {
         val instanceId = ++playbackInstanceId
         prepared = false
@@ -133,6 +176,34 @@ internal class AndroidAudioPlayer(
             playbackInstanceId = instanceId,
         )
 
+        val preloaded = preloadedPlayer
+        if (preloadedUrl == url && preloaded != null) {
+            val alreadyPrepared = preloadedPrepared
+            preloadedPlayer = null
+            preloadedUrl = null
+            preloadedPrepared = false
+            mediaPlayer = preloaded
+            try {
+                PlatformAssetStorage.contextOrNull()?.let { ctx ->
+                    runCatching { preloaded.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK) }
+                }
+                applyVolume(preloaded)
+                installPlayerListeners(preloaded)
+                if (alreadyPrepared) {
+                    preloaded.setOnPreparedListener(null)
+                    onPlayerPrepared(preloaded, instanceId)
+                } else {
+                    preloaded.setOnPreparedListener { player ->
+                        onPlayerPrepared(player, instanceId)
+                    }
+                }
+            } catch (e: Exception) {
+                handleCurrentPlayerFailure(preloaded, e.message ?: "Не удалось загрузить аудио")
+            }
+            return
+        }
+
+        clearPreload()
         val mp = mediaPlayerFactory()
         mediaPlayer = mp
         try {
@@ -143,61 +214,59 @@ internal class AndroidAudioPlayer(
             mp.setDataSource(url)
             applyVolume(mp)
             mp.setOnPreparedListener { player ->
-                if (mediaPlayer !== player) return@setOnPreparedListener
-                prepared = true
-                val dur = (player.duration.coerceAtLeast(0)) / 1000f
-                if (outgoingPlayer != null && fadeDjMode) {
-                    incomingEqualizer = createTransitionEqualizer(player)
-                    outgoingEqualizer = outgoingPlayer?.let(::createTransitionEqualizer)
-                }
-                applyCrossfadeProgress(0f)
-                if (desiredPlaying) {
-                    when (requestAudioFocus()) {
-                        AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
-                            applyVolume(player)
-                            outgoingPlayer?.let(::applyVolume)
-                            player.start()
-                            startCrossfade()
-                            if (BassMeterBus.captureEnabled) {
-                                attachVisualizer(player, enabled = true)
-                            }
-                            _state.value = AudioPlaybackState(
-                                status = PlaybackStatus.Playing,
-                                positionSec = 0f,
-                                durationSec = dur,
-                                playbackInstanceId = instanceId,
-                            )
-                            startPositionPolling()
-                        }
-                        AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
-                            resumeOnFocusGain = true
-                            desiredPlaying = false
-                            outgoingPlayer?.let { outgoing -> runCatching { if (outgoing.isPlaying) outgoing.pause() } }
-                            if (BassMeterBus.captureEnabled) {
-                                attachVisualizer(player, enabled = false)
-                            }
-                            _state.value = AudioPlaybackState(
-                                status = PlaybackStatus.Paused,
-                                positionSec = 0f,
-                                durationSec = dur,
-                                playbackInstanceId = instanceId,
-                            )
-                        }
-                        else -> {
-                            desiredPlaying = false
-                            outgoingPlayer?.let { outgoing -> runCatching { if (outgoing.isPlaying) outgoing.pause() } }
-                            if (BassMeterBus.captureEnabled) {
-                                attachVisualizer(player, enabled = false)
-                            }
-                            _state.value = AudioPlaybackState(
-                                status = PlaybackStatus.Paused,
-                                positionSec = 0f,
-                                durationSec = dur,
-                                playbackInstanceId = instanceId,
-                            )
-                        }
+                onPlayerPrepared(player, instanceId)
+            }
+            installPlayerListeners(mp)
+            mp.prepareAsync()
+        } catch (e: Exception) {
+            handleCurrentPlayerFailure(mp, e.message ?: "Не удалось загрузить аудио")
+        }
+    }
+
+    private fun onPlayerPrepared(player: MediaPlayer, instanceId: Long) {
+        if (mediaPlayer !== player) return
+        prepared = true
+        val dur = (player.duration.coerceAtLeast(0)) / 1000f
+        if (outgoingPlayer != null && fadeDjMode) {
+            incomingEqualizer = createTransitionEqualizer(player)
+            outgoingEqualizer = outgoingPlayer?.let(::createTransitionEqualizer)
+        }
+        applyCrossfadeProgress(0f)
+        if (desiredPlaying) {
+            when (requestAudioFocus()) {
+                AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+                    applyVolume(player)
+                    outgoingPlayer?.let(::applyVolume)
+                    player.start()
+                    startCrossfade()
+                    if (BassMeterBus.captureEnabled) {
+                        attachVisualizer(player, enabled = true)
                     }
-                } else {
+                    _state.value = AudioPlaybackState(
+                        status = PlaybackStatus.Playing,
+                        positionSec = 0f,
+                        durationSec = dur,
+                        playbackInstanceId = instanceId,
+                    )
+                    startPositionPolling()
+                }
+                AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
+                    resumeOnFocusGain = true
+                    desiredPlaying = false
+                    outgoingPlayer?.let { outgoing -> runCatching { if (outgoing.isPlaying) outgoing.pause() } }
+                    if (BassMeterBus.captureEnabled) {
+                        attachVisualizer(player, enabled = false)
+                    }
+                    _state.value = AudioPlaybackState(
+                        status = PlaybackStatus.Paused,
+                        positionSec = 0f,
+                        durationSec = dur,
+                        playbackInstanceId = instanceId,
+                    )
+                }
+                else -> {
+                    desiredPlaying = false
+                    outgoingPlayer?.let { outgoing -> runCatching { if (outgoing.isPlaying) outgoing.pause() } }
                     if (BassMeterBus.captureEnabled) {
                         attachVisualizer(player, enabled = false)
                     }
@@ -209,10 +278,16 @@ internal class AndroidAudioPlayer(
                     )
                 }
             }
-            installPlayerListeners(mp)
-            mp.prepareAsync()
-        } catch (e: Exception) {
-            handleCurrentPlayerFailure(mp, e.message ?: "Не удалось загрузить аудио")
+        } else {
+            if (BassMeterBus.captureEnabled) {
+                attachVisualizer(player, enabled = false)
+            }
+            _state.value = AudioPlaybackState(
+                status = PlaybackStatus.Paused,
+                positionSec = 0f,
+                durationSec = dur,
+                playbackInstanceId = instanceId,
+            )
         }
     }
 
@@ -351,6 +426,7 @@ internal class AndroidAudioPlayer(
     override fun stop() {
         desiredPlaying = false
         resumeOnFocusGain = false
+        clearPreload()
         releasePlayerOnly()
         abandonAudioFocus()
         _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = playbackInstanceId)
@@ -389,6 +465,7 @@ internal class AndroidAudioPlayer(
         released = true
         desiredPlaying = false
         resumeOnFocusGain = false
+        clearPreload()
         releasePlayerOnly()
         abandonAudioFocus()
         mainHandler.removeCallbacksAndMessages(null)
@@ -574,6 +651,9 @@ internal class AndroidAudioPlayer(
         outgoing?.let(::releaseMediaPlayer)
         incomingGain = 1f
         outgoingGain = 1f
+        if (visualizer == null && waveformScratch.size > 2048) {
+            waveformScratch = FloatArray(1024)
+        }
         mediaPlayer?.let(::applyVolume)
     }
 
@@ -686,6 +766,9 @@ internal class AndroidAudioPlayer(
         bassMeter = null
         bassMeterSampleRate = 0f
         lastWaveformNanos = 0L
+        if (waveformScratch.size > 2048) {
+            waveformScratch = FloatArray(1024)
+        }
     }
 
     private fun releasePlayerOnly() {
@@ -695,6 +778,9 @@ internal class AndroidAudioPlayer(
         prepared = false
         releaseVisualizer()
         BassMeterBus.reset()
+        if (waveformScratch.size > 2048) {
+            waveformScratch = FloatArray(1024)
+        }
         val current = mediaPlayer
         mediaPlayer = null
         current?.let(::releaseMediaPlayer)

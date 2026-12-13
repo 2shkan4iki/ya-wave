@@ -98,6 +98,16 @@ interface AudioPlayer {
     /** Enable or disable mute. */
     fun setMuted(muted: Boolean)
 
+    /** Preload the upcoming track stream so skipping to it starts immediately. */
+    fun preloadNext(
+        url: String,
+        userAgent: String = "",
+        expectFlac: Boolean = false,
+    ) {}
+
+    /** Evict any preloaded upcoming track from memory. */
+    fun clearPreload() {}
+
     /** Release underlying system audio resources. */
     fun release()
 }
