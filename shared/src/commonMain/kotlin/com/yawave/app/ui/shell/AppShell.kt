@@ -13,7 +13,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -29,9 +31,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,18 +67,25 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.localArtistCoverUri
+import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AppUpdateBannerOverlay
 import com.yawave.app.ui.components.LocalArtistCoverLoader
 import com.yawave.app.ui.components.LocalTextInputFocusTracker
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TextInputFocusTracker
 import com.yawave.app.ui.components.TrackMenuCallbacks
+import com.yawave.app.ui.components.YaIcon
+import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.screens.MobileTrailerSheet
 import com.yawave.app.ui.state.ActiveModal
@@ -874,6 +886,95 @@ fun AppShell(
             narrow = narrow,
             modifier = Modifier.align(if (narrow) Alignment.TopCenter else Alignment.TopEnd).padding(top = windowTop),
         )
+
+        val offlineBannerBottomPadding = if (narrow) {
+            val showBar = !state.route.isSettingsDestination()
+            val showMini = showBar && state.route !is AppRoute.Wave
+            (if (showBar) 60.dp else 0.dp) + (if (showMini) 68.dp else 0.dp) + 12.dp
+        } else {
+            if (isWave) 24.dp else 96.dp
+        }
+        AnimatedVisibility(
+            visible = state.showOfflineModePrompt && state.activeModal == null && !state.player.fullscreenOpen,
+            enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 2 },
+            exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = offlineBannerBottomPadding),
+        ) {
+            val bannerShape = RoundedCornerShape(16.dp)
+            val typo = YaWaveTheme.typography
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth()
+                    .shadow(elevation = 12.dp, shape = bannerShape)
+                    .clip(bannerShape)
+                    .background(colors.backgroundColorPrimaryEnabledPopover)
+                    .border(1.dp, colors.outlineColorPrimaryDisabled, bannerShape)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(colors.controlsColorSecondaryDefaultEnabled),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YaIcon(
+                        icon = YaIconId.Exclamation,
+                        size = 18.dp,
+                        tint = colors.controlsColorPrimaryTextEnabledVariant,
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = strings.offlinePromptTitle,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = typo.fontSizeLabelM,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = strings.offlinePromptSubtitle,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelXs,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                YaPillButton(
+                    text = strings.offlinePromptEnable,
+                    primary = true,
+                    height = 34.dp,
+                    onClick = store::acceptOfflineModeSuggestion,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(onClick = store::dismissOfflineModeSuggestion),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YaIcon(
+                        icon = YaIconId.CloseSmall,
+                        size = 16.dp,
+                        tint = colors.controlsColorPrimaryTextEnabled,
+                    )
+                }
+            }
+        }
 
         var lastToast by remember { mutableStateOf(state.toast) }
         if (state.toast != null) {

@@ -531,6 +531,9 @@ object RuStrings : AppStrings {
     override val offlineSortAlpha: String = "По алфавиту"
     override val offlineSearchPlaceholder: String = "Поиск в скачанном"
     override val offlineEmptyFilter: String = "Здесь пока ничего нет"
+    override val offlinePromptTitle: String = "Нет подключения к интернету"
+    override val offlinePromptSubtitle: String = "Включить офлайн-режим?"
+    override val offlinePromptEnable: String = "Включить"
 
     override fun tracksCountFormatted(count: Int): String {
         val grouped = formatGroupedInt(count, ' ')

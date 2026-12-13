@@ -531,6 +531,9 @@ object EnStrings : AppStrings {
     override val offlineSortAlpha: String = "Alphabetical"
     override val offlineSearchPlaceholder: String = "Search downloaded"
     override val offlineEmptyFilter: String = "Nothing here yet"
+    override val offlinePromptTitle: String = "No internet connection"
+    override val offlinePromptSubtitle: String = "Enable offline mode?"
+    override val offlinePromptEnable: String = "Enable"
 
     override fun tracksCountFormatted(count: Int): String {
         val grouped = formatGroupedInt(count, ',')

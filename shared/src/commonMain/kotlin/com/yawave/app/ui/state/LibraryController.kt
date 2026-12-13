@@ -214,7 +214,7 @@ internal class LibraryController(
                     store.rebuildDownloadedPlaylistsForLikes()
                     store.offlineReserve?.offerLikes(snapshot.likedIds)
                 }
-                if (!store._state.value.offlineMode) reactions.sync(store.api)
+                if (!store._state.value.offlineMode && store._state.value.networkAvailable) reactions.sync(store.api)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -324,7 +324,7 @@ internal class LibraryController(
 
     fun toggleLikeArtist(artistId: String, artistName: String = "") {
         if (artistId.isBlank()) return
-        if (store._state.value.offlineMode) {
+        if (store._state.value.offlineMode || !store._state.value.networkAvailable) {
             store.showToast(store.strings.artistLikeUpdateFailed)
             return
         }
@@ -364,7 +364,7 @@ internal class LibraryController(
 
     fun toggleDislikeArtist(artistId: String, artistName: String = "") {
         if (artistId.isBlank()) return
-        if (store._state.value.offlineMode) {
+        if (store._state.value.offlineMode || !store._state.value.networkAvailable) {
             store.showToast(store.strings.artistDislikeUpdateFailed)
             return
         }

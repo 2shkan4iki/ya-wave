@@ -13,8 +13,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
 import platform.Network.nw_path_get_status
 import platform.Network.nw_path_monitor_cancel
 import platform.Network.nw_path_monitor_create
@@ -22,6 +25,13 @@ import platform.Network.nw_path_monitor_set_queue
 import platform.Network.nw_path_monitor_set_update_handler
 import platform.Network.nw_path_monitor_start
 import platform.Network.nw_path_status_satisfied
+import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationDidBecomeActiveNotification
+import platform.UIKit.UIApplicationDidEnterBackgroundNotification
+import platform.UIKit.UIApplicationProtectedDataDidBecomeAvailable
+import platform.UIKit.UIApplicationProtectedDataWillBecomeUnavailable
+import platform.UIKit.UIApplicationState
+import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIDevice
 import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIViewController
@@ -136,4 +146,66 @@ actual fun applyPlatformTheme(mode: ThemeMode) {
         ThemeMode.Light -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
         ThemeMode.Dark -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
     }
+}
+
+actual fun createPlatformScreenLockMonitor(): PlatformScreenLockMonitor = IosScreenLockMonitor()
+
+private class IosScreenLockMonitor : PlatformScreenLockMonitor {
+    private var protectedDataUnavailable = false
+    private val _isScreenLocked = MutableStateFlow(evaluateScreenLocked())
+    override val isScreenLocked: StateFlow<Boolean> = _isScreenLocked.asStateFlow()
+    private val observers = mutableListOf<Any>()
+
+    override fun isCurrentlyScreenLocked(): Boolean {
+        val locked = evaluateScreenLocked()
+        _isScreenLocked.value = locked
+        return locked
+    }
+
+    override fun start() {
+        if (observers.isNotEmpty()) return
+        _isScreenLocked.value = evaluateScreenLocked()
+        val center = NSNotificationCenter.defaultCenter
+        val queue = NSOperationQueue.mainQueue
+        observers += center.addObserverForName(
+            name = UIApplicationProtectedDataWillBecomeUnavailable,
+            `object` = null,
+            queue = queue,
+        ) {
+            protectedDataUnavailable = true
+            _isScreenLocked.value = evaluateScreenLocked()
+        }
+        observers += center.addObserverForName(
+            name = UIApplicationProtectedDataDidBecomeAvailable,
+            `object` = null,
+            queue = queue,
+        ) {
+            protectedDataUnavailable = false
+            _isScreenLocked.value = evaluateScreenLocked()
+        }
+        listOf(
+            UIApplicationDidEnterBackgroundNotification,
+            UIApplicationWillEnterForegroundNotification,
+            UIApplicationDidBecomeActiveNotification,
+        ).forEach { name ->
+            observers += center.addObserverForName(
+                name = name,
+                `object` = null,
+                queue = queue,
+            ) {
+                _isScreenLocked.value = evaluateScreenLocked()
+            }
+        }
+    }
+
+    override fun stop() {
+        if (observers.isEmpty()) return
+        val center = NSNotificationCenter.defaultCenter
+        observers.forEach(center::removeObserver)
+        observers.clear()
+    }
+
+    private fun evaluateScreenLocked(): Boolean =
+        protectedDataUnavailable ||
+            UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateBackground
 }

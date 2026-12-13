@@ -1,15 +1,22 @@
 package com.yawave.app
 
+import android.app.KeyguardManager
 import android.app.UiModeManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.os.PowerManager
 import androidx.appcompat.app.AppCompatDelegate
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import com.yawave.app.ui.state.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 class AndroidPlatform : Platform {
@@ -72,6 +79,73 @@ private class AndroidConnectivityMonitor(
 
 private class FixedConnectivityMonitor(networkAvailable: Boolean) : PlatformConnectivityMonitor {
     override val networkAvailable = MutableStateFlow(networkAvailable).asStateFlow()
+    override fun start() = Unit
+    override fun stop() = Unit
+}
+
+actual fun createPlatformScreenLockMonitor(): PlatformScreenLockMonitor {
+    val context = PlatformAssetStorage.contextOrNull()?.applicationContext
+        ?: return FixedScreenLockMonitor(locked = false)
+    return AndroidScreenLockMonitor(context)
+}
+
+private class AndroidScreenLockMonitor(
+    private val context: Context,
+) : PlatformScreenLockMonitor {
+    private val keyguardManager = context.getSystemService(KeyguardManager::class.java)
+    private val powerManager = context.getSystemService(PowerManager::class.java)
+    private val _isScreenLocked = MutableStateFlow(evaluateScreenLocked())
+    override val isScreenLocked: StateFlow<Boolean> = _isScreenLocked.asStateFlow()
+    private var receiver: BroadcastReceiver? = null
+
+    override fun isCurrentlyScreenLocked(): Boolean {
+        val locked = evaluateScreenLocked()
+        _isScreenLocked.value = locked
+        return locked
+    }
+
+    override fun start() {
+        if (receiver != null) return
+        _isScreenLocked.value = evaluateScreenLocked()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        val screenReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> _isScreenLocked.value = true
+                    Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                        _isScreenLocked.value = evaluateScreenLocked()
+                    }
+                }
+            }
+        }
+        receiver = screenReceiver
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            context.registerReceiver(screenReceiver, filter)
+        }
+    }
+
+    override fun stop() {
+        val registered = receiver ?: return
+        receiver = null
+        runCatching { context.unregisterReceiver(registered) }
+    }
+
+    private fun evaluateScreenLocked(): Boolean {
+        val notInteractive = powerManager?.let { !it.isInteractive } ?: false
+        val keyguardLocked = keyguardManager?.isKeyguardLocked ?: false
+        return notInteractive || keyguardLocked
+    }
+}
+
+private class FixedScreenLockMonitor(locked: Boolean) : PlatformScreenLockMonitor {
+    override val isScreenLocked: StateFlow<Boolean> = MutableStateFlow(locked).asStateFlow()
     override fun start() = Unit
     override fun stop() = Unit
 }

@@ -114,9 +114,15 @@ class AppStore(
     internal val offlineWaveCandidates: (() -> List<Track>)? = null,
     internal val onReloadApp: () -> Unit = {},
     internal val offlineWaveDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Default,
+    initialScreenLocked: Boolean = false,
+    private val isScreenLockedProvider: () -> Boolean = { false },
 ) {
     internal val scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     private var released = false
+    private var screenLocked: Boolean = initialScreenLocked
+
+    private fun isEffectivelyScreenLocked(): Boolean =
+        screenLocked || isScreenLockedProvider()
     internal var reactionEditGeneration = 0L
     private val router = AppRouter(AppRoute.Wave)
 
@@ -178,8 +184,10 @@ class AppStore(
             lang = initialSettings.lang,
             downloadSpeedLimitKbps = initialSettings.downloadSpeedLimitKbps,
             autoDownloadListened = initialSettings.autoDownloadListened,
-            offlineMode = initialSettings.offlineMode || !initialNetworkAvailable,
+            offlineMode = initialSettings.offlineMode,
             manualOfflineMode = initialSettings.offlineMode,
+            autoOfflineMode = false,
+            offlinePromptDismissed = false,
             networkAvailable = initialNetworkAvailable,
             audioQuality = initialSettings.audioQuality,
             logVolume = initialSettings.logVolume,
@@ -494,7 +502,7 @@ class AppStore(
                 rebuildDownloadedPlaylistsForLikes()
             }
         }
-        if (_state.value.offlineMode) {
+        if (_state.value.offlineMode || !_state.value.networkAvailable) {
             loadWave()
             return
         }
@@ -1129,34 +1137,147 @@ class AppStore(
         val playerState = before.player
         val trackToReload = playerState.currentTrack.takeIf { enabled && !before.offlineMode }
         settingsController.setOfflineMode(enabled)
-        if (_state.value.offlineMode) offlineReserve?.pause() else offlineReserve?.resume()
+        val after = _state.value
+        if (after.offlineMode) offlineReserve?.pause() else offlineReserve?.resume()
         checkCurrentTrackSlopless()
         if (trackToReload != null) {
             startTrackPlayback(trackToReload, startPositionSec = playerState.positionSec)
         }
-        if (before.offlineMode && !_state.value.offlineMode) onConnectivityRestored()
+        if (before.offlineMode && !after.offlineMode && after.networkAvailable) onConnectivityRestored()
     }
 
     internal fun setManualOfflineMode(enabled: Boolean) {
         val current = _state.value
-        if (current.manualOfflineMode == enabled) return
-        val effectiveOffline = enabled || !current.networkAvailable
-        _state.update { it.copy(manualOfflineMode = enabled, offlineMode = effectiveOffline) }
-        api.offlineMode = effectiveOffline
+        val targetOffline = enabled
+        val targetPromptDismissed = if (enabled) false else current.offlinePromptDismissed
+        if (current.manualOfflineMode == enabled &&
+            current.offlineMode == targetOffline &&
+            !current.autoOfflineMode &&
+            current.offlinePromptDismissed == targetPromptDismissed
+        ) {
+            return
+        }
+        _state.update {
+            it.copy(
+                manualOfflineMode = enabled,
+                autoOfflineMode = false,
+                offlineMode = targetOffline,
+                offlinePromptDismissed = targetPromptDismissed,
+            )
+        }
+        api.offlineMode = targetOffline
         persistSettingsNow()
         com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
+    }
+
+    fun acceptOfflineModeSuggestion() {
+        val current = _state.value
+        if (current.offlineMode) return
+        _state.update {
+            it.copy(
+                autoOfflineMode = true,
+                offlineMode = true,
+                offlinePromptDismissed = false,
+            )
+        }
+        api.offlineMode = true
+        offlineReserve?.pause()
+        com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
+        checkCurrentTrackSlopless()
+        val updated = _state.value
+        val playerState = updated.player
+        if (playerState.isWaveQueue) {
+            if (!waveController.switchToOfflineForAutoOffline() &&
+                playerState.currentTrack != null &&
+                playerState.isPlaying
+            ) {
+                startTrackPlayback(playerState.currentTrack!!, startPositionSec = playerState.positionSec)
+            }
+        } else if (playerState.currentTrack != null && playerState.isPlaying) {
+            startTrackPlayback(playerState.currentTrack!!, startPositionSec = playerState.positionSec)
+        }
+    }
+
+    fun dismissOfflineModeSuggestion() {
+        _state.update { it.copy(offlinePromptDismissed = true) }
+    }
+
+    fun updateScreenLocked(locked: Boolean) {
+        screenLocked = locked
+        val current = _state.value
+        if (locked && !current.networkAvailable && !current.offlineMode &&
+            current.player.isPlaying && current.player.currentTrack != null
+        ) {
+            enterAutoOfflineForLockedPlayback()
+        }
     }
 
     fun updateNetworkAvailability(available: Boolean) {
         val current = _state.value
         if (current.networkAvailable == available) return
+        if (!available) {
+            _state.update { it.copy(networkAvailable = false, offlinePromptDismissed = false) }
+            offlineReserve?.pause()
+            com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
+            val updated = _state.value
+            if (!updated.offlineMode &&
+                updated.player.isPlaying &&
+                updated.player.currentTrack != null &&
+                isEffectivelyScreenLocked()
+            ) {
+                enterAutoOfflineForLockedPlayback()
+            }
+            return
+        }
         val wasOffline = current.offlineMode
-        val isOffline = current.manualOfflineMode || !available
-        _state.update { it.copy(networkAvailable = available, offlineMode = isOffline) }
-        api.offlineMode = isOffline
+        val nextOffline = current.manualOfflineMode
+        _state.update {
+            it.copy(
+                networkAvailable = true,
+                autoOfflineMode = false,
+                offlineMode = nextOffline,
+                offlinePromptDismissed = false,
+            )
+        }
+        api.offlineMode = nextOffline
         com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
-        if (isOffline) offlineReserve?.pause() else offlineReserve?.resume()
-        if (wasOffline && !isOffline) onConnectivityRestored()
+        if (!nextOffline) {
+            offlineReserve?.resume()
+            resumePendingOfflineDownloads()
+            onConnectivityRestored()
+        }
+    }
+
+    private fun enterAutoOfflineForLockedPlayback() {
+        if (_state.value.offlineMode) return
+        _state.update {
+            it.copy(
+                autoOfflineMode = true,
+                offlineMode = true,
+                offlinePromptDismissed = false,
+            )
+        }
+        api.offlineMode = true
+        offlineReserve?.pause()
+        com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
+        checkCurrentTrackSlopless()
+        val st = _state.value
+        val playerState = st.player
+        if (playerState.isWaveQueue) {
+            waveController.switchToOfflineForAutoOffline()
+        } else {
+            val track = playerState.currentTrack
+            if (track != null && playerState.isPlaying) {
+                val isLocal = OfflineMusicStore.localFilePath(track.id, st.uid) != null ||
+                    com.yawave.app.network.LocalAudioReplacements.localAudioPath(track.id) != null
+                val isStalled = audioPlayer?.state?.value?.let {
+                    it.status == PlaybackStatus.Loading || it.buffering || it.status == PlaybackStatus.Error
+                } == true
+                if (!isLocal && isStalled) {
+                    startTrackPlayback(track, startPositionSec = playerState.positionSec)
+                }
+            }
+        }
     }
 
     private fun onConnectivityRestored() {
@@ -1389,6 +1510,7 @@ class AppStore(
             activeWaveStation = ""
             pendingWaveAdvance = false
             pendingWaveFeedbacks.clear()
+            waveController.clearSavedOnlineWave()
         }
         val idx = startIndex.coerceIn(0, tracks.lastIndex)
         val current = tracks[idx]
@@ -2441,17 +2563,19 @@ class AppStore(
                 _state.update { it.copy(player = it.player.copy(lyrics = lyrics, lyricsLoading = false)) }
             }
         }
-        scope.launch {
-            val similar = api.similarTracks(track.id).getOrNull().orEmpty()
-            if (_state.value.player.currentTrack?.id == track.id) {
-                _state.update { it.copy(player = it.player.copy(similarTracks = similar)) }
+        if (!_state.value.offlineMode && _state.value.networkAvailable) {
+            scope.launch {
+                val similar = api.similarTracks(track.id).getOrNull().orEmpty()
+                if (_state.value.player.currentTrack?.id == track.id) {
+                    _state.update { it.copy(player = it.player.copy(similarTracks = similar)) }
+                }
             }
-        }
-        scope.launch {
-            track.allArtists()
-                .filter { it.id.isNotBlank() }
-                .take(4)
-                .forEach { artist -> fetchArtistBrief(artist.id) }
+            scope.launch {
+                track.allArtists()
+                    .filter { it.id.isNotBlank() }
+                    .take(4)
+                    .forEach { artist -> fetchArtistBrief(artist.id) }
+            }
         }
     }
 
@@ -2545,6 +2669,7 @@ class AppStore(
         offlineMeta?.lyrics?.toLyrics()?.takeIf { lyrics ->
             lyrics.synced.any { it.text.isNotBlank() } || lyrics.text.any { it.isNotBlank() }
         }?.let { return it }
+        if (_state.value.offlineMode || !_state.value.networkAvailable) return null
         val lyrics = api.lyricsFor(track).getOrNull() ?: return null
         if (offlineMeta != null) {
             OfflineMusicStore.updateTrackMetadata(offlineMeta.copy(lyrics = OfflineLyricsData.fromLyrics(lyrics)))
@@ -2689,7 +2814,7 @@ class AppStore(
 
     suspend fun fetchArtistBrief(artistId: String): ArtistFull? {
         if (artistId.isBlank()) return null
-        if (_state.value.offlineMode) return artistBriefCache[artistId]
+        if (_state.value.offlineMode || !_state.value.networkAvailable) return artistBriefCache[artistId]
         artistBriefCache[artistId]?.let { return it }
         val loaded = runCatching {
             api.artistBrief(artistId).getOrNull()?.let { (artist, listeners) ->

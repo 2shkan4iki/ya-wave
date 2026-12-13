@@ -490,6 +490,9 @@ interface AppStrings {
     val offlineSortAlpha: String
     val offlineSearchPlaceholder: String
     val offlineEmptyFilter: String
+    val offlinePromptTitle: String
+    val offlinePromptSubtitle: String
+    val offlinePromptEnable: String
     fun tracksCountFormatted(count: Int): String
     fun offlineDurationFormatted(totalMs: Long): String
     val wavePreviewLabel: String

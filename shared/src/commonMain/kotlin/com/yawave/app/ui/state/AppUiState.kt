@@ -320,6 +320,8 @@ data class AppUiState(
     val autoDownloadListened: Boolean = false,
     val offlineMode: Boolean = false,
     val manualOfflineMode: Boolean = false,
+    val autoOfflineMode: Boolean = false,
+    val offlinePromptDismissed: Boolean = false,
     val networkAvailable: Boolean = true,
     val offlineSizeBytes: Long = 0L,
     val player: PlayerUiState = PlayerUiState(),
@@ -345,6 +347,9 @@ data class AppUiState(
     val capturingHotkey: Pair<HotkeyAction, Int>? = null,
     val toast: String? = null,
 ) {
+    val showOfflineModePrompt: Boolean
+        get() = !networkAvailable && !offlineMode && !offlinePromptDismissed
+
     val activeWaveColor: RgbColor?
         get() = player.currentTrack?.color ?: wave.selectedItem?.color
 

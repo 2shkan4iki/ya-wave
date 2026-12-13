@@ -131,6 +131,8 @@ private object AndroidProcessRuntime {
         private set
     private lateinit var connectivityMonitor: PlatformConnectivityMonitor
     private var connectivityJob: Job? = null
+    private lateinit var screenLockMonitor: PlatformScreenLockMonitor
+    private var screenLockJob: Job? = null
     lateinit var assetStore: AssetStore
         private set
     lateinit var authController: AuthController
@@ -151,19 +153,25 @@ private object AndroidProcessRuntime {
         val initialSettings = settingsStorage.load()
         connectivityMonitor = createPlatformConnectivityMonitor()
         connectivityMonitor.start()
+        screenLockMonitor = createPlatformScreenLockMonitor()
+        screenLockMonitor.start()
         applyInitialNetworkSettings(api, settingsStorage, initialSettings)
-        api.offlineMode = initialSettings.offlineMode || !connectivityMonitor.networkAvailable.value
+        api.offlineMode = initialSettings.offlineMode
         connectivityJob = scope.launch {
             connectivityMonitor.networkAvailable.collect { available ->
                 currentStore?.updateNetworkAvailability(available)
-                val offline = settingsStorage.load().offlineMode || !available
                 if (currentStore == null) {
-                    api.offlineMode = offline
+                    api.offlineMode = settingsStorage.load().offlineMode
                 }
-                if (!offline) {
+                if (available && !api.offlineMode) {
                     launch { assetStore.loadSprite() }
                     launch { assetStore.loadFonts() }
                 }
+            }
+        }
+        screenLockJob = scope.launch {
+            screenLockMonitor.isScreenLocked.collect { locked ->
+                currentStore?.updateScreenLocked(locked)
             }
         }
         assetStore = AssetStore(api.client)
@@ -198,6 +206,8 @@ private object AndroidProcessRuntime {
             audioPlayer = audioPlayer,
             settingsStorage = settingsStorage,
             initialNetworkAvailable = connectivityMonitor.networkAvailable.value,
+            initialScreenLocked = screenLockMonitor.isCurrentlyScreenLocked(),
+            isScreenLockedProvider = { screenLockMonitor.isCurrentlyScreenLocked() },
             onReloadApp = { onReloadCallback?.invoke() },
         )
         currentStore = store
@@ -295,11 +305,18 @@ fun App(
     val connectivityMonitor = remember(isAndroid) {
         if (isAndroid) null else createPlatformConnectivityMonitor()
     }
+    val screenLockMonitor = remember(isAndroid) {
+        if (isAndroid) null else createPlatformScreenLockMonitor()
+    }
 
     if (!isAndroid) {
-        DisposableEffect(connectivityMonitor) {
+        DisposableEffect(connectivityMonitor, screenLockMonitor) {
             connectivityMonitor?.start()
-            onDispose { connectivityMonitor?.stop() }
+            screenLockMonitor?.start()
+            onDispose {
+                connectivityMonitor?.stop()
+                screenLockMonitor?.stop()
+            }
         }
     }
 
@@ -315,19 +332,6 @@ fun App(
     val assetStore = if (isAndroid) AndroidProcessRuntime.assetStore else remember(api) { AssetStore(api.client) }
     val sprite by assetStore.sprite.collectAsState()
     val fonts by assetStore.fonts.collectAsState()
-
-    if (!isAndroid) {
-        LaunchedEffect(api, settingsStorage, connectivityMonitor, assetStore) {
-            connectivityMonitor?.networkAvailable?.collect { available ->
-                val offline = settingsStorage.load().offlineMode || !available
-                api.offlineMode = offline
-                if (!offline) {
-                    launch { assetStore.loadSprite() }
-                    launch { assetStore.loadFonts() }
-                }
-            }
-        }
-    }
 
     setSingletonImageLoaderFactory { context ->
         createYaWaveImageLoader(context, api.client)
@@ -345,9 +349,6 @@ fun App(
     } else {
         remember(scope) {
             applyInitialNetworkSettings(api, settingsStorage, settingsStorage.load())
-            connectivityMonitor?.let { monitor ->
-                api.offlineMode = settingsStorage.load().offlineMode || !monitor.networkAvailable.value
-            }
             AuthController(
                 api = api,
                 storage = storage,
@@ -357,6 +358,20 @@ fun App(
         }
     }
     val authState by authController.state.collectAsState()
+
+    if (!isAndroid) {
+        LaunchedEffect(api, settingsStorage, connectivityMonitor, assetStore) {
+            connectivityMonitor?.networkAvailable?.collect { available ->
+                if (authController.state.value !is AuthUiState.Authenticated) {
+                    api.offlineMode = settingsStorage.load().offlineMode
+                }
+                if (available && !api.offlineMode) {
+                    launch { assetStore.loadSprite() }
+                    launch { assetStore.loadFonts() }
+                }
+            }
+        }
+    }
 
     if (!isAndroid) {
         DisposableEffect(api, audioPlayer) {
@@ -454,6 +469,8 @@ fun App(
                                 audioPlayer = audioPlayer,
                                 settingsStorage = settingsStorage,
                                 initialNetworkAvailable = connectivityMonitor?.networkAvailable?.value ?: true,
+                                initialScreenLocked = screenLockMonitor?.isCurrentlyScreenLocked() ?: false,
+                                isScreenLockedProvider = { screenLockMonitor?.isCurrentlyScreenLocked() ?: false },
                                 onReloadApp = { reloadNonce++ },
                             )
                         }
@@ -468,6 +485,9 @@ fun App(
                         }
                         LaunchedEffect(appStore, connectivityMonitor) {
                             connectivityMonitor?.networkAvailable?.collect(appStore::updateNetworkAvailability)
+                        }
+                        LaunchedEffect(appStore, screenLockMonitor) {
+                            screenLockMonitor?.isScreenLocked?.collect(appStore::updateScreenLocked)
                         }
                         LaunchedEffect(appStore) {
                             appStore.bootstrap()
