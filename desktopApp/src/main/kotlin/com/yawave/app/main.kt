@@ -119,7 +119,9 @@ fun main(args: Array<String>) {
             App(
                 onStoreChanged = controller::bind,
                 windowControls = if (integrated) {
-                    { hasSidebar -> WindowsTitleBar(windowState, hasSidebar, requestClose) }
+                    { hasSidebar, darkBackground ->
+                        WindowsTitleBar(windowState, hasSidebar, darkBackground, requestClose)
+                    }
                 } else null,
             )
         }

@@ -2,6 +2,7 @@ package com.yawave.app.ui.shell
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,24 +17,31 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.WindowPlacement
@@ -41,6 +49,8 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.zIndex
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.theme.YaWaveTheme
+import org.jetbrains.skia.FontMgr
+import org.jetbrains.skia.FontStyle
 import java.awt.Insets
 import java.awt.Rectangle
 
@@ -59,9 +69,12 @@ internal fun windowWorkArea(screen: Rectangle, insets: Insets) = Rectangle(
 
 /** Overlay the artwork, leaving the sidebar's logo and collapse button interactive. */
 @Composable
-fun FrameWindowScope.WindowsTitleBar(state: WindowState, hasSidebar: Boolean, onClose: () -> Unit) {
-    val strings = LocalStrings.current
-    val english = strings.langCode == "en"
+fun FrameWindowScope.WindowsTitleBar(
+    state: WindowState,
+    hasSidebar: Boolean,
+    darkBackground: Boolean,
+    onClose: () -> Unit,
+) {
     val maximized = state.placement == WindowPlacement.Maximized
     fun toggleMaximize() {
         if (!maximized) {
@@ -79,63 +92,119 @@ fun FrameWindowScope.WindowsTitleBar(state: WindowState, hasSidebar: Boolean, on
                 detectTapGestures(onDoubleTap = { toggleMaximize() })
             }
             if (maximized) Box(dragArea) else WindowDraggableArea(dragArea)
-            Row(
-                Modifier.padding(top = 5.dp, end = 6.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledContent.copy(alpha = 0.76f)),
-            ) {
-                CaptionButton(if (english) "Minimize" else "Свернуть", onClick = { state.isMinimized = true }) { ink, line ->
-                    drawLine(ink, Offset(0f, center.y), Offset(size.width, center.y), line, StrokeCap.Round)
-                }
-                val placementLabel = when {
-                    maximized -> if (english) "Restore" else "Восстановить"
-                    else -> if (english) "Maximize" else "Развернуть"
-                }
-                CaptionButton(placementLabel, onClick = ::toggleMaximize) { ink, line ->
-                    if (maximized) {
-                        val d = 3.dp.toPx()
-                        drawRect(ink, Offset(0f, d), Size(size.width - d, size.height - d), style = Stroke(line))
-                        drawLine(ink, Offset(d, d), Offset(d, 0f), line)
-                        drawLine(ink, Offset(d, 0f), Offset(size.width, 0f), line, StrokeCap.Square)
-                        drawLine(ink, Offset(size.width, 0f), Offset(size.width, size.height - d), line, StrokeCap.Square)
-                        drawLine(ink, Offset(size.width, size.height - d), Offset(size.width - d, size.height - d), line)
-                    } else {
-                        drawRect(ink, style = Stroke(line))
-                    }
-                }
-                CaptionButton(strings.close, close = true, onClick = onClose) { ink, line ->
-                    drawLine(ink, Offset.Zero, Offset(size.width, size.height), line, StrokeCap.Round)
-                    drawLine(ink, Offset(size.width, 0f), Offset(0f, size.height), line, StrokeCap.Round)
-                }
-            }
+            WindowsCaptionButtons(
+                maximized = maximized,
+                onMinimize = { state.isMinimized = true },
+                onToggleMaximize = ::toggleMaximize,
+                onClose = onClose,
+                darkBackground = darkBackground,
+            )
         }
     }
 }
 
+private enum class CaptionIcon(val glyph: Char) {
+    Minimize('\uE921'), Maximize('\uE922'), Restore('\uE923'), Close('\uE8BB'),
+}
+
+// Only use a system font if it provides all four caption glyphs.
+@OptIn(ExperimentalTextApi::class)
+private val captionFont by lazy {
+    listOf("Segoe Fluent Icons", "Segoe MDL2 Assets").firstOrNull { family ->
+        FontMgr.default.matchFamilyStyle(family, FontStyle.NORMAL)?.use { face ->
+            CaptionIcon.entries.all { face.getUTF32Glyph(it.glyph.code).toInt() != 0 }
+        } == true
+    }?.let { FontFamily(it) }
+}
+
 @Composable
-private fun CaptionButton(
-    label: String,
-    close: Boolean = false,
-    onClick: () -> Unit,
-    draw: DrawScope.(Color, Float) -> Unit,
+internal fun WindowsCaptionButtons(
+    maximized: Boolean,
+    onMinimize: () -> Unit,
+    onToggleMaximize: () -> Unit,
+    onClose: () -> Unit,
+    darkBackground: Boolean = YaWaveTheme.isDark,
 ) {
+    val strings = LocalStrings.current
+    val english = strings.langCode == "en"
+    val ink = if (darkBackground) Color.White else Color.Black
+    Row {
+        CaptionButton(CaptionIcon.Minimize, if (english) "Minimize" else "Свернуть", ink, onMinimize)
+        if (maximized) {
+            CaptionButton(CaptionIcon.Restore, if (english) "Restore" else "Восстановить", ink, onToggleMaximize)
+        } else {
+            CaptionButton(CaptionIcon.Maximize, if (english) "Maximize" else "Развернуть", ink, onToggleMaximize)
+        }
+        CaptionButton(CaptionIcon.Close, strings.close, ink, onClose)
+    }
+}
+
+@Composable
+private fun CaptionButton(icon: CaptionIcon, label: String, ink: Color, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
     val pressed by source.collectIsPressedAsState()
     val focused by source.collectIsFocusedAsState()
-    val active = hovered || pressed || focused
-    val color = YaWaveTheme.colors.controlsColorPrimaryTextEnabledVariant
+    val active = LocalWindowInfo.current.isWindowFocused
+    val highlightClose = icon == CaptionIcon.Close && (hovered || pressed)
     val background = when {
-        !active -> Color.Transparent
-        close -> if (pressed) Color(0xFFB82535) else Color(0xFFD92B3B)
-        else -> color.copy(alpha = if (pressed) 0.22f else 0.13f)
+        highlightClose -> if (pressed) Color(0xFFAA2518) else Color(0xFFC42B1C)
+        pressed -> ink.copy(alpha = 0.04f)
+        hovered -> ink.copy(alpha = 0.08f)
+        else -> Color.Transparent
+    }
+    val foreground = when {
+        highlightClose -> Color.White
+        pressed -> ink.copy(alpha = 0.65f)
+        !active && !hovered -> ink.copy(alpha = 0.45f)
+        else -> ink
     }
     Box(
-        Modifier.size(42.dp, 32.dp).background(background)
+        Modifier.size(46.dp, WINDOW_CONTROLS_HEIGHT).background(background)
+            .then(if (focused && active) Modifier.border(1.dp, foreground) else Modifier)
             .semantics { contentDescription = label }
             .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(11.dp)) { draw(if (close && active) Color.White else color, 1.3.dp.toPx()) }
+        val font = captionFont
+        if (font != null) {
+            BasicText(
+                text = icon.glyph.toString(),
+                modifier = Modifier.clearAndSetSemantics {},
+                style = TextStyle(
+                    fontFamily = font,
+                    fontSize = with(LocalDensity.current) { 10.dp.toSp() },
+                    color = foreground,
+                ),
+            )
+        } else {
+            Canvas(Modifier.size(10.dp)) { drawCaptionIcon(icon, foreground) }
+        }
+    }
+}
+
+private fun DrawScope.drawCaptionIcon(icon: CaptionIcon, ink: Color) {
+    val line = 1.dp.toPx()
+    val inset = line / 2
+    val edge = size.width - inset
+    val radius = CornerRadius(1.5.dp.toPx())
+    when (icon) {
+        CaptionIcon.Minimize -> drawRect(ink, Offset(0f, center.y - line), Size(size.width, line))
+        CaptionIcon.Maximize -> drawRoundRect(
+            ink, Offset(inset, inset), Size(size.width - line, size.height - line), radius, Stroke(line),
+        )
+        CaptionIcon.Restore -> {
+            val gap = 2.dp.toPx()
+            val side = size.width - gap - line
+            val box = Size(side, side)
+            clipRect(top = gap, right = size.width - gap, clipOp = ClipOp.Difference) {
+                drawRoundRect(ink, Offset(gap + inset, inset), box, radius, Stroke(line))
+            }
+            drawRoundRect(ink, Offset(inset, gap + inset), box, radius, Stroke(line))
+        }
+        CaptionIcon.Close -> {
+            drawLine(ink, Offset(inset, inset), Offset(edge, edge), line)
+            drawLine(ink, Offset(edge, inset), Offset(inset, edge), line)
+        }
     }
 }

@@ -284,7 +284,7 @@ fun trimAndroidRuntimeMemoryCaches() {
 @Preview
 fun App(
     onStoreChanged: (AppStore?) -> Unit = {},
-    windowControls: (@Composable (hasSidebar: Boolean) -> Unit)? = null,
+    windowControls: (@Composable (hasSidebar: Boolean, darkBackground: Boolean) -> Unit)? = null,
 ) {
     val platform = remember { getPlatform() }
     val isAndroid = platform.isAndroid
@@ -407,7 +407,7 @@ fun App(
                         ) {
                             YaSpinner(color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled)
                         }
-                        windowControls?.invoke(false)
+                        windowControls?.invoke(false, initialDark)
                     }
                 }
 
@@ -424,7 +424,7 @@ fun App(
                             onCancelDeviceFlow = authController::cancelDeviceFlow,
                             onOpenVerificationUrl = authController::openVerificationPage,
                         )
-                        windowControls?.invoke(false)
+                        windowControls?.invoke(false, initialDark)
                     }
                 }
 
@@ -583,7 +583,10 @@ fun App(
                                 )
                             }
                         }
-                        windowControls?.invoke(!uiState.player.fullscreenOpen && !uiState.showOnboarding)
+                        windowControls?.invoke(
+                            !uiState.player.fullscreenOpen && !uiState.showOnboarding,
+                            effectiveDark || (uiState.player.fullscreenOpen && !uiState.showOnboarding),
+                        )
                     }
                     }
                     }

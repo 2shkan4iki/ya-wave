@@ -107,7 +107,7 @@ internal class MouseNavDebounce(
     }
 }
 
-internal val WINDOW_CONTROLS_HEIGHT = 38.dp
+internal val WINDOW_CONTROLS_HEIGHT = 32.dp
 internal val DESKTOP_LAYOUT_MIN_WIDTH = 680.dp
 internal val DESKTOP_NAVBAR_WIDTH = 204.dp
 internal val LocalWindowControlsHeight = staticCompositionLocalOf { 0.dp }
