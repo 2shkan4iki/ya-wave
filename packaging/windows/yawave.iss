@@ -1,9 +1,9 @@
 ; YaWave Windows Installer (Inno Setup 6)
 ; Built via:
-;   ISCC.exe /DAppVersion=1.0.0-beta.2 /DSourceDir=... /DOutputDir=... /DOutputBaseFilename=ya-wave-1.0.0-beta.2-windows-x64 packaging\windows\yawave.iss
+;   ISCC.exe /DAppVersion=1.0.0-beta.2.1 /DSourceDir=... /DOutputDir=... /DOutputBaseFilename=ya-wave-1.0.0-beta.2.1-windows-x64 packaging\windows\yawave.iss
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0-beta.2"
+  #define AppVersion "1.0.0-beta.2.1"
 #endif
 
 #ifndef SourceDir
