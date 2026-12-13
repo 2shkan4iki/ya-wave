@@ -66,6 +66,28 @@ class LinuxStatusNotifierTest {
     }
 
     @Test
+    fun hostLossInvalidatesPendingRegistrationEvenWhenWatcherStaysAlive() {
+        var serial = 0
+        val availability = mutableListOf<Boolean>()
+        val watcher = LinuxTrayWatcher({ ++serial }, { ++serial }, availability::add)
+        val host = DbusMessage(DbusMessage.TYPE_METHOD_RETURN, 0, 1, replySerial = 1, signature = "v",
+            body = DbusWriter().apply { writeVariant("b") { writeBoolean(true) } }.toByteArray())
+        val registration = DbusMessage(DbusMessage.TYPE_METHOD_RETURN, 0, 2, replySerial = 2)
+        val lost = DbusMessage(DbusMessage.TYPE_SIGNAL, 0, 3, "/StatusNotifierWatcher",
+            "org.kde.StatusNotifierWatcher", "StatusNotifierHostUnregistered")
+        watcher.checkHost()
+        watcher.receive(host)
+        watcher.receive(lost)
+        watcher.receive(registration)
+        assertEquals(listOf(false), availability)
+        watcher.receive(host.copy(replySerial = 3))
+        watcher.receive(registration.copy(replySerial = 4))
+        assertTrue(availability.last())
+        watcher.receive(lost)
+        assertFalse(availability.last())
+    }
+
+    @Test
     fun staleRepliesCannotEnableBackgroundAfterPanelDisappears() {
         var serial = 0
         val availability = mutableListOf<Boolean>()

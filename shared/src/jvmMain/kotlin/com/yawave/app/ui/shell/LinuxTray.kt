@@ -1,8 +1,10 @@
 package com.yawave.app.ui.shell
 
 import java.awt.Image
+import java.io.IOException
 import java.nio.file.Path
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -46,8 +48,13 @@ internal class LinuxTrayWatcher(
                     unavailable()
                     if (input.readString().isNotEmpty()) checkHost()
                 }
-                message.path == WATCHER_PATH && message.iface == WATCHER &&
-                    (message.member == "StatusNotifierHostRegistered" || message.member == "StatusNotifierHostUnregistered") -> checkHost()
+                message.path == WATCHER_PATH && message.iface == WATCHER -> when (message.member) {
+                    "StatusNotifierHostRegistered" -> checkHost()
+                    "StatusNotifierHostUnregistered" -> {
+                        unavailable()
+                        checkHost()
+                    }
+                }
             }
             return
         }
@@ -104,7 +111,15 @@ internal class LinuxTray(
                 match("sender='$BUS',interface='$BUS',member='NameOwnerChanged',arg0='$WATCHER'")
                 match("sender='$WATCHER',interface='$WATCHER',path='$WATCHER_PATH'")
                 watcher.checkHost()
-                launch { publishUpdates() }
+                // Observe changes before the first request can read the menu snapshot.
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        publishUpdates()
+                    } catch (_: IOException) {
+                        // A failed write need not wake the blocking read on its own.
+                        bus.close()
+                    }
+                }
                 while (isActive) {
                     val message = bus.readMessage() ?: break
                     if (message.type == DbusMessage.TYPE_METHOD_CALL) handleCall(message) else watcher.receive(message)
@@ -112,7 +127,7 @@ internal class LinuxTray(
             } catch (_: Exception) {
                 // A session bus may be unavailable or shut down before the application.
             } finally {
-                if (isActive) availability(false)
+                availability(false)
                 close()
             }
         }
