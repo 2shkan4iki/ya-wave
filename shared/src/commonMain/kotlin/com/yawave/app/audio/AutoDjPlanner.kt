@@ -64,6 +64,28 @@ object AutoDjPlanner {
         val kind: DjCuePointKind,
     )
 
+    /** Single source of truth for Auto DJ mix-out window percentages. */
+    fun scopeOutWindowPct(settings: DjMixSettings): Pair<Float, Float> {
+        val s = settings.sanitized()
+        return when (s.autoScope) {
+            DjAutoScope.FullTrack -> 0.72f to 0.94f
+            DjAutoScope.ClubSet -> 0.50f to 0.88f
+            DjAutoScope.HighlightParty -> 0.30f to 0.68f
+            DjAutoScope.CustomWindow -> s.autoMixOutMinPct to s.autoMixOutMaxPct
+        }
+    }
+
+    /** Single source of truth for Auto DJ mix-in window percentages. */
+    fun scopeInWindowPct(settings: DjMixSettings): Pair<Float, Float> {
+        val s = settings.sanitized()
+        return when (s.autoScope) {
+            DjAutoScope.FullTrack -> 0.00f to 0.18f
+            DjAutoScope.ClubSet -> 0.00f to 0.35f
+            DjAutoScope.HighlightParty -> 0.08f to 0.50f
+            DjAutoScope.CustomWindow -> s.autoMixInMinPct to s.autoMixInMaxPct
+        }
+    }
+
     fun plan(
         currentProfile: TrackAudioProfile,
         nextProfile: TrackAudioProfile,
@@ -107,18 +129,8 @@ object AutoDjPlanner {
         val durationSec = rawDur.coerceIn(minAllowedDur, maxCapDur)
 
         // 2. Scope + mid-track flags + hard safety clamps
-        val (scopeOutMinPct, scopeOutMaxPct) = when (s.autoScope) {
-            DjAutoScope.FullTrack -> 0.20f to 0.92f
-            DjAutoScope.ClubSet -> 0.45f to 0.88f
-            DjAutoScope.HighlightParty -> 0.30f to 0.75f
-            DjAutoScope.CustomWindow -> s.autoMixOutMinPct to s.autoMixOutMaxPct
-        }
-        val (scopeInMinPct, scopeInMaxPct) = when (s.autoScope) {
-            DjAutoScope.FullTrack -> 0.0f to 0.45f
-            DjAutoScope.ClubSet -> 0.0f to 0.38f
-            DjAutoScope.HighlightParty -> 0.08f to 0.55f
-            DjAutoScope.CustomWindow -> s.autoMixInMinPct to s.autoMixInMaxPct
-        }
+        val (scopeOutMinPct, scopeOutMaxPct) = scopeOutWindowPct(s)
+        val (scopeInMinPct, scopeInMaxPct) = scopeInWindowPct(s)
 
         val maxSafeOut = (effectiveEndA - durationSec - 0.25f).coerceAtLeast(0f)
         val minSafeOut = min(min(12f, durA * 0.18f), maxSafeOut)
@@ -393,8 +405,9 @@ object AutoDjPlanner {
         durationSec: Float,
     ): List<CueCandidate> {
         val list = mutableListOf<CueCandidate>()
-        fun add(rawTime: Float, kind: DjCuePointKind) {
+        fun add(rawTime: Float, kind: DjCuePointKind, requireInWindow: Boolean = true) {
             if (!rawTime.isFinite()) return
+            if (requireInWindow && (rawTime < minSec - 2f || rawTime > maxSec + 2f)) return
             val clamped = rawTime.coerceIn(minSec, maxSec)
             val snapped = profile.snapToBar(clamped, minSec, maxSec)
             if (list.none { abs(it.timeSec - snapped) < 1.0f }) {
@@ -418,7 +431,7 @@ object AutoDjPlanner {
             val frac = i.toFloat() / (steps - 1).toFloat()
             val t = minSec + (maxSec - minSec) * frac
             val kind = if (abs(t - profile.outroStartSec) <= 6f) DjCuePointKind.Outro else DjCuePointKind.PhraseEnd
-            add(t, kind)
+            add(t, kind, requireInWindow = false)
         }
         if (list.isEmpty()) {
             list += CueCandidate(minSec, DjCuePointKind.Outro)
@@ -433,8 +446,9 @@ object AutoDjPlanner {
         durationSec: Float,
     ): List<CueCandidate> {
         val list = mutableListOf<CueCandidate>()
-        fun add(rawTime: Float, kind: DjCuePointKind) {
+        fun add(rawTime: Float, kind: DjCuePointKind, requireInWindow: Boolean = true) {
             if (!rawTime.isFinite()) return
+            if (requireInWindow && (rawTime < minSec - 2f || rawTime > maxSec + 2f)) return
             val clamped = rawTime.coerceIn(minSec, maxSec)
             val snapped = if (rawTime == 0f && minSec == 0f) 0f else profile.snapToBar(clamped, minSec, maxSec)
             if (list.none { abs(it.timeSec - snapped) < 1.0f }) {
@@ -443,7 +457,7 @@ object AutoDjPlanner {
         }
 
         if (minSec <= 0.5f) {
-            add(0f, DjCuePointKind.Start)
+            add(0f, DjCuePointKind.Start, requireInWindow = false)
         }
         add(profile.firstBeatSec, DjCuePointKind.IntroBeat)
         add((profile.firstDropSec - durationSec).coerceAtLeast(0f), DjCuePointKind.FirstDrop)
@@ -466,7 +480,7 @@ object AutoDjPlanner {
                 abs(t - profile.peakHookSec) <= 6f -> DjCuePointKind.PeakHook
                 else -> DjCuePointKind.IntroBeat
             }
-            add(t, kind)
+            add(t, kind, requireInWindow = false)
         }
         if (list.isEmpty()) {
             list += CueCandidate(minSec, DjCuePointKind.Start)

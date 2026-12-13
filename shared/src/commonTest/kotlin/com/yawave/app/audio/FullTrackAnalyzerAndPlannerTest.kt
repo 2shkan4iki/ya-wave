@@ -135,15 +135,35 @@ class FullTrackAnalyzerAndPlannerTest {
         val outDemo = TrackAudioProfile.demoProfile(outgoing = true)
         val inDemo = TrackAudioProfile.demoProfile(outgoing = false)
 
-        // 1. Scope windows
+        // 1. Scope windows (FullTrack, ClubSet, HighlightParty, CustomWindow)
+        val fullTrackSettings = DjMixSettings(
+            engineVersion = DjEngineVersion.V2,
+            v2Mode = DjV2Mode.Auto,
+            autoScope = DjAutoScope.FullTrack,
+            autoIntensity = DjAutoIntensity.Wild,
+            autoAllowMidTrackOut = true,
+            autoAllowMidTrackIn = true,
+        )
+        val fullPlan = AutoDjPlanner.plan(outDemo, inDemo, fullTrackSettings)
+        val (fullOutMin, fullOutMax) = AutoDjPlanner.scopeOutWindowPct(fullTrackSettings)
+        val (fullInMin, fullInMax) = AutoDjPlanner.scopeInWindowPct(fullTrackSettings)
+        assertTrue(
+            fullPlan.mixOutSec in (outDemo.durationSec * fullOutMin - 0.5f)..(outDemo.durationSec * fullOutMax + 0.5f),
+            "FullTrack mixOutSec=${fullPlan.mixOutSec} must stay inside ${fullOutMin * 100}%..${fullOutMax * 100}%",
+        )
+        assertTrue(
+            fullPlan.mixInSec in (inDemo.durationSec * fullInMin - 0.5f)..(inDemo.durationSec * fullInMax + 0.5f),
+            "FullTrack mixInSec=${fullPlan.mixInSec} must stay inside ${fullInMin * 100}%..${fullInMax * 100}%",
+        )
+
         val clubPlan = AutoDjPlanner.plan(
             outDemo,
             inDemo,
             DjMixSettings(engineVersion = DjEngineVersion.V2, v2Mode = DjV2Mode.Auto, autoScope = DjAutoScope.ClubSet),
         )
         assertTrue(clubPlan.fullTrackAnalyzed)
-        assertTrue(clubPlan.mixOutSec >= outDemo.durationSec * 0.45f - 1f)
-        assertTrue(clubPlan.mixInSec <= inDemo.durationSec * 0.38f + 1f)
+        assertTrue(clubPlan.mixOutSec >= outDemo.durationSec * 0.50f - 0.5f)
+        assertTrue(clubPlan.mixInSec <= inDemo.durationSec * 0.35f + 0.5f)
 
         val highlightPlan = AutoDjPlanner.plan(
             outDemo,

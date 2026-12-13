@@ -890,29 +890,18 @@ private fun DjV2AutoStudio(
                 onSelect = { idx ->
                     DjAutoScope.entries.getOrNull(idx)?.let { scope ->
                         editAutoImmediate { cur ->
-                            when (scope) {
-                                DjAutoScope.FullTrack -> cur.copy(
-                                    autoScope = scope,
-                                    autoMixOutMinPct = 0.72f,
-                                    autoMixOutMaxPct = 0.94f,
-                                    autoMixInMinPct = 0.00f,
-                                    autoMixInMaxPct = 0.18f,
+                            val updated = cur.copy(autoScope = scope)
+                            if (scope == DjAutoScope.CustomWindow) {
+                                updated
+                            } else {
+                                val (outMin, outMax) = AutoDjPlanner.scopeOutWindowPct(updated)
+                                val (inMin, inMax) = AutoDjPlanner.scopeInWindowPct(updated)
+                                updated.copy(
+                                    autoMixOutMinPct = outMin,
+                                    autoMixOutMaxPct = outMax,
+                                    autoMixInMinPct = inMin,
+                                    autoMixInMaxPct = inMax,
                                 )
-                                DjAutoScope.ClubSet -> cur.copy(
-                                    autoScope = scope,
-                                    autoMixOutMinPct = 0.50f,
-                                    autoMixOutMaxPct = 0.88f,
-                                    autoMixInMinPct = 0.00f,
-                                    autoMixInMaxPct = 0.35f,
-                                )
-                                DjAutoScope.HighlightParty -> cur.copy(
-                                    autoScope = scope,
-                                    autoMixOutMinPct = 0.30f,
-                                    autoMixOutMaxPct = 0.68f,
-                                    autoMixInMinPct = 0.08f,
-                                    autoMixInMaxPct = 0.50f,
-                                )
-                                DjAutoScope.CustomWindow -> cur.copy(autoScope = scope)
                             }
                         }
                     }
@@ -939,6 +928,7 @@ private fun DjV2AutoStudio(
                 onClick = { editAutoImmediate { it.copy(autoAllowMidTrackOut = !it.autoAllowMidTrackOut) } },
             )
 
+            val (effectiveOutMinPct, effectiveOutMaxPct) = AutoDjPlanner.scopeOutWindowPct(dj)
             AnimatedVisibility(
                 visible = dj.autoAllowMidTrackOut,
                 enter = expandVertically(tween(200)) + fadeIn(tween(200)),
@@ -947,13 +937,13 @@ private fun DjV2AutoStudio(
                 DjRangeSlider(
                     title = strings.settingsDjAutoOutWindow,
                     description = strings.settingsDjAutoOutWindowDesc,
-                    startValue = dj.autoMixOutMinPct,
-                    endValue = dj.autoMixOutMaxPct,
+                    startValue = effectiveOutMinPct,
+                    endValue = effectiveOutMaxPct,
                     min = 0.15f,
                     max = 0.98f,
                     minGap = 0.08f,
                     step = 0.01f,
-                    valueLabel = "${formatPercent(dj.autoMixOutMinPct)} — ${formatPercent(dj.autoMixOutMaxPct)}",
+                    valueLabel = "${formatPercent(effectiveOutMinPct)} — ${formatPercent(effectiveOutMaxPct)}",
                     minLabel = "15%",
                     maxLabel = "98%",
                     onRangeChange = { minPct, maxPct ->
@@ -977,6 +967,7 @@ private fun DjV2AutoStudio(
                 onClick = { editAutoImmediate { it.copy(autoAllowMidTrackIn = !it.autoAllowMidTrackIn) } },
             )
 
+            val (effectiveInMinPct, effectiveInMaxPct) = AutoDjPlanner.scopeInWindowPct(dj)
             AnimatedVisibility(
                 visible = dj.autoAllowMidTrackIn,
                 enter = expandVertically(tween(200)) + fadeIn(tween(200)),
@@ -985,13 +976,13 @@ private fun DjV2AutoStudio(
                 DjRangeSlider(
                     title = strings.settingsDjAutoInWindow,
                     description = strings.settingsDjAutoInWindowDesc,
-                    startValue = dj.autoMixInMinPct,
-                    endValue = dj.autoMixInMaxPct,
+                    startValue = effectiveInMinPct,
+                    endValue = effectiveInMaxPct,
                     min = 0.0f,
                     max = 0.75f,
                     minGap = 0.05f,
                     step = 0.01f,
-                    valueLabel = "${formatPercent(dj.autoMixInMinPct)} — ${formatPercent(dj.autoMixInMaxPct)}",
+                    valueLabel = "${formatPercent(effectiveInMinPct)} — ${formatPercent(effectiveInMaxPct)}",
                     minLabel = "0%",
                     maxLabel = "75%",
                     onRangeChange = { minPct, maxPct ->

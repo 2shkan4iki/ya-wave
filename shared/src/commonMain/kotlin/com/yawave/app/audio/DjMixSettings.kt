@@ -167,10 +167,10 @@ data class DjMixSettings(
     val autoIntensity: DjAutoIntensity = DjAutoIntensity.Balanced,
     val autoAllowMidTrackOut: Boolean = true,
     val autoAllowMidTrackIn: Boolean = true,
-    val autoMixOutMinPct: Float = 0.45f,
+    val autoMixOutMinPct: Float = 0.50f,
     val autoMixOutMaxPct: Float = 0.88f,
     val autoMixInMinPct: Float = 0.0f,
-    val autoMixInMaxPct: Float = 0.40f,
+    val autoMixInMaxPct: Float = 0.35f,
     val autoAllowTempoSync: Boolean = true,
     val autoAllowColorFx: Boolean = true,
     val autoAllowVinylBrake: Boolean = true,
@@ -190,12 +190,12 @@ data class DjMixSettings(
     fun sanitized(): DjMixSettings {
         val cleanLowCross = lowCrossHz.coerceIn(120, 450)
         val cleanHighCross = highCrossHz.coerceIn(2000, 6000).coerceAtLeast(cleanLowCross + 600)
-        val cleanAutoOutMin = autoMixOutMinPct.finiteOr(0.45f, 0.15f, 0.90f)
+        val cleanAutoOutMin = autoMixOutMinPct.finiteOr(0.50f, 0.15f, 0.90f)
         val cleanAutoOutMax = autoMixOutMaxPct.finiteOr(0.88f, 0.23f, 0.98f)
             .coerceAtLeast(cleanAutoOutMin + 0.08f)
             .coerceAtMost(0.98f)
         val cleanAutoInMin = autoMixInMinPct.finiteOr(0.0f, 0.0f, 0.70f)
-        val cleanAutoInMax = autoMixInMaxPct.finiteOr(0.40f, 0.05f, 0.75f)
+        val cleanAutoInMax = autoMixInMaxPct.finiteOr(0.35f, 0.05f, 0.75f)
             .coerceAtLeast(cleanAutoInMin + 0.05f)
             .coerceAtMost(0.75f)
         return copy(
