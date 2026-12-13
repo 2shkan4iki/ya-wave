@@ -331,7 +331,7 @@ class FckCensorAlbumAndAudioSniffTest {
         assertEquals(listOf("https://censor.kajitsy.xyz/list_v2.json"), mirrorRequests)
         assertEquals("https://censor.kajitsy.xyz/tracks/3264.mp3", FckCensorService.replacementUrl("3264"))
 
-        // 2. Mirror returns 502 -> falls back to GitHub and preserves original GitHub audio URL.
+        // 2. Mirror returns 502 -> falls back to GitHub and prefers CDN/GitHub fallback audio URLs.
         FckCensorService.resetCacheForTest()
         FckCensorService.enabled = true
         val fallbackRequests = mutableListOf<String>()
@@ -351,8 +351,16 @@ class FckCensorAlbumAndAudioSniffTest {
         assertEquals("https://censor.kajitsy.xyz/list_v2.json", fallbackRequests[0])
         assertTrue(fallbackRequests[1].startsWith("https://raw.githubusercontent.com/"))
         assertEquals(
-            "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/tracks/3264.mp3",
+            "https://cdn.jsdelivr.net/gh/Kajitsy/FckCensorData@main/tracks/3264.mp3",
             FckCensorService.replacementUrl("3264"),
+        )
+        assertEquals(
+            listOf(
+                "https://cdn.jsdelivr.net/gh/Kajitsy/FckCensorData@main/tracks/3264.mp3",
+                "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/tracks/3264.mp3",
+                "https://censor.kajitsy.xyz/tracks/3264.mp3",
+            ),
+            FckCensorService.replacementUrls("3264"),
         )
     }
 

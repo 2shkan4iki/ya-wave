@@ -29,17 +29,18 @@ import kotlinx.serialization.json.JsonPrimitive
 object FckCensorService {
     internal const val KAJITSY_MIRROR_ORIGIN = "https://censor.kajitsy.xyz"
     internal const val KAJITSY_URL = "$KAJITSY_MIRROR_ORIGIN/list_v2.json"
-    private const val GITHUB_URL =
-        "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/list_v2.json"
-    private const val JSDELIVR_URL =
-        "https://cdn.jsdelivr.net/gh/Kajitsy/FckCensorData@main/list_v2.json"
+    private const val JSDELIVR_PREFIX = "https://cdn.jsdelivr.net/gh/Kajitsy/FckCensorData@main/"
+    private const val GITHUB_PREFIX = "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/"
+    private const val GITHUB_URL = "${GITHUB_PREFIX}list_v2.json"
+    private const val JSDELIVR_URL = "${JSDELIVR_PREFIX}list_v2.json"
     private val MIRRORABLE_PREFIXES = listOf(
-        "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/",
+        GITHUB_PREFIX,
         "https://raw.githubusercontent.com/Kajitsy/FckCensorData/main/",
-        "https://cdn.jsdelivr.net/gh/Kajitsy/FckCensorData@main/",
+        JSDELIVR_PREFIX,
     )
     private const val REFRESH_INTERVAL_MS = 30L * 60L * 1000L
     private const val ERROR_COOLDOWN_MS = 60_000L
+    private const val MIRROR_FAILURE_COOLDOWN_MS = 5L * 60L * 1000L
 
     private val COMPAT_VERSION = Triple(2, 1, 2)
     private val json = Json { ignoreUnknownKeys = true }
@@ -95,6 +96,16 @@ object FckCensorService {
     @Volatile
     private var mirrorAvailable: Boolean = true
 
+    @Volatile
+    private var mirrorCooldownUntilMs: Long = 0L
+
+    fun reportMirrorFailure() {
+        mirrorCooldownUntilMs = currentEpochMillis() + MIRROR_FAILURE_COOLDOWN_MS
+    }
+
+    fun isMirrorPreferred(): Boolean =
+        mirrorAvailable && currentEpochMillis() >= mirrorCooldownUntilMs
+
     suspend fun ensureLoaded(client: HttpClient = plainClient) {
         if (!enabled || HttpClientFactory.offlineMode) return
         val now = currentEpochMillis()
@@ -114,6 +125,9 @@ object FckCensorService {
                 if (parsed != null) {
                     catalog = parsed
                     mirrorAvailable = loadedUrl == KAJITSY_URL
+                    if (mirrorAvailable) {
+                        mirrorCooldownUntilMs = 0L
+                    }
                     lastLoadedAtMs = currentEpochMillis()
                     lastErrorAtMs = 0L
                     return
@@ -132,21 +146,49 @@ object FckCensorService {
         return url
     }
 
-    fun replacementUrl(trackId: String): String? {
-        LocalAudioReplacements.localAudioPath(trackId)?.let { return it }
-        if (!enabled) return null
+    internal fun candidateUrlsForRemote(remoteUrl: String): List<String> {
+        val mirrorPrefix = "$KAJITSY_MIRROR_ORIGIN/"
+        val relPath = when {
+            remoteUrl.startsWith(mirrorPrefix, ignoreCase = true) ->
+                remoteUrl.substring(mirrorPrefix.length)
+            else -> MIRRORABLE_PREFIXES.firstNotNullOfOrNull { prefix ->
+                if (remoteUrl.startsWith(prefix, ignoreCase = true)) {
+                    remoteUrl.substring(prefix.length)
+                } else {
+                    null
+                }
+            }
+        } ?: return listOf(remoteUrl)
+
+        val cleanRelPath = relPath.trimStart('/')
+        val mirrorUrl = "$mirrorPrefix$cleanRelPath"
+        val jsdelivrUrl = "$JSDELIVR_PREFIX$cleanRelPath"
+        val githubUrl = "$GITHUB_PREFIX$cleanRelPath"
+        return if (isMirrorPreferred()) {
+            listOf(mirrorUrl, jsdelivrUrl, githubUrl).distinct()
+        } else {
+            listOf(jsdelivrUrl, githubUrl, mirrorUrl).distinct()
+        }
+    }
+
+    fun replacementUrls(trackId: String): List<String> {
+        LocalAudioReplacements.localAudioPath(trackId)?.let { return listOf(it) }
+        if (!enabled) return emptyList()
         val cat = catalog
         val remote = cat.remoteAudio[trackId] ?: run {
             val srcId = cat.tracks[trackId]?.audioSourceId
             if (!srcId.isNullOrBlank() && srcId != trackId) {
-                LocalAudioReplacements.localAudioPath(srcId)?.let { return it }
+                LocalAudioReplacements.localAudioPath(srcId)?.let { return listOf(it) }
                 cat.remoteAudio[srcId]
             } else {
                 null
             }
         }
-        return remote?.let { if (mirrorAvailable) rewriteToMirror(it) else it }
+        return remote?.let(::candidateUrlsForRemote).orEmpty()
     }
+
+    fun replacementUrl(trackId: String): String? =
+        replacementUrls(trackId).firstOrNull()
 
     fun hasAudio(trackId: String): Boolean =
         LocalAudioReplacements.hasLocalAudio(trackId) || replacementUrl(trackId) != null
@@ -200,6 +242,7 @@ object FckCensorService {
     internal fun setCatalogForTest(newCatalog: Catalog, useMirror: Boolean = true) {
         catalog = newCatalog
         mirrorAvailable = useMirror
+        mirrorCooldownUntilMs = 0L
         lastLoadedAtMs = currentEpochMillis()
         lastErrorAtMs = 0L
     }
@@ -207,6 +250,7 @@ object FckCensorService {
     internal fun resetCacheForTest() {
         catalog = Catalog()
         mirrorAvailable = true
+        mirrorCooldownUntilMs = 0L
         lastLoadedAtMs = 0L
         lastErrorAtMs = 0L
     }

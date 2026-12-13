@@ -19,6 +19,7 @@ import com.yawave.app.network.model.StreamAgain
 import com.yawave.app.network.model.StreamUrl
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.forms.FormDataContent
@@ -47,7 +48,9 @@ import io.ktor.http.parameters
 import io.ktor.utils.io.readAvailable
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 
@@ -99,7 +102,34 @@ class YaMusicApi(
         const val DESKTOP_CLIENT = "YandexMusicDesktopAppWindows/$DESKTOP_VERSION"
         const val UPLOAD_LIMIT: Long = 400L shl 20
         const val STREAM_TIMEOUT_MS: Long = 30_000L
+        internal const val DOWNLOAD_CONNECT_TIMEOUT_MS: Long = 10_000L
+        internal const val DOWNLOAD_SOCKET_TIMEOUT_MS: Long = 20_000L
+        internal const val DOWNLOAD_MAX_RETRIES_PER_URL: Int = 3
+        private const val DOWNLOAD_READ_CHUNK_SIZE: Int = 32 * 1024
+        private const val MAX_PREALLOCATED_DOWNLOAD_BYTES: Long = 64L * 1024L * 1024L
         private const val DEFAULT_DEVICE_ID = "0123456789abcdef0123456789abcdef"
+
+        internal data class ContentRange(
+            val start: Long,
+            val end: Long,
+            val total: Long,
+        )
+
+        internal fun parseContentRange(header: String?): ContentRange? {
+            val trimmed = header?.trim() ?: return null
+            if (!trimmed.startsWith("bytes ", ignoreCase = true)) return null
+            val spec = trimmed.substring(6).trim()
+            val slashIdx = spec.indexOf('/')
+            if (slashIdx <= 0) return null
+            val rangePart = spec.substring(0, slashIdx).trim()
+            val totalPart = spec.substring(slashIdx + 1).trim()
+            val dashIdx = rangePart.indexOf('-')
+            if (dashIdx <= 0) return null
+            val start = rangePart.substring(0, dashIdx).trim().toLongOrNull() ?: return null
+            val end = rangePart.substring(dashIdx + 1).trim().toLongOrNull() ?: return null
+            val total = if (totalPart == "*") -1L else totalPart.toLongOrNull() ?: return null
+            return ContentRange(start = start, end = end, total = total)
+        }
 
         /** Normalize a REST API proxy URL. */
         fun normalizeApiProxy(raw: String): String? {
@@ -871,52 +901,204 @@ class YaMusicApi(
     suspend fun fetchBytesStreaming(
         url: String,
         onChunkRead: suspend (chunkBytes: Int, totalRead: Long, contentLength: Long) -> Unit = { _, _, _ -> },
+    ): Result<ByteArray> = fetchBytesStreamingWithFallback(listOf(url), onChunkRead)
+
+    private class NonRetryableDownloadUrlException(message: String) : IllegalStateException(message)
+
+    /**
+     * Streams audio bytes with `Range` resume on mid-stream drops and automatic failover across [urls].
+     */
+    suspend fun fetchBytesStreamingWithFallback(
+        urls: List<String>,
+        onChunkRead: suspend (chunkBytes: Int, totalRead: Long, contentLength: Long) -> Unit = { _, _, _ -> },
     ): Result<ByteArray> = runCatching {
         ensureNetworkAllowed()
-        client.prepareGet(url) {
-            header(HttpHeaders.UserAgent, userAgent())
-        }.execute { resp ->
-            if (!resp.status.isSuccess()) {
-                error("HTTP ${resp.status.value}")
-            }
-            val contentLength = resp.contentLength() ?: -1L
-            val channel = resp.bodyAsChannel()
-            val chunks = mutableListOf<ByteArray>()
-            // Normal audio downloads fit in one destination buffer. Limit eager allocation
-            // so a bogus or unusually large header cannot immediately exhaust the heap.
-            val expected = contentLength.takeIf { it in 1L..64L * 1024L * 1024L }
-                ?.let { ByteArray(it.toInt()) }
-            var totalRead = 0L
-            var chunk: ByteArray? = null
-            while (true) {
-                val inExpected = expected != null && totalRead < expected.size
-                val destination = if (inExpected) expected else chunk ?: ByteArray(16 * 1024).also { chunk = it }
-                val offset = if (inExpected) totalRead.toInt() else 0
-                val n = channel.readAvailable(destination, offset, minOf(16 * 1024, destination.size - offset))
-                if (n < 0) break
-                if (n == 0) {
-                    if (channel.isClosedForRead) break
-                    continue
+        require(urls.isNotEmpty()) { "No download URLs provided" }
+
+        var expectedTotalLength = -1L
+        var totalRead = 0L
+        var preallocatedBuffer: ByteArray? = null
+        val overflowChunks = mutableListOf<ByteArray>()
+        var lastError: Throwable? = null
+
+        for (currentUrl in urls) {
+            var urlAttempt = 0
+            var consecutiveZeroProgress = 0
+            var nonRetryableForUrl = false
+
+            while (urlAttempt <= DOWNLOAD_MAX_RETRIES_PER_URL) {
+                currentCoroutineContext().ensureActive()
+                ensureNetworkAllowed()
+                if (urlAttempt > 0) {
+                    delay(if (urlAttempt == 1) 300L else 700L)
                 }
-                check(totalRead + n <= Int.MAX_VALUE) { "Audio download is too large" }
-                if (!inExpected) chunks.add(destination.copyOf(n))
-                totalRead += n
-                onChunkRead(n, totalRead, contentLength)
+                urlAttempt++
+                var bytesReadThisAttempt = 0L
+
+                try {
+                    var completedBy416 = false
+                    client.prepareGet(currentUrl) {
+                        header(HttpHeaders.UserAgent, userAgent())
+                        header(HttpHeaders.AcceptEncoding, "identity")
+                        if (totalRead > 0L) {
+                            header(HttpHeaders.Range, "bytes=$totalRead-")
+                        }
+                        timeout {
+                            connectTimeoutMillis = DOWNLOAD_CONNECT_TIMEOUT_MS
+                            socketTimeoutMillis = DOWNLOAD_SOCKET_TIMEOUT_MS
+                            requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                        }
+                    }.execute { resp ->
+                        if (resp.status == HttpStatusCode.RequestedRangeNotSatisfiable) {
+                            if (totalRead > 0L && expectedTotalLength > 0L && totalRead >= expectedTotalLength) {
+                                completedBy416 = true
+                                return@execute
+                            }
+                            if (totalRead > 0L) {
+                                totalRead = 0L
+                                expectedTotalLength = -1L
+                                preallocatedBuffer = null
+                                overflowChunks.clear()
+                                throw IllegalStateException("HTTP 416 Range Not Satisfiable")
+                            }
+                        }
+
+                        if (!resp.status.isSuccess()) {
+                            val code = resp.status.value
+                            if (code in 400..499 && code != 408 && code != 429) {
+                                throw NonRetryableDownloadUrlException("HTTP $code")
+                            }
+                            throw IllegalStateException("HTTP $code")
+                        }
+
+                        if (totalRead > 0L) {
+                            if (resp.status == HttpStatusCode.PartialContent) {
+                                val range = parseContentRange(resp.headers[HttpHeaders.ContentRange])
+                                if (range != null) {
+                                    if (range.total > 0L && expectedTotalLength > 0L && range.total != expectedTotalLength) {
+                                        totalRead = 0L
+                                        expectedTotalLength = -1L
+                                        preallocatedBuffer = null
+                                        overflowChunks.clear()
+                                        throw IllegalStateException("Content-Range total mismatch: ${range.total} != $expectedTotalLength")
+                                    }
+                                    if (range.start != totalRead) {
+                                        throw IllegalStateException("Unexpected Content-Range start ${range.start} != $totalRead")
+                                    }
+                                    if (expectedTotalLength <= 0L && range.total > 0L) {
+                                        expectedTotalLength = range.total
+                                    }
+                                } else if (expectedTotalLength <= 0L) {
+                                    resp.contentLength()?.takeIf { it > 0L }?.let { rem ->
+                                        expectedTotalLength = totalRead + rem
+                                    }
+                                }
+                            } else {
+                                // Server ignored Range (e.g. returned 200 OK): restart cleanly from byte 0.
+                                totalRead = 0L
+                                overflowChunks.clear()
+                                val newLength = resp.contentLength() ?: -1L
+                                expectedTotalLength = newLength
+                                preallocatedBuffer = newLength.takeIf { it in 1L..MAX_PREALLOCATED_DOWNLOAD_BYTES }
+                                    ?.let { len ->
+                                        val existing = preallocatedBuffer
+                                        if (existing != null && existing.size == len.toInt()) existing else ByteArray(len.toInt())
+                                    }
+                            }
+                        } else {
+                            val newLength = resp.contentLength() ?: -1L
+                            expectedTotalLength = newLength
+                            preallocatedBuffer = newLength.takeIf { it in 1L..MAX_PREALLOCATED_DOWNLOAD_BYTES }
+                                ?.let { ByteArray(it.toInt()) }
+                        }
+
+                        val channel = resp.bodyAsChannel()
+                        var chunk: ByteArray? = null
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val expectedBuf = preallocatedBuffer
+                            val inExpected = expectedBuf != null && totalRead < expectedBuf.size
+                            val destination = if (inExpected) {
+                                expectedBuf
+                            } else {
+                                chunk ?: ByteArray(DOWNLOAD_READ_CHUNK_SIZE).also { chunk = it }
+                            }
+                            val offset = if (inExpected) totalRead.toInt() else 0
+                            val maxRead = if (inExpected) {
+                                minOf(DOWNLOAD_READ_CHUNK_SIZE, destination.size - offset)
+                            } else {
+                                DOWNLOAD_READ_CHUNK_SIZE
+                            }
+                            val n = channel.readAvailable(destination, offset, maxRead)
+                            if (n < 0) break
+                            if (n == 0) {
+                                if (channel.isClosedForRead) break
+                                continue
+                            }
+                            check(totalRead + n <= Int.MAX_VALUE) { "Audio download is too large" }
+                            if (!inExpected) overflowChunks.add(destination.copyOf(n))
+                            totalRead += n
+                            bytesReadThisAttempt += n
+                            onChunkRead(n, totalRead, expectedTotalLength)
+                        }
+                    }
+
+                    if (!completedBy416 && expectedTotalLength > 0L && totalRead < expectedTotalLength) {
+                        throw IllegalStateException("Incomplete stream: $totalRead/$expectedTotalLength")
+                    }
+
+                    return@runCatching assembleDownloadedBytes(preallocatedBuffer, overflowChunks, totalRead.toInt())
+                } catch (err: Throwable) {
+                    if (err is CancellationException) throw err
+                    if (offlineMode) throw err
+                    lastError = err
+                    if (err is NonRetryableDownloadUrlException) {
+                        nonRetryableForUrl = true
+                        break
+                    }
+                    if (bytesReadThisAttempt > 0L) {
+                        consecutiveZeroProgress = 0
+                    } else {
+                        consecutiveZeroProgress++
+                    }
+                    if (consecutiveZeroProgress >= 2) {
+                        break
+                    }
+                }
             }
-            if (expected != null && chunks.isEmpty()) {
-                return@execute if (totalRead == expected.size.toLong()) expected else expected.copyOf(totalRead.toInt())
+
+            if (currentUrl.startsWith(FckCensorService.KAJITSY_MIRROR_ORIGIN, ignoreCase = true) && !nonRetryableForUrl) {
+                FckCensorService.reportMirrorFailure()
             }
-            val out = ByteArray(totalRead.toInt())
-            expected?.copyInto(out)
-            var offset = expected?.size ?: 0
-            for (c in chunks) {
-                c.copyInto(out, destinationOffset = offset)
-                offset += c.size
-            }
-            out
         }
+
+        throw lastError ?: IllegalStateException("Download failed")
     }.onFailure {
         if (it is CancellationException) throw it
+    }
+
+    private fun assembleDownloadedBytes(
+        expected: ByteArray?,
+        chunks: List<ByteArray>,
+        totalRead: Int,
+    ): ByteArray {
+        if (expected != null && chunks.isEmpty()) {
+            return if (totalRead == expected.size) expected else expected.copyOf(totalRead)
+        }
+        val out = ByteArray(totalRead)
+        var offset = 0
+        if (expected != null) {
+            val fromExpected = minOf(expected.size, totalRead)
+            expected.copyInto(out, destinationOffset = 0, startIndex = 0, endIndex = fromExpected)
+            offset = fromExpected
+        }
+        for (c in chunks) {
+            val toCopy = minOf(c.size, totalRead - offset)
+            if (toCopy <= 0) break
+            c.copyInto(out, destinationOffset = offset, startIndex = 0, endIndex = toCopy)
+            offset += toCopy
+        }
+        return out
     }
 
     fun close() {

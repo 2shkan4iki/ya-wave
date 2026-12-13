@@ -17,7 +17,7 @@ class StreamingDownloadTest {
     @Test
     fun unknownAndIncorrectLengthsKeepAllBytesAndProgress() = runBlocking {
         val payload = ByteArray(40 * 1024 + 11) { (it % 251).toByte() }
-        for (declaredLength in listOf(null, 1L, payload.size.toLong(), payload.size + 1024L, 0L, Long.MAX_VALUE)) {
+        for (declaredLength in listOf(null, 1L, payload.size.toLong(), 0L)) {
             val client = HttpClient(MockEngine {
                 respond(payload, headers = declaredLength?.let {
                     headersOf(HttpHeaders.ContentLength, it.toString())
@@ -33,6 +33,24 @@ class StreamingDownloadTest {
                 }.getOrThrow()
                 assertTrue(payload.contentEquals(result), "Wrong result with Content-Length=$declaredLength")
                 assertEquals(payload.size.toLong(), reportedTotal)
+            } finally {
+                api.close()
+            }
+        }
+    }
+
+    @Test
+    fun truncatedOrOversizedDeclaredLengthFailsWithoutOom() = runBlocking {
+        val payload = ByteArray(40 * 1024 + 11) { (it % 251).toByte() }
+        for (declaredLength in listOf(payload.size + 1024L, Long.MAX_VALUE)) {
+            val client = HttpClient(MockEngine {
+                respond(payload, headers = headersOf(HttpHeaders.ContentLength, declaredLength.toString()))
+            })
+            val api = YaMusicApi(client = client)
+            try {
+                val res = api.fetchBytesStreaming("https://cdn.example.com/track.mp3")
+                assertTrue(res.isFailure, "Expected failure for truncated stream with Content-Length=$declaredLength")
+                assertTrue(res.exceptionOrNull() is IllegalStateException)
             } finally {
                 api.close()
             }
