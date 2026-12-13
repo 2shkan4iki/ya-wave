@@ -111,6 +111,29 @@ class UiAndPlaybackFixesTest {
     }
 
     @Test
+    fun backgroundPlaybackDefaultsOnAndRemembersOptOutAcrossRestarts() = runTest {
+        assertTrue(PersistedSettings().runInBackground)
+        val legacy = PersistedSettings.decodeOrDefault("""{"autostart":true}""")
+        assertTrue(legacy.autostart)
+        assertTrue(legacy.runInBackground)
+        val storage = InMemorySettingsStorage(legacy)
+        val api = mockApi()
+        val store = AppStore(api = api, scope = backgroundScope, settingsStorage = storage)
+        assertTrue(store.state.value.runInBackground)
+        store.setRunInBackground(false)
+        assertFalse(store.state.value.runInBackground)
+        assertFalse(storage.current.runInBackground)
+        store.release()
+
+        val restored = PersistedSettings.decodeOrDefault(PersistedSettings.encode(storage.current))
+        val reopened = AppStore(api = api, scope = backgroundScope, settingsStorage = InMemorySettingsStorage(restored))
+        assertFalse(reopened.state.value.runInBackground)
+        assertTrue(reopened.state.value.autostart)
+        reopened.release()
+        api.close()
+    }
+
+    @Test
     fun lastPlayingTrackIsPersistedAndRestoredOnNextAppOpen() = runTest {
         val storage = InMemorySettingsStorage()
         val api1 = mockApi()

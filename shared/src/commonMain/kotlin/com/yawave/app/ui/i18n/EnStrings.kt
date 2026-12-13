@@ -374,6 +374,8 @@ object EnStrings : AppStrings {
     override val settingsLessAiDesc: String = "Show fewer AI-generated tracks in recommendations"
     override val settingsAutostart: String = "Launch at login"
     override val settingsAutostartDesc: String = "Open the app automatically when you sign in"
+    override val settingsRunInBackground: String = "Keep running in the background"
+    override val settingsRunInBackgroundDesc: String = "Close the window to hide YaWave in the system tray and keep music playing"
     override val settingsInterfaceLanguage: String = "Interface language"
     override val settingsClearCache: String = "Clear cache"
     override val settingsStorage: String = "Storage"

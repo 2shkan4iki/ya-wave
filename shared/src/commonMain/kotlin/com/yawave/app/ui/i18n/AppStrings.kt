@@ -329,6 +329,8 @@ interface AppStrings {
     val settingsLessAiDesc: String
     val settingsAutostart: String
     val settingsAutostartDesc: String
+    val settingsRunInBackground: String
+    val settingsRunInBackgroundDesc: String
     val settingsInterfaceLanguage: String
     val settingsClearCache: String
     val settingsStorage: String

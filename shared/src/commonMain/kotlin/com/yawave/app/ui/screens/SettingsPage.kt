@@ -98,7 +98,7 @@ internal val AccentColorPresets: List<Pair<String, Color>> = listOf(
 private val SloplessThresholdOptions = listOf(5, 10, 25, 50)
 private val DownloadSpeedLimitPresets = listOf(0, 256, 512, 1024, 2048, 5120)
 
-internal fun shouldShowAutostartSetting(platform: Platform = getPlatform()): Boolean = !platform.isMobile
+internal fun shouldShowDesktopSettings(platform: Platform = getPlatform()): Boolean = !platform.isMobile
 
 @Composable
 fun SettingsPage(
@@ -168,13 +168,20 @@ fun SettingsPage(
             onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Network)) },
         )
 
-        if (remember { shouldShowAutostartSetting() }) {
+        if (remember { shouldShowDesktopSettings() }) {
             SettingItemRow(
                 title = strings.settingsAutostart,
                 description = strings.settingsAutostartDesc,
                 toggle = true,
                 checked = state.autostart,
                 onClick = { store.setAutostart(!state.autostart) },
+            )
+            SettingItemRow(
+                title = strings.settingsRunInBackground,
+                description = strings.settingsRunInBackgroundDesc,
+                toggle = true,
+                checked = state.runInBackground,
+                onClick = { store.setRunInBackground(!state.runInBackground) },
             )
         }
 

@@ -623,7 +623,7 @@ class MobileLayoutLogicTest {
     }
 
     @Test
-    fun shouldShowAutostartSettingHidesOnMobilePlatformsAndKeepsOnDesktop() {
+    fun desktopSettingsAreHiddenOnMobilePlatforms() {
         val desktop = object : Platform {
             override val name: String = "Java 21"
         }
@@ -636,9 +636,9 @@ class MobileLayoutLogicTest {
             override val isIos: Boolean = true
         }
 
-        assertTrue(shouldShowAutostartSetting(desktop))
-        assertFalse(shouldShowAutostartSetting(android))
-        assertFalse(shouldShowAutostartSetting(ios))
+        assertTrue(shouldShowDesktopSettings(desktop))
+        assertFalse(shouldShowDesktopSettings(android))
+        assertFalse(shouldShowDesktopSettings(ios))
     }
 
     @Test

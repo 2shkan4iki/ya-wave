@@ -154,6 +154,7 @@ class AppStore(
             allowExplicit = initialSettings.allowExplicit,
             lessAi = initialSettings.lessAi,
             autostart = initialSettings.autostart,
+            runInBackground = initialSettings.runInBackground,
             disableAds = initialSettings.disableAds,
             djMix = initialSettings.djMix,
             trackColorAccent = initialSettings.trackColorAccent,
@@ -416,6 +417,7 @@ class AppStore(
             allowExplicit = st.allowExplicit,
             lessAi = st.lessAi,
             autostart = st.autostart,
+            runInBackground = st.runInBackground,
             disableAds = st.disableAds,
             djMix = st.djMix,
             trackColorAccent = st.trackColorAccent,
@@ -1175,6 +1177,7 @@ class AppStore(
     fun setAllowExplicit(enabled: Boolean) = settingsController.setAllowExplicit(enabled)
     fun setLessAi(enabled: Boolean) = settingsController.setLessAi(enabled)
     fun setAutostart(enabled: Boolean) = settingsController.setAutostart(enabled)
+    fun setRunInBackground(enabled: Boolean) = settingsController.setRunInBackground(enabled)
     fun setAutoDownloadListened(enabled: Boolean) = settingsController.setAutoDownloadListened(enabled)
     fun setDisableAds(enabled: Boolean) = settingsController.setDisableAds(enabled)
     fun setDjMix(enabled: Boolean) = settingsController.setDjMix(enabled)

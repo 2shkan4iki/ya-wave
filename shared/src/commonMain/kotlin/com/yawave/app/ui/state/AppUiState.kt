@@ -265,6 +265,7 @@ data class AppUiState(
     val allowExplicit: Boolean = true,
     val lessAi: Boolean = false,
     val autostart: Boolean = false,
+    val runInBackground: Boolean = true,
     val disableAds: Boolean = false,
     val djMix: Boolean = false,
     val trackColorAccent: Boolean = false,

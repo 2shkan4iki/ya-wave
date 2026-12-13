@@ -374,6 +374,8 @@ object RuStrings : AppStrings {
     override val settingsLessAiDesc: String = "В рекомендациях будет реже встречаться музыка, созданная с помощью ИИ"
     override val settingsAutostart: String = "Запускать вместе с системой"
     override val settingsAutostartDesc: String = "Приложение откроется при входе в систему"
+    override val settingsRunInBackground: String = "Работать в фоне"
+    override val settingsRunInBackgroundDesc: String = "При закрытии окна YaWave свернётся в трей, а музыка продолжит играть"
     override val settingsInterfaceLanguage: String = "Язык интерфейса"
     override val settingsClearCache: String = "Очистить память"
     override val settingsStorage: String = "Хранилище"
