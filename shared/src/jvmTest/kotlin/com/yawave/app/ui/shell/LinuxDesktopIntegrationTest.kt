@@ -455,15 +455,6 @@ class LinuxDesktopIntegrationTest {
         return DecodedUnityUpdate(appUri, progress, progressVisible)
     }
 
-    private fun DbusReader.readDouble(): Double {
-        align(8)
-        var bits = 0L
-        for (shift in 0..56 step 8) {
-            bits = bits or ((readByte().toLong() and 0xFFL) shl shift)
-        }
-        return java.lang.Double.longBitsToDouble(bits)
-    }
-
     private fun interface ReplySender {
         fun send(serial: Int, signature: String?, body: ByteArray)
     }

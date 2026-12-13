@@ -203,6 +203,26 @@ internal class DbusReader(
         }
     }
 
+    fun readBoolean(): Boolean = readUint32() != 0
+
+    fun readInt64(): Long {
+        align(8)
+        if (pos + 8 > data.size) throw EOFException("Unexpected end of D-Bus message")
+        var result = 0L
+        if (littleEndian) {
+            for (shift in 0..56 step 8) {
+                result = result or ((data[pos++].toLong() and 0xFFL) shl shift)
+            }
+        } else {
+            for (shift in 56 downTo 0 step 8) {
+                result = result or ((data[pos++].toLong() and 0xFFL) shl shift)
+            }
+        }
+        return result
+    }
+
+    fun readDouble(): Double = java.lang.Double.longBitsToDouble(readInt64())
+
     fun readString(): String {
         val len = readUint32()
         if (len < 0 || pos + len + 1 > data.size) throw EOFException("Invalid D-Bus string length: $len")
