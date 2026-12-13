@@ -30,7 +30,7 @@ class LinuxTrayConnectionTest {
                         val input = DataInputStream(Channels.newInputStream(peer))
                         val output = Channels.newOutputStream(peer)
                         fun readLine() {
-                            while (input.readUnsignedByte() != '\n'.code) Unit
+                            while (input.readUnsignedByte() != '\n'.code) {}
                         }
                         fun readCall(expected: String): Int {
                             val header = ByteArray(16).also(input::readFully)

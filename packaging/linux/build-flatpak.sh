@@ -86,7 +86,7 @@ EOF
 cat > "$WORK_DIR/$APP_ID.yml" <<EOF
 app-id: $APP_ID
 runtime: org.freedesktop.Platform
-runtime-version: '24.08'
+runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
 command: ya-wave
 finish-args:

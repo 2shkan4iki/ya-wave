@@ -90,12 +90,12 @@ static NSString * _Nullable YWNormalizeHTTPURL(NSString * _Nullable raw) {
 
 static BOOL YWSampleImageRGB8x8(UIImage * _Nullable image, uint8_t outRGB[8 * 8 * 3]) {
     if (!image) return NO;
-    const size_t dim = 8;
+    enum { dim = 8 };
     uint8_t rgba[dim * dim * 4];
     memset(rgba, 0, sizeof(rgba));
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
     CGContextRef ctx = CGBitmapContextCreate(rgba, dim, dim, 8, dim * 4, cs,
-                                             kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+                                             (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
     CGColorSpaceRelease(cs);
     if (!ctx) return NO;
 
@@ -233,7 +233,7 @@ static void YWBuildStatic3x4MP4(UIImage *img, NSURL *dstURL, void (^completion)(
         8,
         CVPixelBufferGetBytesPerRow(pb),
         cs,
-        kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst
+        kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaPremultipliedFirst
     );
     if (!cg) {
         CGColorSpaceRelease(cs);

@@ -35,7 +35,7 @@ WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 APPDIR="$WORK_DIR/YaWave.AppDir"
-mkdir -p "$APPDIR/usr/lib/ya-wave" "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/applications"
+mkdir -p "$APPDIR/usr/lib/ya-wave" "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/metainfo"
 
 cp -a "$DIST_DIR/." "$APPDIR/usr/lib/ya-wave/"
 cp "$ICON_SRC" "$APPDIR/ya-wave.png"
@@ -54,6 +54,30 @@ Terminal=false
 StartupWMClass=com-yawave-app-MainKt
 EOF
 cp "$APPDIR/ya-wave.desktop" "$APPDIR/usr/share/applications/ya-wave.desktop"
+
+RELEASE_DATE="$(date -u +%Y-%m-%d)"
+cat > "$APPDIR/usr/share/metainfo/ya-wave.appdata.xml" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.kajitsy.YaWave</id>
+  <name>YaWave</name>
+  <summary>Cross-platform Yandex Music client</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>YaWave is an unofficial cross-platform Yandex Music client with My Wave, lossless audio, DJ crossover mixing, synchronized lyrics, and offline downloads.</p>
+  </description>
+  <launchable type="desktop-id">ya-wave.desktop</launchable>
+  <url type="homepage">https://github.com/2shkan4iki/ya-wave</url>
+  <developer id="io.github.kajitsy">
+    <name>YaWave</name>
+  </developer>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="$VERSION" date="$RELEASE_DATE" />
+  </releases>
+</component>
+EOF
 
 cat > "$APPDIR/AppRun" <<EOF
 #!/usr/bin/env bash
