@@ -136,7 +136,7 @@ class FullscreenLyricsAndTintTest {
                 headers = headersOf(HttpHeaders.ContentType, "application/json"),
             )
         })
-        val store = AppStore(api = YaMusicApi(client = client), scope = this)
+        val store = AppStore(api = YaMusicApi(client = client), scope = backgroundScope)
 
         try {
             // Opening Queue while fullscreen is closed opens fullscreen with Queue panel
