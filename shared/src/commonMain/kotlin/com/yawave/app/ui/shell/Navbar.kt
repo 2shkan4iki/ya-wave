@@ -623,7 +623,7 @@ fun MobileNavbar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(0.5.dp)
-                .background(colors.outlineColorPrimaryDisabled.copy(alpha = dividerAlpha)),
+                .background(colors.outlineColorPrimaryDisabled.copy(alpha = colors.outlineColorPrimaryDisabled.alpha * dividerAlpha)),
         )
         Row(
             modifier = Modifier

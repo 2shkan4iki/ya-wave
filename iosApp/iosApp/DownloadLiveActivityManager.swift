@@ -429,6 +429,11 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
                 }
                 guard canRequestActivity else { return }
 
+                let stillActive = await MainActor.run { [weak self] in
+                    self?.isDownloadActive ?? false
+                }
+                guard stillActive else { return }
+
                 let attributes = DownloadActivityAttributes(sessionId: UUID().uuidString)
                 do {
                     let activity: Activity<DownloadActivityAttributes>
@@ -449,8 +454,17 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
                             pushType: nil
                         )
                     }
-                    await MainActor.run { [weak self] in
-                        self?.currentActivity = activity
+                    let stillActiveAfterRequest: Bool = await MainActor.run { [weak self] in
+                        guard let self = self, self.isDownloadActive else { return false }
+                        self.currentActivity = activity
+                        return true
+                    }
+                    if !stillActiveAfterRequest {
+                        if #available(iOS 16.2, *) {
+                            await activity.end(nil, dismissalPolicy: .immediate)
+                        } else {
+                            await activity.end(dismissalPolicy: .immediate)
+                        }
                     }
                 } catch {
                     // ActivityKit may reject requests if system limits or permissions prevent starting.
@@ -467,7 +481,7 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
             await MainActor.run { [weak self] in
                 self?.currentActivity = nil
             }
-            let activeToEnd = allActivities.filter { Self.isUpdatableActivityState($0.activityState) }
+            let activeToEnd = allActivities.filter { $0.activityState != .dismissed }
             guard !activeToEnd.isEmpty else {
                 return
             }

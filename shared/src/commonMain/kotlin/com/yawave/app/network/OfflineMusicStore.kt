@@ -4,6 +4,8 @@ import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.Track
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -245,13 +247,26 @@ data class OfflineArtistSummary(
     val latestSavedAtMs: Long,
 )
 
+@OptIn(ExperimentalAtomicApi::class)
 object OfflineCollectionsStore {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+    private val lock = AtomicBoolean(false)
 
-    fun load(): OfflineCollectionsIndex {
+    private inline fun <T> withLock(block: () -> T): T {
+        while (!lock.compareAndSet(expectedValue = false, newValue = true)) {
+            // Brief spin to serialize small JSON index read-modify-write operations across threads.
+        }
+        return try {
+            block()
+        } finally {
+            lock.store(false)
+        }
+    }
+
+    private fun loadUnlocked(): OfflineCollectionsIndex {
         val raw = runCatching { OfflineMusicStore.readCollectionsJson() }.getOrNull()
             ?: return OfflineCollectionsIndex()
         if (raw.isBlank()) return OfflineCollectionsIndex()
@@ -259,58 +274,96 @@ object OfflineCollectionsStore {
             .getOrDefault(OfflineCollectionsIndex())
     }
 
-    fun load(accountUid: String): OfflineCollectionsIndex {
-        val current = load()
-        return current.copy(
-            playlists = current.playlists.filter { it.accountUid == accountUid },
-            albums = current.albums.filter { it.accountUid == accountUid },
-        )
-    }
-
-    fun save(index: OfflineCollectionsIndex) {
+    private fun saveUnlocked(index: OfflineCollectionsIndex) {
         runCatching {
             val encoded = json.encodeToString(index)
             OfflineMusicStore.writeCollectionsJson(encoded)
         }
     }
 
-    fun upsertPlaylist(meta: OfflinePlaylistMeta, accountUid: String = meta.accountUid) {
-        if (meta.target.isBlank()) return
-        val current = load()
-        val updated = current.playlists.filterNot { it.target == meta.target && it.accountUid == accountUid } +
-            meta.copy(accountUid = accountUid)
-        save(current.copy(playlists = updated))
+    fun load(): OfflineCollectionsIndex = withLock { loadUnlocked() }
+
+    fun load(accountUid: String): OfflineCollectionsIndex = withLock {
+        val current = loadUnlocked()
+        current.copy(
+            playlists = current.playlists.filter { it.accountUid == accountUid },
+            albums = current.albums.filter { it.accountUid == accountUid },
+        )
     }
 
-    fun upsertAlbum(meta: OfflineAlbumMeta, accountUid: String = meta.accountUid) {
-        if (meta.id.isBlank()) return
-        val current = load()
+    fun save(index: OfflineCollectionsIndex) = withLock {
+        saveUnlocked(index)
+    }
+
+    fun upsertPlaylist(meta: OfflinePlaylistMeta, accountUid: String = meta.accountUid) = withLock {
+        if (meta.target.isBlank()) return@withLock
+        val current = loadUnlocked()
+        val updated = current.playlists.filterNot { it.target == meta.target && it.accountUid == accountUid } +
+            meta.copy(accountUid = accountUid)
+        saveUnlocked(current.copy(playlists = updated))
+    }
+
+    fun upsertAlbum(meta: OfflineAlbumMeta, accountUid: String = meta.accountUid) = withLock {
+        if (meta.id.isBlank()) return@withLock
+        val current = loadUnlocked()
         val updated = current.albums.filterNot { it.id == meta.id && it.accountUid == accountUid } +
             meta.copy(accountUid = accountUid)
-        save(current.copy(albums = updated))
+        saveUnlocked(current.copy(albums = updated))
     }
 
     fun loadPendingTracks(): List<Track> =
         load().pendingTracks.filter { it.id.isNotBlank() }.map(OfflinePendingTrack::toTrack)
 
-    fun savePendingTracks(tracks: List<Track>, automaticTrackIds: Set<String> = emptySet()) {
-        val current = load()
+    fun savePendingTracks(tracks: List<Track>, automaticTrackIds: Set<String> = emptySet()) = withLock {
+        val current = loadUnlocked()
         val pending = tracks.filter { it.id.isNotBlank() }
             .distinctBy { it.id }
             .map { OfflinePendingTrack.fromTrack(it, automatic = it.id in automaticTrackIds) }
-        if (current.pendingTracks == pending) return
-        save(current.copy(pendingTracks = pending))
+        if (current.pendingTracks == pending) return@withLock
+        saveUnlocked(current.copy(pendingTracks = pending))
     }
 
-    fun bindLegacy(accountUid: String) {
-        if (accountUid.isBlank()) return
-        val current = load()
+    fun upsertCollectionAndPendingTracks(
+        playlistMeta: OfflinePlaylistMeta? = null,
+        albumMeta: OfflineAlbumMeta? = null,
+        accountUid: String,
+        tracks: List<Track>,
+        automaticTrackIds: Set<String> = emptySet(),
+    ) = withLock {
+        val current = loadUnlocked()
+        var updated = current
+        if (playlistMeta != null && playlistMeta.target.isNotBlank()) {
+            updated = updated.copy(
+                playlists = updated.playlists.filterNot { it.target == playlistMeta.target && it.accountUid == accountUid } +
+                    playlistMeta.copy(accountUid = accountUid),
+            )
+        }
+        if (albumMeta != null && albumMeta.id.isNotBlank()) {
+            updated = updated.copy(
+                albums = updated.albums.filterNot { it.id == albumMeta.id && it.accountUid == accountUid } +
+                    albumMeta.copy(accountUid = accountUid),
+            )
+        }
+        val pending = tracks.filter { it.id.isNotBlank() }
+            .distinctBy { it.id }
+            .map { OfflinePendingTrack.fromTrack(it, automatic = it.id in automaticTrackIds) }
+        if (updated.pendingTracks != pending) {
+            updated = updated.copy(pendingTracks = pending)
+        }
+        if (updated != current) {
+            saveUnlocked(updated)
+        }
+    }
+
+    fun bindLegacy(accountUid: String) = withLock {
+        if (accountUid.isBlank()) return@withLock
+        val current = loadUnlocked()
         val scopedPlaylists = current.playlists.filter { it.accountUid.isNotBlank() }
         val scopedAlbums = current.albums.filter { it.accountUid.isNotBlank() }
         val legacyPlaylists = current.playlists.filter { it.accountUid.isBlank() }
         val legacyAlbums = current.albums.filter { it.accountUid.isBlank() }
-        if (legacyPlaylists.isEmpty() && legacyAlbums.isEmpty()) return
-        save(current.copy(
+        if (legacyPlaylists.isEmpty() && legacyAlbums.isEmpty()) return@withLock
+        saveUnlocked(current.copy(
             playlists = (scopedPlaylists + legacyPlaylists.map { it.copy(accountUid = accountUid) })
                 .distinctBy { OfflineIndexCodec.storageKey(it.target, it.accountUid) },
             albums = (scopedAlbums + legacyAlbums.map { it.copy(accountUid = accountUid) })
@@ -318,15 +371,15 @@ object OfflineCollectionsStore {
         ))
     }
 
-    fun clear(accountUid: String) {
-        val current = load()
-        save(current.copy(
+    fun clear(accountUid: String) = withLock {
+        val current = loadUnlocked()
+        saveUnlocked(current.copy(
             playlists = current.playlists.filterNot { it.accountUid == accountUid },
             albums = current.albums.filterNot { it.accountUid == accountUid },
         ))
     }
 
-    fun clear() {
+    fun clear() = withLock {
         runCatching { OfflineMusicStore.clearCollectionsJson() }
     }
 }
