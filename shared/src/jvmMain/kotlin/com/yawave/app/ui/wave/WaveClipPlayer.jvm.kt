@@ -6,21 +6,44 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.LocalAwtWindow
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.yawave.app.audio.DesktopMediaTools
+import java.awt.Frame
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
+import java.awt.event.WindowStateListener
 import java.io.BufferedInputStream
 import java.io.EOFException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 
-/**
- * JVM FFmpeg PPM (`P6`) 24 FPS video clip decoder ported from FckYMusic `crates/core/src/clips.rs`.
- */
+/** AWT delivers visibility events even when the Compose frame clock is suspended. */
+internal class WaveClipVisibility(private val start: () -> AutoCloseable) : AutoCloseable {
+    private var decoder: AutoCloseable? = null
+
+    fun update(showing: Boolean, windowState: Int) {
+        if (!showing || windowState and Frame.ICONIFIED != 0) {
+            close()
+        } else if (decoder == null) {
+            decoder = start()
+        }
+    }
+
+    override fun close() {
+        decoder?.close()
+        decoder = null
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 actual fun rememberWaveClipFrame(
     videoUrl: String?,
@@ -30,100 +53,121 @@ actual fun rememberWaveClipFrame(
     val playingRef = remember { AtomicBoolean(playing) }
     playingRef.set(playing)
 
-    DisposableEffect(videoUrl) {
-        if (videoUrl.isNullOrBlank()) {
-            frame = null
-            return@DisposableEffect onDispose {}
+    val window = LocalAwtWindow.current
+    DisposableEffect(videoUrl, window) {
+        if (videoUrl.isNullOrBlank()) return@DisposableEffect onDispose {}
+
+        val clip = WaveClipVisibility { startClipDecoder(videoUrl, playingRef) { frame = it } }
+        fun refresh() = clip.update(window?.isShowing ?: true, (window as? Frame)?.extendedState ?: Frame.NORMAL)
+        val visibility = object : ComponentAdapter() {
+            override fun componentShown(event: ComponentEvent) = refresh()
+            override fun componentHidden(event: ComponentEvent) = refresh()
         }
-
-        val stopped = AtomicBoolean(false)
-        var process: Process? = null
-
-        val thread = Thread({
-            try {
-                val cmd = listOf(
-                    DesktopMediaTools().ffmpeg() ?: return@Thread,
-                    "-nostdin",
-                    "-loglevel", "error",
-                    "-stream_loop", "-1",
-                    "-i", videoUrl,
-                    "-an", "-sn", "-dn",
-                    "-vf", "scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease:flags=lanczos,fps=20",
-                    "-f", "image2pipe",
-                    "-vcodec", "ppm",
-                    "pipe:1",
-                )
-                val proc = ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-                process = proc
-                val input = BufferedInputStream(proc.inputStream, 1 shl 16)
-
-                var rgbBuf = ByteArray(0)
-                var rgbaBuf = ByteArray(0)
-                val frameIntervalMs = 50L
-                var nextFrameAt = System.currentTimeMillis()
-
-                while (!stopped.get()) {
-                    if (!playingRef.get()) {
-                        Thread.sleep(60L)
-                        nextFrameAt = System.currentTimeMillis()
-                        continue
-                    }
-
-                    val header = readPpmHeader(input) ?: break
-                    val (w, h) = header
-                    val rgbLen = w * h * 3
-                    if (rgbLen <= 0 || w > 1920 || h > 1920) break
-                    if (rgbBuf.size < rgbLen) rgbBuf = ByteArray(rgbLen)
-                    val rgbaLen = w * h * 4
-                    if (rgbaBuf.size != rgbaLen) rgbaBuf = ByteArray(rgbaLen)
-
-                    readFully(input, rgbBuf, rgbLen)
-
-                    var si = 0
-                    var di = 0
-                    while (si < rgbLen) {
-                        rgbaBuf[di] = rgbBuf[si]
-                        rgbaBuf[di + 1] = rgbBuf[si + 1]
-                        rgbaBuf[di + 2] = rgbBuf[si + 2]
-                        rgbaBuf[di + 3] = 0xFF.toByte()
-                        si += 3
-                        di += 4
-                    }
-
-                    val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.OPAQUE)
-                    val skiaImage = Image.makeRaster(info, rgbaBuf, w * 4)
-                    val bitmap = skiaImage.toComposeImageBitmap()
-                    if (!stopped.get()) {
-                        frame = bitmap
-                    }
-
-                    nextFrameAt += frameIntervalMs
-                    val waitMs = nextFrameAt - System.currentTimeMillis()
-                    if (waitMs > 2L) {
-                        Thread.sleep(waitMs.coerceAtMost(80L))
-                    } else if (waitMs < -200L) {
-                        nextFrameAt = System.currentTimeMillis()
-                    }
-                }
-            } catch (_: Throwable) {
-                // Clean exit when ffmpeg is unavailable or stream closes
-            } finally {
-                runCatching { process?.destroyForcibly() }
-            }
-        }, "yawave-clip-decoder").apply {
-            isDaemon = true
-        }
-        thread.start()
-
+        val placement = WindowStateListener { refresh() }
+        window?.addComponentListener(visibility)
+        window?.addWindowStateListener(placement)
+        refresh()
         onDispose {
-            stopped.set(true)
-            runCatching { process?.destroyForcibly() }
-            runCatching { thread.interrupt() }
+            window?.removeComponentListener(visibility)
+            window?.removeWindowStateListener(placement)
+            clip.close()
             frame = null
         }
     }
-
     return frame
+}
+
+/** 20 FPS PPM decoder based on FckYMusic crates/core/src/clips.rs. */
+private fun startClipDecoder(
+    videoUrl: String,
+    playingRef: AtomicBoolean,
+    onFrame: (ImageBitmap) -> Unit,
+): AutoCloseable {
+    val stopped = AtomicBoolean(false)
+    val process = AtomicReference<Process?>()
+
+    val thread = Thread({
+        try {
+            val cmd = listOf(
+                DesktopMediaTools().ffmpeg() ?: return@Thread,
+                "-nostdin",
+                "-loglevel", "error",
+                "-stream_loop", "-1",
+                "-i", videoUrl,
+                "-an", "-sn", "-dn",
+                "-vf", "scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease:flags=lanczos,fps=20",
+                "-f", "image2pipe",
+                "-vcodec", "ppm",
+                "pipe:1",
+            )
+            val proc = ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+            process.set(proc)
+            if (stopped.get()) return@Thread
+            val input = BufferedInputStream(proc.inputStream, 1 shl 16)
+
+            var rgbBuf = ByteArray(0)
+            var rgbaBuf = ByteArray(0)
+            val frameIntervalMs = 50L
+            var nextFrameAt = System.currentTimeMillis()
+
+            while (!stopped.get()) {
+                if (!playingRef.get()) {
+                    Thread.sleep(60L)
+                    nextFrameAt = System.currentTimeMillis()
+                    continue
+                }
+
+                val header = readPpmHeader(input) ?: break
+                val (w, h) = header
+                val rgbLen = w * h * 3
+                if (rgbLen <= 0 || w > 1920 || h > 1920) break
+                if (rgbBuf.size < rgbLen) rgbBuf = ByteArray(rgbLen)
+                val rgbaLen = w * h * 4
+                if (rgbaBuf.size != rgbaLen) rgbaBuf = ByteArray(rgbaLen)
+
+                readFully(input, rgbBuf, rgbLen)
+
+                var si = 0
+                var di = 0
+                while (si < rgbLen) {
+                    rgbaBuf[di] = rgbBuf[si]
+                    rgbaBuf[di + 1] = rgbBuf[si + 1]
+                    rgbaBuf[di + 2] = rgbBuf[si + 2]
+                    rgbaBuf[di + 3] = 0xFF.toByte()
+                    si += 3
+                    di += 4
+                }
+
+                val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.OPAQUE)
+                val skiaImage = Image.makeRaster(info, rgbaBuf, w * 4)
+                val bitmap = skiaImage.toComposeImageBitmap()
+                if (!stopped.get()) {
+                    onFrame(bitmap)
+                }
+
+                nextFrameAt += frameIntervalMs
+                val waitMs = nextFrameAt - System.currentTimeMillis()
+                if (waitMs > 2L) {
+                    Thread.sleep(waitMs.coerceAtMost(80L))
+                } else if (waitMs < -200L) {
+                    nextFrameAt = System.currentTimeMillis()
+                }
+            }
+        } catch (_: Throwable) {
+            // Clean exit when ffmpeg is unavailable or stream closes
+        } finally {
+            runCatching { process.getAndSet(null)?.destroyForcibly() }
+        }
+    }, "yawave-clip-decoder").apply {
+        isDaemon = true
+    }
+    thread.start()
+
+    return AutoCloseable {
+        stopped.set(true)
+        runCatching { process.getAndSet(null)?.destroyForcibly() }
+        thread.interrupt()
+    }
 }
 
 @Composable
