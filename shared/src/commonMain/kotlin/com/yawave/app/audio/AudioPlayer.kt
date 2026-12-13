@@ -232,4 +232,15 @@ internal fun detectAudioFormatFromMagic(bytes: ByteArray): DetectedAudioFormat? 
     return null
 }
 
+/**
+ * Computes a shared linear multiplier in `(0f..1f]` so two overlapping crossfade decks
+ * never sum above `1.0f` (`0 dBFS`).
+ */
+internal fun crossfadePairHeadroom(outgoingGain: Float, incomingGain: Float): Float {
+    val safeOut = if (outgoingGain.isFinite()) outgoingGain.coerceAtLeast(0f) else 0f
+    val safeIn = if (incomingGain.isFinite()) incomingGain.coerceAtLeast(0f) else 0f
+    val sum = safeOut + safeIn
+    return if (sum > 1f) 1f / sum else 1f
+}
+
 expect fun createAudioPlayer(): AudioPlayer

@@ -73,7 +73,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
     private val beatFilterUpdateQueued = AtomicBoolean(false)
     @Volatile
     private var beatCaptureEnabled = false
-    private var activeExtraFilter: String? = null
+    private var activeDjFilterSession: MpvDjFilterSession? = null
     private val requestId = AtomicInteger(1)
     private val ipcSessionId = AtomicLong(0L)
     private val loadSeq = AtomicLong(0L)
@@ -406,6 +406,23 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             val oldWriter = writer
             val oldChannel = channel
             val oldSocket = socketPath
+            val initV2Pair = if (isV2) {
+                DjMixEvaluator.evaluate(
+                    settings = cleanDj,
+                    progress = 0f,
+                    outgoingBpm = resolvedOutgoingBpm,
+                    incomingBpm = preIncomingBpm,
+                    quantizedSwapPoint = quantizedSwapPoint,
+                    incomingGainTrim = initIncomingGainTrim,
+                )
+            } else {
+                null
+            }
+            fadeInGainFactor = when {
+                initV2Pair != null -> initV2Pair.incoming.volume.coerceIn(0f, 2.0f)
+                djMode -> 0.01f
+                else -> 0.01f
+            }
             if (oldProc != null && oldProc.isAlive && oldWriter != null && !mpvPaused) {
                 process = null
                 writer = null
@@ -459,20 +476,13 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             val myFadeGen = fadeInGen
             fadeInPaused = !desiredPlaying
 
-            if (isV2) {
+            if (isV2 && initV2Pair != null) {
                 DjTelemetryBus.onTransitionState(active = true, progress = 0f, style = cleanDj.transitionStyle)
-                val initPair = DjMixEvaluator.evaluate(
-                    settings = cleanDj,
-                    progress = 0f,
-                    outgoingBpm = resolvedOutgoingBpm,
-                    incomingBpm = preIncomingBpm,
-                    quantizedSwapPoint = quantizedSwapPoint,
-                    incomingGainTrim = initIncomingGainTrim,
-                )
+                val initPair = initV2Pair
                 fadeInGainFactor = initPair.incoming.volume.coerceIn(0f, 2.0f)
+                val filterSession = MpvDjFilterSession(initPair.incoming, includeEcho = false)
                 applyGainLocked()
-                val initFilter = buildMpvDjLavfi(initPair.incoming, includeEcho = false)
-                applyEqLocked(extraFilter = initFilter)
+                applyEqLocked(djFilterSession = filterSession)
                 var lastRate = 1f
                 var lastPreservePitch = true
                 if (abs(initPair.incoming.playbackRate - lastRate) >= 0.015f ||
@@ -500,11 +510,11 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 val thread = Thread({
                     val steps = (fadeSec * 20f).toInt().coerceIn(10, 700)
                     val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
-                    var lastFilterGraph = initFilter
                     var lastFilterMode = initFilterMode
-                    var lastFilterUpdateMs = System.currentTimeMillis()
+                    var lastFilterUpdateMs = 0L
                     var currentRate = lastRate
                     var currentPreservePitch = lastPreservePitch
+                    var lastSpeedUpdateMs = 0L
                     var currentIncomingGainTrim = initIncomingGainTrim
                     var incomingTrimLatched = preIncomingGainTrim != null
                     for (step in 1..steps) {
@@ -551,27 +561,31 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                         fadeInGainFactor = inFrame.volume.coerceIn(0f, 2.0f)
                         DjTelemetryBus.onTransitionState(active = true, progress = p, style = cleanDj.transitionStyle)
 
-                        val newGraph = buildMpvDjLavfi(inFrame, includeEcho = false)
                         val nowMs = System.currentTimeMillis()
                         val modeChanged = inFrame.filterMode != lastFilterMode
-                        val shouldUpdateFilter = newGraph != lastFilterGraph &&
-                            (modeChanged || lastFilterUpdateMs == 0L || nowMs - lastFilterUpdateMs >= 140L)
-                        if (shouldUpdateFilter) {
-                            lastFilterGraph = newGraph
-                            lastFilterMode = inFrame.filterMode
-                            lastFilterUpdateMs = nowMs
+                        val filterCmds = if (!awaitingFileLoaded &&
+                            (modeChanged || lastFilterUpdateMs == 0L || nowMs - lastFilterUpdateMs >= 85L)
+                        ) {
+                            filterSession.diffCommands(inFrame).also { cmds ->
+                                if (cmds.isNotEmpty() || modeChanged) {
+                                    lastFilterUpdateMs = nowMs
+                                    lastFilterMode = inFrame.filterMode
+                                }
+                            }
+                        } else {
+                            emptyList()
                         }
 
                         val targetRate = inFrame.playbackRate.coerceIn(0.2f, 1.5f)
-                        val shouldUpdateSpeed = abs(targetRate - currentRate) >= 0.015f ||
-                            inFrame.preservePitch != currentPreservePitch
+                        val pitchChanged = inFrame.preservePitch != currentPreservePitch
+                        val shouldUpdateSpeed = pitchChanged ||
+                            (abs(targetRate - currentRate) >= 0.015f && (lastSpeedUpdateMs == 0L || nowMs - lastSpeedUpdateMs >= 85L))
                         if (shouldUpdateSpeed) {
                             currentRate = targetRate
                             currentPreservePitch = inFrame.preservePitch
+                            lastSpeedUpdateMs = nowMs
                         }
 
-                        val sendFilterNow = shouldUpdateFilter
-                        val filterToSend = newGraph
                         val sendSpeedNow = shouldUpdateSpeed
                         val speedToSend = currentRate
                         val preservePitchToSend = currentPreservePitch
@@ -579,8 +593,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                         commandExecutor.execute {
                             if (released.get() || writer == null || fadeInGen != myFadeGen || fadeInPaused || !desiredPlaying) return@execute
                             applyGainLocked()
-                            if (sendFilterNow) {
-                                applyEqLocked(extraFilter = filterToSend)
+                            for (cmd in filterCmds) {
+                                sendCommand(*cmd.toTypedArray())
                             }
                             if (sendSpeedNow) {
                                 sendCommand("set_property", "audio-pitch-correction", preservePitchToSend)
@@ -597,7 +611,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                         commandExecutor.execute {
                             if (released.get() || writer == null || fadeInGen != myFadeGen) return@execute
                             applyGainLocked()
-                            applyEqLocked()
+                            applyEqLocked(djFilterSession = null)
                             sendCommand("set_property", "start", "none")
                             sendCommand("set_property", "speed", 1.0)
                             sendCommand("set_property", "audio-pitch-correction", true)
@@ -608,8 +622,14 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 thread.start()
             } else {
                 fadeInGainFactor = 0.01f
+                val v1FilterSession = if (djMode) {
+                    val (lo0, mid0, hi0) = DjCrossover.incomingGains(0f)
+                    MpvDjFilterSession(v1CrossoverFrame(lo0, mid0, hi0), includeEcho = false)
+                } else {
+                    null
+                }
                 applyGainLocked()
-                applyEqLocked(extraFilter = if (djMode) "highpass=f=250" else null)
+                applyEqLocked(djFilterSession = v1FilterSession)
                 if (cleanStartSec > 0.05f) {
                     sendCommand("set_property", "start", String.format(Locale.US, "%.3f", cleanStartSec))
                 } else {
@@ -625,7 +645,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 val thread = Thread({
                     val steps = (fadeSec * 20f).toInt().coerceIn(10, 700)
                     val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
-                    val bassRestored = AtomicBoolean(!djMode)
+                    var lastFilterUpdateMs = 0L
                     for (step in 1..steps) {
                         while ((fadeInPaused || !desiredPlaying) && !released.get() && fadeInGen == myFadeGen) {
                             runCatching { Thread.sleep(40L) }
@@ -646,8 +666,19 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                         }
                         if (released.get() || fadeInGen != myFadeGen) return@Thread
                         val p = step.toFloat() / steps.toFloat()
+                        var filterCmds: List<List<String>> = emptyList()
                         val factor = if (djMode) {
                             val (lo, mid, hi) = DjCrossover.incomingGains(p)
+                            val nowMs = System.currentTimeMillis()
+                            if (v1FilterSession != null && !awaitingFileLoaded &&
+                                (lastFilterUpdateMs == 0L || nowMs - lastFilterUpdateMs >= 85L)
+                            ) {
+                                val cmds = v1FilterSession.diffCommands(v1CrossoverFrame(lo, mid, hi))
+                                if (cmds.isNotEmpty()) {
+                                    lastFilterUpdateMs = nowMs
+                                    filterCmds = cmds
+                                }
+                            }
                             (0.35f * lo + 0.35f * mid + 0.30f * hi).coerceIn(0.01f, 1f)
                         } else {
                             p.coerceIn(0.01f, 1f)
@@ -656,9 +687,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                         commandExecutor.execute {
                             if (released.get() || writer == null || fadeInGen != myFadeGen || fadeInPaused || !desiredPlaying) return@execute
                             applyGainLocked()
-                            if (!bassRestored.get() && activeExtraFilter != null && p >= 0.48f) {
-                                bassRestored.set(true)
-                                applyEqLocked()
+                            for (cmd in filterCmds) {
+                                sendCommand(*cmd.toTypedArray())
                             }
                         }
                     }
@@ -670,7 +700,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                         commandExecutor.execute {
                             if (released.get() || writer == null || fadeInGen != myFadeGen) return@execute
                             applyGainLocked()
-                            applyEqLocked()
+                            applyEqLocked(djFilterSession = null)
                             sendCommand("set_property", "start", "none")
                             sendCommand("set_property", "speed", 1.0)
                             sendCommand("set_property", "audio-pitch-correction", true)
@@ -741,7 +771,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
 
     private fun applyOutgoingGain(session: OutgoingFadeSession) {
         if (session.cancelled) return
-        val g = effectiveGain(session.currentGainFactor)
+        val pairedIn = if (fadeInThread != null) fadeInGainFactor else 0f
+        val g = effectiveGain(session.currentGainFactor, pairedIn)
         val effectiveMuted = muted || g <= 0.0001f
         sendOutgoingCommand(session, """{"command":["set_property","mute",$effectiveMuted]}""")
         if (!effectiveMuted) {
@@ -804,7 +835,16 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             try {
                 val steps = (fadeSec * 20f).toInt().coerceIn(10, 700)
                 val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
-                var bassCutApplied = false
+                val filterSession = if (djMode) {
+                    MpvDjFilterSession(v1CrossoverFrame(1f, 1f, 1f), includeEcho = false)
+                } else {
+                    null
+                }
+                if (filterSession != null) {
+                    val outChain = buildOutgoingFilterChain(filterSession, eqSettings)
+                    sendOutgoingCommand(session, formatMpvCommandJson("af", "set", outChain))
+                }
+                var lastFilterUpdateMs = 0L
                 for (step in 1..steps) {
                     while (session.paused && !session.cancelled && !released.get()) {
                         runCatching { Thread.sleep(40L) }
@@ -813,15 +853,21 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     val p = step.toFloat() / steps.toFloat()
                     val factor = if (djMode) {
                         val (lo, mid, hi) = DjCrossover.outgoingGains(p)
+                        val nowMs = System.currentTimeMillis()
+                        if (filterSession != null && (lastFilterUpdateMs == 0L || nowMs - lastFilterUpdateMs >= 85L)) {
+                            val cmds = filterSession.diffCommands(v1CrossoverFrame(lo, mid, hi))
+                            if (cmds.isNotEmpty()) {
+                                lastFilterUpdateMs = nowMs
+                                for (cmd in cmds) {
+                                    sendOutgoingCommand(session, formatMpvCommandJson(*cmd.toTypedArray()))
+                                }
+                            }
+                        }
                         (0.35f * lo + 0.35f * mid + 0.30f * hi).coerceIn(0f, 1f)
                     } else {
                         (1f - p).coerceIn(0f, 1f)
                     }
                     session.currentGainFactor = factor
-                    if (djMode && !bassCutApplied && p >= 0.44f) {
-                        bassCutApplied = true
-                        sendOutgoingCommand(session, """{"command":["af","set","lavfi=[highpass=f=250]"]}""")
-                    }
                     applyOutgoingGain(session)
                     var sleptMs = 0L
                     while (sleptMs < stepMs && !session.cancelled && !released.get()) {
@@ -894,14 +940,36 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             try {
                 val steps = (fadeSec * 20f).toInt().coerceIn(10, 700)
                 val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
-                var lastFilterGraph: String? = null
-                var lastFilterMode: DjDeckFilterMode? = null
+                val initPair = DjMixEvaluator.evaluate(
+                    settings = dj,
+                    progress = 0f,
+                    outgoingBpm = outgoingBpm,
+                    incomingBpm = incomingBpm,
+                    quantizedSwapPoint = quantizedSwapPoint,
+                    incomingGainTrim = incomingGainTrim,
+                )
+                val echoEnabled = dj.echoTailEnabled || dj.transitionStyle == DjTransitionStyle.EchoWash
+                val initOutFrame = if (echoEnabled) {
+                    val latchedWet = (
+                        if (dj.transitionStyle == DjTransitionStyle.EchoWash) {
+                            dj.echoWetMix.coerceAtLeast(0.35f)
+                        } else {
+                            dj.echoWetMix
+                        }
+                        ).coerceIn(0.10f, 0.85f)
+                    initPair.outgoing.copy(echoWet = latchedWet)
+                } else {
+                    initPair.outgoing
+                }
+                val filterSession = MpvDjFilterSession(initOutFrame, includeEcho = echoEnabled)
+                val outChain = buildOutgoingFilterChain(filterSession, eqSettings)
+                sendOutgoingCommand(session, formatMpvCommandJson("af", "set", outChain))
+
+                var lastFilterMode: DjDeckFilterMode = initOutFrame.filterMode
                 var lastFilterUpdateMs = 0L
-                var echoEntered = false
-                var echoLavfiFrozen = false
-                var latchedEchoWet = 0f
                 var currentRate = 1f
                 var currentPreservePitch = true
+                var lastSpeedUpdateMs = 0L
                 for (step in 1..steps) {
                     while (session.paused && !session.cancelled && !released.get()) {
                         runCatching { Thread.sleep(40L) }
@@ -920,46 +988,27 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     session.currentGainFactor = outFrame.volume.coerceIn(0f, 1.6f)
                     applyOutgoingGain(session)
 
-                    if (!echoLavfiFrozen) {
-                        var echoTransitioned = false
-                        if (!echoEntered && outFrame.echoWet > 0.05f) {
-                            echoEntered = true
-                            echoTransitioned = true
-                            latchedEchoWet = (
-                                if (dj.transitionStyle == DjTransitionStyle.EchoWash) {
-                                    dj.echoWetMix.coerceAtLeast(0.35f)
-                                } else {
-                                    dj.echoWetMix
-                                }
-                                ).coerceIn(0.10f, 0.85f)
-                        }
-                        val effectiveFrame = if (echoEntered) outFrame.copy(echoWet = latchedEchoWet) else outFrame
-                        val newGraph = buildMpvDjLavfi(effectiveFrame, includeEcho = echoEntered)
-                        val nowMs = System.currentTimeMillis()
-                        val modeChanged = effectiveFrame.filterMode != lastFilterMode
-                        if (newGraph != lastFilterGraph &&
-                            (modeChanged || echoTransitioned || lastFilterUpdateMs == 0L || nowMs - lastFilterUpdateMs >= 140L)
-                        ) {
-                            lastFilterGraph = newGraph
-                            lastFilterMode = effectiveFrame.filterMode
+                    val nowMs = System.currentTimeMillis()
+                    val modeChanged = outFrame.filterMode != lastFilterMode
+                    if (modeChanged || lastFilterUpdateMs == 0L || nowMs - lastFilterUpdateMs >= 85L) {
+                        val cmds = filterSession.diffCommands(outFrame)
+                        if (cmds.isNotEmpty() || modeChanged) {
                             lastFilterUpdateMs = nowMs
-                            if (newGraph == null) {
-                                sendOutgoingCommand(session, formatMpvCommandJson("af", "clr"))
-                            } else {
-                                sendOutgoingCommand(session, formatMpvCommandJson("af", "set", "lavfi=[$newGraph]"))
-                                if (echoEntered) {
-                                    echoLavfiFrozen = true
-                                }
+                            lastFilterMode = outFrame.filterMode
+                            for (cmd in cmds) {
+                                sendOutgoingCommand(session, formatMpvCommandJson(*cmd.toTypedArray()))
                             }
                         }
                     }
 
                     val targetRate = outFrame.playbackRate.coerceIn(0.2f, 1.5f)
-                    if (abs(targetRate - currentRate) >= 0.015f ||
-                        outFrame.preservePitch != currentPreservePitch
+                    val pitchChanged = outFrame.preservePitch != currentPreservePitch
+                    if (pitchChanged ||
+                        (abs(targetRate - currentRate) >= 0.015f && (lastSpeedUpdateMs == 0L || nowMs - lastSpeedUpdateMs >= 85L))
                     ) {
                         currentRate = targetRate
                         currentPreservePitch = outFrame.preservePitch
+                        lastSpeedUpdateMs = nowMs
                         sendOutgoingCommand(
                             session,
                             formatMpvCommandJson("set_property", "audio-pitch-correction", currentPreservePitch),
@@ -1076,7 +1125,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 sendCommand("set_property", "start", "none")
                 sendCommand("set_property", "speed", 1.0)
                 sendCommand("set_property", "audio-pitch-correction", true)
-                if (activeExtraFilter != null) {
+                if (activeDjFilterSession != null) {
                     applyEqLocked()
                 }
             }
@@ -1092,19 +1141,19 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         BassMeterBus.reset()
         _state.update { it.copy(positionSec = clamped) }
         finishOutgoingCrossfade()
-        val wasFadingIn = fadeInThread != null || fadeInGainFactor < 0.999f || activeExtraFilter != null
+        val wasFadingIn = fadeInThread != null || fadeInGainFactor < 0.999f || activeDjFilterSession != null
         cancelFadeIn()
         fadeInGainFactor = 1f
         commandExecutor.execute {
             if (released.get()) return@execute
             finishOutgoingCrossfade()
-            val shouldRestore = wasFadingIn || fadeInThread != null || fadeInGainFactor < 0.999f || activeExtraFilter != null
+            val shouldRestore = wasFadingIn || fadeInThread != null || fadeInGainFactor < 0.999f || activeDjFilterSession != null
             cancelFadeIn()
             fadeInGainFactor = 1f
             if (writer == null) return@execute
             if (shouldRestore) {
                 applyGainLocked()
-                if (activeExtraFilter != null) {
+                if (activeDjFilterSession != null) {
                     applyEqLocked()
                 }
             }
@@ -1148,7 +1197,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         if (released.get()) return
         commandExecutor.execute {
             if (released.get() || writer == null) return@execute
-            applyEqLocked(activeExtraFilter)
+            applyEqLocked(activeDjFilterSession)
         }
     }
 
@@ -1162,13 +1211,17 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         }
     }
 
-    private fun effectiveGain(factor: Float): Float {
+    private fun effectiveGain(factor: Float, pairedFactor: Float = 0f): Float {
         if (muted) return 0f
-        return (loudness.gainFor(volume) * factor).coerceIn(0f, 2.0f)
+        val safeFactor = if (factor.isFinite()) factor.coerceAtLeast(0f) else 0f
+        val headroom = crossfadePairHeadroom(safeFactor, pairedFactor)
+        return (loudness.gainFor(volume) * safeFactor * headroom).coerceIn(0f, 1.0f)
     }
 
     private fun applyGainLocked() {
-        val gain = effectiveGain(fadeInGainFactor)
+        val outSession = synchronized(outgoingFadeLock) { outgoingFade?.takeIf { !it.cancelled } }
+        val outFactor = outSession?.currentGainFactor ?: 0f
+        val gain = effectiveGain(fadeInGainFactor, outFactor)
         val effectiveMuted = muted || gain <= 0.0001f
         sendCommand("set_property", "volume", 100.0)
         sendCommand("set_property", "mute", effectiveMuted)
@@ -1178,137 +1231,71 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         }
     }
 
-    private fun buildMpvDjLavfi(frame: DjDeckDspFrame, includeEcho: Boolean): String? {
-        val parts = ArrayList<String>(6)
-        val lowCross = (if (frame.lowCrossHz.isFinite()) frame.lowCrossHz else 250f)
-            .coerceIn(80f, 1000f).toInt()
-        val highCross = (if (frame.highCrossHz.isFinite()) frame.highCrossHz else 3200f)
-            .coerceIn((lowCross + 200).toFloat(), 12000f).toInt()
-        val poles = if (frame.filterOrder24Db) 2 else 1
+    private fun v1CrossoverFrame(lowGain: Float, midGain: Float, highGain: Float): DjDeckDspFrame =
+        DjDeckDspFrame(
+            volume = 1f,
+            lowGain = lowGain,
+            midGain = midGain,
+            highGain = highGain,
+            lowCrossHz = DjCrossover.LOW_SPLIT_HZ.toFloat(),
+            highCrossHz = DjCrossover.HIGH_SPLIT_HZ.toFloat(),
+            filterOrder24Db = false,
+            filterMode = DjDeckFilterMode.Bypass,
+            filterCutoffHz = 20f,
+            filterQ = 0.707f,
+            playbackRate = 1f,
+            preservePitch = true,
+            echoWet = 0f,
+            echoFeedback = 0f,
+            echoDelayMs = 320f,
+            limiterMode = DjLimiterMode.Off,
+            limiterCeilingLinear = 1f,
+        )
 
-        // 1. 3-band EQ / Isolator
-        val lowGain = if (frame.lowGain.isFinite()) frame.lowGain else 1f
-        if (lowGain <= 0.02f) {
-            parts.add("highpass=f=$lowCross:p=$poles")
-        } else if (abs(lowGain - 1f) > 0.05f) {
-            val db = quantizeDb(gainToDb(lowGain, -24f, 6f), -24f, 6f)
-            if (abs(db) >= 0.5f) {
-                parts.add(String.format(Locale.US, "bass=f=%d:g=%.1f", lowCross, db))
-            }
-        }
+    private fun buildOutgoingFilterChain(
+        djFilterSession: MpvDjFilterSession,
+        eq: AudioEqSettings,
+    ): String = buildList {
+        add(djFilterSession.buildChain())
+        buildUserEqLavfi(eq)?.let { add("@user_eq:lavfi=[$it]") }
+    }.joinToString(",")
 
-        val midGain = if (frame.midGain.isFinite()) frame.midGain else 1f
-        if (abs(midGain - 1f) > 0.05f) {
-            val midCenter = sqrt(lowCross.toDouble() * highCross.toDouble()).toInt().coerceIn(200, 5000)
-            val db = quantizeDb(gainToDb(midGain, -24f, 6f), -24f, 6f)
-            if (abs(db) >= 0.5f) {
-                parts.add(String.format(Locale.US, "equalizer=f=%d:t=o:w=1.8:g=%.1f", midCenter, db))
-            }
-        }
-
-        val highGain = if (frame.highGain.isFinite()) frame.highGain else 1f
-        if (abs(highGain - 1f) > 0.05f) {
-            val db = quantizeDb(gainToDb(highGain, -24f, 6f), -24f, 6f)
-            if (abs(db) >= 0.5f) {
-                parts.add(String.format(Locale.US, "treble=f=%d:g=%.1f", highCross, db))
-            }
-        }
-
-        // 2. Color FX filter
-        val fc = quantizeHz(frame.filterCutoffHz, 20f, 18000f)
-        when (frame.filterMode) {
-            DjDeckFilterMode.Bypass -> Unit
-            DjDeckFilterMode.HighPass -> if (fc > 35) {
-                parts.add("highpass=f=$fc:p=$poles")
-            }
-            DjDeckFilterMode.LowPass -> if (fc < 16500) {
-                parts.add("lowpass=f=$fc:p=$poles")
-            }
-            DjDeckFilterMode.BandPass -> {
-                val q = (if (frame.filterQ.isFinite()) frame.filterQ else 1.4f).coerceIn(0.5f, 5f)
-                val width = (fc.toFloat() / q).coerceIn(80f, 6000f).toInt()
-                parts.add("bandpass=f=$fc:t=h:w=$width")
-            }
-        }
-
-        // 3. Echo tail (applied once when outgoing enters echo phase)
-        if (includeEcho && frame.echoWet.isFinite() && frame.echoWet > 0.05f) {
-            val wet = frame.echoWet.coerceIn(0.05f, 0.85f)
-            val delayMs = (if (frame.echoDelayMs.isFinite()) frame.echoDelayMs else 320f).coerceIn(80f, 620f).toInt()
-            val fb = (if (frame.echoFeedback.isFinite()) frame.echoFeedback else 0.45f).coerceIn(0.05f, 0.75f)
-            val d1 = delayMs
-            val d2 = (delayMs * 2).coerceAtMost(1800)
-            val d3 = (delayMs * 3).coerceAtMost(2400)
-            val w1 = wet.coerceIn(0.10f, 0.80f)
-            val w2 = (w1 * fb).coerceIn(0.05f, 0.65f)
-            val w3 = (w2 * fb).coerceIn(0.02f, 0.50f)
-            parts.add(String.format(Locale.US, "aecho=0.85:0.88:%d|%d|%d:%.2f|%.2f|%.2f", d1, d2, d3, w1, w2, w3))
-        }
-
-        // 4. Limiter
-        val ceiling = (if (frame.limiterCeilingLinear.isFinite()) frame.limiterCeilingLinear else 1f)
-            .coerceIn(0.5f, 1f)
-        when (frame.limiterMode) {
-            DjLimiterMode.Off -> Unit
-            DjLimiterMode.SoftTanh -> parts.add(String.format(Locale.US, "asoftclip=type=tanh:output=%.2f", ceiling))
-            DjLimiterMode.ClubHard -> {
-                parts.add(String.format(Locale.US, "alimiter=limit=%.2f:level=disabled", ceiling))
-            }
-        }
-
-        return if (parts.isEmpty()) null else parts.joinToString(",")
-    }
-
-    private fun gainToDb(gain: Float, minDb: Float, maxDb: Float): Float {
-        if (!gain.isFinite() || gain <= 0.0001f) return minDb
-        val db = (20.0 * log10(gain.toDouble())).toFloat()
-        return if (db.isFinite()) db.coerceIn(minDb, maxDb) else minDb
-    }
-
-    private fun quantizeHz(hz: Float, minHz: Float = 20f, maxHz: Float = 18000f): Int {
-        val safe = (if (hz.isFinite()) hz else minHz).coerceIn(minHz, maxHz)
-        val step = ln(1.12)
-        val q = exp(round(ln(safe.toDouble()) / step) * step)
-        return q.toInt().coerceIn(minHz.toInt(), maxHz.toInt())
-    }
-
-    private fun quantizeDb(db: Float, minDb: Float = -24f, maxDb: Float = 6f): Float {
-        val safe = (if (db.isFinite()) db else 0f).coerceIn(minDb, maxDb)
-        return (round(safe / 1.5f) * 1.5f).coerceIn(minDb, maxDb)
-    }
-
-    private fun applyEqLocked(extraFilter: String? = null) {
-        activeExtraFilter = extraFilter
-        val eq = eqSettings
+    private fun buildUserEqLavfi(eq: AudioEqSettings): String? {
+        if (!eq.enabled) return null
         val parts = buildList {
-            if (extraFilter != null) {
-                add(extraFilter)
-            }
-            if (eq.enabled) {
-                add(String.format(Locale.US, "volume=%.4f", eq.preamp))
-                for (i in AudioEq.FREQS.indices) {
-                    val g = eq.gains.getOrElse(i) { 0f }
-                    if (kotlin.math.abs(g) >= 0.05f) {
-                        add(String.format(Locale.US, "equalizer=f=%.0f:t=q:w=%.1f:g=%.2f", AudioEq.FREQS[i], AudioEq.Q, g))
-                    }
+            add(String.format(Locale.US, "volume=%.4f", eq.preamp))
+            for (i in AudioEq.FREQS.indices) {
+                val g = eq.gains.getOrElse(i) { 0f }
+                if (kotlin.math.abs(g) >= 0.05f) {
+                    add(String.format(Locale.US, "equalizer=f=%.0f:t=q:w=%.1f:g=%.2f", AudioEq.FREQS[i], AudioEq.Q, g))
                 }
-                add("asoftclip=type=tanh:threshold=0.9:output=1")
             }
+            add("asoftclip=type=tanh:threshold=0.9:output=1")
         }
-        val prefix = parts.joinToString(",")
+        return parts.joinToString(",")
+    }
+
+    private fun applyEqLocked(djFilterSession: MpvDjFilterSession? = null) {
+        activeDjFilterSession = djFilterSession
+        val eq = eqSettings
         val wasBeatCaptureEnabled = beatCaptureEnabled
         beatCaptureEnabled = BassMeterBus.captureEnabled
-        val graph = if (beatCaptureEnabled) {
-            if (prefix.isEmpty()) MPV_BEAT_TAP_FILTER else "$prefix,$MPV_BEAT_TAP_FILTER"
-        } else {
+        if (!beatCaptureEnabled) {
             beatTimeline.reset()
             BassMeterBus.clearPcmTap()
-            prefix
-        }
-        if (!wasBeatCaptureEnabled && beatCaptureEnabled) {
+        } else if (!wasBeatCaptureEnabled) {
             beatResetPending.set(true)
         }
-        if (graph.isEmpty()) sendCommand("af", "clr") else sendCommand("af", "set", "lavfi=[$graph]")
+        val chains = buildList {
+            if (djFilterSession != null) {
+                add(djFilterSession.buildChain())
+            }
+            buildUserEqLavfi(eq)?.let { add("@user_eq:lavfi=[$it]") }
+            if (beatCaptureEnabled) {
+                add("@beat_tap:lavfi=[$MPV_BEAT_TAP_FILTER]")
+            }
+        }
+        if (chains.isEmpty()) sendCommand("af", "clr") else sendCommand("af", "set", chains.joinToString(","))
         wakeBeatPacer()
     }
 
@@ -1319,7 +1306,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         commandExecutor.execute {
             beatFilterUpdateQueued.set(false)
             if (!released.get() && writer != null && beatCaptureEnabled != BassMeterBus.captureEnabled) {
-                applyEqLocked(activeExtraFilter)
+                applyEqLocked(activeDjFilterSession)
             }
         }
     }
@@ -1382,7 +1369,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             "--input-ipc-server=$sock",
         )
         if (isLinux) {
-            cmd.add("--ao=alsa,pipewire,pulse")
+            cmd.add("--ao=pipewire,pulse,alsa")
         }
         val pb = ProcessBuilder(cmd)
         pb.redirectErrorStream(true)
@@ -1820,19 +1807,20 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
     private class ActiveFfmpegStream(
         val process: Process,
         val stream: InputStream,
-    ) {
-        val detached = AtomicBoolean(false)
-    }
+        val pcmReader: FfmpegPcmStreamReader = FfmpegPcmStreamReader(stream, bytesPerFrame = 4),
+    )
 
     private class OutgoingFfmpegDeck(
         val process: Process,
         val stream: InputStream,
+        val pcmReader: FfmpegPcmStreamReader,
         val dsp: DjDspProcessor = DjDspProcessor().apply { prepare(48_000.0, 2) },
     ) {
         private val closed = AtomicBoolean(false)
 
         fun closeAndDestroy() {
             if (!closed.compareAndSet(false, true)) return
+            pcmReader.detached.set(true)
             runCatching { stream.close() }
             runCatching { process.destroy() }
             runCatching { process.destroyForcibly() }
@@ -1961,9 +1949,9 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             closeOutgoingDeckLocked()
             val prev = activeStream
             if (prev != null && prev.process.isAlive && !paused) {
-                prev.detached.set(true)
+                prev.pcmReader.detached.set(true)
                 activeStream = null
-                OutgoingFfmpegDeck(prev.process, prev.stream).also { outgoingDeck = it }
+                OutgoingFfmpegDeck(prev.process, prev.stream, prev.pcmReader).also { outgoingDeck = it }
             } else {
                 null
             }
@@ -2142,7 +2130,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
 
             val info = DataLine.Info(SourceDataLine::class.java, format)
             line = (AudioSystem.getLine(info) as SourceDataLine).apply {
-                open(format, 16_384)
+                open(format, 65_536)
                 if (!paused) start()
             }
             activeLine = line
@@ -2172,6 +2160,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             var currentIncomingGainTrim = incomingGainTrim
             var incomingTrimLatched = incomingTrimPreLatched
 
+            val pcmReader = streamHandle.pcmReader
             while (generation.get() == gen && !released.get()) {
                 pauseLock.withLock {
                     while (paused && generation.get() == gen && !released.get()) {
@@ -2180,8 +2169,10 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                 }
                 if (generation.get() != gen || released.get()) break
 
-                val read = input.read(buffer)
-                if (read <= 0) break
+                val aligned = pcmReader.readActiveAligned(buffer) {
+                    generation.get() != gen || released.get()
+                }
+                if (aligned < 0) break
                 if (generation.get() != gen || released.get()) break
 
                 if (!started) {
@@ -2194,7 +2185,6 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                     }
                 }
 
-                val aligned = read - (read % bytesPerFrame)
                 if (aligned > 0) {
                     val chunkFrames = aligned / bytesPerFrame
                     val curEq = eqSettings
@@ -2206,7 +2196,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                         val mixBytes = mixFrames * bytesPerFrame
                         val deck = activeOutgoing
                         if (deck != null && !outgoingEof && outBuffer != null) {
-                            if (!readFullyOrPad(deck.stream, outBuffer, mixBytes)) {
+                            if (!deck.pcmReader.readOutgoingExactOrPad(outBuffer, mixBytes)) {
                                 outgoingEof = true
                             }
                         } else {
@@ -2262,9 +2252,12 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                                 val sIdx1 = sIdx0 + 1
                                 var l = inF[sIdx0] + (if (deck != null) outF[sIdx0] else 0f)
                                 var r = inF[sIdx1] + (if (deck != null) outF[sIdx1] else 0f)
-                                if (isV2) {
+                                if (isV2 && limMode != DjLimiterMode.Off) {
                                     l = DjDspProcessor.applyLimiter(l, limMode, limCeil)
                                     r = DjDspProcessor.applyLimiter(r, limMode, limCeil)
+                                } else {
+                                    l = AudioEq.softLimit(l)
+                                    r = AudioEq.softLimit(r)
                                 }
                                 bassMeter.processMonoSample(0.5f * (l + r))
                                 if (curEq.enabled) {
@@ -2383,7 +2376,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             }
             runCatching { line?.stop() }
             runCatching { line?.close() }
-            if (streamHandle != null && !streamHandle.detached.get()) {
+            if (streamHandle != null && !streamHandle.pcmReader.detached.get()) {
                 runCatching { streamHandle.stream.close() }
                 runCatching { streamHandle.process.destroyForcibly() }
             }
@@ -2392,19 +2385,6 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                 if (activeStream === streamHandle) activeStream = null
             }
         }
-    }
-
-    private fun readFullyOrPad(stream: InputStream, dst: ByteArray, length: Int): Boolean {
-        var offset = 0
-        while (offset < length) {
-            val n = runCatching { stream.read(dst, offset, length - offset) }.getOrDefault(-1)
-            if (n <= 0) {
-                dst.fill(0, offset, length)
-                return false
-            }
-            offset += n
-        }
-        return true
     }
 
     private fun pcm16LeToFloat(src: ByteArray, dst: FloatArray, byteLength: Int) {
@@ -2500,7 +2480,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             activeStream = null
             cur
         }
-        if (streamHandle != null && !streamHandle.detached.get()) {
+        if (streamHandle != null && !streamHandle.pcmReader.detached.get()) {
             runCatching { streamHandle.stream.close() }
             runCatching { streamHandle.process.destroyForcibly() }
         }
@@ -2609,5 +2589,228 @@ internal class MpvBeatTimeline(
         val effectivePts = anchorPtsSec + elapsedSec + leadSec
         val deltaMs = ((queue.first().ptsSec - effectivePts) * 1000.0).toLong()
         return deltaMs.coerceIn(1L, 12L)
+    }
+}
+
+/**
+ * Persistent labeled mpv `lavfi` filter-chain controller for DJ transitions.
+ * Installs `@dj_lo`, `@dj_mid`, `@dj_hi`, `@dj_hp`, `@dj_lp` once at transition start
+ * and mutates parameters via `af-command` without rebuilding the filter graph.
+ */
+internal class MpvDjFilterSession(
+    initialFrame: DjDeckDspFrame,
+    includeEcho: Boolean = false,
+) {
+    data class Params(
+        val lowDb: Float,
+        val midDb: Float,
+        val highDb: Float,
+        val hpHz: Int,
+        val lpHz: Int,
+    )
+
+    private val lowCrossHz: Int = (if (initialFrame.lowCrossHz.isFinite()) initialFrame.lowCrossHz else 250f)
+        .coerceIn(80f, 1000f).toInt()
+    private val highCrossHz: Int = (if (initialFrame.highCrossHz.isFinite()) initialFrame.highCrossHz else 3200f)
+        .coerceIn((lowCrossHz + 200).toFloat(), 12000f).toInt()
+    private val midCenterHz: Int = sqrt(lowCrossHz.toDouble() * highCrossHz.toDouble()).toInt().coerceIn(200, 5000)
+    private val poles: Int = if (initialFrame.filterOrder24Db) 2 else 1
+
+    private val echoFilter: String? = if (includeEcho && initialFrame.echoWet.isFinite() && initialFrame.echoWet > 0.05f) {
+        val wet = initialFrame.echoWet.coerceIn(0.05f, 0.85f)
+        val delayMs = (if (initialFrame.echoDelayMs.isFinite()) initialFrame.echoDelayMs else 320f).coerceIn(80f, 620f).toInt()
+        val fb = (if (initialFrame.echoFeedback.isFinite()) initialFrame.echoFeedback else 0.45f).coerceIn(0.05f, 0.75f)
+        val d1 = delayMs
+        val d2 = (delayMs * 2).coerceAtMost(1800)
+        val d3 = (delayMs * 3).coerceAtMost(2400)
+        val w1 = wet.coerceIn(0.10f, 0.80f)
+        val w2 = (w1 * fb).coerceIn(0.05f, 0.65f)
+        val w3 = (w2 * fb).coerceIn(0.02f, 0.50f)
+        String.format(Locale.US, "@dj_echo:lavfi=[aecho=0.85:0.88:%d|%d|%d:%.2f|%.2f|%.2f]", d1, d2, d3, w1, w2, w3)
+    } else {
+        null
+    }
+
+    private val limiterFilter: String? = run {
+        val ceiling = (if (initialFrame.limiterCeilingLinear.isFinite()) initialFrame.limiterCeilingLinear else 1f)
+            .coerceIn(0.5f, 1f)
+        when (initialFrame.limiterMode) {
+            DjLimiterMode.Off -> null
+            DjLimiterMode.SoftTanh -> String.format(Locale.US, "@dj_lim:lavfi=[asoftclip=type=tanh:output=%.2f]", ceiling)
+            DjLimiterMode.ClubHard -> String.format(Locale.US, "@dj_lim:lavfi=[alimiter=limit=%.2f:level=disabled]", ceiling)
+        }
+    }
+
+    @Volatile
+    private var lastParams: Params = computeParams(initialFrame)
+
+    fun currentParams(): Params = lastParams
+
+    fun buildChain(): String {
+        val p = lastParams
+        val parts = ArrayList<String>(7)
+        parts.add(String.format(Locale.US, "@dj_lo:lavfi=[bass@dj_lo=f=%d:g=%.1f:t=q:w=0.7]", lowCrossHz, p.lowDb))
+        parts.add(String.format(Locale.US, "@dj_mid:lavfi=[equalizer@dj_mid=f=%d:t=o:w=1.8:g=%.1f]", midCenterHz, p.midDb))
+        parts.add(String.format(Locale.US, "@dj_hi:lavfi=[treble@dj_hi=f=%d:g=%.1f:t=q:w=0.7]", highCrossHz, p.highDb))
+        parts.add(String.format(Locale.US, "@dj_hp:lavfi=[highpass@dj_hp=f=%d:p=%d]", p.hpHz, poles))
+        parts.add(String.format(Locale.US, "@dj_lp:lavfi=[lowpass@dj_lp=f=%d:p=%d]", p.lpHz, poles))
+        if (echoFilter != null) parts.add(echoFilter)
+        if (limiterFilter != null) parts.add(limiterFilter)
+        return parts.joinToString(",")
+    }
+
+    fun diffCommands(frame: DjDeckDspFrame): List<List<String>> {
+        val next = computeParams(frame)
+        val prev = lastParams
+        val cmds = ArrayList<List<String>>(5)
+        if (next.lowDb != prev.lowDb) {
+            cmds.add(listOf("af-command", "dj_lo", "g", String.format(Locale.US, "%.1f", next.lowDb), "bass@dj_lo"))
+        }
+        if (next.midDb != prev.midDb) {
+            cmds.add(listOf("af-command", "dj_mid", "g", String.format(Locale.US, "%.1f", next.midDb), "equalizer@dj_mid"))
+        }
+        if (next.highDb != prev.highDb) {
+            cmds.add(listOf("af-command", "dj_hi", "g", String.format(Locale.US, "%.1f", next.highDb), "treble@dj_hi"))
+        }
+        if (next.hpHz != prev.hpHz) {
+            cmds.add(listOf("af-command", "dj_hp", "f", next.hpHz.toString(), "highpass@dj_hp"))
+        }
+        if (next.lpHz != prev.lpHz) {
+            cmds.add(listOf("af-command", "dj_lp", "f", next.lpHz.toString(), "lowpass@dj_lp"))
+        }
+        lastParams = next
+        return cmds
+    }
+
+    private fun computeParams(frame: DjDeckDspFrame): Params {
+        val lowGain = if (frame.lowGain.isFinite()) frame.lowGain else 1f
+        val lowDb = if (lowGain <= 0.02f) -36f else quantizeDb(gainToDb(lowGain, -36f, 6f), -36f, 6f)
+        val midGain = if (frame.midGain.isFinite()) frame.midGain else 1f
+        val midDb = quantizeDb(gainToDb(midGain, -30f, 6f), -30f, 6f)
+        val highGain = if (frame.highGain.isFinite()) frame.highGain else 1f
+        val highDb = quantizeDb(gainToDb(highGain, -30f, 6f), -30f, 6f)
+
+        val fc = quantizeHz(frame.filterCutoffHz, 20f, 18000f)
+        var hpHz = 20
+        var lpHz = 20000
+        when (frame.filterMode) {
+            DjDeckFilterMode.Bypass -> Unit
+            DjDeckFilterMode.HighPass -> hpHz = fc.coerceIn(20, 18000)
+            DjDeckFilterMode.LowPass -> lpHz = fc.coerceIn(20, 20000)
+            DjDeckFilterMode.BandPass -> {
+                val q = (if (frame.filterQ.isFinite()) frame.filterQ else 1.4f).coerceIn(0.5f, 5f)
+                val halfScale = 1.0 + 0.5 / q.toDouble()
+                hpHz = quantizeHz((fc / halfScale).toFloat(), 20f, 18000f)
+                lpHz = quantizeHz((fc * halfScale).toFloat(), (hpHz + 50).toFloat(), 20000f)
+            }
+        }
+        return Params(lowDb = lowDb, midDb = midDb, highDb = highDb, hpHz = hpHz, lpHz = lpHz)
+    }
+
+    private fun gainToDb(gain: Float, minDb: Float, maxDb: Float): Float {
+        if (!gain.isFinite() || gain <= 0.0001f) return minDb
+        val db = (20.0 * log10(gain.toDouble())).toFloat()
+        return if (db.isFinite()) db.coerceIn(minDb, maxDb) else minDb
+    }
+
+    private fun quantizeHz(hz: Float, minHz: Float = 20f, maxHz: Float = 20000f): Int {
+        val safe = (if (hz.isFinite()) hz else minHz).coerceIn(minHz, maxHz)
+        val step = ln(1.12)
+        val q = exp(round(ln(safe.toDouble()) / step) * step)
+        return q.toInt().coerceIn(minHz.toInt(), maxHz.toInt())
+    }
+
+    private fun quantizeDb(db: Float, minDb: Float = -36f, maxDb: Float = 6f): Float {
+        val safe = (if (db.isFinite()) db else 0f).coerceIn(minDb, maxDb)
+        return (round(safe / 1.5f) * 1.5f).coerceIn(minDb, maxDb)
+    }
+}
+
+/**
+ * Thread-safe PCM frame-aligned reader with carry buffer and atomic handoff across
+ * `FfmpegAudioPlayer` crossfade transitions.
+ */
+internal class FfmpegPcmStreamReader(
+    private val stream: InputStream,
+    private val bytesPerFrame: Int = 4,
+) {
+    private val readLock = Any()
+    private val carryBuf = ByteArray(bytesPerFrame)
+    private var carryLen = 0
+    private var handoffBytes: ByteArray? = null
+    private var handoffOffset = 0
+    val detached = AtomicBoolean(false)
+
+    fun readActiveAligned(
+        buffer: ByteArray,
+        shouldAbort: () -> Boolean,
+    ): Int {
+        synchronized(readLock) {
+            if (detached.get() || shouldAbort()) return -1
+            val carry = carryLen
+            if (carry > 0) {
+                System.arraycopy(carryBuf, 0, buffer, 0, carry)
+            }
+            val read = stream.read(buffer, carry, buffer.size - carry)
+            if (read < 0) {
+                carryLen = 0
+                return -1
+            }
+            val total = carry + read
+            if (detached.get() || shouldAbort()) {
+                if (total > 0) {
+                    handoffBytes = buffer.copyOf(total)
+                    handoffOffset = 0
+                }
+                carryLen = 0
+                return -1
+            }
+            val aligned = total - (total % bytesPerFrame)
+            val remaining = total - aligned
+            if (remaining > 0) {
+                System.arraycopy(buffer, aligned, carryBuf, 0, remaining)
+            }
+            carryLen = remaining
+            return aligned
+        }
+    }
+
+    fun readOutgoingExactOrPad(dst: ByteArray, length: Int): Boolean {
+        synchronized(readLock) {
+            var offset = 0
+            val handoff = handoffBytes
+            if (handoff != null) {
+                val avail = handoff.size - handoffOffset
+                val take = minOf(avail, length - offset)
+                if (take > 0) {
+                    System.arraycopy(handoff, handoffOffset, dst, offset, take)
+                    handoffOffset += take
+                    offset += take
+                }
+                if (handoffOffset >= handoff.size) {
+                    handoffBytes = null
+                    handoffOffset = 0
+                }
+            }
+            if (carryLen > 0 && offset < length) {
+                val take = minOf(carryLen, length - offset)
+                System.arraycopy(carryBuf, 0, dst, offset, take)
+                offset += take
+                val rem = carryLen - take
+                if (rem > 0) {
+                    System.arraycopy(carryBuf, take, carryBuf, 0, rem)
+                }
+                carryLen = rem
+            }
+            while (offset < length) {
+                val n = runCatching { stream.read(dst, offset, length - offset) }.getOrDefault(-1)
+                if (n <= 0) {
+                    dst.fill(0, offset, length)
+                    return false
+                }
+                offset += n
+            }
+            return true
+        }
     }
 }

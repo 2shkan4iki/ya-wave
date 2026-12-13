@@ -2687,6 +2687,8 @@ class AppStore(
         val durSec = (current.durationMs / 1000f).coerceAtLeast(1f)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
+                val waitMs = (crossfadeActiveUntilMs - currentEpochMillis()).coerceIn(0L, 35_000L)
+                if (waitMs > 0L) delay(waitMs)
                 val profile = PlatformTrackAnalyzer.analyzeTrack(
                     trackId = current.id,
                     urlOrPath = resolvedUrl,
@@ -2753,6 +2755,8 @@ class AppStore(
         val durSec = (nextTrack.durationMs / 1000f).coerceAtLeast(1f)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
+                val waitMs = (crossfadeActiveUntilMs - currentEpochMillis()).coerceIn(0L, 35_000L)
+                if (waitMs > 0L) delay(waitMs)
                 val profile = PlatformTrackAnalyzer.analyzeTrack(
                     trackId = nextTrack.id,
                     urlOrPath = resolvedUrl,
