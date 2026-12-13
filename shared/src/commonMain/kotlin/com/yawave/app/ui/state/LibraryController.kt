@@ -82,6 +82,9 @@ internal class LibraryController(
         store.rebuildDownloadedPlaylistsForLikes()
         store.recordWaveFeedback(if (currentlyLiked) "unlike" else "like", track)
         if (persistTrackReaction(track)) return
+        if (desiredLiked) {
+            store.onTrackLikedForAutoDownload(track)
+        }
         if (uid.isNotEmpty()) {
             if (FckCensorService.isVirtualTrack(track.id)) return
             store.scope.launch {
@@ -191,6 +194,7 @@ internal class LibraryController(
     private fun persistTrackReaction(track: Track): Boolean {
         val reactions = store.offlineReactions ?: return false
         val state = store._state.value
+        val desiredLiked = track.id in state.likedTrackIds
         val editGeneration = store.reactionEditGeneration
         store.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -198,7 +202,7 @@ internal class LibraryController(
                     reactions.record(
                         trackId = track.id,
                         trackFullId = track.fullId(),
-                        liked = track.id in state.likedTrackIds,
+                        liked = desiredLiked,
                         disliked = track.id in state.dislikedTrackIds,
                         baseLikedIds = state.likedTrackIds,
                         baseDislikedIds = state.dislikedTrackIds,
@@ -213,6 +217,9 @@ internal class LibraryController(
                     ) }
                     store.rebuildDownloadedPlaylistsForLikes()
                     store.offlineReserve?.offerLikes(snapshot.likedIds)
+                    if (desiredLiked && track.id in snapshot.likedIds) {
+                        store.onTrackLikedForAutoDownload(track)
+                    }
                 }
                 if (!store._state.value.offlineMode && store._state.value.networkAvailable) reactions.sync(store.api)
             } catch (cancelled: CancellationException) {

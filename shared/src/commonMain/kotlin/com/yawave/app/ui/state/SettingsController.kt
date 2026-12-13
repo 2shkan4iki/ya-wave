@@ -331,9 +331,13 @@ internal class SettingsController(
     fun setUncensoredTracks(enabled: Boolean) {
         com.yawave.app.network.FckCensorService.enabled = enabled
         store._state.update { it.copy(uncensoredTracks = enabled) }
+        store.clearPreloadedNext()
         store.persistSettingsNow()
         if (enabled) {
             store.preloadFckCensorCatalog()
+        }
+        if (store._state.value.player.isPlaying) {
+            store.scheduleNextTrackPreload()
         }
     }
 
@@ -505,6 +509,9 @@ internal class SettingsController(
         store._state.update { it.copy(audioQuality = q) }
         store.persistSettingsNow()
         showToast(store.strings.qualityToast(q))
+        if (changed) {
+            store.clearPreloadedNext()
+        }
         if (changed && store.audioPlayer != null) {
             val p = store._state.value.player
             val current = p.currentTrack

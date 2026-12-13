@@ -99,6 +99,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.JsonElement
 
 const val TRAILER_PREVIEW_LIMIT_MS = 30_000L
+private const val PRELOAD_TTL_MS = 12L * 60L * 1000L
 
 class AppStore(
     val api: YaMusicApi,
@@ -234,7 +235,10 @@ class AppStore(
         OfflineReserveRuntime(uid, api, this.scope, offlineWaveStorage,
             canRun = { !released && !_state.value.offlineMode && _state.value.networkAvailable && activeDownloadJobs.isEmpty() && offlineDownloadQueue.isEmpty() },
             isAccountActive = { !released && _state.value.uid == uid },
-            onCatalogChanged = { refreshOfflineDownloads() },
+            onCatalogChanged = {
+                refreshOfflineDownloads()
+                _state.value.player.currentTrack?.id?.let(::maybeSwitchCurrentTrackToOfflineFile)
+            },
             onSettings = { settings -> _state.update { it.copy(offlineWaveSettings = settings) } },
             speedLimitKbps = { _state.value.downloadSpeedLimitKbps },
         )
@@ -277,6 +281,28 @@ class AppStore(
     private var trailerLimitHandledForGen: Long = -1L
     private var sloplessCheckJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private data class PreloadedTrackStream(
+        val trackId: String,
+        val url: String,
+        val formatLabel: String,
+        val expectFlac: Boolean,
+        val isLocal: Boolean,
+        val quality: Int,
+        val uncensoredTracks: Boolean,
+        val offlineMode: Boolean,
+        val resolvedAtMs: Long,
+        val fallbackUrls: List<String> = emptyList(),
+    )
+
+    private var preloadedNext: PreloadedTrackStream? = null
+    private var preloadNextJob: Job? = null
+    private var preloadPendingTrackId: String? = null
+    private var preloadPendingQuality: Int = -1
+    private var preloadPendingUncensored: Boolean = false
+    private var preloadPendingOffline: Boolean = false
+    private var preloadedTriggeredForGen: Long = -1L
+    private val remainingUncensoredUrls = ArrayDeque<String>()
+    private var activeUncensoredUrl: String? = null
     private var currentStreamExpectsFlac: Boolean = false
     private var flacFallbackAttemptedForGen: Long = -1L
     private var pendingSeekSec: Float? = null
@@ -339,6 +365,23 @@ class AppStore(
                 audioPlayer.state.collect(::onAudioStateChanged)
             }
         }
+        scope.launch {
+            _state
+                .map { st ->
+                    val p = st.player
+                    if (p.isWaveQueue && p.isPlaying && !p.trailerMode) {
+                        computeNextIndex(p, reshuffleOnWrap = false)?.let { p.queue.getOrNull(it)?.id }
+                    } else {
+                        null
+                    }
+                }
+                .distinctUntilChanged()
+                .collect { nextId ->
+                    if (nextId != null && preloadedTriggeredForGen == playbackGeneration) {
+                        scheduleNextTrackPreload()
+                    }
+                }
+        }
     }
 
     fun trimMemoryCaches() {
@@ -390,6 +433,9 @@ class AppStore(
         lastCompletedDownloadArtist = ""
         notifyOfflineDownloadBridge(isActive = false, force = true)
         persistSettingsNow()
+        clearPreloadedNext()
+        remainingUncensoredUrls.clear()
+        activeUncensoredUrl = null
         audioPlayer?.stop()
         releasePlaybackFiles()
         scope.cancel()
@@ -1172,6 +1218,7 @@ class AppStore(
             )
         }
         api.offlineMode = targetOffline
+        clearPreloadedNext()
         persistSettingsNow()
         com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
     }
@@ -1187,6 +1234,7 @@ class AppStore(
             )
         }
         api.offlineMode = true
+        clearPreloadedNext()
         offlineReserve?.pause()
         com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
         checkCurrentTrackSlopless()
@@ -1245,6 +1293,9 @@ class AppStore(
             )
         }
         api.offlineMode = nextOffline
+        if (nextOffline != current.offlineMode) {
+            clearPreloadedNext()
+        }
         com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
         if (!nextOffline) {
             offlineReserve?.resume()
@@ -1263,6 +1314,7 @@ class AppStore(
             )
         }
         api.offlineMode = true
+        clearPreloadedNext()
         offlineReserve?.pause()
         com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
         checkCurrentTrackSlopless()
@@ -1534,6 +1586,7 @@ class AppStore(
                     trailerMode = trailerMode,
                     shuffle = shuffleEnabled,
                     lyrics = null,
+                    lyricsLoading = false,
                     similarTracks = emptyList(),
                 ),
             )
@@ -1561,6 +1614,9 @@ class AppStore(
             }
             st.copy(player = p.copy(queue = nextQueue))
         }
+        if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
+            scheduleNextTrackPreload()
+        }
         showToast(strings.trackAddedNext)
     }
 
@@ -1578,6 +1634,9 @@ class AppStore(
                 }
             }
             st.copy(player = p.copy(queue = nextQueue, index = nextIdx))
+        }
+        if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
+            scheduleNextTrackPreload()
         }
         showToast(strings.trackAddedToEnd)
     }
@@ -1602,6 +1661,9 @@ class AppStore(
             }
             st.copy(player = p.copy(queue = nextQueue))
         }
+        if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
+            scheduleNextTrackPreload()
+        }
         showToast(strings.tracksAddedNext)
     }
 
@@ -1620,6 +1682,9 @@ class AppStore(
                 }
             }
             st.copy(player = p.copy(queue = nextQueue, index = nextIdx))
+        }
+        if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
+            scheduleNextTrackPreload()
         }
         showToast(strings.tracksAddedToEnd)
     }
@@ -1650,6 +1715,7 @@ class AppStore(
         sloplessCheckJob?.cancel()
         wavePlayJob?.cancel()
         waveMoreJob?.cancel()
+        clearPreloadedNext()
         stopUnavailablePlayback()
         _state.update {
             it.copy(
@@ -1793,6 +1859,7 @@ class AppStore(
                     positionSec = 0f,
                     formatLabel = "",
                     lyrics = null,
+                    lyricsLoading = false,
                     similarTracks = emptyList(),
                 ),
             )
@@ -1873,6 +1940,9 @@ class AppStore(
             emptyList()
         }
         _state.update { it.copy(player = it.player.copy(shuffle = nextShuffle)) }
+        if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
+            scheduleNextTrackPreload()
+        }
         persistSettingsNow()
     }
 
@@ -1885,6 +1955,9 @@ class AppStore(
                 RepeatMode.One -> RepeatMode.Off
             }
             st.copy(player = st.player.copy(repeatMode = next))
+        }
+        if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
+            scheduleNextTrackPreload()
         }
         persistSettingsNow()
     }
@@ -2072,27 +2145,224 @@ class AppStore(
         }
     }
 
+    internal fun clearPreloadedNext() {
+        preloadNextJob?.cancel()
+        preloadNextJob = null
+        preloadPendingTrackId = null
+        preloadedNext = null
+        audioPlayer?.clearPreload()
+    }
+
+    private fun consumeMatchingPreload(trackId: String): PreloadedTrackStream? {
+        val hit = preloadedNext ?: return null
+        val st = _state.value
+        val fresh = currentEpochMillis() - hit.resolvedAtMs < PRELOAD_TTL_MS
+        if (!fresh ||
+            hit.trackId != trackId ||
+            hit.quality != api.quality ||
+            hit.uncensoredTracks != st.uncensoredTracks ||
+            hit.offlineMode != st.offlineMode
+        ) {
+            return null
+        }
+        preloadedNext = null
+        preloadNextJob?.cancel()
+        preloadNextJob = null
+        preloadPendingTrackId = null
+        return hit
+    }
+
+    internal fun scheduleNextTrackPreload() {
+        val st = _state.value
+        val p = st.player
+        if (released || p.trailerMode || !p.isPlaying || p.currentTrack == null) {
+            clearPreloadedNext()
+            return
+        }
+        val nextIdx = computeNextIndex(p, reshuffleOnWrap = false)
+        val nextTrack = nextIdx?.let { p.queue.getOrNull(it) }
+        if (nextTrack == null || nextTrack.id == p.currentTrack?.id) {
+            clearPreloadedNext()
+            return
+        }
+        val existing = preloadedNext
+        if (existing != null &&
+            existing.trackId == nextTrack.id &&
+            existing.quality == api.quality &&
+            existing.uncensoredTracks == st.uncensoredTracks &&
+            existing.offlineMode == st.offlineMode &&
+            currentEpochMillis() - existing.resolvedAtMs < PRELOAD_TTL_MS
+        ) {
+            return
+        }
+        if (preloadNextJob?.isActive == true &&
+            preloadPendingTrackId == nextTrack.id &&
+            preloadPendingQuality == api.quality &&
+            preloadPendingUncensored == st.uncensoredTracks &&
+            preloadPendingOffline == st.offlineMode
+        ) {
+            return
+        }
+        clearPreloadedNext()
+        preloadPendingTrackId = nextTrack.id
+        preloadPendingQuality = api.quality
+        preloadPendingUncensored = st.uncensoredTracks
+        preloadPendingOffline = st.offlineMode
+        preloadNextJob = scope.launch {
+            delay(250L)
+            val curSt = _state.value
+            val curP = curSt.player
+            if (released || curP.trailerMode || !curP.isPlaying || curP.currentTrack == null) return@launch
+            val curNextIdx = computeNextIndex(curP, reshuffleOnWrap = false)
+            val curNextTrack = curNextIdx?.let { curP.queue.getOrNull(it) }
+            if (curNextTrack?.id != nextTrack.id) return@launch
+
+            val targetQuality = api.quality
+            val targetUncensored = curSt.uncensoredTracks
+            val targetOffline = curSt.offlineMode
+
+            val localReplacement = com.yawave.app.network.LocalAudioReplacements.localAudioPath(nextTrack.id)
+            val resolved: PreloadedTrackStream? = when {
+                localReplacement != null -> PreloadedTrackStream(
+                    trackId = nextTrack.id,
+                    url = localReplacement,
+                    formatLabel = "LOCAL",
+                    expectFlac = false,
+                    isLocal = true,
+                    quality = targetQuality,
+                    uncensoredTracks = targetUncensored,
+                    offlineMode = targetOffline,
+                    resolvedAtMs = currentEpochMillis(),
+                )
+                else -> {
+                    val offlinePath = OfflineMusicStore.localFilePath(nextTrack.id, curSt.uid)
+                    if (offlinePath != null) {
+                        PreloadedTrackStream(
+                            trackId = nextTrack.id,
+                            url = offlinePath,
+                            formatLabel = "OFFLINE",
+                            expectFlac = false,
+                            isLocal = true,
+                            quality = targetQuality,
+                            uncensoredTracks = targetUncensored,
+                            offlineMode = targetOffline,
+                            resolvedAtMs = currentEpochMillis(),
+                        )
+                    } else if (targetOffline || !curSt.networkAvailable) {
+                        null
+                    } else {
+                        val uncensoredUrls = if (targetUncensored) {
+                            runCatching { com.yawave.app.network.FckCensorService.ensureLoaded(api.client) }
+                                .onFailure { if (it is CancellationException) throw it }
+                            com.yawave.app.network.FckCensorService.replacementUrls(nextTrack.id)
+                        } else {
+                            emptyList()
+                        }
+                        if (uncensoredUrls.isNotEmpty()) {
+                            val primary = uncensoredUrls.first()
+                            val isHttp = primary.startsWith("https://", ignoreCase = true) ||
+                                primary.startsWith("http://", ignoreCase = true)
+                            PreloadedTrackStream(
+                                trackId = nextTrack.id,
+                                url = primary,
+                                formatLabel = if (isHttp) "UNCENSORED" else "LOCAL",
+                                expectFlac = false,
+                                isLocal = !isHttp,
+                                quality = targetQuality,
+                                uncensoredTracks = targetUncensored,
+                                offlineMode = targetOffline,
+                                resolvedAtMs = currentEpochMillis(),
+                                fallbackUrls = if (isHttp) {
+                                    uncensoredUrls.drop(1).filter {
+                                        it.startsWith("https://", ignoreCase = true) ||
+                                            it.startsWith("http://", ignoreCase = true)
+                                    }
+                                } else {
+                                    emptyList()
+                                },
+                            )
+                        } else {
+                            val stream = withTimeoutOrNull(10_000L) { api.streamUrl(nextTrack.id) }?.getOrNull()
+                            stream?.let {
+                                PreloadedTrackStream(
+                                    trackId = nextTrack.id,
+                                    url = it.url,
+                                    formatLabel = it.format,
+                                    expectFlac = it.expectsFlac(),
+                                    isLocal = false,
+                                    quality = targetQuality,
+                                    uncensoredTracks = targetUncensored,
+                                    offlineMode = targetOffline,
+                                    resolvedAtMs = currentEpochMillis(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (resolved == null) return@launch
+            val latestSt = _state.value
+            val latestP = latestSt.player
+            if (released || latestP.trailerMode || !latestP.isPlaying || latestP.currentTrack == null) return@launch
+            val latestNextIdx = computeNextIndex(latestP, reshuffleOnWrap = false)
+            val latestNext = latestNextIdx?.let { latestP.queue.getOrNull(it) }
+            if (latestNext?.id != nextTrack.id ||
+                latestSt.offlineMode != resolved.offlineMode ||
+                latestSt.uncensoredTracks != resolved.uncensoredTracks ||
+                api.quality != resolved.quality
+            ) {
+                return@launch
+            }
+            preloadedNext = resolved
+            preloadPendingTrackId = null
+            audioPlayer?.preloadNext(resolved.url, api.userAgent(), resolved.expectFlac)
+        }
+    }
+
     internal fun startTrackPlayback(
         track: Track,
         startPositionSec: Float = 0f,
         crossfadeSec: Float = 0f,
         djMode: Boolean = false,
+        preservePlayState: Boolean = false,
+        preserveFeedbackState: Boolean = false,
     ) {
-        if (!waveController.validateOfflineSelection(track)) return
-        listenedMs = 0L
-        listeningSince = null
+        if (!waveController.validateOfflineSelection(track)) {
+            clearPreloadedNext()
+            return
+        }
+        if (!preserveFeedbackState) {
+            listenedMs = 0L
+            listeningSince = null
+        }
         playbackWatchdog?.cancel()
         expectedAudioInstance = 0L
+        val previousGen = playbackGeneration
         val gen = ++playbackGeneration
+        if (preserveFeedbackState && startedFeedbackGeneration == previousGen) {
+            startedFeedbackGeneration = gen
+        }
+        if (preserveFeedbackState && terminalFeedbackGeneration == previousGen) {
+            terminalFeedbackGeneration = gen
+        }
         trackEndedHandledForGen = -1L
         crossfadeTriggeredForGen = -1L
         trailerLimitHandledForGen = -1L
+        preloadedTriggeredForGen = -1L
         currentStreamExpectsFlac = false
         flacFallbackAttemptedForGen = -1L
+        remainingUncensoredUrls.clear()
+        activeUncensoredUrl = null
         pendingSeekSec = startPositionSec.takeIf { it > 0f }
         streamLoadJob?.cancel()
+        val preloadHit = consumeMatchingPreload(track.id)
+        if (preloadHit == null) {
+            clearPreloadedNext()
+        }
         if (crossfadeSec <= 0f) {
-            audioPlayer?.stop()
+            if (preloadHit == null) {
+                audioPlayer?.stop()
+            }
             releasePlaybackFiles()
         } else {
             activePlaybackFile?.let(outgoingPlaybackFiles::add)
@@ -2107,17 +2377,32 @@ class AppStore(
         lastPlayedAtMs = currentEpochMillis()
         lastPeriodicPersistAtMs = lastPlayedAtMs
         persistSettingsDebounced()
-        if (audioPlayer == null) {
+        if (audioPlayer == null && (!preservePlayState || _state.value.player.isPlaying)) {
             startTicker()
         }
-        checkTrackSlopless(track, gen)
+        if (!preserveFeedbackState) {
+            checkTrackSlopless(track, gen)
+        }
         armPlaybackWatchdog()
+        val stForAutoDl = _state.value
+        if (!stForAutoDl.offlineMode &&
+            stForAutoDl.networkAvailable &&
+            !stForAutoDl.player.trailerMode &&
+            isAutoDownloadEnabled(stForAutoDl) &&
+            isTrackLiked(track.id, stForAutoDl.likedTrackIds) &&
+            !OfflineMusicStore.isDownloaded(track.id, stForAutoDl.uid)
+        ) {
+            enqueueTrackDownload(track, automatic = true, prioritize = true)
+        }
         streamLoadJob = scope.launch {
             val offlinePath = OfflineMusicStore.acquireTrack(track.id, _state.value.uid)
             val localReplacementPath = com.yawave.app.network.LocalAudioReplacements.localAudioPath(track.id)
             if (offlinePath != null && (_state.value.offlineMode ||
                     (_state.value.player.isWaveQueue && _state.value.wave.playbackMode == WavePlaybackMode.Offline) ||
                     localReplacementPath == null)) {
+                if (preloadHit != null && !preloadHit.isLocal) {
+                    audioPlayer?.clearPreload()
+                }
                 activePlaybackFile = offlinePath
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(formatLabel = "OFFLINE")) }
@@ -2142,6 +2427,7 @@ class AppStore(
             }
             offlinePath?.let(OfflineMusicStore::releaseTrack)
             if (_state.value.offlineMode && localReplacementPath == null) {
+                audioPlayer?.clearPreload()
                 if (waveController.playbackUnavailable(track)) return@launch
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(isPlaying = false, formatLabel = "")) }
@@ -2150,29 +2436,19 @@ class AppStore(
                 showToast(strings.loadingError)
                 return@launch
             }
-            val localPath = localReplacementPath
-            val uncensoredUrl = when {
-                localPath != null -> localPath
-                _state.value.uncensoredTracks -> {
-                    runCatching { com.yawave.app.network.FckCensorService.ensureLoaded(api.client) }
-                    com.yawave.app.network.FckCensorService.replacementUrl(track.id)
+            if (localReplacementPath != null) {
+                if (preloadHit != null && !preloadHit.isLocal) {
+                    audioPlayer?.clearPreload()
                 }
-
-                else -> null
-            }
-            if (gen != playbackGeneration) return@launch
-
-            if (uncensoredUrl != null) {
                 if (_state.value.player.currentTrack?.id == track.id) {
-                    val label = if (localPath != null) "LOCAL" else "UNCENSORED"
-                    _state.update { it.copy(player = it.player.copy(formatLabel = label)) }
+                    _state.update { it.copy(player = it.player.copy(formatLabel = "LOCAL")) }
                 }
                 if (audioPlayer != null) {
                     activeAudioGen = gen
                     val shouldPlay = _state.value.player.isPlaying
                     if (crossfadeSec > 0f && shouldPlay) {
                         audioPlayer.crossfadeTo(
-                            url = uncensoredUrl,
+                            url = localReplacementPath,
                             userAgent = api.userAgent(),
                             expectFlac = false,
                             durationSec = crossfadeSec,
@@ -2180,7 +2456,88 @@ class AppStore(
                         )
                     } else {
                         audioPlayer.load(
-                            url = uncensoredUrl,
+                            url = localReplacementPath,
+                            userAgent = api.userAgent(),
+                            autoPlay = shouldPlay,
+                            expectFlac = false,
+                        )
+                    }
+                    expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
+                }
+                return@launch
+            }
+            if (preloadHit != null && !preloadHit.isLocal) {
+                currentStreamExpectsFlac = preloadHit.expectFlac
+                if (preloadHit.formatLabel == "UNCENSORED") {
+                    activeUncensoredUrl = preloadHit.url
+                    remainingUncensoredUrls.addAll(preloadHit.fallbackUrls)
+                }
+                if (_state.value.player.currentTrack?.id == track.id) {
+                    _state.update { it.copy(player = it.player.copy(formatLabel = preloadHit.formatLabel)) }
+                }
+                if (audioPlayer != null) {
+                    activeAudioGen = gen
+                    val shouldPlay = _state.value.player.isPlaying
+                    if (crossfadeSec > 0f && shouldPlay) {
+                        audioPlayer.crossfadeTo(
+                            url = preloadHit.url,
+                            userAgent = api.userAgent(),
+                            expectFlac = preloadHit.expectFlac,
+                            durationSec = crossfadeSec,
+                            djMode = djMode,
+                        )
+                    } else {
+                        audioPlayer.load(
+                            url = preloadHit.url,
+                            userAgent = api.userAgent(),
+                            autoPlay = shouldPlay,
+                            expectFlac = preloadHit.expectFlac,
+                        )
+                    }
+                    expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
+                }
+                return@launch
+            }
+            val uncensoredUrls = if (_state.value.uncensoredTracks) {
+                runCatching { com.yawave.app.network.FckCensorService.ensureLoaded(api.client) }
+                    .onFailure { if (it is CancellationException) throw it }
+                com.yawave.app.network.FckCensorService.replacementUrls(track.id)
+            } else {
+                emptyList()
+            }
+            if (gen != playbackGeneration) return@launch
+
+            if (uncensoredUrls.isNotEmpty()) {
+                val primaryUrl = uncensoredUrls.first()
+                val isHttp = primaryUrl.startsWith("https://", ignoreCase = true) ||
+                    primaryUrl.startsWith("http://", ignoreCase = true)
+                if (isHttp) {
+                    activeUncensoredUrl = primaryUrl
+                    remainingUncensoredUrls.addAll(
+                        uncensoredUrls.drop(1).filter {
+                            it.startsWith("https://", ignoreCase = true) ||
+                                it.startsWith("http://", ignoreCase = true)
+                        },
+                    )
+                }
+                if (_state.value.player.currentTrack?.id == track.id) {
+                    val label = if (isHttp) "UNCENSORED" else "LOCAL"
+                    _state.update { it.copy(player = it.player.copy(formatLabel = label)) }
+                }
+                if (audioPlayer != null) {
+                    activeAudioGen = gen
+                    val shouldPlay = _state.value.player.isPlaying
+                    if (crossfadeSec > 0f && shouldPlay) {
+                        audioPlayer.crossfadeTo(
+                            url = primaryUrl,
+                            userAgent = api.userAgent(),
+                            expectFlac = false,
+                            durationSec = crossfadeSec,
+                            djMode = djMode,
+                        )
+                    } else {
+                        audioPlayer.load(
+                            url = primaryUrl,
                             userAgent = api.userAgent(),
                             autoPlay = shouldPlay,
                             expectFlac = false,
@@ -2316,11 +2673,15 @@ class AppStore(
         when (audio.status) {
             PlaybackStatus.Playing, PlaybackStatus.Paused -> {
                 val isAudioPlaying = audio.status == PlaybackStatus.Playing
+                if (isAudioPlaying && preloadedTriggeredForGen != gen) {
+                    preloadedTriggeredForGen = gen
+                    scheduleNextTrackPreload()
+                }
                 val pending = pendingSeekSec
-                if (pending != null && isAudioPlaying) {
+                if (pending != null) {
                     pendingSeekSec = null
                     audioPlayer?.seekTo(pending)
-                    _state.update { it.copy(player = it.player.copy(isPlaying = true, positionSec = pending)) }
+                    _state.update { it.copy(player = it.player.copy(isPlaying = isAudioPlaying, positionSec = pending)) }
                     return
                 }
                 _state.update { cur ->
@@ -2390,6 +2751,23 @@ class AppStore(
             }
 
             PlaybackStatus.Error -> {
+                if (activeUncensoredUrl?.startsWith(com.yawave.app.network.FckCensorService.KAJITSY_MIRROR_ORIGIN, ignoreCase = true) == true) {
+                    com.yawave.app.network.FckCensorService.reportMirrorFailure()
+                }
+                if (remainingUncensoredUrls.isNotEmpty() && audioPlayer != null) {
+                    val nextUrl = remainingUncensoredUrls.removeFirst()
+                    activeUncensoredUrl = nextUrl
+                    activeAudioGen = gen
+                    trackEndedHandledForGen = -1L
+                    audioPlayer.load(
+                        url = nextUrl,
+                        userAgent = api.userAgent(),
+                        autoPlay = _state.value.player.isPlaying,
+                        expectFlac = false,
+                    )
+                    expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
+                    return
+                }
                 if (waveController.playbackUnavailable(_state.value.player.currentTrack)) return
                 if (currentStreamExpectsFlac && flacFallbackAttemptedForGen != gen) {
                     fallbackFromFlacToMp3(gen)
@@ -2453,6 +2831,9 @@ class AppStore(
         playbackWatchdog?.cancel()
         tickerJob?.cancel()
         updateListenedTime(false)
+        clearPreloadedNext()
+        remainingUncensoredUrls.clear()
+        activeUncensoredUrl = null
         audioPlayer?.stop()
         releasePlaybackFiles()
     }
@@ -2832,7 +3213,7 @@ class AppStore(
         }.getOrNull()
         if (loaded != null) {
             artistBriefCache.remove(artistId)
-            while (artistBriefCache.size >= 24) {
+            while (artistBriefCache.size >= 16) {
                 val oldest = artistBriefCache.keys.firstOrNull() ?: break
                 artistBriefCache.remove(oldest)
             }
@@ -2948,6 +3329,28 @@ class AppStore(
     }
 
     private data class OfflineDownloadRequest(val track: Track, var automatic: Boolean = false)
+
+    private fun isAutoDownloadEnabled(st: AppUiState = _state.value): Boolean =
+        st.autoDownloadListened || st.offlineWaveSettings.autoLikesEnabled
+
+    private fun isTrackLiked(trackId: String, likedIds: Set<String>): Boolean =
+        trackId in likedIds || trackId.substringBefore(':') in likedIds
+
+    internal fun onTrackLikedForAutoDownload(track: Track) {
+        val st = _state.value
+        if (!st.offlineMode &&
+            st.networkAvailable &&
+            !st.player.trailerMode &&
+            isAutoDownloadEnabled(st) &&
+            !OfflineMusicStore.isDownloaded(track.id, st.uid)
+        ) {
+            enqueueTrackDownload(
+                track = track,
+                automatic = true,
+                prioritize = (st.player.currentTrack?.id == track.id),
+            )
+        }
+    }
 
     private fun autoDownloadFinishedTrack() {
         val st = _state.value
@@ -3111,7 +3514,7 @@ class AppStore(
 
     fun downloadTrack(track: Track) = enqueueTrackDownload(track, automatic = false)
 
-    private fun enqueueTrackDownload(track: Track, automatic: Boolean) {
+    private fun enqueueTrackDownload(track: Track, automatic: Boolean, prioritize: Boolean = false) {
         val trackId = track.id
         if (trackId.isBlank()) return
         if (!automatic) markDownloadsManual(setOf(trackId))
@@ -3121,10 +3524,23 @@ class AppStore(
             if (!automatic) showToast(strings.offlineSavedToast)
             return
         }
-        if (trackId in activeDownloadJobs || offlineDownloadQueue.any { it.track.id == trackId }) {
+        if (trackId in activeDownloadJobs) {
             return
         }
-        offlineDownloadQueue.addLast(OfflineDownloadRequest(track, automatic))
+        val existingIdx = offlineDownloadQueue.indexOfFirst { it.track.id == trackId }
+        if (existingIdx >= 0) {
+            if (prioritize && existingIdx > 0) {
+                val existing = offlineDownloadQueue.removeAt(existingIdx)
+                offlineDownloadQueue.addFirst(existing)
+            }
+            return
+        }
+        val req = OfflineDownloadRequest(track, automatic)
+        if (prioritize) {
+            offlineDownloadQueue.addFirst(req)
+        } else {
+            offlineDownloadQueue.addLast(req)
+        }
         offlineBatchHasManualDownloads = offlineBatchHasManualDownloads || !automatic
         offlineBatchTotal++
         pumpOfflineDownloads()
@@ -3181,7 +3597,7 @@ class AppStore(
             while (activeDownloadJobs.size < maxConcurrentDownloads && offlineDownloadQueue.isNotEmpty()) {
                 val request = offlineDownloadQueue.removeFirst()
                 val track = request.track
-                if (request.automatic && (!_state.value.autoDownloadListened || _state.value.offlineMode || !_state.value.networkAvailable)) continue
+                if (request.automatic && (!isAutoDownloadEnabled(_state.value) || _state.value.offlineMode || !_state.value.networkAvailable)) continue
                 if (track.id.isBlank() || track.id in activeDownloadJobs) continue
                 if (OfflineMusicStore.isDownloaded(track.id, _state.value.uid)) {
                     OfflineMusicStore.addOwner(track.id, com.yawave.app.network.OfflineTrackOwner.Manual, _state.value.uid)
@@ -3219,6 +3635,7 @@ class AppStore(
                 lastCompletedDownloadTitle = track.title
                 lastCompletedDownloadArtist = track.artists.ifBlank { track.artistList.joinToString(", ") { it.name } }
                 refreshOfflineDownloads()
+                maybeSwitchCurrentTrackToOfflineFile(track.id)
             } else {
                 val err = res.exceptionOrNull()
                 if (err is CancellationException) {
@@ -3390,12 +3807,42 @@ class AppStore(
         }
     }
 
+    private fun maybeSwitchCurrentTrackToOfflineFile(downloadedTrackId: String) {
+        val st = _state.value
+        val p = st.player
+        val cur = p.currentTrack ?: return
+        if (cur.id != downloadedTrackId || p.trailerMode || activePlaybackFile != null || p.formatLabel == "OFFLINE") return
+        if (com.yawave.app.network.LocalAudioReplacements.localAudioPath(cur.id) != null) return
+        if (!OfflineMusicStore.isDownloaded(cur.id, st.uid)) return
+        val currentPos = audioPlayer?.state?.value?.positionSec?.takeIf { it >= 0f } ?: p.positionSec
+        startTrackPlayback(
+            track = cur,
+            startPositionSec = currentPos,
+            preservePlayState = true,
+            preserveFeedbackState = true,
+        )
+    }
+
     private suspend fun downloadSingleTrackInternal(request: OfflineDownloadRequest): Result<String> = runCatching {
         val track = request.track
-        val stream = api.streamUrl(track.id).getOrThrow()
+        val uncensoredUrls = if (_state.value.uncensoredTracks && com.yawave.app.network.FckCensorService.enabled) {
+            runCatching { com.yawave.app.network.FckCensorService.ensureLoaded(api.client) }
+                .onFailure { if (it is CancellationException) throw it }
+            com.yawave.app.network.FckCensorService.replacementUrls(track.id).filter {
+                it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true)
+            }
+        } else {
+            emptyList()
+        }
+        val (downloadUrls, formatLabel) = if (uncensoredUrls.isNotEmpty()) {
+            uncensoredUrls to "UNCENSORED"
+        } else {
+            val stream = api.streamUrl(track.id).getOrThrow()
+            listOf(stream.url) to stream.format
+        }
         var lastEmittedProgress = -1f
         var lastProgressEmitMs = 0L
-        val bytes = api.fetchBytesStreaming(stream.url) { chunkBytes, totalRead, contentLength ->
+        val bytes = api.fetchBytesStreamingWithFallback(downloadUrls) { chunkBytes, totalRead, contentLength ->
             currentCoroutineContext().ensureActive()
             downloadSpeedLimiter.throttle(chunkBytes) { _state.value.downloadSpeedLimitKbps }
             currentCoroutineContext().ensureActive()
@@ -3423,9 +3870,16 @@ class AppStore(
         }.getOrThrow()
         if (bytes.isEmpty()) error(strings.offlineDownloadFailed)
         val detected = com.yawave.app.audio.detectAudioFormatFromMagic(bytes)
-        val ext = detected?.extension ?: when {
-            stream.format.contains("flac", ignoreCase = true) -> "flac"
-            stream.format.contains("aac", ignoreCase = true) || stream.format.contains(
+        val urlPathExt = downloadUrls.firstOrNull()
+            ?.substringBefore('?')
+            ?.substringBefore('#')
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('.', missingDelimiterValue = "")
+            ?.lowercase()
+            ?.takeIf { it in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus") }
+        val ext = detected?.extension ?: urlPathExt ?: when {
+            formatLabel.contains("flac", ignoreCase = true) -> "flac"
+            formatLabel.contains("aac", ignoreCase = true) || formatLabel.contains(
                 "m4a",
                 ignoreCase = true
             ) -> "m4a"
@@ -3466,7 +3920,7 @@ class AppStore(
         val meta = OfflineTrackMeta.fromTrack(
             track = track,
             fileName = fileName,
-            formatLabel = stream.format.ifBlank { "OFFLINE" },
+            formatLabel = formatLabel.ifBlank { "OFFLINE" },
             sizeBytes = bytes.size.toLong(),
             savedAtMs = currentEpochMillis(),
             isAutoDownloaded = request.automatic,
