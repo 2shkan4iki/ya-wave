@@ -86,10 +86,26 @@ jobs:
       - name: Build Windows release app image
         shell: bash
         run: |
-          ./gradlew :desktopApp:createReleaseDistributable \
+          ./gradlew :desktopApp:createReleaseDistributable :shared:jvmTest \
+            --tests '*DesktopMediaToolsTest' --tests '*WindowsAudioSessionTest' --tests '*WindowsTitleBarTest' \
             -PappVersion="${{ needs.prepare.outputs.version_name }}" \
             -PappVersionCode="${{ needs.prepare.outputs.version_code }}" \
             --no-daemon
+
+      - name: Verify the bundled Windows audio decoder
+        shell: bash
+        run: |
+          set -euo pipefail
+          decoder="desktopApp/build/compose/binaries/main-release/app/YaWave/app/resources/ffmpeg"
+          test -s "$decoder/COPYING.GPLv3"
+          test -s "$decoder/NOTICE.txt"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          "$decoder/ffmpeg.exe" -nostdin -loglevel error -f lavfi -i sine=sample_rate=44100:duration=1 "$tmp/test audio.wav"
+          "$decoder/ffmpeg.exe" -nostdin -loglevel error -i "$tmp/test audio.wav" \
+            -af dynaudnorm=f=150:g=15:p=0.9,aresample=resampler=swr \
+            -f s16le -acodec pcm_s16le -ar 48000 -ac 2 pipe:1 > "$tmp/output.pcm"
+          test "$(wc -c < "$tmp/output.pcm")" -eq 192000
 
       - name: Build Windows EXE installer (Inno Setup)
         shell: pwsh

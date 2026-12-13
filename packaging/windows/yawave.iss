@@ -23,6 +23,10 @@
 #define AppURL "https://github.com/2shkan4iki/ya-wave"
 #define AppExeName "YaWave.exe"
 
+#if !FileExists(SourceDir + "\app\resources\ffmpeg\ffmpeg.exe")
+  #error Windows app image is missing FFmpeg. Rebuild with :desktopApp:createReleaseDistributable.
+#endif
+
 [Setup]
 ; Double opening brace escapes '{' in Inno Setup so the GUID is stable across updates
 AppId={{9D74F2C1-6E3B-4C9A-9F8E-3B2E7A14D8C0}
