@@ -140,7 +140,7 @@ jobs:
           if-no-files-found: error
 
   build-linux:
-    name: Build Linux (AppImage + Arch + DEB + RPM)
+    name: Build Linux (AppImage + Arch + DEB + RPM + Flatpak)
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -151,7 +151,7 @@ jobs:
       - name: Install Linux packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y binutils rpm fakeroot zstd
+          sudo apt-get install -y binutils rpm fakeroot zstd flatpak flatpak-builder
 
       - name: Set up JDK 21 (Zulu)
         uses: actions/setup-java@v4
@@ -164,7 +164,7 @@ jobs:
 
       - name: Build release DEB, RPM and app image
         run: |
-          chmod +x gradlew packaging/linux/build-appimage.sh packaging/linux/build-arch-pkg.sh
+          chmod +x gradlew packaging/linux/build-appimage.sh packaging/linux/build-arch-pkg.sh packaging/linux/build-flatpak.sh
           ./gradlew :desktopApp:packageReleaseDeb :desktopApp:packageReleaseRpm :desktopApp:createReleaseDistributable \
             -PappVersion="${{ needs.prepare.outputs.version_name }}" \
             -PappVersionCode="${{ needs.prepare.outputs.version_code }}" \
@@ -178,6 +178,7 @@ jobs:
 
           ./packaging/linux/build-appimage.sh "$DIST_DIR" "${{ needs.prepare.outputs.safe_version }}" dist/linux
           ./packaging/linux/build-arch-pkg.sh "$DIST_DIR" "${{ needs.prepare.outputs.safe_version }}" dist/linux
+          ./packaging/linux/build-flatpak.sh "$DIST_DIR" "${{ needs.prepare.outputs.safe_version }}" dist/linux
 
           DEB_FILE="$(find desktopApp/build/compose/binaries/main-release/deb -type f -name '*.deb' | head -n1)"
           RPM_FILE="$(find desktopApp/build/compose/binaries/main-release/rpm -type f -name '*.rpm' | head -n1)"
@@ -375,6 +376,8 @@ jobs:
                   key = "linux_deb"
               elif name.endswith(".rpm"):
                   key = "linux_rpm"
+              elif name.endswith(".flatpak"):
+                  key = "linux_flatpak"
               else:
                   key = name
               assets[key] = {
