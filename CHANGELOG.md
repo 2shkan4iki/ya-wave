@@ -7,16 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Desktop
+## [1.0.0-beta.2]
 
-- Closing the window now hides YaWave in the system tray by default and keeps music playing. Closing exits the app if **Keep running in the background** is off or the tray is unavailable.
-- The tray menu lets you play, pause, stop, switch tracks, like or dislike the current track, show the window and exit YaWave.
+### DJ Studio & Playback
 
-### Windows
+- **DJ v2 Engine**: Introduced the new DJ v2 crossover engine with dedicated **DJ Studio** settings, **Auto** and **Manual** modes, full-track dual-analysis planning (JVM, Android, iOS), non-end/non-start cue points, tempo/pitch sync, and live transition curve preview.
+- **Dual-Track Mix Map & Transition Markers**:
+  - Added a dual-track mix map showing outgoing/incoming waveforms, cue windows, BPM, gain trim, and vocal-clash score, colored dynamically using each track's artwork palette.
+  - Added a transition-start marker on playback progress bars (desktop bar, mini player, fullscreen player, mobile fullscreen player, and My Wave capsule).
+- **Smooth Transition Audio Fixes**:
+  - Eliminated transition crackling/distortion on Desktop (`MpvAudioPlayer` now updates persistent labeled `lavfi` filters via `af-command` instead of rebuilding the filter graph mid-fade, prefers `pipewire,pulse,alsa` on Linux, and caps dual-deck headroom; `FfmpegAudioPlayer` preserves unaligned PCM frame bytes with a carry buffer, synchronizes stream handoff, and increases the audio line buffer).
+  - Reduced Android DJ transition jitter/clicks by caching and throttling `Equalizer` IPC and `playbackParams` updates, awaiting `OnSeekCompleteListener` on cue-in, and scaling dual-player headroom.
+  - Smoothed iOS DJ transition exit with a wet/dry DSP ramp, awaited `seekToTime` completion on cue-in, deferred full-track analysis during active crossfades, and capped dual-player headroom.
+- **Gapless Preload & Track Switching**: Added next-track preloading with previous-track RAM eviction, direct `AVPlayer` promotion on iOS, clean outgoing crossfade stop on switch/seek/pause, and stutter-free switching to locally downloaded files.
 
-- Window controls are now part of the app interface, with no separate title bar.
-- Windows x64 builds include FFmpeg for audio and video clips. Offline playback and normalization work with the bundled decoder.
-- The Windows volume mixer shows the YaWave name and icon during playback.
+### Offline Mode, Downloads & Uncensored Tracks
+
+- **Offline Wave & Automatic Reserves**: Added offline My Wave playback powered by the TinyML interpreter, automatic bounded reserves for Wave and Liked tracks, automatic downloading of fully listened tracks, unlimited storage quota option, offline reaction reconciliation, and account-isolated offline storage.
+- **Durable Background Downloads**: Added native background download scheduling (Android WorkManager & iOS `BGProcessingTask`), persistent album/track download queues across relaunches, 2 concurrent non-lossless downloads, resumable `Range` transfers with CDN mirror failover, download progress/completion notifications, and an iOS Dynamic Island / Live Activity download widget.
+- **Uncensored & Local Replacement Fixes**:
+  - OS background reserve workers now respect the `uncensoredTracks` setting without mutating global state.
+  - Downloading tracks with local audio replacements saves the local replacement directly instead of falling back to Yandex streams, and local replacements are no longer shadowed in offline mode.
+  - Toggling **Uncensored tracks** now takes effect for already-downloaded tracks while online while still keeping offline playback working when disconnected.
+  - Allowed adding deleted and `FckCensorData` tracks to Likes and Playlists, and derived missing track colors from artwork.
+
+### Desktop (Linux & Windows)
+
+- **System Tray & Background Mode**: Closing the window now hides YaWave in the system tray by default and keeps music playing (with play/pause/stop, track switching, like/dislike, show window, and exit controls, including localized D-Bus tray menus and Waybar support on Linux). Closing exits the app if **Keep running in the background** is off or the tray is unavailable.
+- **Windows Integration**: Integrated themed window controls directly into the app title area, bundled a checksum-verified FFmpeg decoder for audio/video clips and normalization, and added YaWave name and icon in the Windows Volume Mixer.
+- **Linux Packaging**: Added Flatpak bundle packaging alongside AppImage, Arch `.pkg.tar.zst`, AUR `ya-wave-bin`, `.deb`, and `.rpm` distributions.
+
+### Mobile, UI & Performance
+
+- **Android & iOS Polish**: Added Android audio focus & notification ducking, fixed Wave context pill close button hit target, fixed mobile scroll-to-top, resolved iOS widget/XPC main-thread work, and kept desktop bottom player buttons visible on narrow windows.
+- **Lyrics & Wave**: Retained plain LRCLIB lyrics and preferred higher-quality matches, respected offline mode in LRCLIB requests, made the Wave bottom bar transparent, and fixed Wave beat-pulse updates and video decoder release while minimized.
+- **Memory & Startup Performance**: Shared a single `HttpClient`, bounded image/state/network caches, offloaded download I/O off the main thread, stopped idle animations and disabled beat analysis when unused, tuned JVM G1GC flags, and shrunk desktop/Android release artifacts.
 
 ## [1.0.0-beta.1]
 
