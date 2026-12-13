@@ -145,18 +145,26 @@ private object AndroidProcessRuntime {
 
     fun ensureInitialized(platformName: String) {
         if (initialized) return
-        initialized = true
         api = YaMusicApi()
         audioPlayer = createAudioPlayer()
         storage = createTokenStorage()
         settingsStorage = createAppSettingsStorage()
         val initialSettings = settingsStorage.load()
-        connectivityMonitor = createPlatformConnectivityMonitor()
-        connectivityMonitor.start()
-        screenLockMonitor = createPlatformScreenLockMonitor()
-        screenLockMonitor.start()
         applyInitialNetworkSettings(api, settingsStorage, initialSettings)
-        api.offlineMode = initialSettings.offlineMode
+        connectivityMonitor = createPlatformConnectivityMonitor()
+        screenLockMonitor = createPlatformScreenLockMonitor()
+        assetStore = AssetStore(api.client)
+        authController = AuthController(
+            api = api,
+            storage = storage,
+            platformName = platformName,
+            scope = scope,
+        )
+        initialized = true
+
+        connectivityMonitor.start()
+        screenLockMonitor.start()
+        var initialAssetsLoaded = false
         connectivityJob = scope.launch {
             connectivityMonitor.networkAvailable.collect { available ->
                 currentStore?.updateNetworkAvailability(available)
@@ -164,6 +172,7 @@ private object AndroidProcessRuntime {
                     api.offlineMode = settingsStorage.load().offlineMode
                 }
                 if (available && !api.offlineMode) {
+                    initialAssetsLoaded = true
                     launch { assetStore.loadSprite() }
                     launch { assetStore.loadFonts() }
                 }
@@ -174,15 +183,10 @@ private object AndroidProcessRuntime {
                 currentStore?.updateScreenLocked(locked)
             }
         }
-        assetStore = AssetStore(api.client)
-        authController = AuthController(
-            api = api,
-            storage = storage,
-            platformName = platformName,
-            scope = scope,
-        )
-        scope.launch { assetStore.loadSprite() }
-        scope.launch { assetStore.loadFonts() }
+        if (!initialAssetsLoaded) {
+            scope.launch { assetStore.loadSprite() }
+            scope.launch { assetStore.loadFonts() }
+        }
     }
 
     fun getOrCreateStore(
