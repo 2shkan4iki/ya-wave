@@ -58,6 +58,9 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
             history.removeAt(history.lastIndex)
         }
         history.add(route)
+        while (history.size > MAX_HISTORY) {
+            history.removeAt(0)
+        }
         cursor = history.lastIndex
         return route
     }
@@ -82,6 +85,8 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
     }
 
     companion object {
+        const val MAX_HISTORY = 32
+
         fun routeForTarget(target: String, title: String = ""): AppRoute {
             val t = target.trim()
             return when {

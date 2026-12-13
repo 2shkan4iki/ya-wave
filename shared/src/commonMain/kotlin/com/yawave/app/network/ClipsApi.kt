@@ -93,13 +93,20 @@ class ClipsApi(
         }
     }
 
-    private val urlCache = mutableMapOf<String, String?>()
+    private val urlCache = LinkedHashMap<String, String?>()
 
     suspend fun resolveVideoUrl(api: YaMusicApi, track: Track): String? {
         val cacheKey = track.id.substringBefore(':').ifBlank { track.id }
-        if (cacheKey in urlCache) return urlCache[cacheKey]
+        if (urlCache.containsKey(cacheKey)) {
+            val hit = urlCache.remove(cacheKey)
+            urlCache[cacheKey] = hit
+            return hit
+        }
         val resolved = resolveUncached(api, track)
-        if (urlCache.size >= 256) urlCache.clear()
+        while (urlCache.size >= 64) {
+            val oldest = urlCache.keys.firstOrNull() ?: break
+            urlCache.remove(oldest)
+        }
         urlCache[cacheKey] = resolved
         return resolved
     }

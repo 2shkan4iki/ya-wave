@@ -24,7 +24,7 @@ object SloplessService {
     private const val TRACK_AI_THRESHOLD = 0.5f
     private const val SUCCESS_TTL_MS = 3_600_000L // 1 hour
     private const val ERROR_TTL_MS = 30_000L // 30 seconds
-    private const val MAX_CACHE_ENTRIES = 2000
+    private const val MAX_CACHE_ENTRIES = 500
 
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()

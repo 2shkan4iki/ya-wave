@@ -48,7 +48,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-internal fun <K, V> Map<K, V>.putBounded(key: K, value: V, maxEntries: Int = 8): Map<K, V> {
+internal fun <K, V> Map<K, V>.putBounded(key: K, value: V, maxEntries: Int = 3): Map<K, V> {
     val next = LinkedHashMap<K, V>(size + 1)
     for ((k, v) in this) {
         if (k != key) next[k] = v
@@ -1016,12 +1016,12 @@ internal class PagesController(
                 skeletonId = skeletonId,
                 error = store.strings.loadingError,
             )
-            store._state.update { st -> st.copy(landings = st.landings + (skeletonId to page)) }
+            store._state.update { st -> st.copy(landings = st.landings.putBounded(skeletonId, page, maxEntries = 3)) }
             return
         }
         if ((!forceRefresh && existing?.skeleton != null) || (!forceRefresh && existing?.loading == true)) return
         store._state.update {
-            it.copy(landings = it.landings + (skeletonId to LandingPageUiState(skeletonId = skeletonId, loading = true)))
+            it.copy(landings = it.landings.putBounded(skeletonId, LandingPageUiState(skeletonId = skeletonId, loading = true), maxEntries = 3))
         }
         if (skeletonId == "concerts") {
             store.scope.launch {
@@ -1051,26 +1051,30 @@ internal class PagesController(
                     )
                     store._state.update {
                         it.copy(
-                            landings = it.landings + (
-                                skeletonId to LandingPageUiState(
+                            landings = it.landings.putBounded(
+                                skeletonId,
+                                LandingPageUiState(
                                     skeletonId = skeletonId,
                                     skeleton = skeleton,
                                     blocks = blocks,
                                     loading = false,
-                                )
                                 ),
+                                maxEntries = 3,
+                            ),
                         )
                     }
                 }.onFailure { err ->
                     store._state.update {
                         it.copy(
-                            landings = it.landings + (
-                                skeletonId to LandingPageUiState(
+                            landings = it.landings.putBounded(
+                                skeletonId,
+                                LandingPageUiState(
                                     skeletonId = skeletonId,
                                     loading = false,
                                     error = err.message,
-                                )
                                 ),
+                                maxEntries = 3,
+                            ),
                         )
                     }
                 }
@@ -1096,26 +1100,30 @@ internal class PagesController(
                 store.api.landingBlock("NON_MUSIC_CATEGORY", "/non-music/category/$catId/albums").onSuccess { loaded ->
                     store._state.update {
                         it.copy(
-                            landings = it.landings + (
-                                skeletonId to LandingPageUiState(
+                            landings = it.landings.putBounded(
+                                skeletonId,
+                                LandingPageUiState(
                                     skeletonId = skeletonId,
                                     skeleton = skeleton,
                                     blocks = mapOf(blockId to loaded),
                                     loading = false,
-                                )
                                 ),
+                                maxEntries = 3,
+                            ),
                         )
                     }
                 }.onFailure { err ->
                     store._state.update {
                         it.copy(
-                            landings = it.landings + (
-                                skeletonId to LandingPageUiState(
+                            landings = it.landings.putBounded(
+                                skeletonId,
+                                LandingPageUiState(
                                     skeletonId = skeletonId,
                                     loading = false,
                                     error = err.message,
-                                )
                                 ),
+                                maxEntries = 3,
+                            ),
                         )
                     }
                 }
@@ -1145,15 +1153,17 @@ internal class PagesController(
                 }
                 store._state.update {
                     it.copy(
-                        landings = it.landings + (
-                            skeletonId to LandingPageUiState(
+                        landings = it.landings.putBounded(
+                            skeletonId,
+                            LandingPageUiState(
                                 skeletonId = skeletonId,
                                 skeleton = skeleton,
                                 blocks = initialBlocks,
                                 selectedTab = initialSelectedTab,
                                 loading = false,
-                            )
                             ),
+                            maxEntries = 3,
+                        ),
                     )
                 }
                 val allDefs = skeleton.head + skeleton.tabs.flatMap { tab -> tab.blocks }
@@ -1167,7 +1177,7 @@ internal class PagesController(
                         if (loaded != null) {
                             store._state.update { st ->
                                 val cur = st.landings[skeletonId] ?: return@update st
-                                st.copy(landings = st.landings + (skeletonId to cur.copy(blocks = cur.blocks + (def.id to loaded))))
+                                st.copy(landings = st.landings.putBounded(skeletonId, cur.copy(blocks = cur.blocks + (def.id to loaded)), maxEntries = 3))
                             }
                         }
                     }
@@ -1178,13 +1188,15 @@ internal class PagesController(
                 }
                 store._state.update {
                     it.copy(
-                        landings = it.landings + (
-                            skeletonId to LandingPageUiState(
+                        landings = it.landings.putBounded(
+                            skeletonId,
+                            LandingPageUiState(
                                 skeletonId = skeletonId,
                                 loading = false,
                                 error = err.message,
-                            )
                             ),
+                            maxEntries = 3,
+                        ),
                     )
                 }
             }
@@ -1197,7 +1209,7 @@ internal class PagesController(
         }
         store._state.update { st ->
             val cur = st.landings[skeletonId] ?: return@update st
-            st.copy(landings = st.landings + (skeletonId to cur.copy(selectedTab = tabIndex)))
+            st.copy(landings = st.landings.putBounded(skeletonId, cur.copy(selectedTab = tabIndex), maxEntries = 3))
         }
     }
 

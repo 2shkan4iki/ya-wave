@@ -81,4 +81,18 @@ class AppRouterTest {
         assertFalse(AppRoute.Wave.isSettingsDestination())
         assertFalse(AppRoute.Offline(OfflineSection.Hub).isSettingsDestination())
     }
+
+    @Test
+    fun navigateBoundsHistoryToMaxHistory() {
+        val router = AppRouter(AppRoute.Wave)
+        for (i in 1..60) {
+            router.navigate(AppRoute.Artist("artist-$i"))
+        }
+        assertEquals(AppRoute.Artist("artist-60"), router.current)
+        var backSteps = 0
+        while (router.back() != null) {
+            backSteps++
+        }
+        assertEquals(AppRouter.MAX_HISTORY - 1, backSteps)
+    }
 }

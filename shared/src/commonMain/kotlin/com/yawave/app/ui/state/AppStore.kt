@@ -130,7 +130,7 @@ class AppStore(
     private val initialRestoredTrack: Track? = initialRestoredQueue.getOrNull(initialRestoredIndex)
     private var lastPlayedAtMs: Long = initialSettings.lastPlayedAtMs
     private var lastPeriodicPersistAtMs: Long = 0L
-    private val artistBriefCache = mutableMapOf<String, ArtistFull>()
+    private val artistBriefCache = LinkedHashMap<String, ArtistFull>()
 
     internal val _state = MutableStateFlow(
         AppUiState(
@@ -304,6 +304,31 @@ class AppStore(
             audioObserverJob = scope.launch {
                 audioPlayer.state.collect(::onAudioStateChanged)
             }
+        }
+    }
+
+    fun trimMemoryCaches() {
+        artistBriefCache.clear()
+        _state.update { st ->
+            val activeLandingId = when (val r = st.route) {
+                AppRoute.Trends -> "main"
+                AppRoute.Concerts -> "concerts"
+                AppRoute.NonMusic -> "non_music"
+                is AppRoute.Landing -> r.skeletonId
+                else -> null
+            }
+            val retainedLandings = if (activeLandingId != null) {
+                st.landings[activeLandingId]?.let { mapOf(activeLandingId to it) } ?: emptyMap()
+            } else {
+                emptyMap()
+            }
+            st.copy(
+                landings = retainedLandings,
+                cachedListPages = emptyMap(),
+                cachedArtistPages = emptyMap(),
+                cachedCollectionSections = emptyMap(),
+                cachedArtistFamiliar = emptyMap(),
+            )
         }
     }
 
@@ -1812,7 +1837,7 @@ class AppStore(
         if (_state.value.offlineMode) return
         scope.launch {
             if (!_state.value.offlineMode) {
-                runCatching { com.yawave.app.network.FckCensorService.ensureLoaded() }
+                runCatching { com.yawave.app.network.FckCensorService.ensureLoaded(api.client) }
             }
         }
     }
@@ -1841,6 +1866,7 @@ class AppStore(
                     artistIds = artistIds,
                     mode = mode,
                     thresholdPercent = threshold,
+                    client = api.client,
                 )
             }.getOrDefault(false)
 
@@ -1945,7 +1971,7 @@ class AppStore(
             val uncensoredUrl = when {
                 localPath != null -> localPath
                 _state.value.uncensoredTracks -> {
-                    runCatching { com.yawave.app.network.FckCensorService.ensureLoaded() }
+                    runCatching { com.yawave.app.network.FckCensorService.ensureLoaded(api.client) }
                     com.yawave.app.network.FckCensorService.replacementUrl(track.id)
                 }
 
@@ -2619,7 +2645,11 @@ class AppStore(
             }
         }.getOrNull()
         if (loaded != null) {
-            if (artistBriefCache.size >= 256) artistBriefCache.clear()
+            artistBriefCache.remove(artistId)
+            while (artistBriefCache.size >= 24) {
+                val oldest = artistBriefCache.keys.firstOrNull() ?: break
+                artistBriefCache.remove(oldest)
+            }
             artistBriefCache[artistId] = loaded
         }
         return loaded

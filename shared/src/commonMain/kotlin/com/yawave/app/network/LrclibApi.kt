@@ -25,7 +25,7 @@ class LrclibApi(
         const val MIRROR_API_BASE = "https://censor.kajitsy.xyz/lrclib"
         const val API_BASE = "https://lrclib.net/api"
         val API_BASES: List<String> = listOf(MIRROR_API_BASE, API_BASE)
-        const val MAX_CACHE_ENTRIES = 1000
+        const val MAX_CACHE_ENTRIES = 64
         const val REQUEST_TIMEOUT_MS = 3_500L
         const val USER_AGENT = "YaWave/1.0"
     }
@@ -45,7 +45,7 @@ class LrclibApi(
 
     private data class CachedLyrics(val synced: String?, val plain: String?)
 
-    private val cache = mutableMapOf<String, CachedLyrics>()
+    private val cache = LinkedHashMap<String, CachedLyrics>()
 
     private fun nonEmpty(s: String?): String? = s?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -165,7 +165,11 @@ class LrclibApi(
         if (cleanTitle.isEmpty()) return null
 
         val cacheKey = trackId.ifEmpty { "${cleanArtists.lowercase()}::${cleanTitle.lowercase()}" }
-        cache[cacheKey]?.let { hit -> return toLyrics(hit.synced, hit.plain) }
+        cache[cacheKey]?.let { hit ->
+            cache.remove(cacheKey)
+            cache[cacheKey] = hit
+            return toLyrics(hit.synced, hit.plain)
+        }
         if (!enabled) return null
 
         val primaryArtist = cleanArtists.substringBefore(',').trim()
@@ -199,9 +203,10 @@ class LrclibApi(
             synced = synced,
             plain = if (synced == null) nonEmpty(found?.plainLyrics) else null,
         )
-        if (cache.size >= MAX_CACHE_ENTRIES) {
-            val keys = cache.keys.take(cache.size / 4)
-            keys.forEach(cache::remove)
+        cache.remove(cacheKey)
+        while (cache.size >= MAX_CACHE_ENTRIES) {
+            val oldest = cache.keys.firstOrNull() ?: break
+            cache.remove(oldest)
         }
         cache[cacheKey] = entry
         return toLyrics(entry.synced, entry.plain)

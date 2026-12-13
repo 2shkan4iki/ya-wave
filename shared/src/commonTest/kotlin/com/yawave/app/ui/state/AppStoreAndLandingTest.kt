@@ -852,4 +852,36 @@ class AppStoreAndLandingTest {
         api.close()
         fallbackApi.close()
     }
+
+    @Test
+    fun trimMemoryCachesClearsInactivePagesAndPreservesActivePlayback() = runTest {
+        val api = mockApi()
+        val store = AppStore(api = api, scope = backgroundScope)
+        val activeTrack = Track(id = "t1", title = "Active", artists = "Artist", durationMs = 180_000L)
+        store._state.value = store._state.value.copy(
+            route = AppRoute.Trends,
+            player = PlayerUiState(queue = listOf(activeTrack), index = 0, isPlaying = true),
+            landings = mapOf(
+                "main" to LandingPageUiState(skeletonId = "main"),
+                "concerts" to LandingPageUiState(skeletonId = "concerts"),
+            ),
+            cachedListPages = mapOf("likes" to ListPageUiState(target = "likes", title = "Likes")),
+            cachedArtistPages = mapOf("a1" to ArtistPageUiState(id = "a1")),
+            cachedCollectionSections = mapOf("sec" to CollectionSectionUiState(block = "sec")),
+            cachedArtistFamiliar = mapOf("a1" to ArtistFamiliarUiState(artistId = "a1")),
+        )
+
+        store.trimMemoryCaches()
+
+        val after = store.state.value
+        assertEquals(AppRoute.Trends, after.route)
+        assertEquals(listOf(activeTrack), after.player.queue)
+        assertTrue(after.player.isPlaying)
+        assertEquals(setOf("main"), after.landings.keys)
+        assertTrue(after.cachedListPages.isEmpty())
+        assertTrue(after.cachedArtistPages.isEmpty())
+        assertTrue(after.cachedCollectionSections.isEmpty())
+        assertTrue(after.cachedArtistFamiliar.isEmpty())
+        api.close()
+    }
 }
