@@ -1,8 +1,20 @@
 package com.yawave.app.ui.shell
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPlacement
 import com.yawave.app.ui.screens.computeWaveDesktopLayout
+import com.yawave.app.ui.theme.YaWaveTheme
+import org.jetbrains.skia.Bitmap
 import java.awt.Insets
 import java.awt.Rectangle
 import kotlin.test.Test
@@ -11,6 +23,60 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class WindowsTitleBarTest {
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun captionButtonsBlendIntoTheHeaderAndRespondThroughTheTopRightCorner() {
+        val header = Color(0xFF203040)
+        val maximized = mutableStateOf(false)
+        var minimized = false
+        var closed = false
+        val scene = ImageComposeScene(width = 3 * 46, height = 32) {
+            YaWaveTheme {
+                Box(Modifier.background(header)) {
+                    WindowsCaptionButtons(
+                        maximized = maximized.value,
+                        onMinimize = { minimized = true },
+                        onToggleMaximize = { maximized.value = !maximized.value },
+                        onClose = { closed = true },
+                    )
+                }
+            }
+        }
+        fun click(position: Offset) {
+            scene.sendPointerEvent(PointerEventType.Press, position)
+            scene.sendPointerEvent(PointerEventType.Release, position)
+            scene.render().close()
+        }
+        try {
+            scene.render().use { image ->
+                Bitmap.makeFromImage(image).use { idle ->
+                    for (x in listOf(23, 69, 115)) assertEquals(header.toArgb(), idle.getColor(x, 8))
+                }
+            }
+            click(Offset(23f, 16f))
+            assertTrue(minimized)
+            click(Offset(69f, 16f))
+            assertTrue(maximized.value)
+            click(Offset(69f, 16f))
+            assertFalse(maximized.value)
+
+            val corner = Offset(137f, 0f)
+            scene.sendPointerEvent(PointerEventType.Move, corner)
+            scene.render().use { image ->
+                Bitmap.makeFromImage(image).use { hovered ->
+                    val color = Color(hovered.getColor(137, 0))
+                    assertTrue(color.red > 0.6f && color.green < 0.4f && color.blue < 0.4f)
+                    assertEquals(color.toArgb(), hovered.getColor(92, 31))
+                    assertEquals(header.toArgb(), hovered.getColor(91, 31))
+                }
+            }
+            click(corner)
+            assertTrue(closed)
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test
     fun onlyWindowsReplacesSystemDecorations() {
         assertTrue(usesIntegratedTitleBar("Windows 11"))
