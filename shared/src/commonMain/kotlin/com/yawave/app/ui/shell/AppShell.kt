@@ -189,6 +189,7 @@ fun AppShell(
         }
     }
 
+    @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val ownPlaylists = remember(state.userPlaylists, state.collection.data, state.uid) {
         (state.userPlaylists + state.collection.data?.playlistTabs.orEmpty().flatMap { it.second })

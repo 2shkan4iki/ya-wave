@@ -30,16 +30,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -900,6 +906,23 @@ fun YaTextField(
     }
 
     val shape = RoundedCornerShape(100.dp)
+    val textFieldState = rememberTextFieldState(value)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestValue by rememberUpdatedState(value)
+
+    LaunchedEffect(value) {
+        if (textFieldState.text.toString() != value) {
+            textFieldState.setTextAndPlaceCursorAtEnd(value)
+        }
+    }
+
+    LaunchedEffect(textFieldState) {
+        snapshotFlow { textFieldState.text.toString() }.collect { currentText ->
+            if (currentText != latestValue) {
+                latestOnValueChange(currentText)
+            }
+        }
+    }
 
     Row(
         modifier = modifier
@@ -981,9 +1004,8 @@ fun YaTextField(
             }
 
             BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
+                state = textFieldState,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 textStyle = TextStyle(
                     color = colors.controlsColorPrimaryTextEnabledVariant,
                     fontSize = typo.fontSizeLabelM,

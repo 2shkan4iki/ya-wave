@@ -168,6 +168,7 @@ private class HighQualitySkiaDecoder(
                 dstWidth = dst.first,
                 dstHeight = dst.second,
                 scale = options.scale,
+                maxSize = options.maxBitmapSize,
             )
             if (options.precision == Precision.INEXACT) {
                 multiplier = multiplier.coerceAtMost(1.0)

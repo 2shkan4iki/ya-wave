@@ -224,7 +224,6 @@ fun AppUpdateNotificationBanner(
         is UpdateUiState.Downloading -> "v${updateState.info.version}"
         is UpdateUiState.Downloaded -> strings.updateDownloadedTo(updateState.path)
         is UpdateUiState.PermissionRequired -> strings.updatePermissionRequired
-        else -> ""
     }
     val isActionable = updateState is UpdateUiState.Available ||
         updateState is UpdateUiState.PermissionRequired ||

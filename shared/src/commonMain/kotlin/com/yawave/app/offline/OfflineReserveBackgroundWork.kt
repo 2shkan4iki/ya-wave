@@ -61,7 +61,7 @@ internal suspend fun runOfflineReserveBackgroundWork(
         // must never turn it off while restoring its own client.
         api.quality = settings.audioQuality
         api.setLang(settings.lang)
-        session.accountStatus?.plus?.let { api.setHasPlus(it.hasPlus) }
+        session.accountStatus.plus?.let { api.setHasPlus(it.hasPlus) }
         if (settings.bypass451) {
             when (settings.parsedBypass451Mode()) {
                 Bypass451Mode.BuiltIn -> api.setBypass451(true)

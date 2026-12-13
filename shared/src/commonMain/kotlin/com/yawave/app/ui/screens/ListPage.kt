@@ -223,6 +223,7 @@ fun ListPage(
             }
             .distinctBy { it.kind }
     }
+    @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     var menuOpen by remember(page.target) { mutableStateOf(false) }
 

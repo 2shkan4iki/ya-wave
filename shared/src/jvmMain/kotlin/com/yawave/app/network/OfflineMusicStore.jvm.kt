@@ -144,7 +144,6 @@ actual object OfflineMusicStore {
             leases.remove(path)
             if (pendingDeletion.remove(path)) runCatching { Files.deleteIfExists(Paths.get(path)) }
         }
-        Unit
     }
 
     private fun deleteWhenUnused(path: Path) {

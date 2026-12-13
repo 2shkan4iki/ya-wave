@@ -15,9 +15,12 @@ import java.nio.file.Path
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.DataLine
@@ -86,7 +89,8 @@ internal class MpvAudioPlayer : AudioPlayer {
     private val released = AtomicBoolean(false)
     private val beatResetPending = AtomicBoolean(false)
     private val beatTimeline = MpvBeatTimeline(leadSec = VISUAL_SYNC_LEAD_SEC)
-    private val beatPacerLock = Object()
+    private val beatPacerLock = ReentrantLock()
+    private val beatPacerCondition = beatPacerLock.newCondition()
     private val beatFilterUpdateQueued = AtomicBoolean(false)
     @Volatile
     private var beatCaptureEnabled = false
@@ -162,11 +166,11 @@ internal class MpvAudioPlayer : AudioPlayer {
         runCatching { Runtime.getRuntime().addShutdownHook(shutdownHook) }
         Thread({
             while (!released.get()) {
-                synchronized(beatPacerLock) {
+                beatPacerLock.withLock {
                     val active = beatCaptureEnabled && BassMeterBus.captureEnabled &&
                         desiredPlaying && !mpvPaused && !awaitingFileLoaded
                     if (!released.get() && !active) {
-                        runCatching { beatPacerLock.wait() }
+                        runCatching { beatPacerCondition.await() }
                     } else if (!released.get()) {
                         val nowNanos = System.nanoTime()
                         val dueTarget = beatTimeline.pollDueTarget(nowNanos)
@@ -174,7 +178,7 @@ internal class MpvAudioPlayer : AudioPlayer {
                             BassMeterBus.publishTargetEnergy(dueTarget)
                         }
                         val waitMs = beatTimeline.millisUntilNext(nowNanos).coerceIn(1L, 12L)
-                        runCatching { beatPacerLock.wait(waitMs) }
+                        runCatching { beatPacerCondition.await(waitMs, TimeUnit.MILLISECONDS) }
                     }
                 }
             }
@@ -185,8 +189,8 @@ internal class MpvAudioPlayer : AudioPlayer {
     }
 
     private fun wakeBeatPacer() {
-        synchronized(beatPacerLock) {
-            beatPacerLock.notifyAll()
+        beatPacerLock.withLock {
+            beatPacerCondition.signalAll()
         }
     }
 
@@ -1020,7 +1024,8 @@ internal class FfmpegAudioPlayer : AudioPlayer {
 
     private val generation = AtomicLong(0L)
     private val released = AtomicBoolean(false)
-    private val pauseLock = Object()
+    private val pauseLock = ReentrantLock()
+    private val pauseCondition = pauseLock.newCondition()
 
     @Volatile
     private var paused = false
@@ -1084,17 +1089,17 @@ internal class FfmpegAudioPlayer : AudioPlayer {
             startStream(currentUrl, currentUserAgent, startSec = 0f, autoPlay = true)
             return
         }
-        synchronized(pauseLock) {
+        pauseLock.withLock {
             paused = false
             activeLine?.start()
-            pauseLock.notifyAll()
+            pauseCondition.signalAll()
         }
         _state.update { if (it.status == PlaybackStatus.Paused) it.copy(status = PlaybackStatus.Playing) else it }
     }
 
     override fun pause() {
         if (released.get()) return
-        synchronized(pauseLock) {
+        pauseLock.withLock {
             paused = true
             activeLine?.stop()
         }
@@ -1231,9 +1236,9 @@ internal class FfmpegAudioPlayer : AudioPlayer {
             var lastPosEmit = 0L
 
             while (generation.get() == gen && !released.get()) {
-                synchronized(pauseLock) {
+                pauseLock.withLock {
                     while (paused && generation.get() == gen && !released.get()) {
-                        pauseLock.wait(200L)
+                        pauseCondition.await(200L, TimeUnit.MILLISECONDS)
                     }
                 }
                 if (generation.get() != gen || released.get()) break
@@ -1351,8 +1356,8 @@ internal class FfmpegAudioPlayer : AudioPlayer {
 
     private fun teardownActive() {
         BassMeterBus.reset()
-        synchronized(pauseLock) {
-            pauseLock.notifyAll()
+        pauseLock.withLock {
+            pauseCondition.signalAll()
         }
         runCatching { activeLine?.stop() }
         runCatching { activeLine?.flush() }

@@ -33,10 +33,8 @@ class PlatformOfflineReserveCatalog(private val uid: String) : OfflineReserveCat
     override fun isDownloaded(trackId: String): Boolean = OfflineMusicStore.isDownloaded(trackId, uid)
     override fun addOwner(trackId: String, owner: OfflineTrackOwner): Boolean = OfflineMusicStore.addOwner(trackId, owner, uid)
     override fun removeAutomaticOwners(trackId: String): Boolean = OfflineMusicStore.removeAutomaticOwners(trackId, uid)
-    override fun importDownload(download: OfflineReserveDownload): Result<Unit> = runCatching {
-        OfflineMusicStore.importTrack(download.meta, download.stagedFilePath).getOrThrow()
-        Unit
-    }
+    override fun importDownload(download: OfflineReserveDownload): Result<Unit> =
+        OfflineMusicStore.importTrack(download.meta, download.stagedFilePath).map { }
     override fun discardStaged(path: String) = deleteOfflineReserveStagedFile(path)
 }
 

@@ -92,6 +92,7 @@ fun ArtistPage(
     val page = state.artistPage
     val artist = page.data
     val listState = rememberLazyListState()
+    @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val platformShare = com.yawave.app.ui.shell.rememberPlatformShare()
     val uriHandler = LocalUriHandler.current
