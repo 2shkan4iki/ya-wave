@@ -17,6 +17,14 @@ An unofficial cross-platform Yandex Music client built with Kotlin Multiplatform
 - Localized UI, onboarding
 - Built-in update check and download
 
+### Desktop window and system tray
+
+On Windows, the minimize, maximize, restore and close buttons are built into YaWave’s interface. Drag the top of the window to move it. Double-click to maximize or restore it.
+
+By default, closing the window hides YaWave in the system tray and keeps music playing. Click the tray icon to show the window. The tray menu lets you play, pause, stop, skip to the previous or next track, like or dislike the current track, show the window or **Exit** YaWave.
+
+To quit when you close the window, turn off **Settings → Keep running in the background**. Closing the window also quits YaWave if the system tray is unavailable.
+
 ## Tech stack
 
 - Kotlin 2.4, Compose Multiplatform 1.13

@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Desktop
+
+- Closing the window now hides YaWave in the system tray by default and keeps music playing. Closing exits the app if **Keep running in the background** is off or the tray is unavailable.
+- The tray menu lets you play, pause, stop, switch tracks, like or dislike the current track, show the window and exit YaWave.
+
 ### Windows
 
-- The native title bar follows the app theme. Windows 11 also uses the app's caption colors and accent border.
+- Window controls are now part of the app interface, with no separate title bar.
 - Windows x64 builds include FFmpeg for audio and video clips. Offline playback and normalization work with the bundled decoder.
 - The Windows volume mixer shows the YaWave name and icon during playback.
 
