@@ -20,6 +20,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.model.Named
@@ -31,11 +34,13 @@ import com.yawave.app.ui.assets.SpriteSheet
 import com.yawave.app.ui.components.CardTile
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.TrackRow
+import com.yawave.app.ui.i18n.RuStrings
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -46,6 +51,16 @@ class DesktopShellLayoutTest {
         PlatformAssetStorage.readFromLocalBundle("app/icons/sprite.svg")
             ?.decodeToString()
             ?.let(::SpriteSheet)
+
+    private fun semanticsNodes(scene: ImageComposeScene): List<SemanticsNode> {
+        fun descendants(node: SemanticsNode): Sequence<SemanticsNode> = sequence {
+            yield(node)
+            node.children.forEach { yieldAll(descendants(it)) }
+        }
+        return scene.semanticsOwners.asSequence()
+            .flatMap { descendants(it.unmergedRootSemanticsNode) }
+            .toList()
+    }
 
     private fun samplePlayer(formatLabel: String = "FLAC"): PlayerUiState = PlayerUiState(
         queue = listOf(
@@ -155,6 +170,11 @@ class DesktopShellLayoutTest {
             assertEquals(80f, player.height, 0.5f)
             assertEquals(12f, player.top - content.bottom, 0.5f)
             assertEquals(1080f - 12f, player.bottom, 0.5f)
+
+            val hasFormatBadge = semanticsNodes(scene).any { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.contains("FLAC") } == true
+            }
+            assertFalse(hasFormatBadge, "Audio quality badge (FLAC) must not be displayed in DesktopPlayerBar")
         } finally {
             scene.close()
         }
@@ -164,7 +184,8 @@ class DesktopShellLayoutTest {
     fun desktopShellRendersCleanlyAtNarrowDesktop680x600AndCollapsedLightTheme() {
         val sprite = loadRealSprite()
 
-        // Narrow desktop (680x600, expanded sidebar -> 456dp ultra-compact player bar)
+        // Narrow desktop (680x600, expanded sidebar -> 456dp tight player bar)
+        var narrowBarBounds: Rect? = null
         val narrowScene = ImageComposeScene(width = 680, height = 600, density = Density(1f)) {
             YaWaveTheme(dark = true) {
                 CompositionLocalProvider(LocalSpriteSheet provides sprite) {
@@ -210,7 +231,9 @@ class DesktopShellLayoutTest {
                                 onOpenFullscreen = {},
                                 onOpenTrackMenu = {},
                                 onArtistClick = {},
-                                modifier = Modifier.padding(start = 8.dp, end = 12.dp, bottom = 12.dp),
+                                modifier = Modifier
+                                    .padding(start = 8.dp, end = 12.dp, bottom = 12.dp)
+                                    .onGloballyPositioned { narrowBarBounds = it.boundsInRoot() },
                             )
                         }
                     }
@@ -221,6 +244,39 @@ class DesktopShellLayoutTest {
             val img = narrowScene.render()
             assertEquals(680, img.width)
             assertEquals(600, img.height)
+
+            val bar = assertNotNull(narrowBarBounds)
+            val nodes = semanticsNodes(narrowScene)
+            val expectedDescriptions = listOf(
+                RuStrings.dislike,
+                RuStrings.shuffle,
+                RuStrings.previous,
+                RuStrings.pause,
+                RuStrings.next,
+                RuStrings.repeat,
+                RuStrings.like,
+                RuStrings.lyrics,
+                RuStrings.queue,
+                RuStrings.soundSettings,
+                RuStrings.volume,
+            )
+            for (desc in expectedDescriptions) {
+                val node = assertNotNull(
+                    nodes.firstOrNull { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf(desc) },
+                    "Button '$desc' must remain rendered at 680x600",
+                )
+                val b = node.boundsInRoot
+                assertTrue(b.width > 0f && b.height > 0f, "Button '$desc' must have positive size, got $b")
+                assertTrue(
+                    b.left >= bar.left - 0.5f && b.right <= bar.right + 0.5f &&
+                        b.top >= bar.top - 0.5f && b.bottom <= bar.bottom + 0.5f,
+                    "Button '$desc' ($b) must fit within PlayerBar bounds ($bar)",
+                )
+            }
+            val hasFormatBadge = nodes.any { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.contains("FLAC") } == true
+            }
+            assertFalse(hasFormatBadge, "Audio quality badge (FLAC) must not be displayed at 680x600")
         } finally {
             narrowScene.close()
         }

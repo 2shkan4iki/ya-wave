@@ -235,19 +235,46 @@ fun DesktopPlayerBar(
             .hoverable(barInteraction),
     ) {
         val barWidthPx = with(density) { maxWidth.toPx() }
-        val compactBar = maxWidth < 680.dp
-        val ultraCompactBar = maxWidth < 540.dp
-        val showFormatBadge = player.formatLabel.isNotEmpty() && maxWidth >= 780.dp
+        val compactBar = maxWidth < 720.dp
+        val tightBar = maxWidth < 560.dp
 
         val centerGap = when {
-            ultraCompactBar -> 2.dp
-            compactBar -> 6.dp
+            tightBar -> 1.dp
+            compactBar -> 4.dp
             else -> 16.dp
         }
-        val rightGap = if (compactBar) 2.dp else 8.dp
-        val actionBtnSize = if (ultraCompactBar) 32.dp else 40.dp
-        val rightBtnSize = if (ultraCompactBar) 32.dp else 36.dp
-        val playerIconSize = 24.dp
+        val prevNextGap = if (tightBar) 1.dp else 4.dp
+        val rightGap = when {
+            tightBar -> 1.dp
+            compactBar -> 2.dp
+            else -> 8.dp
+        }
+        val actionBtnSize = when {
+            tightBar -> 26.dp
+            compactBar -> 32.dp
+            else -> 40.dp
+        }
+        val playBtnSize = if (tightBar) 34.dp else 40.dp
+        val rightBtnSize = when {
+            tightBar -> 26.dp
+            compactBar -> 32.dp
+            else -> 36.dp
+        }
+        val playerIconSize = when {
+            tightBar -> 16.dp
+            compactBar -> 20.dp
+            else -> 24.dp
+        }
+        val prevNextIconSize = when {
+            tightBar -> 16.dp
+            compactBar -> 20.dp
+            else -> 22.dp
+        }
+        val coverSize = when {
+            tightBar -> 38.dp
+            compactBar -> 44.dp
+            else -> 52.dp
+        }
         val railActive = seekHovered || hoverProgress != null || dragProgress != null
 
         Box(
@@ -273,28 +300,28 @@ fun DesktopPlayerBar(
                 .fillMaxWidth()
                 .fillMaxHeight()
                 .clickable(interactionSource = barClickInteraction, indication = null, enabled = track != null, onClick = onOpenFullscreen)
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = if (tightBar) 4.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Left: 64dp cover + title + version + explicit + ... + artists
+            // Left: cover + title + version + explicit + ... + artists
             Row(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CoverImage(
                     url = track?.cover,
-                    size = if (ultraCompactBar) 52.dp else 64.dp,
+                    size = coverSize,
                     cornerRadius = sizes.radiusSizeS,
                     requestPx = 200,
                     modifier = Modifier
                         .then(if (track != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
                         .clickable(enabled = track != null, onClick = onOpenFullscreen),
                 )
-                Spacer(Modifier.width(if (ultraCompactBar) 8.dp else 12.dp))
+                Spacer(Modifier.width(if (tightBar) 6.dp else if (compactBar) 8.dp else 12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (tightBar) 4.dp else 6.dp),
                     ) {
                         val titleInteraction = remember { MutableInteractionSource() }
                         val titleHovered by titleInteraction.collectIsHoveredAsState()
@@ -348,8 +375,8 @@ fun DesktopPlayerBar(
                                             onOpenTrackMenu(track)
                                         }
                                     },
-                                    size = 28.dp,
-                                    iconSize = 20.dp,
+                                    size = if (tightBar) 24.dp else 28.dp,
+                                    iconSize = if (tightBar) 16.dp else 20.dp,
                                     tint = barIconTint,
                                     hoverTint = barIconHoverTint,
                                     hoverBackground = barIconHoverBg,
@@ -412,45 +439,43 @@ fun DesktopPlayerBar(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(centerGap),
-                modifier = Modifier.padding(horizontal = if (compactBar) 4.dp else 12.dp),
+                modifier = Modifier.padding(horizontal = if (tightBar) 2.dp else if (compactBar) 4.dp else 12.dp),
             ) {
-                if (!ultraCompactBar) {
-                    YaIconButton(
-                        icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
-                        onClick = onToggleDislike,
-                        enabled = track != null,
-                        size = actionBtnSize,
-                        iconSize = playerIconSize,
-                        tint = when {
-                            track == null -> barIconDisabledTint
-                            isDisliked -> colors.messageColorErrorTextEnabled
-                            else -> barIconTint
-                        },
-                        hoverTint = if (isDisliked) colors.messageColorErrorTextEnabled else barIconHoverTint,
-                        hoverBackground = barIconHoverBg,
-                        contentDescription = strings.dislike,
-                    )
-                    val shuffleEnabled = track != null && !player.isWaveQueue
-                    YaIconButton(
-                        icon = YaIconId.Shuffle,
-                        onClick = onToggleShuffle,
-                        enabled = shuffleEnabled,
-                        active = player.shuffle && shuffleEnabled,
-                        size = actionBtnSize,
-                        iconSize = playerIconSize,
-                        tint = when {
-                            !shuffleEnabled -> barIconDisabledTint
-                            player.shuffle -> Color.White
-                            else -> barIconTint
-                        },
-                        hoverTint = barIconHoverTint,
-                        hoverBackground = barIconHoverBg,
-                        contentDescription = strings.shuffle,
-                    )
-                }
+                YaIconButton(
+                    icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
+                    onClick = onToggleDislike,
+                    enabled = track != null,
+                    size = actionBtnSize,
+                    iconSize = playerIconSize,
+                    tint = when {
+                        track == null -> barIconDisabledTint
+                        isDisliked -> colors.messageColorErrorTextEnabled
+                        else -> barIconTint
+                    },
+                    hoverTint = if (isDisliked) colors.messageColorErrorTextEnabled else barIconHoverTint,
+                    hoverBackground = barIconHoverBg,
+                    contentDescription = strings.dislike,
+                )
+                val shuffleEnabled = track != null && !player.isWaveQueue
+                YaIconButton(
+                    icon = YaIconId.Shuffle,
+                    onClick = onToggleShuffle,
+                    enabled = shuffleEnabled,
+                    active = player.shuffle && shuffleEnabled,
+                    size = actionBtnSize,
+                    iconSize = playerIconSize,
+                    tint = when {
+                        !shuffleEnabled -> barIconDisabledTint
+                        player.shuffle -> Color.White
+                        else -> barIconTint
+                    },
+                    hoverTint = barIconHoverTint,
+                    hoverBackground = barIconHoverBg,
+                    contentDescription = strings.shuffle,
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(prevNextGap),
                 ) {
                     YaIconButton(
                         icon = YaIconId.Prev,
@@ -458,7 +483,7 @@ fun DesktopPlayerBar(
                         enabled = track != null,
                         onHoldRepeat = { onSeekBy(-0.5f) },
                         size = actionBtnSize,
-                        iconSize = 22.dp,
+                        iconSize = prevNextIconSize,
                         tint = if (track == null) barIconDisabledTint else barIconTint,
                         hoverTint = barIconHoverTint,
                         hoverBackground = barIconHoverBg,
@@ -466,7 +491,7 @@ fun DesktopPlayerBar(
                     )
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(playBtnSize)
                             .scale(playScale)
                             .clip(CircleShape)
                             .pointerHoverIcon(PointerIcon.Hand)
@@ -489,7 +514,7 @@ fun DesktopPlayerBar(
                         ) { playing ->
                             YaIcon(
                                 icon = if (playing) YaIconId.PauseFilled else YaIconId.PlayFilled,
-                                size = 40.dp,
+                                size = playBtnSize,
                                 tint = colors.logoColorPrimaryPlayer,
                                 contentDescription = if (playing) strings.pause else strings.play,
                             )
@@ -501,31 +526,29 @@ fun DesktopPlayerBar(
                         enabled = track != null,
                         onHoldRepeat = { onSeekBy(0.5f) },
                         size = actionBtnSize,
-                        iconSize = 22.dp,
+                        iconSize = prevNextIconSize,
                         tint = if (track == null) barIconDisabledTint else barIconTint,
                         hoverTint = barIconHoverTint,
                         hoverBackground = barIconHoverBg,
                         contentDescription = strings.next,
                     )
                 }
-                if (!ultraCompactBar) {
-                    YaIconButton(
-                        icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOne else YaIconId.Repeat,
-                        onClick = onCycleRepeat,
-                        enabled = track != null,
-                        active = player.repeatMode != RepeatMode.Off,
-                        size = actionBtnSize,
-                        iconSize = playerIconSize,
-                        tint = when {
-                            track == null -> barIconDisabledTint
-                            player.repeatMode != RepeatMode.Off -> Color.White
-                            else -> barIconTint
-                        },
-                        hoverTint = barIconHoverTint,
-                        hoverBackground = barIconHoverBg,
-                        contentDescription = strings.repeat,
-                    )
-                }
+                YaIconButton(
+                    icon = if (player.repeatMode == RepeatMode.One) YaIconId.RepeatOne else YaIconId.Repeat,
+                    onClick = onCycleRepeat,
+                    enabled = track != null,
+                    active = player.repeatMode != RepeatMode.Off,
+                    size = actionBtnSize,
+                    iconSize = playerIconSize,
+                    tint = when {
+                        track == null -> barIconDisabledTint
+                        player.repeatMode != RepeatMode.Off -> Color.White
+                        else -> barIconTint
+                    },
+                    hoverTint = barIconHoverTint,
+                    hoverBackground = barIconHoverBg,
+                    contentDescription = strings.repeat,
+                )
                 YaIconButton(
                     icon = if (isLiked) YaIconId.Liked else YaIconId.Like,
                     onClick = onToggleLike,
@@ -539,48 +562,29 @@ fun DesktopPlayerBar(
                 )
             }
 
-            // Right: format badge (when space allows), lyrics, queue, sound settings, volume popup
+            // Right: lyrics, queue, sound settings, volume popup
             Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = if (ultraCompactBar) 0.dp else 8.dp),
+                modifier = (if (compactBar) Modifier else Modifier.weight(1f))
+                    .padding(end = if (tightBar) 0.dp else if (compactBar) 2.dp else 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(rightGap, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (showFormatBadge) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(onClick = onOpenSoundSettings)
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    ) {
-                        Text(
-                            text = player.formatLabel,
-                            color = Color.White.copy(alpha = 0.48f),
-                            fontSize = typo.fontSizeLabelXs,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-                if (!ultraCompactBar) {
-                    YaIconButton(
-                        icon = YaIconId.Lyrics,
-                        onClick = onOpenLyrics,
-                        enabled = track != null,
-                        active = player.sidePanel == PlayerSidePanel.Lyrics,
-                        size = rightBtnSize,
-                        iconSize = playerIconSize,
-                        tint = when {
-                            track == null -> barIconDisabledTint
-                            player.sidePanel == PlayerSidePanel.Lyrics -> Color.White
-                            else -> barIconTint
-                        },
-                        hoverTint = barIconHoverTint,
-                        hoverBackground = barIconHoverBg,
-                        contentDescription = strings.lyrics,
-                    )
-                }
+                YaIconButton(
+                    icon = YaIconId.Lyrics,
+                    onClick = onOpenLyrics,
+                    enabled = track != null,
+                    active = player.sidePanel == PlayerSidePanel.Lyrics,
+                    size = rightBtnSize,
+                    iconSize = playerIconSize,
+                    tint = when {
+                        track == null -> barIconDisabledTint
+                        player.sidePanel == PlayerSidePanel.Lyrics -> Color.White
+                        else -> barIconTint
+                    },
+                    hoverTint = barIconHoverTint,
+                    hoverBackground = barIconHoverBg,
+                    contentDescription = strings.lyrics,
+                )
                 YaIconButton(
                     icon = YaIconId.Queue,
                     onClick = onOpenQueue,
