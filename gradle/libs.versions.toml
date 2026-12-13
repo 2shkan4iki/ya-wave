@@ -15,7 +15,7 @@ kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
 ktor = "3.6.2"
 material3 = "1.13.0"
-coil = "3.7.0"
+coil = "3.6.3"
 jna = "5.16.0"
 jave = "4.2.0"
 

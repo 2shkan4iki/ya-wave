@@ -25,7 +25,7 @@
 # Provider named by ktor-serialization-kotlinx-json's META-INF/services entry.
 -keep class * implements io.ktor.serialization.kotlinx.KotlinxSerializationExtensionProvider { *; }
 
-# Coil 3.7.0: META-INF/proguard/proguard-rules.pro.
+# Coil 3.6.3: META-INF/proguard/proguard-rules.pro.
 -keep class coil3.util.DecoderServiceLoaderTarget { *; }
 -keep class coil3.util.FetcherServiceLoaderTarget { *; }
 -keep class coil3.util.ServiceLoaderComponentRegistry { *; }
