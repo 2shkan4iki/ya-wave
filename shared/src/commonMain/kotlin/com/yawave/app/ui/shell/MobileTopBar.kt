@@ -87,6 +87,7 @@ private fun defaultMobileRouteTitle(
     AppRoute.Settings -> strings.settings
     is AppRoute.SettingsDetail -> when (route.section) {
         SettingsSection.GeneralPlayback -> strings.settingsGeneralPlayback
+        SettingsSection.DjMix -> strings.settingsDjMix
         SettingsSection.Appearance -> strings.settingsAppearance
         SettingsSection.Slopless -> strings.settingsSlopless
         SettingsSection.Censorship -> strings.settingsCensorship

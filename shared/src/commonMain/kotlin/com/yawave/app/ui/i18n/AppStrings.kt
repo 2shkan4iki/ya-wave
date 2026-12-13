@@ -1,6 +1,12 @@
 package com.yawave.app.ui.i18n
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.yawave.app.audio.DjColorFilterType
+import com.yawave.app.audio.DjLimiterMode
+import com.yawave.app.audio.DjPreset
+import com.yawave.app.audio.DjTempoSyncMode
+import com.yawave.app.audio.DjTransitionStyle
+import com.yawave.app.audio.DjVolumeCurve
 import com.yawave.app.ui.state.HotkeyAction
 import com.yawave.app.ui.state.ThemeMode
 
@@ -248,6 +254,129 @@ interface AppStrings {
     val settingsDisableAdsDesc: String
     val settingsDjMix: String
     val settingsDjMixDesc: String
+    val settingsDjStatusOff: String
+    val settingsDjStatusV1: String
+    fun settingsDjStatusV2(preset: String, durationText: String): String
+    val settingsDjOpenStudio: String
+    val settingsDjOpenStudioDesc: String
+    val settingsDjCrossfadeConflict: String
+    val settingsDjSwitchToDjMix: String
+    val settingsDjTelemetryMixing: String
+    val settingsDjBpmUnknown: String
+    fun settingsDjBpmValue(bpm: Int): String
+    val settingsDjEngineBadgeV1: String
+    val settingsDjEngineBadgeV2: String
+    val settingsDjEngineTitle: String
+    val settingsDjEngineV1Title: String
+    val settingsDjEngineV1Subtitle: String
+    val settingsDjEngineV2Title: String
+    val settingsDjEngineV2Subtitle: String
+    val settingsDjV1CardTitle: String
+    val settingsDjV1CardDesc: String
+    val settingsDjV1SpecDurationLabel: String
+    val settingsDjV1SpecDurationValue: String
+    val settingsDjV1SpecCrossLabel: String
+    val settingsDjV1SpecCrossValue: String
+    val settingsDjV1SpecSwapLabel: String
+    val settingsDjV1SpecSwapValue: String
+    val settingsDjUpgradeToV2: String
+    val settingsDjVisualizerTitle: String
+    val settingsDjPreviewPlay: String
+    val settingsDjPreviewStop: String
+    val settingsDjLegendOutVol: String
+    val settingsDjLegendOutBass: String
+    val settingsDjLegendInVol: String
+    val settingsDjLegendInBass: String
+    val settingsDjLegendFilter: String
+    val settingsDjLegendEcho: String
+    val settingsDjLegendSwapZone: String
+    val settingsDjReadoutOut: String
+    val settingsDjReadoutIn: String
+    val settingsDjReadoutFilter: String
+    val settingsDjReadoutSpeed: String
+    val settingsDjPresetsTitle: String
+    fun djPresetLabel(preset: DjPreset): String
+    val settingsDjSectionTiming: String
+    val settingsDjDuration: String
+    val settingsDjDurationDesc: String
+    val settingsDjEarlyOutro: String
+    val settingsDjEarlyOutroDesc: String
+    val settingsDjCueInSkip: String
+    val settingsDjCueInSkipDesc: String
+    val settingsDjMinTrackLength: String
+    val settingsDjMinTrackLengthDesc: String
+    val settingsDjSmartOutroTrim: String
+    val settingsDjSmartOutroTrimDesc: String
+    val settingsDjMixOnManualSkip: String
+    val settingsDjMixOnManualSkipDesc: String
+    val settingsDjManualSkipDuration: String
+    val settingsDjManualSkipDurationDesc: String
+    val settingsDjSectionCurves: String
+    val settingsDjTransitionStyle: String
+    fun djTransitionStyleLabel(style: DjTransitionStyle): String
+    val settingsDjVolumeCurve: String
+    fun djVolumeCurveLabel(curve: DjVolumeCurve): String
+    val settingsDjCurveTension: String
+    val settingsDjCurveTensionDesc: String
+    val settingsDjOverlapRatio: String
+    val settingsDjOverlapRatioDesc: String
+    val settingsDjSectionIsolator: String
+    val settingsDjLowCrossHz: String
+    val settingsDjLowCrossHzDesc: String
+    val settingsDjHighCrossHz: String
+    val settingsDjHighCrossHzDesc: String
+    val settingsDjBassSwapPoint: String
+    val settingsDjBassSwapPointDesc: String
+    val settingsDjBassSwapWidth: String
+    val settingsDjBassSwapWidthDesc: String
+    val settingsDjBassKillDb: String
+    val settingsDjBassKillDbDesc: String
+    val settingsDjBassFullKill: String
+    val settingsDjMidDuckDepth: String
+    val settingsDjMidDuckDepthDesc: String
+    val settingsDjHighBlend: String
+    val settingsDjHighBlendDesc: String
+    val settingsDjFilterOrder24Db: String
+    val settingsDjFilterOrder24DbDesc: String
+    val settingsDjFilterOrder24DbShort: String
+    val settingsDjFilterOrder12DbShort: String
+    val settingsDjSectionColorFx: String
+    val settingsDjFilterType: String
+    fun djColorFilterTypeLabel(type: DjColorFilterType): String
+    val settingsDjFilterResonanceQ: String
+    val settingsDjFilterResonanceQDesc: String
+    val settingsDjFilterSweepDepth: String
+    val settingsDjFilterSweepDepthDesc: String
+    val settingsDjEchoTailEnabled: String
+    val settingsDjEchoTailEnabledDesc: String
+    val settingsDjEchoDelayMs: String
+    val settingsDjEchoDelayMsDesc: String
+    val settingsDjEchoFeedback: String
+    val settingsDjEchoFeedbackDesc: String
+    val settingsDjEchoWetMix: String
+    val settingsDjEchoWetMixDesc: String
+    val settingsDjVinylBrakeDepth: String
+    val settingsDjVinylBrakeDepthDesc: String
+    val settingsDjSectionTempoMastering: String
+    val settingsDjBeatQuantizeSwap: String
+    val settingsDjBeatQuantizeSwapDesc: String
+    val settingsDjTempoSyncMode: String
+    fun djTempoSyncModeLabel(mode: DjTempoSyncMode): String
+    val settingsDjMaxPitchShiftPct: String
+    val settingsDjMaxPitchShiftPctDesc: String
+    val settingsDjKeyLock: String
+    val settingsDjKeyLockDesc: String
+    val settingsDjAutoGainMatch: String
+    val settingsDjAutoGainMatchDesc: String
+    val settingsDjLimiterMode: String
+    fun djLimiterModeLabel(mode: DjLimiterMode): String
+    val settingsDjLimiterCeilingDb: String
+    val settingsDjLimiterCeilingDbDesc: String
+    val settingsUnitSec: String
+    val settingsUnitHz: String
+    val settingsUnitKHz: String
+    val settingsUnitMs: String
+    val settingsUnitDb: String
     val settingsColorsGroup: String
     val settingsTrackColor: String
     val settingsTrackColorDesc: String

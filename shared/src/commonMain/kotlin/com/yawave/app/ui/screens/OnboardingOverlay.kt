@@ -96,6 +96,7 @@ fun OnboardingOverlay(
 
     fun sectionTitle(section: SettingsSection): String = when (section) {
         SettingsSection.GeneralPlayback -> strings.settingsGeneralPlayback
+        SettingsSection.DjMix -> strings.settingsDjMix
         SettingsSection.Appearance -> strings.settingsAppearance
         SettingsSection.Slopless -> strings.settingsSlopless
         SettingsSection.Censorship -> strings.settingsCensorship
@@ -311,6 +312,7 @@ fun OnboardingOverlay(
 
                     when (section) {
                         SettingsSection.GeneralPlayback -> GeneralPlaybackSettingsContent(state, store)
+                        SettingsSection.DjMix -> DjSettingsContent(state, store)
                         SettingsSection.Appearance -> AppearanceSettingsContent(state, store)
                         SettingsSection.Slopless -> SloplessSettingsContent(state, store)
                         SettingsSection.Censorship -> CensorshipSettingsContent(state, store)

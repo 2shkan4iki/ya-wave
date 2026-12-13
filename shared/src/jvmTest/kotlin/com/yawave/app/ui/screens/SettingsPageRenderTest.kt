@@ -14,6 +14,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import com.yawave.app.audio.AudioEqSettings
+import com.yawave.app.audio.DjEngineVersion
+import com.yawave.app.audio.DjMixSettings
+import com.yawave.app.audio.DjPreset
+import com.yawave.app.audio.DjTransitionStyle
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.ui.assets.LocalSpriteSheet
 import com.yawave.app.ui.assets.PlatformAssetStorage
@@ -810,6 +814,86 @@ class SettingsPageRenderTest {
                 scene.close()
             }
         }
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun djMixSettingsStudioRendersV1AndV2AndTransitionsState() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+
+        val variants = listOf(
+            DjMixSettings(engineVersion = DjEngineVersion.V1) to false,
+            DjMixSettings.forPreset(DjPreset.Club, DjEngineVersion.V2) to false,
+            DjMixSettings.forPreset(DjPreset.DnB, DjEngineVersion.V2) to true,
+            DjMixSettings.forPreset(DjPreset.Vinyl, DjEngineVersion.V2) to true,
+        )
+
+        for ((djSettings, narrow) in variants) {
+            val dims = if (narrow) 390 to 844 else 1024 to 800
+            for (lang in listOf("ru", "en")) {
+                for (dark in listOf(true, false)) {
+                    val scene = ImageComposeScene(width = dims.first, height = dims.second, density = Density(1f)) {
+                        YaWaveTheme(dark = dark) {
+                            CompositionLocalProvider(
+                                LocalSpriteSheet provides sprite,
+                                com.yawave.app.ui.i18n.LocalStrings provides com.yawave.app.ui.i18n.stringsForLang(lang),
+                            ) {
+                                SettingsDetailPage(
+                                    section = SettingsSection.DjMix,
+                                    state = AppUiState(
+                                        route = AppRoute.SettingsDetail(SettingsSection.DjMix),
+                                        canBack = true,
+                                        darkTheme = dark,
+                                        lang = lang,
+                                        djMix = true,
+                                        djSettings = djSettings,
+                                    ),
+                                    store = store,
+                                    narrow = narrow,
+                                )
+                            }
+                        }
+                    }
+                    try {
+                        val img = scene.render()
+                        assertEquals(dims.first, img.width)
+                        assertEquals(dims.second, img.height)
+                    } finally {
+                        scene.close()
+                    }
+                }
+            }
+        }
+
+        // Verify engine version switching (V1 <-> V2)
+        store.setDjEngineVersion(DjEngineVersion.V2)
+        assertEquals(DjEngineVersion.V2, store.state.value.djSettings.engineVersion)
+        store.setDjEngineVersion(DjEngineVersion.V1)
+        assertEquals(DjEngineVersion.V1, store.state.value.djSettings.engineVersion)
+        store.setDjEngineVersion(DjEngineVersion.V2)
+        assertEquals(DjEngineVersion.V2, store.state.value.djSettings.engineVersion)
+
+        // Verify preset selection updates settings
+        store.applyDjPreset(DjPreset.DnB)
+        assertEquals(DjPreset.DnB, store.state.value.djSettings.preset)
+        assertEquals(DjTransitionStyle.DropSlam, store.state.value.djSettings.transitionStyle)
+        assertEquals(8f, store.state.value.djSettings.durationSec)
+
+        // Verify tweaking a slider/control switches preset to Custom
+        store.updateDjSettings(debounced = false) { cur ->
+            cur.copy(durationSec = 18f, preset = DjPreset.Custom)
+        }
+        assertEquals(DjPreset.Custom, store.state.value.djSettings.preset)
+        assertEquals(18f, store.state.value.djSettings.durationSec)
+
+        // Verify reset restores defaults
+        store.resetDjSettings()
+        assertEquals(DjPreset.Club, store.state.value.djSettings.preset)
+
         scope.cancel()
         api.close()
     }

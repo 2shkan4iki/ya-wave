@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -120,6 +121,12 @@ fun SettingsPage(
         SettingItemRow(
             title = strings.settingsGeneralPlayback,
             onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.GeneralPlayback)) },
+        )
+
+        SettingItemRow(
+            title = strings.settingsDjMix,
+            description = formatDjSettingsStatus(state, strings),
+            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.DjMix)) },
         )
 
         SettingItemRow(
@@ -210,6 +217,7 @@ fun SettingsDetailPage(
     val strings = LocalStrings.current
     val title = when (section) {
         SettingsSection.GeneralPlayback -> strings.settingsGeneralPlayback
+        SettingsSection.DjMix -> strings.settingsDjMix
         SettingsSection.Appearance -> strings.settingsAppearance
         SettingsSection.Slopless -> strings.settingsSlopless
         SettingsSection.Censorship -> strings.settingsCensorship
@@ -224,10 +232,12 @@ fun SettingsDetailPage(
             if (state.canBack) store.back() else store.navigate(AppRoute.Settings)
         },
         narrow = narrow,
+        maxContentWidth = if (section == SettingsSection.DjMix) 560.dp else 482.dp,
         modifier = modifier,
     ) {
         when (section) {
             SettingsSection.GeneralPlayback -> GeneralPlaybackSettingsContent(state, store)
+            SettingsSection.DjMix -> DjSettingsContent(state = state, store = store)
             SettingsSection.Appearance -> AppearanceSettingsContent(state, store)
             SettingsSection.Slopless -> SloplessSettingsContent(state, store)
             SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
@@ -259,6 +269,12 @@ internal fun GeneralPlaybackSettingsContent(
         checked = state.djMix,
         enabled = !state.crossfade,
         onClick = { store.setDjMix(!state.djMix) },
+    )
+
+    SettingItemRow(
+        title = strings.settingsDjOpenStudio,
+        description = formatDjSettingsStatus(state, strings),
+        onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.DjMix)) },
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -877,6 +893,7 @@ private fun SettingsPageScaffold(
     onBack: () -> Unit,
     narrow: Boolean,
     modifier: Modifier = Modifier,
+    maxContentWidth: Dp = 482.dp,
     content: @Composable () -> Unit,
 ) {
     val strings = LocalStrings.current
@@ -926,7 +943,7 @@ private fun SettingsPageScaffold(
 
         Column(
             modifier = Modifier
-                .then(if (narrow) Modifier else Modifier.widthIn(max = 482.dp))
+                .then(if (narrow) Modifier else Modifier.widthIn(max = maxContentWidth))
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(36.dp),
         ) {
@@ -936,7 +953,7 @@ private fun SettingsPageScaffold(
 }
 
 @Composable
-private fun SettingSectionGroup(
+internal fun SettingSectionGroup(
     title: String,
     content: @Composable () -> Unit,
 ) {
@@ -954,7 +971,7 @@ private fun SettingSectionGroup(
 }
 
 @Composable
-private fun SettingItemRow(
+internal fun SettingItemRow(
     title: String,
     description: String = "",
     toggle: Boolean = false,
@@ -1033,7 +1050,7 @@ private fun SettingItemRow(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SettingChipRow(
+internal fun SettingChipRow(
     title: String,
     options: List<String>,
     selectedIndex: Int,
@@ -1059,7 +1076,7 @@ private fun SettingChipRow(
                     fontWeight = FontWeight.Medium,
                 )
             }
-        } else {
+        } else if (title.isNotEmpty()) {
             Text(
                 text = title,
                 color = colors.controlsColorPrimaryTextEnabled,
