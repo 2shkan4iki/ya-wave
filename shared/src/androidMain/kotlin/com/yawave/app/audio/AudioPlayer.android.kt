@@ -13,8 +13,10 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import com.yawave.app.ui.assets.PlatformAssetStorage
+import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
+import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,6 +49,19 @@ internal class AndroidAudioPlayer(
     private var fadeDurationMs = 0L
     private var fadeElapsedMs = 0L
     private var fadeDjMode = false
+    private var djMixEnabled = false
+    private var activeDjSettings: DjMixSettings = DjMixSettings()
+    private var fadeDjSettings: DjMixSettings = DjMixSettings()
+    private var fadeQuantizedSwapPoint: Float? = null
+    private var fadeOutgoingBpm: Float? = null
+    private var fadeIncomingGainTrim: Float = 1f
+    private var incomingTrimLatched: Boolean = false
+    private var pendingCueInSec: Float = 0f
+    private var lastIncomingRate: Float = 1f
+    private var lastIncomingPreservePitch: Boolean = true
+    private var lastOutgoingRate: Float = 1f
+    private var lastOutgoingPreservePitch: Boolean = true
+    private var needsPlaybackParamsReset: Boolean = false
     private var incomingGain = 1f
     private var outgoingGain = 1f
     private var incomingEqualizer: Equalizer? = null
@@ -86,7 +101,18 @@ internal class AndroidAudioPlayer(
         const val DUCK_GAIN = 0.2f
     }
 
+    override fun setDjSettings(settings: DjMixSettings, enabled: Boolean) {
+        activeDjSettings = settings.sanitized()
+        djMixEnabled = enabled
+    }
+
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
+        pendingCueInSec = 0f
+        restorePlaybackParams(mediaPlayer)
+        lastIncomingRate = 1f
+        lastIncomingPreservePitch = true
+        lastOutgoingRate = 1f
+        lastOutgoingPreservePitch = true
         releasePlayerOnly()
         preparePlayer(url, autoPlay)
     }
@@ -97,6 +123,28 @@ internal class AndroidAudioPlayer(
         expectFlac: Boolean,
         durationSec: Float,
         djMode: Boolean,
+    ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+            djSettings = DjMixSettings(engineVersion = DjEngineVersion.V1),
+            seekToSec = 0f,
+            outgoingBpm = null,
+        )
+    }
+
+    override fun crossfadeTo(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        durationSec: Float,
+        djMode: Boolean,
+        djSettings: DjMixSettings,
+        seekToSec: Float,
+        outgoingBpm: Float?,
     ) {
         val current = mediaPlayer
         if (!prepared || current == null || !runCatching { current.isPlaying }.getOrDefault(false) ||
@@ -109,7 +157,24 @@ internal class AndroidAudioPlayer(
         positionJob?.cancel()
         positionJob = null
         releaseVisualizer()
+        DjTelemetryBus.snapshotOutgoingTelemetry()
+        val cleanSettings = djSettings.sanitized()
+        fadeDjSettings = cleanSettings
+        fadeOutgoingBpm = outgoingBpm?.takeIf { it.isFinite() && it > 20f } ?: DjTelemetryBus.lastOutgoingBpm
+        fadeQuantizedSwapPoint = DjMixEvaluator.resolveQuantizedSwapPoint(
+            settings = cleanSettings,
+            beatPhase01 = DjTelemetryBus.beatPhase01,
+            beatConfidence = DjTelemetryBus.bpmConfidence,
+        )
+        fadeIncomingGainTrim = 1f
+        incomingTrimLatched = false
+        pendingCueInSec = if (seekToSec.isFinite() && seekToSec > 0f) seekToSec else 0f
+        lastIncomingRate = 1f
+        lastIncomingPreservePitch = true
+        lastOutgoingRate = 1f
+        lastOutgoingPreservePitch = true
         BassMeterBus.reset()
+        DjTelemetryBus.resetTrack()
         outgoingPlayer = current
         current.setOnCompletionListener { player ->
             if (outgoingPlayer === player) finishCrossfade()
@@ -118,10 +183,11 @@ internal class AndroidAudioPlayer(
             if (outgoingPlayer === player) finishCrossfade()
             true
         }
-        fadeDurationMs = (durationSec.coerceIn(0.5f, 12f) * 1000f).toLong()
+        fadeDurationMs = (durationSec.coerceIn(0.5f, 35f) * 1000f).toLong()
         fadeElapsedMs = 0L
         fadeDjMode = djMode
         incomingGain = 0f
+        outgoingGain = 1f
         preparePlayer(url, autoPlay = true)
     }
 
@@ -227,6 +293,22 @@ internal class AndroidAudioPlayer(
         if (mediaPlayer !== player) return
         prepared = true
         val dur = (player.duration.coerceAtLeast(0)) / 1000f
+        var initialPosSec = 0f
+        val cueIn = pendingCueInSec
+        pendingCueInSec = 0f
+        if (cueIn > 0.05f) {
+            val clamped = if (dur > 0f) {
+                val fadeDurSec = fadeDurationMs / 1000f
+                val maxCue = (dur - fadeDurSec - 2f).coerceAtLeast(0f)
+                cueIn.coerceIn(0f, maxCue)
+            } else {
+                cueIn.coerceIn(0f, 20f)
+            }
+            if (clamped > 0.05f) {
+                runCatching { player.seekTo((clamped * 1000f).toInt()) }
+                initialPosSec = clamped
+            }
+        }
         if (outgoingPlayer != null && fadeDjMode) {
             incomingEqualizer = createTransitionEqualizer(player)
             outgoingEqualizer = outgoingPlayer?.let(::createTransitionEqualizer)
@@ -244,7 +326,7 @@ internal class AndroidAudioPlayer(
                     }
                     _state.value = AudioPlaybackState(
                         status = PlaybackStatus.Playing,
-                        positionSec = 0f,
+                        positionSec = initialPosSec,
                         durationSec = dur,
                         playbackInstanceId = instanceId,
                     )
@@ -259,7 +341,7 @@ internal class AndroidAudioPlayer(
                     }
                     _state.value = AudioPlaybackState(
                         status = PlaybackStatus.Paused,
-                        positionSec = 0f,
+                        positionSec = initialPosSec,
                         durationSec = dur,
                         playbackInstanceId = instanceId,
                     )
@@ -272,7 +354,7 @@ internal class AndroidAudioPlayer(
                     }
                     _state.value = AudioPlaybackState(
                         status = PlaybackStatus.Paused,
-                        positionSec = 0f,
+                        positionSec = initialPosSec,
                         durationSec = dur,
                         playbackInstanceId = instanceId,
                     )
@@ -284,7 +366,7 @@ internal class AndroidAudioPlayer(
             }
             _state.value = AudioPlaybackState(
                 status = PlaybackStatus.Paused,
-                positionSec = 0f,
+                positionSec = initialPosSec,
                 durationSec = dur,
                 playbackInstanceId = instanceId,
             )
@@ -368,6 +450,14 @@ internal class AndroidAudioPlayer(
                         mp.seekTo(0)
                     }
                     mp.start()
+                    if (needsPlaybackParamsReset && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        runCatching {
+                            mp.playbackParams = mp.playbackParams.setSpeed(1f).setPitch(1f)
+                        }
+                        needsPlaybackParamsReset = false
+                        lastIncomingRate = 1f
+                        lastIncomingPreservePitch = true
+                    }
                     applyVolume(mp)
                     outgoingPlayer?.let(::applyVolume)
                     startCrossfade()
@@ -426,8 +516,10 @@ internal class AndroidAudioPlayer(
     override fun stop() {
         desiredPlaying = false
         resumeOnFocusGain = false
+        pendingCueInSec = 0f
         clearPreload()
         releasePlayerOnly()
+        DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
         abandonAudioFocus()
         _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = playbackInstanceId)
     }
@@ -590,14 +682,73 @@ internal class AndroidAudioPlayer(
     private fun applyCrossfadeProgress(progress: Float) {
         val outgoing = outgoingPlayer ?: return
         val incoming = mediaPlayer ?: return
-        incomingGain = transitionGain(incomingEqualizer, progress, incoming = true)
-        outgoingGain = transitionGain(outgoingEqualizer, progress, incoming = false)
+        if (!fadeDjMode) {
+            incomingGain = progress
+            outgoingGain = 1f - progress
+            applyVolume(incoming)
+            applyVolume(outgoing)
+            return
+        }
+        if (fadeDjSettings.engineVersion == DjEngineVersion.V1) {
+            incomingGain = transitionGainV1(incomingEqualizer, progress, incoming = true)
+            outgoingGain = transitionGainV1(outgoingEqualizer, progress, incoming = false)
+            applyVolume(incoming)
+            applyVolume(outgoing)
+            return
+        }
+
+        val incomingBpm = DjTelemetryBus.detectedBpm.takeIf { it > 20f && DjTelemetryBus.bpmConfidence >= 0.30f }
+        var pair = DjMixEvaluator.evaluate(
+            settings = fadeDjSettings,
+            progress = progress,
+            outgoingBpm = fadeOutgoingBpm,
+            incomingBpm = incomingBpm,
+            quantizedSwapPoint = fadeQuantizedSwapPoint,
+            incomingGainTrim = fadeIncomingGainTrim,
+        )
+        if (!incomingTrimLatched && fadeDjSettings.autoGainMatch &&
+            progress >= 0.35f && pair.incoming.volume >= 0.65f && DjTelemetryBus.recentRms > 0.005f
+        ) {
+            val outRms = DjTelemetryBus.lastOutgoingRms
+            val inRms = DjTelemetryBus.recentRms
+            if (outRms != null && outRms > 1e-4f) {
+                fadeIncomingGainTrim = DjMixEvaluator.computeAutoGainTrim(outRms, inRms)
+                incomingTrimLatched = true
+                pair = DjMixEvaluator.evaluate(
+                    settings = fadeDjSettings,
+                    progress = progress,
+                    outgoingBpm = fadeOutgoingBpm,
+                    incomingBpm = incomingBpm,
+                    quantizedSwapPoint = fadeQuantizedSwapPoint,
+                    incomingGainTrim = fadeIncomingGainTrim,
+                )
+            }
+        }
+        DjTelemetryBus.onTransitionState(
+            active = true,
+            progress = progress,
+            style = fadeDjSettings.transitionStyle,
+        )
+
+        incomingGain = if (incomingEqualizer != null) {
+            val headroom = applyDjBandsToEqualizer(incomingEqualizer!!, pair.incoming)
+            pair.incoming.volume * headroom
+        } else {
+            pair.incoming.weightedScalarGain()
+        }
+        outgoingGain = if (outgoingEqualizer != null) {
+            val headroom = applyDjBandsToEqualizer(outgoingEqualizer!!, pair.outgoing)
+            pair.outgoing.volume * headroom
+        } else {
+            pair.outgoing.weightedScalarGain()
+        }
         applyVolume(incoming)
         applyVolume(outgoing)
+        applyPlaybackParams(incoming, pair.incoming.playbackRate, pair.incoming.preservePitch, isIncoming = true)
+        applyPlaybackParams(outgoing, pair.outgoing.playbackRate, pair.outgoing.preservePitch, isIncoming = false)
     }
 
-    private fun transitionGain(equalizer: Equalizer?, progress: Float, incoming: Boolean): Float {
-        if (!fadeDjMode) return if (incoming) progress else 1f - progress
+    private fun transitionGainV1(equalizer: Equalizer?, progress: Float, incoming: Boolean): Float {
         val (low, mid, high) = if (incoming) {
             DjCrossover.incomingGains(progress)
         } else {
@@ -628,6 +779,116 @@ internal class AndroidAudioPlayer(
         return gain
     }
 
+    private fun applyDjBandsToEqualizer(eq: Equalizer, frame: DjDeckDspFrame): Float {
+        var headroom = 1f
+        runCatching {
+            val range = eq.bandLevelRange
+            val minMb = range[0].toInt()
+            val maxMb = range[1].toInt()
+            val bandCount = eq.numberOfBands.toInt()
+            if (bandCount <= 0) return 1f
+            val bandGains = FloatArray(bandCount)
+            var maxBandGain = 1f
+            for (i in 0 until bandCount) {
+                val centerHz = eq.getCenterFreq(i.toShort()) / 1000f
+                val baseGain = when {
+                    centerHz < frame.lowCrossHz -> frame.lowGain
+                    centerHz < frame.highCrossHz -> frame.midGain
+                    else -> frame.highGain
+                }
+                val combined = baseGain * computeColorFilterGain(centerHz, frame)
+                bandGains[i] = combined
+                if (combined > maxBandGain) maxBandGain = combined
+            }
+            headroom = if (maxBandGain > 1.0f) 1f / maxBandGain else 1f
+            for (i in 0 until bandCount) {
+                val combined = bandGains[i]
+                val mb = if (combined > 1e-4f) {
+                    (2_000f * log10(combined)).toInt()
+                } else {
+                    minMb
+                }
+                eq.setBandLevel(i.toShort(), mb.coerceIn(minMb, maxMb).toShort())
+            }
+        }
+        return headroom
+    }
+
+    private fun computeColorFilterGain(centerHz: Float, frame: DjDeckDspFrame): Float {
+        if (frame.filterMode == DjDeckFilterMode.Bypass) return 1f
+        val cutoff = frame.filterCutoffHz.coerceAtLeast(20f)
+        val q = frame.filterQ.coerceIn(0.5f, 3.0f)
+        val r = (centerHz / cutoff).coerceAtLeast(1e-3f)
+        val r2 = r * r
+        val oneMinusR2 = 1f - r2
+        val rOverQ = r / q
+        val denom = sqrt(oneMinusR2 * oneMinusR2 + rOverQ * rOverQ).coerceAtLeast(1e-4f)
+        return when (frame.filterMode) {
+            DjDeckFilterMode.Bypass -> 1f
+            DjDeckFilterMode.HighPass -> {
+                var mag = r2 / denom
+                if (frame.filterOrder24Db && r < 1f) {
+                    val bwDenom = sqrt(oneMinusR2 * oneMinusR2 + 2f * r2).coerceAtLeast(1e-4f)
+                    mag *= (r2 / bwDenom)
+                }
+                mag.coerceIn(0f, 1.4f)
+            }
+            DjDeckFilterMode.LowPass -> {
+                var mag = 1f / denom
+                if (frame.filterOrder24Db && r > 1f) {
+                    val bwDenom = sqrt(oneMinusR2 * oneMinusR2 + 2f * r2).coerceAtLeast(1e-4f)
+                    mag *= (1f / bwDenom)
+                }
+                mag.coerceIn(0f, 1.4f)
+            }
+            DjDeckFilterMode.BandPass -> {
+                val mag = rOverQ / denom
+                val shaped = if (frame.filterOrder24Db) mag * mag else mag
+                shaped.coerceIn(0f, 1.4f)
+            }
+        }
+    }
+
+    private fun applyPlaybackParams(
+        mp: MediaPlayer,
+        rate: Float,
+        preservePitch: Boolean,
+        isIncoming: Boolean,
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val speed = rate.coerceIn(0.25f, 1.5f)
+        val prevRate = if (isIncoming) lastIncomingRate else lastOutgoingRate
+        val prevPreserve = if (isIncoming) lastIncomingPreservePitch else lastOutgoingPreservePitch
+        if (abs(speed - prevRate) < 0.015f && preservePitch == prevPreserve) return
+        runCatching {
+            if (!mp.isPlaying) return
+            val pitch = if (preservePitch) 1f else speed
+            mp.playbackParams = mp.playbackParams.setSpeed(speed).setPitch(pitch)
+            if (isIncoming) {
+                lastIncomingRate = speed
+                lastIncomingPreservePitch = preservePitch
+                needsPlaybackParamsReset = abs(speed - 1f) >= 0.015f || abs(pitch - 1f) >= 0.015f
+            } else {
+                lastOutgoingRate = speed
+                lastOutgoingPreservePitch = preservePitch
+            }
+        }
+    }
+
+    private fun restorePlaybackParams(mp: MediaPlayer?) {
+        if (mp == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        if (!needsPlaybackParamsReset) return
+        val isPlaying = runCatching { mp.isPlaying }.getOrDefault(false)
+        if (isPlaying) {
+            runCatching {
+                mp.playbackParams = mp.playbackParams.setSpeed(1f).setPitch(1f)
+                needsPlaybackParamsReset = false
+            }
+        } else {
+            needsPlaybackParamsReset = true
+        }
+    }
+
     private fun createTransitionEqualizer(player: MediaPlayer): Equalizer? {
         val equalizer = runCatching { Equalizer(0, player.audioSessionId) }.getOrNull() ?: return null
         return try {
@@ -649,8 +910,14 @@ internal class AndroidAudioPlayer(
         incomingEqualizer = null
         outgoingEqualizer = null
         outgoing?.let(::releaseMediaPlayer)
+        restorePlaybackParams(mediaPlayer)
+        lastIncomingRate = 1f
+        lastIncomingPreservePitch = true
+        lastOutgoingRate = 1f
+        lastOutgoingPreservePitch = true
         incomingGain = 1f
         outgoingGain = 1f
+        DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
         if (visualizer == null && waveformScratch.size > 2048) {
             waveformScratch = FloatArray(1024)
         }
@@ -713,7 +980,7 @@ internal class AndroidAudioPlayer(
                         if (waveform == null || waveform.isEmpty() || !desiredPlaying) return
                         val nowNanos = System.nanoTime()
                         val elapsedSec = if (lastWaveformNanos > 0L) {
-                            ((nowNanos - lastWaveformNanos) / 1_000_000_000.0).toFloat().coerceIn(0.004f, 0.08f)
+                            ((nowNanos - lastWaveformNanos) / 1_000_000_000.0).toFloat().coerceIn(0.004f, 0.5f)
                         } else {
                             null
                         }
@@ -783,6 +1050,7 @@ internal class AndroidAudioPlayer(
         }
         val current = mediaPlayer
         mediaPlayer = null
+        needsPlaybackParamsReset = false
         current?.let(::releaseMediaPlayer)
     }
 

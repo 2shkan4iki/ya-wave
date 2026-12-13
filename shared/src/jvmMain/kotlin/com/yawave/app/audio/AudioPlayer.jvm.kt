@@ -2,6 +2,7 @@ package com.yawave.app.audio
 
 import java.io.BufferedReader
 import java.io.BufferedWriter
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.StandardProtocolFamily
@@ -20,6 +21,12 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.log10
+import kotlin.math.round
+import kotlin.math.sqrt
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.DataLine
@@ -129,6 +136,12 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
     private var eqSettings: AudioEqSettings = AudioEqSettings()
 
     @Volatile
+    private var djSettings: DjMixSettings = DjMixSettings()
+
+    @Volatile
+    private var djEnabled: Boolean = false
+
+    @Volatile
     private var muted: Boolean = false
 
     @Volatile
@@ -213,6 +226,11 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         preloadedUrl = null
     }
 
+    override fun setDjSettings(settings: DjMixSettings, enabled: Boolean) {
+        this.djSettings = settings.sanitized()
+        this.djEnabled = enabled
+    }
+
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
         if (released.get()) return
         clearPreload()
@@ -255,6 +273,9 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             fadeInGainFactor = 1f
             applyGainLocked()
             applyEqLocked()
+            sendCommand("set_property", "start", "none")
+            sendCommand("set_property", "speed", 1.0)
+            sendCommand("set_property", "audio-pitch-correction", true)
             sendCommand("set_property", "replaygain", if (normalizeVolume) "track" else "no")
             // Keep paused while expecting FLAC until the actual codec is verified
             sendCommand("set_property", "pause", if (expectFlac) true else !autoPlay)
@@ -270,13 +291,60 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         durationSec: Float,
         djMode: Boolean,
     ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+            djSettings = DjMixSettings(engineVersion = DjEngineVersion.V1),
+            seekToSec = 0f,
+            outgoingBpm = null,
+        )
+    }
+
+    override fun crossfadeTo(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        durationSec: Float,
+        djMode: Boolean,
+        djSettings: DjMixSettings,
+        seekToSec: Float,
+        outgoingBpm: Float?,
+    ) {
         if (released.get()) return
         clearPreload()
         val myLoadSeq = loadSeq.incrementAndGet()
         finishOutgoingCrossfade()
         cancelFadeIn()
         pausedForCache = false
-        val fadeSec = durationSec.coerceIn(0.5f, 12f)
+        val fadeSec = durationSec.coerceIn(0.5f, 35f)
+        val cleanDj = djSettings.sanitized()
+        val isV2 = djMode && cleanDj.engineVersion == DjEngineVersion.V2
+        if (isV2) {
+            DjTelemetryBus.snapshotOutgoingTelemetry()
+        }
+        val cleanStartSec = if (seekToSec.isFinite() && seekToSec > 0.05f) seekToSec else 0f
+        val quantizedSwapPoint = if (isV2) {
+            DjMixEvaluator.resolveQuantizedSwapPoint(
+                settings = cleanDj,
+                beatPhase01 = DjTelemetryBus.beatPhase01,
+                beatConfidence = DjTelemetryBus.bpmConfidence,
+            )
+        } else {
+            null
+        }
+        val outgoingRms = if (isV2) DjTelemetryBus.lastOutgoingRms else null
+        val resolvedOutgoingBpm = if (isV2) {
+            outgoingBpm?.takeIf { it.isFinite() && it > 20f } ?: DjTelemetryBus.lastOutgoingBpm
+        } else {
+            null
+        }
+        if (isV2) {
+            DjTelemetryBus.resetTrack()
+        }
+
         // Immediately invalidate the outgoing mpv reader thread so it can no longer emit
         // stale time-pos or eof-reached events into _state while fading out.
         ipcSessionId.incrementAndGet()
@@ -289,7 +357,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         BassMeterBus.reset()
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
-            positionSec = 0f,
+            positionSec = cleanStartSec,
             durationSec = 0f,
             audioCodec = "",
             buffering = true,
@@ -312,16 +380,33 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 socketPath = null
                 readerThread = null
                 currentProcessSessionId = 0L
-                spawnMpvFadeOut(
-                    oldProc = oldProc,
-                    oldWriter = oldWriter,
-                    oldChannel = oldChannel,
-                    oldSocket = oldSocket,
-                    fadeSec = fadeSec,
-                    djMode = djMode,
-                    myLoadSeq = myLoadSeq,
-                    initialPaused = !desiredPlaying,
-                )
+                if (isV2) {
+                    spawnMpvFadeOutV2(
+                        oldProc = oldProc,
+                        oldWriter = oldWriter,
+                        oldChannel = oldChannel,
+                        oldSocket = oldSocket,
+                        fadeSec = fadeSec,
+                        dj = cleanDj,
+                        quantizedSwapPoint = quantizedSwapPoint,
+                        incomingGainTrim = 1f,
+                        outgoingBpm = resolvedOutgoingBpm,
+                        incomingBpm = null,
+                        myLoadSeq = myLoadSeq,
+                        initialPaused = !desiredPlaying,
+                    )
+                } else {
+                    spawnMpvFadeOut(
+                        oldProc = oldProc,
+                        oldWriter = oldWriter,
+                        oldChannel = oldChannel,
+                        oldSocket = oldSocket,
+                        fadeSec = fadeSec,
+                        djMode = djMode,
+                        myLoadSeq = myLoadSeq,
+                        initialPaused = !desiredPlaying,
+                    )
+                }
             }
 
             if (!ensureStarted()) {
@@ -340,68 +425,228 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             cancelFadeIn()
             val myFadeGen = fadeInGen
             fadeInPaused = !desiredPlaying
-            fadeInGainFactor = 0.01f
-            applyGainLocked()
-            applyEqLocked(extraFilter = if (djMode) "highpass=f=250" else null)
-            sendCommand("set_property", "replaygain", if (normalizeVolume) "track" else "no")
-            sendCommand("set_property", "pause", if (expectFlac || !desiredPlaying) true else false)
-            sendCommand("playlist-clear")
-            sendCommand("loadfile", url, "replace")
 
-            val thread = Thread({
-                val steps = (fadeSec * 20f).toInt().coerceIn(10, 240)
-                val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
-                val bassRestored = AtomicBoolean(!djMode)
-                for (step in 1..steps) {
-                    while ((fadeInPaused || !desiredPlaying) && !released.get() && fadeInGen == myFadeGen) {
-                        runCatching { Thread.sleep(40L) }
-                    }
-                    if (released.get() || fadeInGen != myFadeGen) return@Thread
-                    var sleptMs = 0L
-                    while (sleptMs < stepMs && !released.get() && fadeInGen == myFadeGen) {
-                        if (fadeInPaused || !desiredPlaying) {
+            if (isV2) {
+                DjTelemetryBus.onTransitionState(active = true, progress = 0f, style = cleanDj.transitionStyle)
+                val initPair = DjMixEvaluator.evaluate(
+                    settings = cleanDj,
+                    progress = 0f,
+                    outgoingBpm = resolvedOutgoingBpm,
+                    incomingBpm = null,
+                    quantizedSwapPoint = quantizedSwapPoint,
+                    incomingGainTrim = 1f,
+                )
+                fadeInGainFactor = initPair.incoming.volume.coerceIn(0f, 1.6f)
+                applyGainLocked()
+                val initFilter = buildMpvDjLavfi(initPair.incoming, includeEcho = false)
+                applyEqLocked(extraFilter = initFilter)
+                var lastRate = 1f
+                var lastPreservePitch = true
+                if (abs(initPair.incoming.playbackRate - lastRate) >= 0.015f ||
+                    initPair.incoming.preservePitch != lastPreservePitch
+                ) {
+                    lastPreservePitch = initPair.incoming.preservePitch
+                    lastRate = initPair.incoming.playbackRate.coerceIn(0.2f, 1.5f)
+                    sendCommand("set_property", "audio-pitch-correction", lastPreservePitch)
+                    sendCommand("set_property", "speed", lastRate.toDouble())
+                } else {
+                    sendCommand("set_property", "audio-pitch-correction", true)
+                    sendCommand("set_property", "speed", 1.0)
+                }
+                if (cleanStartSec > 0.05f) {
+                    sendCommand("set_property", "start", cleanStartSec.toDouble())
+                } else {
+                    sendCommand("set_property", "start", "none")
+                }
+                sendCommand("set_property", "replaygain", if (normalizeVolume) "track" else "no")
+                sendCommand("set_property", "pause", if (expectFlac || !desiredPlaying) true else false)
+                sendCommand("playlist-clear")
+                sendCommand("loadfile", url, "replace")
+
+                val initFilterMode = initPair.incoming.filterMode
+                val thread = Thread({
+                    val steps = (fadeSec * 20f).toInt().coerceIn(10, 700)
+                    val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
+                    var lastFilterGraph = initFilter
+                    var lastFilterMode = initFilterMode
+                    var lastFilterUpdateMs = System.currentTimeMillis()
+                    var currentRate = lastRate
+                    var currentPreservePitch = lastPreservePitch
+                    var currentIncomingGainTrim = 1f
+                    var incomingTrimLatched = false
+                    for (step in 1..steps) {
+                        while ((fadeInPaused || !desiredPlaying) && !released.get() && fadeInGen == myFadeGen) {
                             runCatching { Thread.sleep(40L) }
-                            continue
                         }
-                        val chunk = minOf(25L, stepMs - sleptMs)
-                        runCatching { Thread.sleep(chunk) }
-                        sleptMs += chunk
+                        if (released.get() || fadeInGen != myFadeGen) return@Thread
+                        var sleptMs = 0L
+                        while (sleptMs < stepMs && !released.get() && fadeInGen == myFadeGen) {
+                            if (fadeInPaused || !desiredPlaying) {
+                                runCatching { Thread.sleep(40L) }
+                                continue
+                            }
+                            val chunk = minOf(25L, stepMs - sleptMs)
+                            runCatching { Thread.sleep(chunk) }
+                            sleptMs += chunk
+                        }
+                        while ((fadeInPaused || !desiredPlaying) && !released.get() && fadeInGen == myFadeGen) {
+                            runCatching { Thread.sleep(40L) }
+                        }
+                        if (released.get() || fadeInGen != myFadeGen) return@Thread
+                        val p = step.toFloat() / steps.toFloat()
+                        if (!incomingTrimLatched && cleanDj.autoGainMatch &&
+                            outgoingRms != null && outgoingRms > 1e-4f && p >= 0.15f
+                        ) {
+                            val inRms = DjTelemetryBus.recentRms
+                            if (inRms > 0.005f) {
+                                currentIncomingGainTrim = DjMixEvaluator.computeAutoGainTrim(outgoingRms, inRms)
+                                incomingTrimLatched = true
+                            }
+                        }
+                        val liveIncomingBpm = DjTelemetryBus.detectedBpm.takeIf {
+                            it.isFinite() && it > 20f && DjTelemetryBus.bpmConfidence >= 0.35f
+                        }
+                        val pair = DjMixEvaluator.evaluate(
+                            settings = cleanDj,
+                            progress = p,
+                            outgoingBpm = resolvedOutgoingBpm,
+                            incomingBpm = liveIncomingBpm,
+                            quantizedSwapPoint = quantizedSwapPoint,
+                            incomingGainTrim = currentIncomingGainTrim,
+                        )
+                        val inFrame = pair.incoming
+                        fadeInGainFactor = inFrame.volume.coerceIn(0f, 1.6f)
+                        DjTelemetryBus.onTransitionState(active = true, progress = p, style = cleanDj.transitionStyle)
+
+                        val newGraph = buildMpvDjLavfi(inFrame, includeEcho = false)
+                        val nowMs = System.currentTimeMillis()
+                        val modeChanged = inFrame.filterMode != lastFilterMode
+                        val shouldUpdateFilter = newGraph != lastFilterGraph &&
+                            (modeChanged || lastFilterUpdateMs == 0L || nowMs - lastFilterUpdateMs >= 140L)
+                        if (shouldUpdateFilter) {
+                            lastFilterGraph = newGraph
+                            lastFilterMode = inFrame.filterMode
+                            lastFilterUpdateMs = nowMs
+                        }
+
+                        val targetRate = inFrame.playbackRate.coerceIn(0.2f, 1.5f)
+                        val shouldUpdateSpeed = abs(targetRate - currentRate) >= 0.015f ||
+                            inFrame.preservePitch != currentPreservePitch
+                        if (shouldUpdateSpeed) {
+                            currentRate = targetRate
+                            currentPreservePitch = inFrame.preservePitch
+                        }
+
+                        val sendFilterNow = shouldUpdateFilter
+                        val filterToSend = newGraph
+                        val sendSpeedNow = shouldUpdateSpeed
+                        val speedToSend = currentRate
+                        val preservePitchToSend = currentPreservePitch
+
+                        commandExecutor.execute {
+                            if (released.get() || writer == null || fadeInGen != myFadeGen || fadeInPaused || !desiredPlaying) return@execute
+                            applyGainLocked()
+                            if (sendFilterNow) {
+                                applyEqLocked(extraFilter = filterToSend)
+                            }
+                            if (sendSpeedNow) {
+                                sendCommand("set_property", "audio-pitch-correction", preservePitchToSend)
+                                sendCommand("set_property", "speed", speedToSend.toDouble())
+                            }
+                        }
                     }
                     while ((fadeInPaused || !desiredPlaying) && !released.get() && fadeInGen == myFadeGen) {
                         runCatching { Thread.sleep(40L) }
                     }
-                    if (released.get() || fadeInGen != myFadeGen) return@Thread
-                    val p = step.toFloat() / steps.toFloat()
-                    val factor = if (djMode) {
-                        val (lo, mid, hi) = DjCrossover.incomingGains(p)
-                        (0.35f * lo + 0.35f * mid + 0.30f * hi).coerceIn(0.01f, 1f)
-                    } else {
-                        p.coerceIn(0.01f, 1f)
-                    }
-                    fadeInGainFactor = factor
-                    commandExecutor.execute {
-                        if (released.get() || writer == null || fadeInGen != myFadeGen || fadeInPaused || !desiredPlaying) return@execute
-                        applyGainLocked()
-                        if (!bassRestored.get() && activeExtraFilter != null && p >= 0.48f) {
-                            bassRestored.set(true)
+                    if (!released.get() && fadeInGen == myFadeGen) {
+                        fadeInGainFactor = 1f
+                        DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
+                        commandExecutor.execute {
+                            if (released.get() || writer == null || fadeInGen != myFadeGen) return@execute
+                            applyGainLocked()
                             applyEqLocked()
+                            sendCommand("set_property", "start", "none")
+                            sendCommand("set_property", "speed", 1.0)
+                            sendCommand("set_property", "audio-pitch-correction", true)
                         }
                     }
+                }, "yawave-mpv-fadein-v2-$myFadeGen").apply { isDaemon = true }
+                fadeInThread = thread
+                thread.start()
+            } else {
+                fadeInGainFactor = 0.01f
+                applyGainLocked()
+                applyEqLocked(extraFilter = if (djMode) "highpass=f=250" else null)
+                if (cleanStartSec > 0.05f) {
+                    sendCommand("set_property", "start", cleanStartSec.toDouble())
+                } else {
+                    sendCommand("set_property", "start", "none")
                 }
-                while ((fadeInPaused || !desiredPlaying) && !released.get() && fadeInGen == myFadeGen) {
-                    runCatching { Thread.sleep(40L) }
-                }
-                if (!released.get() && fadeInGen == myFadeGen) {
-                    fadeInGainFactor = 1f
-                    commandExecutor.execute {
-                        if (released.get() || writer == null || fadeInGen != myFadeGen || fadeInPaused || !desiredPlaying) return@execute
-                        applyGainLocked()
-                        applyEqLocked()
+                sendCommand("set_property", "speed", 1.0)
+                sendCommand("set_property", "audio-pitch-correction", true)
+                sendCommand("set_property", "replaygain", if (normalizeVolume) "track" else "no")
+                sendCommand("set_property", "pause", if (expectFlac || !desiredPlaying) true else false)
+                sendCommand("playlist-clear")
+                sendCommand("loadfile", url, "replace")
+
+                val thread = Thread({
+                    val steps = (fadeSec * 20f).toInt().coerceIn(10, 700)
+                    val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
+                    val bassRestored = AtomicBoolean(!djMode)
+                    for (step in 1..steps) {
+                        while ((fadeInPaused || !desiredPlaying) && !released.get() && fadeInGen == myFadeGen) {
+                            runCatching { Thread.sleep(40L) }
+                        }
+                        if (released.get() || fadeInGen != myFadeGen) return@Thread
+                        var sleptMs = 0L
+                        while (sleptMs < stepMs && !released.get() && fadeInGen == myFadeGen) {
+                            if (fadeInPaused || !desiredPlaying) {
+                                runCatching { Thread.sleep(40L) }
+                                continue
+                            }
+                            val chunk = minOf(25L, stepMs - sleptMs)
+                            runCatching { Thread.sleep(chunk) }
+                            sleptMs += chunk
+                        }
+                        while ((fadeInPaused || !desiredPlaying) && !released.get() && fadeInGen == myFadeGen) {
+                            runCatching { Thread.sleep(40L) }
+                        }
+                        if (released.get() || fadeInGen != myFadeGen) return@Thread
+                        val p = step.toFloat() / steps.toFloat()
+                        val factor = if (djMode) {
+                            val (lo, mid, hi) = DjCrossover.incomingGains(p)
+                            (0.35f * lo + 0.35f * mid + 0.30f * hi).coerceIn(0.01f, 1f)
+                        } else {
+                            p.coerceIn(0.01f, 1f)
+                        }
+                        fadeInGainFactor = factor
+                        commandExecutor.execute {
+                            if (released.get() || writer == null || fadeInGen != myFadeGen || fadeInPaused || !desiredPlaying) return@execute
+                            applyGainLocked()
+                            if (!bassRestored.get() && activeExtraFilter != null && p >= 0.48f) {
+                                bassRestored.set(true)
+                                applyEqLocked()
+                            }
+                        }
                     }
-                }
-            }, "yawave-mpv-fadein-$myFadeGen").apply { isDaemon = true }
-            fadeInThread = thread
-            thread.start()
+                    while ((fadeInPaused || !desiredPlaying) && !released.get() && fadeInGen == myFadeGen) {
+                        runCatching { Thread.sleep(40L) }
+                    }
+                    if (!released.get() && fadeInGen == myFadeGen) {
+                        fadeInGainFactor = 1f
+                        commandExecutor.execute {
+                            if (released.get() || writer == null || fadeInGen != myFadeGen) return@execute
+                            applyGainLocked()
+                            applyEqLocked()
+                            sendCommand("set_property", "start", "none")
+                            sendCommand("set_property", "speed", 1.0)
+                            sendCommand("set_property", "audio-pitch-correction", true)
+                        }
+                    }
+                }, "yawave-mpv-fadein-$myFadeGen").apply { isDaemon = true }
+                fadeInThread = thread
+                thread.start()
+            }
         }
     }
 
@@ -410,6 +655,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         fadeInPaused = false
         fadeInThread?.interrupt()
         fadeInThread = null
+        DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
     }
 
     private fun sendOutgoingCommand(
@@ -445,6 +691,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             outgoingFade = null
             current?.also { it.cancelled = true }
         } ?: return
+        DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
         if (session.process.isAlive) {
             sendOutgoingCommand(session, """{"command":["quit"]}""", allowWhenCancelled = true)
         }
@@ -465,7 +712,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         val effectiveMuted = muted || g <= 0.0001f
         sendOutgoingCommand(session, """{"command":["set_property","mute",$effectiveMuted]}""")
         if (!effectiveMuted) {
-            val db = 20.0 * kotlin.math.log10(g.toDouble())
+            val db = (20.0 * log10(g.toDouble())).coerceAtLeast(-60.0)
             sendOutgoingCommand(session, """{"command":["set_property","volume-gain",$db]}""")
         }
     }
@@ -473,6 +720,20 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
     private fun applyOutgoingGainIfActive() {
         val session = synchronized(outgoingFadeLock) { outgoingFade } ?: return
         applyOutgoingGain(session)
+    }
+
+    private fun formatMpvCommandJson(vararg args: Any): String {
+        val elements: List<JsonElement> = args.map { arg ->
+            when (arg) {
+                is String -> JsonPrimitive(arg)
+                is Number -> JsonPrimitive(arg)
+                is Boolean -> JsonPrimitive(arg)
+                else -> JsonPrimitive(arg.toString())
+            }
+        }
+        return buildJsonObject {
+            put("command", JsonArray(elements))
+        }.toString()
     }
 
     private fun spawnMpvFadeOut(
@@ -508,7 +769,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         }
         val thread = Thread({
             try {
-                val steps = (fadeSec * 20f).toInt().coerceIn(10, 240)
+                val steps = (fadeSec * 20f).toInt().coerceIn(10, 700)
                 val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
                 var bassCutApplied = false
                 for (step in 1..steps) {
@@ -556,6 +817,153 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 cleanupOutgoingSession(session)
             }
         }, "yawave-mpv-fadeout")
+        session.fadeThread = thread
+        thread.isDaemon = true
+        thread.start()
+    }
+
+    private fun spawnMpvFadeOutV2(
+        oldProc: Process,
+        oldWriter: BufferedWriter,
+        oldChannel: SocketChannel?,
+        oldSocket: Path?,
+        fadeSec: Float,
+        dj: DjMixSettings,
+        quantizedSwapPoint: Float?,
+        incomingGainTrim: Float,
+        outgoingBpm: Float?,
+        incomingBpm: Float?,
+        myLoadSeq: Long,
+        initialPaused: Boolean,
+    ) {
+        val session = OutgoingFadeSession(
+            process = oldProc,
+            writer = oldWriter,
+            channel = oldChannel,
+            socketPath = oldSocket,
+            djMode = true,
+            fadeSec = fadeSec,
+        ).apply {
+            paused = initialPaused
+        }
+        synchronized(outgoingFadeLock) {
+            if (released.get() || loadSeq.get() != myLoadSeq) {
+                session.cancelled = true
+                cleanupOutgoingSession(session)
+                return
+            }
+            outgoingFade = session
+        }
+        if (initialPaused) {
+            sendOutgoingCommand(session, """{"command":["set_property","pause",true]}""")
+        }
+        val thread = Thread({
+            try {
+                val steps = (fadeSec * 20f).toInt().coerceIn(10, 700)
+                val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
+                var lastFilterGraph: String? = null
+                var lastFilterMode: DjDeckFilterMode? = null
+                var lastFilterUpdateMs = 0L
+                var echoEntered = false
+                var echoLavfiFrozen = false
+                var latchedEchoWet = 0f
+                var currentRate = 1f
+                var currentPreservePitch = true
+                for (step in 1..steps) {
+                    while (session.paused && !session.cancelled && !released.get()) {
+                        runCatching { Thread.sleep(40L) }
+                    }
+                    if (session.cancelled || released.get() || !oldProc.isAlive) break
+                    val p = step.toFloat() / steps.toFloat()
+                    val pair = DjMixEvaluator.evaluate(
+                        settings = dj,
+                        progress = p,
+                        outgoingBpm = outgoingBpm,
+                        incomingBpm = incomingBpm,
+                        quantizedSwapPoint = quantizedSwapPoint,
+                        incomingGainTrim = incomingGainTrim,
+                    )
+                    val outFrame = pair.outgoing
+                    session.currentGainFactor = outFrame.volume.coerceIn(0f, 1.6f)
+                    applyOutgoingGain(session)
+
+                    if (!echoLavfiFrozen) {
+                        var echoTransitioned = false
+                        if (!echoEntered && outFrame.echoWet > 0.05f) {
+                            echoEntered = true
+                            echoTransitioned = true
+                            latchedEchoWet = (
+                                if (dj.transitionStyle == DjTransitionStyle.EchoWash) {
+                                    dj.echoWetMix.coerceAtLeast(0.35f)
+                                } else {
+                                    dj.echoWetMix
+                                }
+                                ).coerceIn(0.10f, 0.85f)
+                        }
+                        val effectiveFrame = if (echoEntered) outFrame.copy(echoWet = latchedEchoWet) else outFrame
+                        val newGraph = buildMpvDjLavfi(effectiveFrame, includeEcho = echoEntered)
+                        val nowMs = System.currentTimeMillis()
+                        val modeChanged = effectiveFrame.filterMode != lastFilterMode
+                        if (newGraph != lastFilterGraph &&
+                            (modeChanged || echoTransitioned || lastFilterUpdateMs == 0L || nowMs - lastFilterUpdateMs >= 140L)
+                        ) {
+                            lastFilterGraph = newGraph
+                            lastFilterMode = effectiveFrame.filterMode
+                            lastFilterUpdateMs = nowMs
+                            if (newGraph == null) {
+                                sendOutgoingCommand(session, formatMpvCommandJson("af", "clr"))
+                            } else {
+                                sendOutgoingCommand(session, formatMpvCommandJson("af", "set", "lavfi=[$newGraph]"))
+                                if (echoEntered) {
+                                    echoLavfiFrozen = true
+                                }
+                            }
+                        }
+                    }
+
+                    val targetRate = outFrame.playbackRate.coerceIn(0.2f, 1.5f)
+                    if (abs(targetRate - currentRate) >= 0.015f ||
+                        outFrame.preservePitch != currentPreservePitch
+                    ) {
+                        currentRate = targetRate
+                        currentPreservePitch = outFrame.preservePitch
+                        sendOutgoingCommand(
+                            session,
+                            formatMpvCommandJson("set_property", "audio-pitch-correction", currentPreservePitch),
+                        )
+                        sendOutgoingCommand(
+                            session,
+                            formatMpvCommandJson("set_property", "speed", currentRate.toDouble()),
+                        )
+                    }
+
+                    var sleptMs = 0L
+                    while (sleptMs < stepMs && !session.cancelled && !released.get()) {
+                        if (session.paused) {
+                            runCatching { Thread.sleep(40L) }
+                            continue
+                        }
+                        val chunk = minOf(25L, stepMs - sleptMs)
+                        runCatching { Thread.sleep(chunk) }
+                        sleptMs += chunk
+                    }
+                    if (session.cancelled || released.get()) break
+                }
+                while (session.paused && !session.cancelled && !released.get()) {
+                    runCatching { Thread.sleep(40L) }
+                }
+                if (!session.cancelled && !released.get() && oldProc.isAlive) {
+                    sendOutgoingCommand(session, """{"command":["quit"]}""")
+                }
+            } finally {
+                synchronized(outgoingFadeLock) {
+                    if (outgoingFade === session) {
+                        outgoingFade = null
+                    }
+                }
+                cleanupOutgoingSession(session)
+            }
+        }, "yawave-mpv-fadeout-v2")
         session.fadeThread = thread
         thread.isDaemon = true
         thread.start()
@@ -632,6 +1040,12 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             if (writer != null) {
                 sendCommand("stop")
                 sendCommand("playlist-clear")
+                sendCommand("set_property", "start", "none")
+                sendCommand("set_property", "speed", 1.0)
+                sendCommand("set_property", "audio-pitch-correction", true)
+                if (activeExtraFilter != null) {
+                    applyEqLocked()
+                }
             }
         }
     }
@@ -640,6 +1054,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         if (released.get()) return
         val clamped = positionSec.coerceAtLeast(0f)
         lastSeekAtMs = System.currentTimeMillis()
+        beatResetPending.set(true)
         beatTimeline.reset()
         BassMeterBus.reset()
         _state.update { it.copy(positionSec = clamped) }
@@ -660,6 +1075,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     applyEqLocked()
                 }
             }
+            sendCommand("set_property", "speed", 1.0)
+            sendCommand("set_property", "audio-pitch-correction", true)
             sendCommand("seek", clamped.toDouble(), "absolute")
         }
     }
@@ -698,7 +1115,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         if (released.get()) return
         commandExecutor.execute {
             if (released.get() || writer == null) return@execute
-            applyEqLocked()
+            applyEqLocked(activeExtraFilter)
         }
     }
 
@@ -714,7 +1131,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
 
     private fun effectiveGain(factor: Float): Float {
         if (muted) return 0f
-        return (loudness.gainFor(volume) * factor).coerceIn(0f, 1f)
+        return (loudness.gainFor(volume) * factor).coerceIn(0f, 1.6f)
     }
 
     private fun applyGainLocked() {
@@ -723,9 +1140,108 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         sendCommand("set_property", "volume", 100.0)
         sendCommand("set_property", "mute", effectiveMuted)
         if (!effectiveMuted) {
-            val db = 20.0 * kotlin.math.log10(gain.toDouble())
+            val db = (20.0 * log10(gain.toDouble())).coerceAtLeast(-60.0)
             sendCommand("set_property", "volume-gain", db)
         }
+    }
+
+    private fun buildMpvDjLavfi(frame: DjDeckDspFrame, includeEcho: Boolean): String? {
+        val parts = ArrayList<String>(6)
+        val lowCross = (if (frame.lowCrossHz.isFinite()) frame.lowCrossHz else 250f)
+            .coerceIn(80f, 1000f).toInt()
+        val highCross = (if (frame.highCrossHz.isFinite()) frame.highCrossHz else 3200f)
+            .coerceIn((lowCross + 200).toFloat(), 12000f).toInt()
+        val poles = if (frame.filterOrder24Db) 2 else 1
+
+        // 1. 3-band EQ / Isolator
+        val lowGain = if (frame.lowGain.isFinite()) frame.lowGain else 1f
+        if (lowGain <= 0.02f) {
+            parts.add("highpass=f=$lowCross:p=$poles")
+        } else if (abs(lowGain - 1f) > 0.05f) {
+            val db = quantizeDb(gainToDb(lowGain, -24f, 6f), -24f, 6f)
+            if (abs(db) >= 0.5f) {
+                parts.add(String.format(Locale.US, "bass=f=%d:g=%.1f", lowCross, db))
+            }
+        }
+
+        val midGain = if (frame.midGain.isFinite()) frame.midGain else 1f
+        if (abs(midGain - 1f) > 0.05f) {
+            val midCenter = sqrt(lowCross.toDouble() * highCross.toDouble()).toInt().coerceIn(200, 5000)
+            val db = quantizeDb(gainToDb(midGain, -24f, 6f), -24f, 6f)
+            if (abs(db) >= 0.5f) {
+                parts.add(String.format(Locale.US, "equalizer=f=%d:t=o:w=1.8:g=%.1f", midCenter, db))
+            }
+        }
+
+        val highGain = if (frame.highGain.isFinite()) frame.highGain else 1f
+        if (abs(highGain - 1f) > 0.05f) {
+            val db = quantizeDb(gainToDb(highGain, -24f, 6f), -24f, 6f)
+            if (abs(db) >= 0.5f) {
+                parts.add(String.format(Locale.US, "treble=f=%d:g=%.1f", highCross, db))
+            }
+        }
+
+        // 2. Color FX filter
+        val fc = quantizeHz(frame.filterCutoffHz, 20f, 18000f)
+        when (frame.filterMode) {
+            DjDeckFilterMode.Bypass -> Unit
+            DjDeckFilterMode.HighPass -> if (fc > 35) {
+                parts.add("highpass=f=$fc:p=$poles")
+            }
+            DjDeckFilterMode.LowPass -> if (fc < 16500) {
+                parts.add("lowpass=f=$fc:p=$poles")
+            }
+            DjDeckFilterMode.BandPass -> {
+                val q = (if (frame.filterQ.isFinite()) frame.filterQ else 1.4f).coerceIn(0.5f, 5f)
+                val width = (fc.toFloat() / q).coerceIn(80f, 6000f).toInt()
+                parts.add("bandpass=f=$fc:t=h:w=$width")
+            }
+        }
+
+        // 3. Echo tail (applied once when outgoing enters echo phase)
+        if (includeEcho && frame.echoWet.isFinite() && frame.echoWet > 0.05f) {
+            val wet = frame.echoWet.coerceIn(0.05f, 0.85f)
+            val delayMs = (if (frame.echoDelayMs.isFinite()) frame.echoDelayMs else 320f).coerceIn(80f, 620f).toInt()
+            val fb = (if (frame.echoFeedback.isFinite()) frame.echoFeedback else 0.45f).coerceIn(0.05f, 0.75f)
+            val d1 = delayMs
+            val d2 = (delayMs * 2).coerceAtMost(1800)
+            val d3 = (delayMs * 3).coerceAtMost(2400)
+            val w1 = wet.coerceIn(0.10f, 0.80f)
+            val w2 = (w1 * fb).coerceIn(0.05f, 0.65f)
+            val w3 = (w2 * fb).coerceIn(0.02f, 0.50f)
+            parts.add(String.format(Locale.US, "aecho=0.85:0.88:%d|%d|%d:%.2f|%.2f|%.2f", d1, d2, d3, w1, w2, w3))
+        }
+
+        // 4. Limiter
+        val ceiling = (if (frame.limiterCeilingLinear.isFinite()) frame.limiterCeilingLinear else 1f)
+            .coerceIn(0.5f, 1f)
+        when (frame.limiterMode) {
+            DjLimiterMode.Off -> Unit
+            DjLimiterMode.SoftTanh -> parts.add(String.format(Locale.US, "asoftclip=type=tanh:output=%.2f", ceiling))
+            DjLimiterMode.ClubHard -> {
+                parts.add(String.format(Locale.US, "alimiter=limit=%.2f:level=disabled", ceiling))
+            }
+        }
+
+        return if (parts.isEmpty()) null else parts.joinToString(",")
+    }
+
+    private fun gainToDb(gain: Float, minDb: Float, maxDb: Float): Float {
+        if (!gain.isFinite() || gain <= 0.0001f) return minDb
+        val db = (20.0 * log10(gain.toDouble())).toFloat()
+        return if (db.isFinite()) db.coerceIn(minDb, maxDb) else minDb
+    }
+
+    private fun quantizeHz(hz: Float, minHz: Float = 20f, maxHz: Float = 18000f): Int {
+        val safe = (if (hz.isFinite()) hz else minHz).coerceIn(minHz, maxHz)
+        val step = ln(1.12)
+        val q = exp(round(ln(safe.toDouble()) / step) * step)
+        return q.toInt().coerceIn(minHz.toInt(), maxHz.toInt())
+    }
+
+    private fun quantizeDb(db: Float, minDb: Float = -24f, maxDb: Float = 6f): Float {
+        val safe = (if (db.isFinite()) db else 0f).coerceIn(minDb, maxDb)
+        return (round(safe / 1.5f) * 1.5f).coerceIn(minDb, maxDb)
     }
 
     private fun applyEqLocked(extraFilter: String? = null) {
@@ -747,6 +1263,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             }
         }
         val prefix = parts.joinToString(",")
+        val wasBeatCaptureEnabled = beatCaptureEnabled
         beatCaptureEnabled = BassMeterBus.captureEnabled
         val graph = if (beatCaptureEnabled) {
             if (prefix.isEmpty()) MPV_BEAT_TAP_FILTER else "$prefix,$MPV_BEAT_TAP_FILTER"
@@ -755,7 +1272,9 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             BassMeterBus.clearPcmTap()
             prefix
         }
-        beatResetPending.set(true)
+        if (!wasBeatCaptureEnabled && beatCaptureEnabled) {
+            beatResetPending.set(true)
+        }
         if (graph.isEmpty()) sendCommand("af", "clr") else sendCommand("af", "set", "lavfi=[$graph]")
         wakeBeatPacer()
     }
@@ -1258,7 +1777,40 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
     private var normalizeVolume: Boolean = false
 
     @Volatile
-    private var activeProcess: Process? = null
+    private var djSettings: DjMixSettings = DjMixSettings()
+
+    @Volatile
+    private var djEnabled: Boolean = false
+
+    private val deckLock = Any()
+
+    private class ActiveFfmpegStream(
+        val process: Process,
+        val stream: InputStream,
+    ) {
+        val detached = AtomicBoolean(false)
+    }
+
+    private class OutgoingFfmpegDeck(
+        val process: Process,
+        val stream: InputStream,
+        val dsp: DjDspProcessor = DjDspProcessor().apply { prepare(48_000.0, 2) },
+    ) {
+        private val closed = AtomicBoolean(false)
+
+        fun closeAndDestroy() {
+            if (!closed.compareAndSet(false, true)) return
+            runCatching { stream.close() }
+            runCatching { process.destroy() }
+            runCatching { process.destroyForcibly() }
+        }
+    }
+
+    @Volatile
+    private var activeStream: ActiveFfmpegStream? = null
+
+    @Volatile
+    private var outgoingDeck: OutgoingFfmpegDeck? = null
 
     @Volatile
     private var activeLine: SourceDataLine? = null
@@ -1266,11 +1818,17 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
     @Volatile
     private var workerThread: Thread? = null
 
+    override fun setDjSettings(settings: DjMixSettings, enabled: Boolean) {
+        this.djSettings = settings.sanitized()
+        this.djEnabled = enabled
+    }
+
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
         if (released.get()) return
         currentUrl = url
         currentUserAgent = userAgent
         paused = !autoPlay
+        DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
         startStream(url, userAgent, startSec = 0f, autoPlay = autoPlay)
     }
 
@@ -1281,12 +1839,104 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         durationSec: Float,
         djMode: Boolean,
     ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+            djSettings = DjMixSettings(engineVersion = DjEngineVersion.V1),
+            seekToSec = 0f,
+            outgoingBpm = null,
+        )
+    }
+
+    override fun crossfadeTo(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        durationSec: Float,
+        djMode: Boolean,
+        djSettings: DjMixSettings,
+        seekToSec: Float,
+        outgoingBpm: Float?,
+    ) {
         if (released.get()) return
         currentUrl = url
         currentUserAgent = userAgent
+        val cleanDj = djSettings.sanitized()
+        val fadeSec = durationSec.coerceIn(0.5f, 35f)
+        val cleanStartSec = if (seekToSec.isFinite() && seekToSec > 0.05f) seekToSec else 0f
+        val isV2 = djMode && cleanDj.engineVersion == DjEngineVersion.V2
+        if (isV2) {
+            DjTelemetryBus.snapshotOutgoingTelemetry()
+        }
+        val quantizedSwap = if (isV2) {
+            DjMixEvaluator.resolveQuantizedSwapPoint(
+                settings = cleanDj,
+                beatPhase01 = DjTelemetryBus.beatPhase01,
+                beatConfidence = DjTelemetryBus.bpmConfidence,
+            )
+        } else {
+            null
+        }
+        val outgoingRms = if (isV2) DjTelemetryBus.lastOutgoingRms else null
+        val outBpm = if (isV2) {
+            outgoingBpm?.takeIf { it.isFinite() && it > 20f } ?: DjTelemetryBus.lastOutgoingBpm
+        } else {
+            null
+        }
+        if (isV2) {
+            DjTelemetryBus.resetTrack()
+        }
+
+        val gen = generation.incrementAndGet()
+        val detachedDeck = synchronized(deckLock) {
+            closeOutgoingDeckLocked()
+            val prev = activeStream
+            if (prev != null && prev.process.isAlive && !paused) {
+                prev.detached.set(true)
+                activeStream = null
+                OutgoingFfmpegDeck(prev.process, prev.stream).also { outgoingDeck = it }
+            } else {
+                null
+            }
+        }
+        teardownActive(keepOutgoingDeck = detachedDeck != null)
         paused = false
-        val fadeSec = durationSec.coerceIn(0.5f, 12f)
-        startStream(url, userAgent, startSec = 0f, autoPlay = true, fadeInSec = fadeSec, djMode = djMode)
+        if (isV2) {
+            DjTelemetryBus.onTransitionState(active = true, progress = 0f, style = cleanDj.transitionStyle)
+        } else {
+            DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
+        }
+        _state.value = AudioPlaybackState(
+            status = PlaybackStatus.Loading,
+            positionSec = cleanStartSec,
+            buffering = true,
+            playbackInstanceId = gen,
+        )
+
+        val thread = Thread({
+            runStream(
+                gen = gen,
+                url = url,
+                userAgent = userAgent,
+                startSec = cleanStartSec,
+                fadeInSec = fadeSec,
+                djMode = djMode,
+                activeDjSettings = cleanDj,
+                quantizedSwapPoint = quantizedSwap,
+                incomingGainTrim = 1f,
+                outgoingRms = outgoingRms,
+                outgoingBpm = outBpm,
+                incomingBpm = null,
+                initialOutgoingDeck = detachedDeck,
+            )
+        }, "yawave-ffmpeg-$gen").apply {
+            isDaemon = true
+        }
+        workerThread = thread
+        thread.start()
     }
 
     override fun play() {
@@ -1319,6 +1969,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
 
     override fun stop() {
         generation.incrementAndGet()
+        DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
         teardownActive()
         _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = generation.get())
     }
@@ -1327,6 +1978,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         if (released.get() || currentUrl.isEmpty()) return
         val target = positionSec.coerceAtLeast(0f)
         val shouldPlay = !paused
+        DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
         startStream(currentUrl, currentUserAgent, startSec = target, autoPlay = shouldPlay)
     }
 
@@ -1353,6 +2005,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
     override fun release() {
         if (!released.compareAndSet(false, true)) return
         generation.incrementAndGet()
+        DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
         teardownActive()
     }
 
@@ -1361,8 +2014,6 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         userAgent: String,
         startSec: Float,
         autoPlay: Boolean,
-        fadeInSec: Float = 0f,
-        djMode: Boolean = false,
     ) {
         val gen = generation.incrementAndGet()
         teardownActive()
@@ -1375,7 +2026,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         )
 
         val thread = Thread({
-            runStream(gen, url, userAgent, startSec, fadeInSec, djMode)
+            runStream(gen = gen, url = url, userAgent = userAgent, startSec = startSec)
         }, "yawave-ffmpeg-$gen").apply {
             isDaemon = true
         }
@@ -1390,18 +2041,36 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         startSec: Float,
         fadeInSec: Float = 0f,
         djMode: Boolean = false,
+        activeDjSettings: DjMixSettings = DjMixSettings(),
+        quantizedSwapPoint: Float? = null,
+        incomingGainTrim: Float = 1f,
+        outgoingRms: Float? = null,
+        outgoingBpm: Float? = null,
+        incomingBpm: Float? = null,
+        initialOutgoingDeck: OutgoingFfmpegDeck? = null,
     ) {
         val sampleRate = 48_000f
         val channels = 2
         val bytesPerFrame = channels * 2
         val format = AudioFormat(sampleRate, 16, channels, true, false)
 
-        var proc: Process? = null
+        var streamHandle: ActiveFfmpegStream? = null
         var line: SourceDataLine? = null
+        var activeOutgoing = initialOutgoingDeck
+        val fadeInFrames = (fadeInSec * sampleRate).toLong().coerceAtLeast(0L)
         try {
             val cmd = ffmpegAudioCommand(executable, url, userAgent, startSec, normalizeVolume)
-            proc = ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-            activeProcess = proc
+            val proc = ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+            val input = proc.inputStream
+            streamHandle = ActiveFfmpegStream(proc, input)
+            synchronized(deckLock) {
+                if (generation.get() != gen || released.get()) {
+                    runCatching { input.close() }
+                    runCatching { proc.destroyForcibly() }
+                    return
+                }
+                activeStream = streamHandle
+            }
 
             val info = DataLine.Info(SourceDataLine::class.java, format)
             line = (AudioSystem.getLine(info) as SourceDataLine).apply {
@@ -1411,16 +2080,28 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             activeLine = line
             labelWindowsAudioSession()
 
-            val input = proc.inputStream
             val buffer = ByteArray(4096)
             val eqProcessor = AudioEqProcessor(sampleRate = sampleRate, channels = channels)
             val bassMeter = BassMeter(sampleRate = sampleRate, channels = channels)
-            val crossover = if (djMode && fadeInSec > 0f) ThreeBandCrossover(sampleRate.toDouble(), channels) else null
-            val fadeInFrames = (fadeInSec * sampleRate).toLong().coerceAtLeast(0L)
+            val isV2 = djMode && activeDjSettings.engineVersion == DjEngineVersion.V2
+            val incomingDsp = if (djMode && fadeInFrames > 0L) {
+                DjDspProcessor().apply { prepare(sampleRate.toDouble(), channels) }
+            } else {
+                null
+            }
+            val maxChunkFrames = buffer.size / bytesPerFrame
+            val outBuffer = if (activeOutgoing != null && fadeInFrames > 0L) ByteArray(buffer.size) else null
+            val outFloats = if (fadeInFrames > 0L) FloatArray(maxChunkFrames * channels) else null
+            val inFloats = if (fadeInFrames > 0L) FloatArray(maxChunkFrames * channels) else null
+            var outgoingEof = activeOutgoing == null
+            var transitionFinished = fadeInFrames <= 0L
             var totalFramesWritten = 0L
             var totalBytesWritten = 0L
             var started = false
             var lastPosEmit = 0L
+            var lastTelemetryEmitMs = 0L
+            var currentIncomingGainTrim = incomingGainTrim
+            var incomingTrimLatched = false
 
             while (generation.get() == gen && !released.get()) {
                 pauseLock.withLock {
@@ -1446,28 +2127,156 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
 
                 val aligned = read - (read % bytesPerFrame)
                 if (aligned > 0) {
-                    bassMeter.processPcm16Le(buffer, aligned)
-                }
-                val curEq = eqSettings
-                eqProcessor.update(curEq)
-                val gain = if (muted) 0f else loudness.gainFor(volume)
-                val inFade = fadeInFrames > 0L && totalFramesWritten < fadeInFrames
-                if (curEq.enabled || gain < 0.999f || inFade) {
-                    processPcm16Le(
-                        buf = buffer,
-                        length = aligned,
-                        eq = eqProcessor,
-                        eqEnabled = curEq.enabled,
-                        gain = gain,
-                        crossover = crossover,
-                        fadeStartFrame = totalFramesWritten,
-                        fadeTotalFrames = fadeInFrames,
-                    )
-                }
-                if (aligned > 0) {
+                    val chunkFrames = aligned / bytesPerFrame
+                    val curEq = eqSettings
+                    eqProcessor.update(curEq)
+                    val gain = if (muted) 0f else loudness.gainFor(volume)
+
+                    if (fadeInFrames > 0L && totalFramesWritten < fadeInFrames) {
+                        val mixFrames = minOf(chunkFrames.toLong(), fadeInFrames - totalFramesWritten).toInt()
+                        val mixBytes = mixFrames * bytesPerFrame
+                        val deck = activeOutgoing
+                        if (deck != null && !outgoingEof && outBuffer != null) {
+                            if (!readFullyOrPad(deck.stream, outBuffer, mixBytes)) {
+                                outgoingEof = true
+                            }
+                        } else {
+                            outBuffer?.fill(0, 0, mixBytes)
+                        }
+
+                        val inF = inFloats!!
+                        val outF = outFloats!!
+                        pcm16LeToFloat(buffer, inF, mixBytes)
+                        if (deck != null && outBuffer != null) {
+                            pcm16LeToFloat(outBuffer, outF, mixBytes)
+                        } else {
+                            outF.fill(0f, 0, mixFrames * channels)
+                        }
+
+                        val p = (totalFramesWritten.toFloat() / fadeInFrames.toFloat()).coerceIn(0f, 1f)
+                        if (djMode) {
+                            if (isV2 && !incomingTrimLatched && activeDjSettings.autoGainMatch &&
+                                outgoingRms != null && outgoingRms > 1e-4f && p >= 0.15f
+                            ) {
+                                val inRms = DjTelemetryBus.recentRms
+                                if (inRms > 0.005f) {
+                                    currentIncomingGainTrim = DjMixEvaluator.computeAutoGainTrim(outgoingRms, inRms)
+                                    incomingTrimLatched = true
+                                }
+                            }
+                            val liveIncomingBpm = if (isV2) {
+                                DjTelemetryBus.detectedBpm.takeIf {
+                                    it.isFinite() && it > 20f && DjTelemetryBus.bpmConfidence >= 0.35f
+                                }
+                            } else {
+                                incomingBpm
+                            }
+                            val pair = DjMixEvaluator.evaluate(
+                                settings = activeDjSettings,
+                                progress = p,
+                                outgoingBpm = outgoingBpm,
+                                incomingBpm = liveIncomingBpm,
+                                quantizedSwapPoint = quantizedSwapPoint,
+                                incomingGainTrim = currentIncomingGainTrim,
+                            )
+                            if (deck != null) {
+                                deck.dsp.setFrame(pair.outgoing.copy(limiterMode = DjLimiterMode.Off))
+                                deck.dsp.processInterleaved(outF, mixFrames, channels)
+                            }
+                            incomingDsp?.setFrame(pair.incoming.copy(limiterMode = DjLimiterMode.Off))
+                            incomingDsp?.processInterleaved(inF, mixFrames, channels)
+
+                            val limMode = pair.incoming.limiterMode
+                            val limCeil = pair.incoming.limiterCeilingLinear
+                            for (f in 0 until mixFrames) {
+                                val sIdx0 = f * 2
+                                val sIdx1 = sIdx0 + 1
+                                var l = inF[sIdx0] + (if (deck != null) outF[sIdx0] else 0f)
+                                var r = inF[sIdx1] + (if (deck != null) outF[sIdx1] else 0f)
+                                if (isV2) {
+                                    l = DjDspProcessor.applyLimiter(l, limMode, limCeil)
+                                    r = DjDspProcessor.applyLimiter(r, limMode, limCeil)
+                                }
+                                bassMeter.processMonoSample(0.5f * (l + r))
+                                if (curEq.enabled) {
+                                    l = eqProcessor.processSample(l, 0)
+                                    r = eqProcessor.processSample(r, 1)
+                                }
+                                writeS16LeSample(buffer, sIdx0 * 2, l * gain)
+                                writeS16LeSample(buffer, sIdx1 * 2, r * gain)
+                            }
+                        } else {
+                            for (f in 0 until mixFrames) {
+                                val fp = ((totalFramesWritten + f).toFloat() / fadeInFrames.toFloat()).coerceIn(0f, 1f)
+                                val outScale = 1f - fp
+                                val inScale = fp
+                                val sIdx0 = f * 2
+                                val sIdx1 = sIdx0 + 1
+                                var l = inF[sIdx0] * inScale + (if (deck != null) outF[sIdx0] * outScale else 0f)
+                                var r = inF[sIdx1] * inScale + (if (deck != null) outF[sIdx1] * outScale else 0f)
+                                bassMeter.processMonoSample(0.5f * (l + r))
+                                if (curEq.enabled) {
+                                    l = eqProcessor.processSample(l, 0)
+                                    r = eqProcessor.processSample(r, 1)
+                                }
+                                writeS16LeSample(buffer, sIdx0 * 2, l * gain)
+                                writeS16LeSample(buffer, sIdx1 * 2, r * gain)
+                            }
+                        }
+
+                        if (isV2) {
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastTelemetryEmitMs >= 45L) {
+                                lastTelemetryEmitMs = nowMs
+                                DjTelemetryBus.onTransitionState(
+                                    active = true,
+                                    progress = p,
+                                    style = activeDjSettings.transitionStyle,
+                                )
+                            }
+                        }
+
+                        if (mixBytes < aligned) {
+                            processTailPcm16Le(
+                                buf = buffer,
+                                startOffset = mixBytes,
+                                endOffset = aligned,
+                                bassMeter = bassMeter,
+                                eq = eqProcessor,
+                                eqEnabled = curEq.enabled,
+                                gain = gain,
+                            )
+                        }
+
+                        if (totalFramesWritten + chunkFrames >= fadeInFrames && !transitionFinished) {
+                            transitionFinished = true
+                            activeOutgoing?.let { deckToClose ->
+                                synchronized(deckLock) {
+                                    if (outgoingDeck === deckToClose) outgoingDeck = null
+                                }
+                                deckToClose.closeAndDestroy()
+                            }
+                            activeOutgoing = null
+                            if (generation.get() == gen) {
+                                DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
+                            }
+                        }
+                    } else {
+                        bassMeter.processPcm16Le(buffer, aligned)
+                        if (curEq.enabled || gain < 0.999f) {
+                            processPcm16Le(
+                                buf = buffer,
+                                length = aligned,
+                                eq = eqProcessor,
+                                eqEnabled = curEq.enabled,
+                                gain = gain,
+                            )
+                        }
+                    }
+
                     line.write(buffer, 0, aligned)
                     totalBytesWritten += aligned
-                    totalFramesWritten += (aligned / bytesPerFrame)
+                    totalFramesWritten += chunkFrames
                 }
 
                 val now = System.currentTimeMillis()
@@ -1494,11 +2303,80 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                 _state.update { if (it.playbackInstanceId != gen) it else it.copy(status = PlaybackStatus.Error, error = e.message ?: "Ошибка аудиоплеера", buffering = false) }
             }
         } finally {
+            activeOutgoing?.let { deckToClose ->
+                synchronized(deckLock) {
+                    if (outgoingDeck === deckToClose) outgoingDeck = null
+                }
+                deckToClose.closeAndDestroy()
+            }
+            if (fadeInFrames > 0L && generation.get() == gen) {
+                DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
+            }
             runCatching { line?.stop() }
             runCatching { line?.close() }
-            runCatching { proc?.destroyForcibly() }
+            if (streamHandle != null && !streamHandle.detached.get()) {
+                runCatching { streamHandle.stream.close() }
+                runCatching { streamHandle.process.destroyForcibly() }
+            }
             if (activeLine === line) activeLine = null
-            if (activeProcess === proc) activeProcess = null
+            synchronized(deckLock) {
+                if (activeStream === streamHandle) activeStream = null
+            }
+        }
+    }
+
+    private fun readFullyOrPad(stream: InputStream, dst: ByteArray, length: Int): Boolean {
+        var offset = 0
+        while (offset < length) {
+            val n = runCatching { stream.read(dst, offset, length - offset) }.getOrDefault(-1)
+            if (n <= 0) {
+                dst.fill(0, offset, length)
+                return false
+            }
+            offset += n
+        }
+        return true
+    }
+
+    private fun pcm16LeToFloat(src: ByteArray, dst: FloatArray, byteLength: Int) {
+        var i = 0
+        var sIdx = 0
+        while (i + 1 < byteLength) {
+            val lo = src[i].toInt() and 0xFF
+            val hi = src[i + 1].toInt()
+            dst[sIdx++] = ((hi shl 8) or lo) / 32768f
+            i += 2
+        }
+    }
+
+    private fun writeS16LeSample(dst: ByteArray, byteOffset: Int, sample: Float) {
+        val clean = if (sample.isFinite()) sample else 0f
+        val scaled = (clean * 32767f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+        dst[byteOffset] = (scaled and 0xFF).toByte()
+        dst[byteOffset + 1] = ((scaled shr 8) and 0xFF).toByte()
+    }
+
+    private fun processTailPcm16Le(
+        buf: ByteArray,
+        startOffset: Int,
+        endOffset: Int,
+        bassMeter: BassMeter,
+        eq: AudioEqProcessor,
+        eqEnabled: Boolean,
+        gain: Float,
+    ) {
+        var i = startOffset
+        while (i + 3 < endOffset) {
+            var l = (((buf[i + 1].toInt()) shl 8) or (buf[i].toInt() and 0xFF)) / 32768f
+            var r = (((buf[i + 3].toInt()) shl 8) or (buf[i + 2].toInt() and 0xFF)) / 32768f
+            bassMeter.processMonoSample(0.5f * (l + r))
+            if (eqEnabled) {
+                l = eq.processSample(l, 0)
+                r = eq.processSample(r, 1)
+            }
+            writeS16LeSample(buf, i, l * gain)
+            writeS16LeSample(buf, i + 2, r * gain)
+            i += 4
         }
     }
 
@@ -1508,13 +2386,9 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         eq: AudioEqProcessor,
         eqEnabled: Boolean,
         gain: Float,
-        crossover: ThreeBandCrossover? = null,
-        fadeStartFrame: Long = 0L,
-        fadeTotalFrames: Long = 0L,
     ) {
         var i = 0
         var ch = 0
-        var frameIdx = fadeStartFrame
         while (i + 1 < length) {
             val lo = buf[i].toInt() and 0xFF
             val hi = buf[i + 1].toInt()
@@ -1522,27 +2396,29 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             if (eqEnabled) {
                 sample = eq.processSample(sample, ch)
             }
-            if (fadeTotalFrames > 0L && frameIdx < fadeTotalFrames) {
-                val p = (frameIdx.toFloat() / fadeTotalFrames.toFloat()).coerceIn(0f, 1f)
-                sample = if (crossover != null) {
-                    val (loG, midG, hiG) = DjCrossover.incomingGains(p)
-                    crossover.process(ch, sample, loG, midG, hiG)
-                } else {
-                    sample * p
-                }
-            }
             sample *= gain
             val scaled = (sample * 32767f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
             buf[i] = (scaled and 0xFF).toByte()
             buf[i + 1] = ((scaled shr 8) and 0xFF).toByte()
-            if (ch == 1) frameIdx++
             ch = (ch + 1) and 1
             i += 2
         }
     }
 
-    private fun teardownActive() {
+    private fun closeOutgoingDeckLocked() {
+        val deck = outgoingDeck ?: return
+        outgoingDeck = null
+        deck.closeAndDestroy()
+    }
+
+    private fun teardownActive(keepOutgoingDeck: Boolean = false) {
         BassMeterBus.reset()
+        if (!keepOutgoingDeck) {
+            DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
+            synchronized(deckLock) {
+                closeOutgoingDeckLocked()
+            }
+        }
         pauseLock.withLock {
             pauseCondition.signalAll()
         }
@@ -1550,8 +2426,15 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         runCatching { activeLine?.flush() }
         runCatching { activeLine?.close() }
         activeLine = null
-        runCatching { activeProcess?.destroyForcibly() }
-        activeProcess = null
+        val streamHandle = synchronized(deckLock) {
+            val cur = activeStream
+            activeStream = null
+            cur
+        }
+        if (streamHandle != null && !streamHandle.detached.get()) {
+            runCatching { streamHandle.stream.close() }
+            runCatching { streamHandle.process.destroyForcibly() }
+        }
         workerThread?.interrupt()
         workerThread = null
     }

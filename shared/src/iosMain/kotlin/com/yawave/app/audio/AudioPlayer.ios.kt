@@ -11,6 +11,7 @@ import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readAvailable
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.time.TimeSource
 import kotlinx.cinterop.CPointer
@@ -59,6 +60,8 @@ import platform.AVFAudio.AVAudioSessionRouteSharingPolicyLongFormAudio
 import platform.AVFAudio.AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
 import platform.AVFAudio.setActive
 import platform.AVFoundation.AVAssetTrack
+import platform.AVFoundation.AVAudioTimePitchAlgorithmTimeDomain
+import platform.AVFoundation.AVAudioTimePitchAlgorithmVarispeed
 import platform.AVFoundation.AVMediaTypeAudio
 import platform.AVFoundation.AVMutableAudioMix
 import platform.AVFoundation.AVMutableAudioMixInputParameters
@@ -76,6 +79,7 @@ import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.allowsExternalPlayback
 import platform.AVFoundation.asset
 import platform.AVFoundation.audioMix
+import platform.AVFoundation.audioTimePitchAlgorithm
 import platform.AVFoundation.automaticallyWaitsToMinimizeStalling
 import platform.AVFoundation.cancelLoading
 import platform.AVFoundation.cancelPendingSeeks
@@ -88,6 +92,7 @@ import platform.AVFoundation.muted
 import platform.AVFoundation.pause
 import platform.AVFoundation.play
 import platform.AVFoundation.preferredForwardBufferDuration
+import platform.AVFoundation.rate
 import platform.AVFoundation.replaceCurrentItemWithPlayerItem
 import platform.AVFoundation.seekToTime
 import platform.AVFoundation.tracks
@@ -138,6 +143,18 @@ internal class IosAudioPlayer : AudioPlayer {
     private var fadeDurationMs = 0L
     private var fadeElapsedMs = 0L
     private var fadeDjMode = false
+    private var djMixEnabled = false
+    private var activeDjSettings: DjMixSettings = DjMixSettings()
+    private var fadeDjSettings: DjMixSettings = DjMixSettings()
+    private var fadeQuantizedSwapPoint: Float? = null
+    private var fadeOutgoingBpm: Float? = null
+    private var fadeIncomingGainTrim: Float = 1f
+    private var incomingTrimLatched: Boolean = false
+    private var pendingCueInSec: Float = 0f
+    private var lastIncomingRate: Float = 1f
+    private var lastIncomingPreservePitch: Boolean = true
+    private var lastOutgoingRate: Float = 1f
+    private var lastOutgoingPreservePitch: Boolean = true
     private var incomingGain = 1f
     private var outgoingGain = 1f
     private var endObserver: NSObjectProtocol? = null
@@ -191,7 +208,13 @@ internal class IosAudioPlayer : AudioPlayer {
         registerSessionObservers()
     }
 
+    override fun setDjSettings(settings: DjMixSettings, enabled: Boolean) {
+        activeDjSettings = settings.sanitized()
+        djMixEnabled = enabled
+    }
+
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
+        pendingCueInSec = 0f
         beginLoad(url, userAgent, autoPlay, expectFlac, preserveOutgoing = false)
     }
 
@@ -202,6 +225,28 @@ internal class IosAudioPlayer : AudioPlayer {
         durationSec: Float,
         djMode: Boolean,
     ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+            djSettings = DjMixSettings(engineVersion = DjEngineVersion.V1),
+            seekToSec = 0f,
+            outgoingBpm = null,
+        )
+    }
+
+    override fun crossfadeTo(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        durationSec: Float,
+        djMode: Boolean,
+        djSettings: DjMixSettings,
+        seekToSec: Float,
+        outgoingBpm: Float?,
+    ) {
         val current = player
         if (current == null || _state.value.status != PlaybackStatus.Playing ||
             !durationSec.isFinite() || durationSec <= 0f
@@ -210,20 +255,39 @@ internal class IosAudioPlayer : AudioPlayer {
             return
         }
         finishCrossfade()
+        DjTelemetryBus.snapshotOutgoingTelemetry()
+        val cleanSettings = djSettings.sanitized()
+        fadeDjSettings = cleanSettings
+        fadeOutgoingBpm = outgoingBpm?.takeIf { it.isFinite() && it > 20f } ?: DjTelemetryBus.lastOutgoingBpm
+        fadeQuantizedSwapPoint = DjMixEvaluator.resolveQuantizedSwapPoint(
+            settings = cleanSettings,
+            beatPhase01 = DjTelemetryBus.beatPhase01,
+            beatConfidence = DjTelemetryBus.bpmConfidence,
+        )
+        fadeIncomingGainTrim = 1f
+        incomingTrimLatched = false
+        pendingCueInSec = if (seekToSec.isFinite() && seekToSec > 0f) seekToSec else 0f
+        lastIncomingRate = 1f
+        lastIncomingPreservePitch = true
+        lastOutgoingRate = 1f
+        lastOutgoingPreservePitch = true
+        DjTelemetryBus.resetTrack()
         outgoingPlayer = current
         outgoingTempFilePath = lastTempFilePath
         lastTempFilePath = null
         outgoingTapState = activeTapState
-        if (djMode && outgoingTapState == null) {
-            current.currentItem?.let(::attachBeatAudioTap)
-        }
+        outgoingTapState?.isActive = false
+        activeTapState = null
         incomingTapState = null
-        fadeDurationMs = (durationSec.coerceIn(0.5f, 12f) * 1000f).toLong()
+        fadeDurationMs = (durationSec.coerceIn(0.5f, 35f) * 1000f).toLong()
         fadeElapsedMs = 0L
         fadeDjMode = djMode
         incomingGain = 0f
         outgoingGain = 1f
         player = null
+        if (djMode && outgoingTapState == null) {
+            current.currentItem?.let(::attachBeatAudioTap)
+        }
         beginLoad(url, userAgent, autoPlay = true, expectFlac = expectFlac, preserveOutgoing = true)
     }
 
@@ -425,8 +489,12 @@ internal class IosAudioPlayer : AudioPlayer {
         if (autoPlay && item.status == AVPlayerItemStatusReadyToPlay) {
             tryAttachOptionalAudioTap(item, gen)
             activeTapState?.isActive = BassMeterBus.captureEnabled
+            applyPendingCueIn(avPlayer, item)
             avPlayer.play()
             playbackStartedGen = gen
+            if (outgoingPlayer != null && fadeDjMode) {
+                applyCrossfadeProgress(currentCrossfadeProgress())
+            }
             startCrossfade()
         } else if (!autoPlay) {
             avPlayer.pause()
@@ -481,7 +549,7 @@ internal class IosAudioPlayer : AudioPlayer {
         finishCrossfade()
         clearItemObservers()
         incomingTapState?.let {
-            it.disableDjBands()
+            it.clearDjFrame()
             it.isActive = false
         }
         incomingTapState = null
@@ -580,22 +648,112 @@ internal class IosAudioPlayer : AudioPlayer {
     private fun applyCrossfadeProgress(progress: Float) {
         val incoming = player ?: return
         val outgoing = outgoingPlayer ?: return
+        val baseVolume = loudness.gainFor(volume)
         if (!fadeDjMode) {
             incomingGain = progress
             outgoingGain = 1f - progress
-        } else {
-            val incomingBands = DjCrossover.incomingGains(progress)
-            val outgoingBands = DjCrossover.outgoingGains(progress)
-            incomingGain = DjCrossover.incomingWeightedGain(progress)
-            outgoingGain = DjCrossover.outgoingWeightedGain(progress)
-            incomingTapState?.setDjBandGains(incomingBands.first, incomingBands.second, incomingBands.third)
-            outgoingTapState?.setDjBandGains(outgoingBands.first, outgoingBands.second, outgoingBands.third)
+            incoming.volume = baseVolume * incomingGain
+            outgoing.volume = baseVolume * outgoingGain
+            return
         }
-        val baseVolume = loudness.gainFor(volume)
-        val incomingPlayerGain = if (fadeDjMode && incomingTapState?.canProcessDjBands == true) 1f else incomingGain
-        val outgoingPlayerGain = if (fadeDjMode && outgoingTapState?.canProcessDjBands == true) 1f else outgoingGain
+
+        val incomingBpm = DjTelemetryBus.detectedBpm.takeIf { it > 20f && DjTelemetryBus.bpmConfidence >= 0.30f }
+        if (!incomingTrimLatched && fadeDjSettings.autoGainMatch && fadeDjSettings.engineVersion == DjEngineVersion.V2) {
+            val outRms = DjTelemetryBus.lastOutgoingRms
+            val inRms = DjTelemetryBus.recentRms
+            if (outRms != null && outRms > 1e-4f && inRms > 1e-4f) {
+                fadeIncomingGainTrim = DjMixEvaluator.computeAutoGainTrim(outRms, inRms)
+                incomingTrimLatched = true
+            }
+        }
+        val pair = DjMixEvaluator.evaluate(
+            settings = fadeDjSettings,
+            progress = progress,
+            outgoingBpm = fadeOutgoingBpm,
+            incomingBpm = incomingBpm,
+            quantizedSwapPoint = fadeQuantizedSwapPoint,
+            incomingGainTrim = fadeIncomingGainTrim,
+        )
+        incomingTapState?.setDjFrame(pair.incoming)
+        outgoingTapState?.setDjFrame(pair.outgoing)
+        if (fadeDjSettings.engineVersion == DjEngineVersion.V2) {
+            DjTelemetryBus.onTransitionState(
+                active = true,
+                progress = progress,
+                style = fadeDjSettings.transitionStyle,
+            )
+        }
+        incomingGain = pair.incoming.volume
+        outgoingGain = pair.outgoing.volume
+        val incomingPlayerGain = if (incomingTapState?.canProcessDjBands == true) {
+            1f
+        } else {
+            pair.incoming.weightedScalarGain()
+        }
+        val outgoingPlayerGain = if (outgoingTapState?.canProcessDjBands == true) {
+            1f
+        } else {
+            pair.outgoing.weightedScalarGain()
+        }
         incoming.volume = baseVolume * incomingPlayerGain
         outgoing.volume = baseVolume * outgoingPlayerGain
+        if (fadeDjSettings.engineVersion == DjEngineVersion.V2) {
+            applyPlayerRateAndPitch(incoming, pair.incoming.playbackRate, pair.incoming.preservePitch, isIncoming = true)
+            applyPlayerRateAndPitch(outgoing, pair.outgoing.playbackRate, pair.outgoing.preservePitch, isIncoming = false)
+        }
+    }
+
+    private fun applyPlayerRateAndPitch(
+        avPlayer: AVPlayer,
+        rate: Float,
+        preservePitch: Boolean,
+        isIncoming: Boolean,
+    ) {
+        val targetRate = rate.coerceIn(0.2f, 1.5f)
+        val prevRate = if (isIncoming) lastIncomingRate else lastOutgoingRate
+        val prevPreserve = if (isIncoming) lastIncomingPreservePitch else lastOutgoingPreservePitch
+        val rateDiffersFromCached = abs(targetRate - prevRate) >= 0.015f
+        val rateDiffersFromPlayer = avPlayer.rate > 0f && abs(targetRate - avPlayer.rate) >= 0.015f
+        if (!rateDiffersFromCached && !rateDiffersFromPlayer && preservePitch == prevPreserve) return
+
+        val item = avPlayer.currentItem
+        if (item != null && preservePitch != prevPreserve) {
+            item.audioTimePitchAlgorithm = if (preservePitch) {
+                AVAudioTimePitchAlgorithmTimeDomain
+            } else {
+                AVAudioTimePitchAlgorithmVarispeed
+            }
+            if (isIncoming) {
+                lastIncomingPreservePitch = preservePitch
+            } else {
+                lastOutgoingPreservePitch = preservePitch
+            }
+        }
+        if (avPlayer.rate > 0f && (rateDiffersFromCached || rateDiffersFromPlayer)) {
+            avPlayer.rate = targetRate
+            if (isIncoming) {
+                lastIncomingRate = targetRate
+            } else {
+                lastOutgoingRate = targetRate
+            }
+        }
+    }
+
+    private fun applyPendingCueIn(avPlayer: AVPlayer, item: AVPlayerItem) {
+        val cue = pendingCueInSec
+        pendingCueInSec = 0f
+        if (!cue.isFinite() || cue <= 0.05f) return
+        val durSec = CMTimeGetSeconds(item.duration)
+        val fadeDurSec = fadeDurationMs / 1000.0
+        val clamped = if (durSec.isFinite() && durSec > 0.0) {
+            val maxCue = (durSec - fadeDurSec - 2.0).coerceAtLeast(0.0)
+            cue.toDouble().coerceIn(0.0, maxCue)
+        } else {
+            cue.coerceIn(0f, 20f).toDouble()
+        }
+        if (clamped > 0.05) {
+            avPlayer.seekToTime(CMTimeMakeWithSeconds(clamped, 1000))
+        }
     }
 
     private fun currentCrossfadeProgress(): Float =
@@ -604,8 +762,8 @@ internal class IosAudioPlayer : AudioPlayer {
     private fun finishCrossfade() {
         fadeJob?.cancel()
         fadeJob = null
-        incomingTapState?.disableDjBands()
-        outgoingTapState?.disableDjBands()
+        incomingTapState?.clearDjFrame()
+        outgoingTapState?.clearDjFrame()
         outgoingTapState?.isActive = false
         if (outgoingTapState != null && activeTapState === outgoingTapState) {
             activeTapState = incomingTapState
@@ -621,7 +779,18 @@ internal class IosAudioPlayer : AudioPlayer {
         outgoingTempFilePath = null
         incomingGain = 1f
         outgoingGain = 1f
-        player?.volume = loudness.gainFor(volume)
+        lastIncomingRate = 1f
+        lastIncomingPreservePitch = true
+        lastOutgoingRate = 1f
+        lastOutgoingPreservePitch = true
+        player?.let { current ->
+            current.currentItem?.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
+            if (current.rate > 0f) {
+                current.rate = 1f
+            }
+            current.volume = loudness.gainFor(volume)
+        }
+        DjTelemetryBus.onTransitionState(false, 0f, null)
     }
 
     override fun play() {
@@ -653,9 +822,13 @@ internal class IosAudioPlayer : AudioPlayer {
         val itemReady = item.status == AVPlayerItemStatusReadyToPlay
         if (itemReady) {
             tryAttachOptionalAudioTap(item, loadGeneration)
+            applyPendingCueIn(avPlayer, item)
             avPlayer.play()
             playbackStartedGen = loadGeneration
             activeTapState?.isActive = BassMeterBus.captureEnabled
+            if (outgoingPlayer != null && fadeDjMode) {
+                applyCrossfadeProgress(currentCrossfadeProgress())
+            }
             startCrossfade()
         }
         val nextStatus = if (itemReady) {
@@ -681,6 +854,8 @@ internal class IosAudioPlayer : AudioPlayer {
         fadeJob?.cancel()
         fadeJob = null
         outgoingPlayer?.pause()
+        lastIncomingRate = 1f
+        lastOutgoingRate = 1f
         positionJob?.cancel()
         activeTapState?.isActive = false
         BassMeterBus.reset()
@@ -690,6 +865,7 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun stop() {
+        pendingCueInSec = 0f
         finishCrossfade()
         clearPreload()
         loadGeneration++
@@ -910,6 +1086,8 @@ internal class IosAudioPlayer : AudioPlayer {
                         fadeJob?.cancel()
                         fadeJob = null
                         outgoingPlayer?.pause()
+                        lastIncomingRate = 1f
+                        lastOutgoingRate = 1f
                         positionJob?.cancel()
                         BassMeterBus.reset()
                         _state.update { it.copy(status = PlaybackStatus.Paused) }
@@ -1028,8 +1206,12 @@ internal class IosAudioPlayer : AudioPlayer {
                     tryAttachOptionalAudioTap(item, gen)
                     activeTapState?.isActive = desiredPlaying && BassMeterBus.captureEnabled
                     if (desiredPlaying && playbackStartedGen != gen) {
+                        applyPendingCueIn(avPlayer, item)
                         avPlayer.play()
                         playbackStartedGen = gen
+                        if (outgoingPlayer != null && fadeDjMode) {
+                            applyCrossfadeProgress(currentCrossfadeProgress())
+                        }
                         startCrossfade()
                     }
                     val nextStatus = when {
@@ -1100,7 +1282,7 @@ internal class IosAudioPlayer : AudioPlayer {
                     val storage = MTAudioProcessingTapGetStorage(tap)
                     storage?.asStableRef<IosBeatTapState>()?.dispose()
                 }
-                prepare = staticCFunction { tap, _, processingFormat ->
+                prepare = staticCFunction { tap, maxFrames, processingFormat ->
                     val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosBeatTapState>()?.get()
                         ?: return@staticCFunction
                     val desc = processingFormat?.pointed ?: return@staticCFunction
@@ -1109,6 +1291,7 @@ internal class IosAudioPlayer : AudioPlayer {
                         channels = desc.mChannelsPerFrame.toInt(),
                         formatFlags = desc.mFormatFlags,
                         bitsPerChannel = desc.mBitsPerChannel.toInt(),
+                        maxFrames = maxFrames.toInt(),
                     )
                 }
                 unprepare = staticCFunction { tap ->
@@ -1170,14 +1353,14 @@ internal class IosAudioPlayer : AudioPlayer {
             if (fadeDjMode) {
                 applyCrossfadeProgress(currentCrossfadeProgress())
             } else {
-                tapState.disableDjBands()
+                tapState.clearDjFrame()
             }
         }
         return true
     }
 
     private fun tryAttachOptionalAudioTap(item: AVPlayerItem, gen: Long) {
-        val needsTap = BassMeterBus.captureEnabled || (fadeDjMode && outgoingPlayer != null)
+        val needsTap = BassMeterBus.captureEnabled || djMixEnabled || (fadeDjMode && outgoingPlayer != null)
         if (!needsTap || audioTapAttemptedGen == gen) return
         audioTapAttemptedGen = gen
         if (attachBeatAudioTap(item)) audioTapAttachedGen = gen
@@ -1216,30 +1399,51 @@ private class IosBeatTapState {
     private var isSignedInt16: Boolean = false
     private var bassMeter: BassMeter = BassMeter(sampleRate = 44_100f, channels = 2)
     @kotlin.concurrent.Volatile
-    private var djBandsEnabled: Boolean = false
+    private var currentFrame: DjDeckDspFrame? = null
+    @kotlin.concurrent.Volatile
+    private var pendingDspReset: Boolean = false
     @kotlin.concurrent.Volatile
     var canProcessDjBands: Boolean = false
         private set
-    @kotlin.concurrent.Volatile
-    private var lowGain: Float = 1f
-    @kotlin.concurrent.Volatile
-    private var midGain: Float = 1f
-    @kotlin.concurrent.Volatile
-    private var highGain: Float = 1f
-    private var crossover: ThreeBandCrossover = ThreeBandCrossover()
-    private var ch0Scratch: FloatArray = FloatArray(2048)
-    private var ch1Scratch: FloatArray = FloatArray(2048)
-    private var interleavedScratch: FloatArray = FloatArray(4096)
+    private val djDsp: DjDspProcessor = DjDspProcessor()
+    private val djPairScratch: FloatArray = FloatArray(2)
+    private var djLeftScratch: FloatArray = FloatArray(4096)
+    private var djRightScratch: FloatArray = FloatArray(4096)
+    private var djInterleavedScratch: FloatArray = FloatArray(8192)
+    private val nonInterleaved1Ch: Array<FloatArray> = arrayOf(djLeftScratch)
+    private val nonInterleaved2Ch: Array<FloatArray> = arrayOf(djLeftScratch, djRightScratch)
 
-    fun onPrepare(sampleRate: Double, channels: Int, formatFlags: UInt, bitsPerChannel: Int) {
+    fun onPrepare(
+        sampleRate: Double,
+        channels: Int,
+        formatFlags: UInt,
+        bitsPerChannel: Int,
+        maxFrames: Int,
+    ) {
         val sr = if (sampleRate < 8_000.0) 44_100.0 else sampleRate
+        val safeChannels = channels.coerceAtLeast(1)
+        val safeMaxFrames = maxOf(4096, maxFrames)
+        val neededInterleaved = maxOf(8192, safeMaxFrames * maxOf(2, safeChannels))
+        if (djLeftScratch.size < safeMaxFrames) {
+            djLeftScratch = FloatArray(safeMaxFrames)
+            nonInterleaved1Ch[0] = djLeftScratch
+            nonInterleaved2Ch[0] = djLeftScratch
+        }
+        if (djRightScratch.size < safeMaxFrames) {
+            djRightScratch = FloatArray(safeMaxFrames)
+            nonInterleaved2Ch[1] = djRightScratch
+        }
+        if (djInterleavedScratch.size < neededInterleaved) {
+            djInterleavedScratch = FloatArray(neededInterleaved)
+        }
         this.sampleRate = sr
-        this.channels = channels.coerceAtLeast(1)
+        this.channels = safeChannels
         this.isFloat = (formatFlags and kAudioFormatFlagIsFloat) != 0u && bitsPerChannel == 32
         this.isNonInterleaved = (formatFlags and kAudioFormatFlagIsNonInterleaved) != 0u
         this.isSignedInt16 = (formatFlags and kAudioFormatFlagIsSignedInteger) != 0u && bitsPerChannel == 16
         this.bassMeter = BassMeter(sampleRate = sr.toFloat(), channels = this.channels)
-        this.crossover = ThreeBandCrossover(sampleRate = sr, channels = this.channels)
+        this.djDsp.prepare(sr, this.channels)
+        this.pendingDspReset = false
         this.canProcessDjBands = this.isFloat || this.isSignedInt16
     }
 
@@ -1247,124 +1451,163 @@ private class IosBeatTapState {
         if (isActive) BassMeterBus.reset()
     }
 
-    fun setDjBandGains(low: Float, mid: Float, high: Float) {
-        lowGain = low
-        midGain = mid
-        highGain = high
-        djBandsEnabled = true
+    fun setDjFrame(frame: DjDeckDspFrame?) {
+        currentFrame = frame
+        djDsp.setFrame(frame)
     }
 
-    fun disableDjBands() {
-        djBandsEnabled = false
-        lowGain = 1f
-        midGain = 1f
-        highGain = 1f
+    fun clearDjFrame() {
+        currentFrame = null
+        djDsp.setFrame(null)
+        pendingDspReset = true
     }
 
     fun processAudioBuffers(bufferListPtr: CPointer<AudioBufferList>, frames: Int) {
         val meterActive = isActive && BassMeterBus.captureEnabled
-        val processDjBands = djBandsEnabled && canProcessDjBands
-        if (!meterActive && !processDjBands) return
+        val processDj = currentFrame != null && canProcessDjBands
+        if (!meterActive && !processDj) return
+        if (processDj && pendingDspReset) {
+            pendingDspReset = false
+            djDsp.reset()
+        }
         val list = bufferListPtr.pointed
         val numBuffers = list.mNumberBuffers.toInt()
         if (numBuffers <= 0 || frames <= 0) return
-        val filter = crossover
-        val bandLow = lowGain
-        val bandMid = midGain
-        val bandHigh = highGain
 
         if (isFloat) {
             if (isNonInterleaved) {
                 val ptr0 = list.mBuffers[0].mData?.reinterpret<FloatVar>() ?: return
-                if (processDjBands) {
-                    for (channel in 0 until minOf(numBuffers, channels)) {
-                        val channelPtr = list.mBuffers[channel].mData?.reinterpret<FloatVar>() ?: continue
-                        for (i in 0 until frames) {
-                            channelPtr[i] = filter.process(channel, channelPtr[i], bandLow, bandMid, bandHigh)
-                        }
-                    }
-                }
-                if (!meterActive) return
-                if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
-                for (i in 0 until frames) {
-                    ch0Scratch[i] = ptr0[i]
-                }
-                val ch1 = if (numBuffers >= 2) {
-                    val ptr1 = list.mBuffers[1].mData?.reinterpret<FloatVar>()
-                    if (ptr1 != null) {
-                        if (ch1Scratch.size < frames) ch1Scratch = FloatArray(frames)
-                        for (i in 0 until frames) {
-                            ch1Scratch[i] = ptr1[i]
-                        }
-                        ch1Scratch
-                    } else {
-                        null
-                    }
+                val ptr1 = if (numBuffers >= 2 && channels >= 2) {
+                    list.mBuffers[1].mData?.reinterpret<FloatVar>()
                 } else {
                     null
                 }
-                bassMeter.processFloatBuffer(ch0Scratch, ch1, frames)
-            } else {
-                val chCount = list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels)
-                val totalSamples = frames * chCount
-                val ptr = list.mBuffers[0].mData?.reinterpret<FloatVar>() ?: return
-                if (processDjBands) {
-                    for (i in 0 until totalSamples) {
-                        val channel = i % chCount
-                        ptr[i] = filter.process(channel, ptr[i], bandLow, bandMid, bandHigh)
+                val maxChunk = minOf(djLeftScratch.size, djRightScratch.size)
+                var offset = 0
+                while (offset < frames) {
+                    val chunk = minOf(maxChunk, frames - offset)
+                    for (i in 0 until chunk) {
+                        djLeftScratch[i] = ptr0[offset + i]
                     }
-                }
-                if (!meterActive) return
-                if (interleavedScratch.size < totalSamples) {
-                    interleavedScratch = FloatArray(totalSamples)
-                }
-                for (i in 0 until totalSamples) {
-                    interleavedScratch[i] = ptr[i]
-                }
-                bassMeter.processInterleavedFloat(interleavedScratch, frames, chCount)
-            }
-        } else if (isSignedInt16) {
-            val chCount = if (isNonInterleaved) 1 else list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels)
-            val ptr0 = list.mBuffers[0].mData?.reinterpret<ShortVar>() ?: return
-            if (processDjBands) {
-                if (isNonInterleaved) {
-                    for (channel in 0 until minOf(numBuffers, channels)) {
-                        val channelPtr = list.mBuffers[channel].mData?.reinterpret<ShortVar>() ?: continue
-                        for (i in 0 until frames) {
-                            val sample = channelPtr[i] / 32768f
-                            val processed = filter.process(channel, sample, bandLow, bandMid, bandHigh)
-                            channelPtr[i] = (processed.coerceIn(-1f, 1f) * 32768f).roundToInt()
-                                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                    if (ptr1 != null) {
+                        for (i in 0 until chunk) {
+                            djRightScratch[i] = ptr1[offset + i]
                         }
                     }
-                } else {
-                    val totalSamples = frames * chCount
-                    for (i in 0 until totalSamples) {
-                        val channel = i % chCount
-                        val sample = ptr0[i] / 32768f
-                        val processed = filter.process(channel, sample, bandLow, bandMid, bandHigh)
-                        ptr0[i] = (processed.coerceIn(-1f, 1f) * 32768f).roundToInt()
-                            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                    // Meter dry incoming/active PCM before djDsp modifies buffers in-place
+                    if (meterActive) {
+                        bassMeter.processFloatBuffer(
+                            djLeftScratch,
+                            if (ptr1 != null) djRightScratch else null,
+                            chunk,
+                        )
                     }
-                }
-            }
-            if (!meterActive) return
-            if (ch0Scratch.size < frames) ch0Scratch = FloatArray(frames)
-            if (isNonInterleaved) {
-                val ptr1 = if (numBuffers >= 2) list.mBuffers[1].mData?.reinterpret<ShortVar>() else null
-                for (i in 0 until frames) {
-                    val s0 = ptr0[i] / 32768f
-                    ch0Scratch[i] = if (ptr1 != null) 0.5f * (s0 + ptr1[i] / 32768f) else s0
+                    if (processDj) {
+                        if (ptr1 != null) {
+                            djDsp.processNonInterleaved(nonInterleaved2Ch, chunk)
+                            for (i in 0 until chunk) {
+                                ptr0[offset + i] = djLeftScratch[i]
+                                ptr1[offset + i] = djRightScratch[i]
+                            }
+                        } else {
+                            djDsp.processNonInterleaved(nonInterleaved1Ch, chunk)
+                            for (i in 0 until chunk) {
+                                ptr0[offset + i] = djLeftScratch[i]
+                            }
+                        }
+                    }
+                    offset += chunk
                 }
             } else {
-                var idx = 0
-                for (i in 0 until frames) {
-                    val s0 = ptr0[idx] / 32768f
-                    ch0Scratch[i] = if (chCount >= 2) 0.5f * (s0 + ptr0[idx + 1] / 32768f) else s0
-                    idx += chCount
+                val chCount = list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels).coerceAtLeast(1)
+                if (djInterleavedScratch.size < chCount) return
+                val ptr = list.mBuffers[0].mData?.reinterpret<FloatVar>() ?: return
+                val maxChunkFrames = djInterleavedScratch.size / chCount
+                var frameOffset = 0
+                while (frameOffset < frames) {
+                    val chunkFrames = minOf(maxChunkFrames, frames - frameOffset)
+                    val sampleOffset = frameOffset * chCount
+                    val chunkSamples = chunkFrames * chCount
+                    for (i in 0 until chunkSamples) {
+                        djInterleavedScratch[i] = ptr[sampleOffset + i]
+                    }
+                    // Meter dry incoming/active PCM before djDsp modifies buffers in-place
+                    if (meterActive) {
+                        bassMeter.processInterleavedFloat(djInterleavedScratch, chunkFrames, chCount)
+                    }
+                    if (processDj) {
+                        djDsp.processInterleaved(djInterleavedScratch, chunkFrames, chCount)
+                        for (i in 0 until chunkSamples) {
+                            ptr[sampleOffset + i] = djInterleavedScratch[i]
+                        }
+                    }
+                    frameOffset += chunkFrames
                 }
             }
-            bassMeter.processFloatBuffer(ch0Scratch, null, frames)
+        } else if (isSignedInt16) {
+            val chCount = if (isNonInterleaved) 1 else list.mBuffers[0].mNumberChannels.toInt().coerceAtLeast(channels).coerceAtLeast(1)
+            val ptr0 = list.mBuffers[0].mData?.reinterpret<ShortVar>() ?: return
+            val ptr1 = if (isNonInterleaved && numBuffers >= 2 && channels >= 2) {
+                list.mBuffers[1].mData?.reinterpret<ShortVar>()
+            } else {
+                null
+            }
+            val maxChunk = djLeftScratch.size
+            var frameOffset = 0
+            while (frameOffset < frames) {
+                val chunk = minOf(maxChunk, frames - frameOffset)
+                // Meter dry incoming/active PCM before djDsp modifies buffers in-place
+                if (meterActive) {
+                    if (isNonInterleaved) {
+                        for (i in 0 until chunk) {
+                            val pos = frameOffset + i
+                            val s0 = ptr0[pos] / 32768f
+                            djLeftScratch[i] = if (ptr1 != null) 0.5f * (s0 + ptr1[pos] / 32768f) else s0
+                        }
+                    } else {
+                        var idx = frameOffset * chCount
+                        for (i in 0 until chunk) {
+                            val s0 = ptr0[idx] / 32768f
+                            djLeftScratch[i] = if (chCount >= 2) 0.5f * (s0 + ptr0[idx + 1] / 32768f) else s0
+                            idx += chCount
+                        }
+                    }
+                    bassMeter.processFloatBuffer(djLeftScratch, null, chunk)
+                }
+                if (processDj) {
+                    if (isNonInterleaved) {
+                        for (i in 0 until chunk) {
+                            val pos = frameOffset + i
+                            val s0 = ptr0[pos] / 32768f
+                            val s1 = if (ptr1 != null) ptr1[pos] / 32768f else s0
+                            djDsp.processSamplePair(s0, s1, djPairScratch)
+                            ptr0[pos] = floatToInt16(djPairScratch[0])
+                            if (ptr1 != null) {
+                                ptr1[pos] = floatToInt16(djPairScratch[1])
+                            }
+                        }
+                    } else {
+                        var idx = frameOffset * chCount
+                        for (i in 0 until chunk) {
+                            val s0 = ptr0[idx] / 32768f
+                            val s1 = if (chCount >= 2) ptr0[idx + 1] / 32768f else s0
+                            djDsp.processSamplePair(s0, s1, djPairScratch)
+                            ptr0[idx] = floatToInt16(djPairScratch[0])
+                            if (chCount >= 2) {
+                                ptr0[idx + 1] = floatToInt16(djPairScratch[1])
+                            }
+                            idx += chCount
+                        }
+                    }
+                }
+                frameOffset += chunk
+            }
         }
+    }
+
+    private fun floatToInt16(sample: Float): Short {
+        val safe = (if (sample.isFinite()) sample else 0f).coerceIn(-1f, 1f)
+        return (safe * 32768f).roundToInt()
+            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
     }
 }
