@@ -4,8 +4,8 @@
 # JNA resolves native entry points and its own JNI bindings by name.
 -keep class com.sun.jna.** { *; }
 -keep interface * extends com.sun.jna.Library { *; }
--keep interface * extends com.sun.jna.Callback { *; }
--keep class * implements com.sun.jna.Callback { *; }
+-keep interface * extends com.sun.jna.Callback { <methods>; }
+-keep class * implements com.sun.jna.Callback { <methods>; }
 -keep class * extends com.sun.jna.Structure { *; }
 
 # OkHttp 5.5.1 selects these optional TLS providers only when explicitly installed.
