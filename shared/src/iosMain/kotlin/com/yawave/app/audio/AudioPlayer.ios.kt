@@ -1523,25 +1523,25 @@ internal class IosAudioPlayer : AudioPlayer {
                 version = kMTAudioProcessingTapCallbacksVersion_0
                 clientInfo = tapStateRef.asCPointer()
                 init = staticCFunction { _, clientInfo, tapStorageOut ->
-                    runCatching {
+                    try {
                         if (tapStorageOut != null) {
                             tapStorageOut.pointed.value = clientInfo
                         }
+                    } catch (_: Throwable) {
                     }
-                    Unit
                 }
                 finalize = staticCFunction { tap ->
-                    runCatching {
+                    try {
                         val storage = MTAudioProcessingTapGetStorage(tap)
                         storage?.asStableRef<IosBeatTapState>()?.dispose()
+                    } catch (_: Throwable) {
                     }
-                    Unit
                 }
                 prepare = staticCFunction { tap, maxFrames, processingFormat ->
-                    runCatching {
+                    try {
                         val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosBeatTapState>()?.get()
-                            ?: return@runCatching
-                        val desc = processingFormat?.pointed ?: return@runCatching
+                            ?: return@staticCFunction
+                        val desc = processingFormat?.pointed ?: return@staticCFunction
                         state.onPrepare(
                             sampleRate = desc.mSampleRate,
                             channels = desc.mChannelsPerFrame.toInt(),
@@ -1549,18 +1549,18 @@ internal class IosAudioPlayer : AudioPlayer {
                             bitsPerChannel = desc.mBitsPerChannel.toInt(),
                             maxFrames = maxFrames.toInt(),
                         )
+                    } catch (_: Throwable) {
                     }
-                    Unit
                 }
                 unprepare = staticCFunction { tap ->
-                    runCatching {
+                    try {
                         val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosBeatTapState>()?.get()
                         state?.onUnprepare()
+                    } catch (_: Throwable) {
                     }
-                    Unit
                 }
                 process = staticCFunction { tap, numberFrames, _, bufferListInOut, numberFramesOut, flagsOut ->
-                    runCatching {
+                    try {
                         val status = MTAudioProcessingTapGetSourceAudio(
                             tap,
                             numberFrames,
@@ -1569,14 +1569,14 @@ internal class IosAudioPlayer : AudioPlayer {
                             null,
                             numberFramesOut,
                         )
-                        if (status != 0) return@runCatching
+                        if (status != 0) return@staticCFunction
                         val frames = numberFramesOut?.pointed?.value?.toInt() ?: 0
-                        if (frames <= 0 || bufferListInOut == null) return@runCatching
+                        if (frames <= 0 || bufferListInOut == null) return@staticCFunction
                         val state = MTAudioProcessingTapGetStorage(tap)?.asStableRef<IosBeatTapState>()?.get()
-                            ?: return@runCatching
+                            ?: return@staticCFunction
                         state.processAudioBuffers(bufferListInOut, frames)
+                    } catch (_: Throwable) {
                     }
-                    Unit
                 }
             }
             val tapOut = alloc<MTAudioProcessingTapRefVar>()
