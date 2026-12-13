@@ -10,6 +10,7 @@ import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.DeepLinkBus
 import java.awt.EventQueue
+import java.awt.GraphicsEnvironment
 import java.awt.Window
 import java.util.concurrent.Executor
 import javax.swing.SwingUtilities
@@ -45,9 +46,13 @@ private fun buildWindowsShellSnapshot(state: AppUiState): WindowsShellSnapshot {
 class DesktopWindowController(
     private val state: WindowState,
     private var runInBackground: Boolean,
-    private var language: String,
-    private val exit: () -> Unit,
+    language: String,
+    exit: () -> Unit,
 ) {
+    @Volatile
+    private var language: String = language
+    private val exit: () -> Unit = exit
+
     var visible by mutableStateOf(true)
         private set
     var window: Window? = null
@@ -58,7 +63,7 @@ class DesktopWindowController(
         onShow = ::show,
         onExit = exit,
         onUnavailable = { if (!visible) show() },
-    ).apply { bind(null, language) }
+    ).apply { bind(null, this@DesktopWindowController.language) }
 
     private val taskbar = WindowsTaskbarController(
         onPrev = { store?.prevTrack() },
@@ -66,11 +71,50 @@ class DesktopWindowController(
         onNext = { store?.nextTrack() },
     )
 
+    @Volatile
     private var store: AppStore? = null
     private var shellUpdates: Job? = null
     private var jumpListJob: Job? = null
     private var lastJumpListLang: String? = null
     private val pendingCommands = ArrayDeque<WindowsLaunchCommand>()
+    private var linuxSingleInstanceServer: LinuxSingleInstanceServer? = null
+    private var linuxUnityLauncher: LinuxUnityLauncherClient? = null
+    private var linuxSuspendInhibitor: LinuxSuspendInhibitor? = null
+    private var linuxClientsInitialized = false
+    private var linuxMediaHooksInstalled = false
+
+    init {
+        if (isLinuxDesktopOs() && !GraphicsEnvironment.isHeadless()) {
+            installLinuxMediaHooks()
+        }
+    }
+
+    fun startLinuxSingleInstance() {
+        if (!isLinuxDesktopOs() || GraphicsEnvironment.isHeadless()) return
+        if (linuxSingleInstanceServer != null) return
+        linuxSingleInstanceServer = runCatching {
+            LinuxSingleInstanceServer { receivedArgs ->
+                SwingUtilities.invokeLater {
+                    handleLaunchArgs(receivedArgs.toTypedArray())
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun installLinuxMediaHooks() {
+        linuxMediaHooksInstalled = true
+        LinuxDesktopMediaHooks.onRaise = ::show
+        LinuxDesktopMediaHooks.onQuit = exit
+        LinuxDesktopMediaHooks.onSetVolume = { v -> store?.setVolume(v) }
+        LinuxDesktopMediaHooks.volumeProvider = { store?.state?.value?.player?.volume ?: 1f }
+    }
+
+    private fun ensureLinuxClients() {
+        if (linuxClientsInitialized || !isLinuxDesktopOs() || GraphicsEnvironment.isHeadless()) return
+        linuxClientsInitialized = true
+        linuxUnityLauncher = runCatching { LinuxUnityLauncherClient() }.getOrNull()
+        linuxSuspendInhibitor = runCatching { LinuxSuspendInhibitor() }.getOrNull()
+    }
 
     fun attachWindow(window: Window, installNativeChrome: Boolean): Boolean {
         this.window = window
@@ -202,28 +246,67 @@ class DesktopWindowController(
         shellUpdates?.cancel()
         shellUpdates = null
 
+        val isWindows = isWindowsShellOs()
+        val isLinux = isLinuxDesktopOs() && !GraphicsEnvironment.isHeadless()
+
         val activeStore = store
         if (activeStore == null) {
-            taskbar.updateState(
-                TaskbarToolbarState(false, false, false, language),
-                "YaWave",
-                null,
-            )
+            if (isWindows) {
+                taskbar.updateState(
+                    TaskbarToolbarState(false, false, false, language),
+                    "YaWave",
+                    null,
+                )
+            }
+            if (isLinux) {
+                val launcher = linuxUnityLauncher
+                val inhibitor = linuxSuspendInhibitor
+                if (launcher != null || inhibitor != null) {
+                    shellUpdates = CoroutineScope(Dispatchers.IO).launch {
+                        runCatching { launcher?.updateProgress(visible = false, progress = 0.0) }
+                        runCatching { inhibitor?.setInhibited(active = false) }
+                    }
+                }
+            }
             return
         }
 
-        if (!isWindowsShellOs()) return
+        if (isWindows) {
+            val edt = Executor(EventQueue::invokeLater).asCoroutineDispatcher()
+            shellUpdates = CoroutineScope(edt).launch {
+                activeStore.state
+                    .map(::buildWindowsShellSnapshot)
+                    .distinctUntilChanged()
+                    .collect { snap ->
+                        language = snap.toolbar.language
+                        taskbar.updateState(snap.toolbar, snap.tooltip, snap.progress)
+                        refreshJumpListIfNeeded(snap.toolbar.language)
+                    }
+            }
+            return
+        }
 
-        val edt = Executor(EventQueue::invokeLater).asCoroutineDispatcher()
-        shellUpdates = CoroutineScope(edt).launch {
-            activeStore.state
-                .map(::buildWindowsShellSnapshot)
-                .distinctUntilChanged()
-                .collect { snap ->
-                    language = snap.toolbar.language
-                    taskbar.updateState(snap.toolbar, snap.tooltip, snap.progress)
-                    refreshJumpListIfNeeded(snap.toolbar.language)
-                }
+        if (isLinux) {
+            ensureLinuxClients()
+            val launcher = linuxUnityLauncher
+            val inhibitor = linuxSuspendInhibitor
+            if (launcher == null && inhibitor == null) return
+            shellUpdates = CoroutineScope(Dispatchers.IO).launch {
+                activeStore.state
+                    .map { state -> state.lang to computeTaskbarDownloadProgress(state) }
+                    .distinctUntilChanged()
+                    .collect { (lang, progress) ->
+                        language = lang
+                        val downloadActive = progress != null
+                        val downloadProgress = if (progress != null && progress.total > 0L) {
+                            (progress.completed.toDouble() / progress.total.toDouble()).coerceIn(0.0, 1.0)
+                        } else {
+                            0.0
+                        }
+                        runCatching { launcher?.updateProgress(visible = downloadActive, progress = downloadProgress) }
+                        runCatching { inhibitor?.setInhibited(active = downloadActive) }
+                    }
+            }
         }
     }
 
@@ -268,6 +351,20 @@ class DesktopWindowController(
         shellUpdates = null
         jumpListJob?.cancel()
         jumpListJob = null
+        runCatching { linuxSingleInstanceServer?.close() }
+        linuxSingleInstanceServer = null
+        runCatching { linuxUnityLauncher?.close() }
+        linuxUnityLauncher = null
+        runCatching { linuxSuspendInhibitor?.close() }
+        linuxSuspendInhibitor = null
+        linuxClientsInitialized = false
+        if (linuxMediaHooksInstalled) {
+            linuxMediaHooksInstalled = false
+            LinuxDesktopMediaHooks.onRaise = null
+            LinuxDesktopMediaHooks.onQuit = null
+            LinuxDesktopMediaHooks.onSetVolume = null
+            LinuxDesktopMediaHooks.volumeProvider = { 1f }
+        }
         detachWindow()
         tray.dispose()
     }

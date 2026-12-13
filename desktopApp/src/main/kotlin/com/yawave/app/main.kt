@@ -19,6 +19,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.yawave.app.ui.shell.DesktopWindowController
 import com.yawave.app.ui.shell.WindowsTitleBar
 import com.yawave.app.ui.shell.initWindowsAppUserModelId
+import com.yawave.app.ui.shell.tryForwardToExistingLinuxInstance
 import com.yawave.app.ui.shell.tryForwardToExistingWindowsInstance
 import com.yawave.app.ui.shell.usesIntegratedTitleBar
 import com.yawave.app.ui.state.DeepLinkBus
@@ -35,7 +36,7 @@ import kotlin.system.exitProcess
 @OptIn(ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
     initWindowsAppUserModelId()
-    if (tryForwardToExistingWindowsInstance(args)) {
+    if (tryForwardToExistingWindowsInstance(args) || tryForwardToExistingLinuxInstance(args)) {
         exitProcess(0)
     }
 
@@ -106,6 +107,7 @@ fun main(args: Array<String>) {
         }
         DisposableEffect(controller) {
             iconImage?.let(controller.tray::install)
+            controller.startLinuxSingleInstance()
             onDispose { controller.dispose() }
         }
         val integrated = remember { usesIntegratedTitleBar() }
