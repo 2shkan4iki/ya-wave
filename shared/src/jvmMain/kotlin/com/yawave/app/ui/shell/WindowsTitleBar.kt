@@ -32,8 +32,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -146,6 +148,7 @@ private fun CaptionButton(icon: CaptionIcon, label: String, ink: Color, onClick:
     val pressed by source.collectIsPressedAsState()
     val focused by source.collectIsFocusedAsState()
     val active = LocalWindowInfo.current.isWindowFocused
+    val showFocus = active && focused && LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val highlightClose = icon == CaptionIcon.Close && (hovered || pressed)
     val background = when {
         highlightClose -> if (pressed) Color(0xFFAA2518) else Color(0xFFC42B1C)
@@ -161,7 +164,7 @@ private fun CaptionButton(icon: CaptionIcon, label: String, ink: Color, onClick:
     }
     Box(
         Modifier.size(46.dp, WINDOW_CONTROLS_HEIGHT).background(background)
-            .then(if (focused && active) Modifier.border(1.dp, foreground) else Modifier)
+            .then(if (showFocus) Modifier.border(1.dp, foreground) else Modifier)
             .semantics { contentDescription = label }
             .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
