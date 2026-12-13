@@ -446,8 +446,10 @@ internal class LibraryController(
     }
 
     fun playTrailer(path: String, fallbackTitle: String = store.strings.trailer) {
+        val pauseGeneration = store.playbackPauseGeneration
         store.scope.launch {
             store.api.trailer(path).onSuccess { (title, tracks) ->
+                if (pauseGeneration != store.playbackPauseGeneration) return@onSuccess
                 if (tracks.isNotEmpty()) {
                     store.playQueue(
                         tracks = tracks,
@@ -474,6 +476,7 @@ internal class LibraryController(
         fullSourceHeader: String = "",
     ) {
         val gen = ++trailerLoadGen
+        val pauseGeneration = store.playbackPauseGeneration
         trailerLoadJob?.cancel()
         store._state.update {
             it.copy(
@@ -505,6 +508,7 @@ internal class LibraryController(
                             ),
                         )
                     }
+                    if (pauseGeneration != store.playbackPauseGeneration) return@onSuccess
                     store.playQueueInternal(
                         tracks = tracks,
                         startIndex = 0,

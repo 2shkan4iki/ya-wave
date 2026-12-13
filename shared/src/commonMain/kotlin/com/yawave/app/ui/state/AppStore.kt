@@ -860,8 +860,10 @@ class AppStore(
         if (t.startsWith("track:")) {
             val id = t.removePrefix("track:").substringBefore(':')
             if (id.isNotEmpty()) {
+                val pauseGeneration = playbackPauseGeneration
                 scope.launch {
                     api.tracks(listOf(id)).onSuccess { list ->
+                        if (pauseGeneration != playbackPauseGeneration) return@onSuccess
                         if (list.isNotEmpty()) {
                             playQueue(list, 0, title.ifBlank { list.first().title })
                         }
@@ -888,12 +890,14 @@ class AppStore(
 
     fun playTarget(target: String, title: String = "") {
         val t = target.trim()
+        val pauseGeneration = playbackPauseGeneration
         when {
             isLikesTarget(t) -> {
                 val uid = _state.value.uid
                 if (uid.isEmpty()) return
                 scope.launch {
                     api.likedTracks(uid).onSuccess { tracks ->
+                        if (pauseGeneration != playbackPauseGeneration) return@onSuccess
                         if (tracks.isNotEmpty()) {
                             playQueue(
                                 tracks = tracks,
@@ -919,6 +923,7 @@ class AppStore(
                 }
                 scope.launch {
                     api.playlist(parts[0], parts[1]).onSuccess { (pl, tracks) ->
+                        if (pauseGeneration != playbackPauseGeneration) return@onSuccess
                         if (tracks.isNotEmpty()) {
                             playQueue(
                                 tracks = tracks,
@@ -960,6 +965,7 @@ class AppStore(
                 }
                 scope.launch {
                     api.playlistByUuid(uuid).onSuccess { (pl, tracks) ->
+                        if (pauseGeneration != playbackPauseGeneration) return@onSuccess
                         if (tracks.isNotEmpty()) {
                             playQueue(
                                 tracks = tracks,
@@ -984,6 +990,7 @@ class AppStore(
                 val id = t.removePrefix("album:")
                 scope.launch {
                     api.album(id).onSuccess { (alb, tracks) ->
+                        if (pauseGeneration != playbackPauseGeneration) return@onSuccess
                         if (tracks.isNotEmpty()) {
                             playQueue(
                                 tracks = tracks,

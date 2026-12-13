@@ -836,8 +836,10 @@ internal class PagesController(
             }
             return
         }
+        val pauseGeneration = store.playbackPauseGeneration
         store.scope.launch {
             store.api.artistTracks(artistId).onSuccess { tracks ->
+                if (pauseGeneration != store.playbackPauseGeneration) return@onSuccess
                 if (tracks.isNotEmpty()) {
                     store.playQueue(tracks, 0, artistName.ifBlank { store.strings.artist })
                 } else {

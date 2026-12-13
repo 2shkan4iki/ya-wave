@@ -229,6 +229,51 @@ class PlayerControlsTest {
     }
 
     @Test
+    fun stopIgnoresPendingPlaylistAndAllowsANewPlaybackRequest() = runTest {
+        val requested = CompletableDeferred<Unit>()
+        val response = CompletableDeferred<Unit>()
+        val engine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { req ->
+                val body = if (req.url.encodedPath.endsWith("/users/42/playlists/1001")) {
+                    requested.complete(Unit)
+                    response.await()
+                    """{"result":{"uid":42,"kind":1001,"title":"Late playlist",
+                        "tracks":[{"track":{"id":"62","title":"Late track","durationMs":100000}}]}}"""
+                } else {
+                    """{"result":{}}"""
+                }
+                respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine))
+        val store = AppStore(api = api, scope = backgroundScope)
+        try {
+            val original = listOf(sampleTrack("61"))
+            store.playQueue(original)
+            store.playTarget("playlist:42:1001")
+            runCurrent()
+            assertTrue(requested.isCompleted)
+            assertTrue(store.state.value.player.isPlaying)
+
+            store.stopPlayback()
+            response.complete(Unit)
+            runCurrent()
+            assertFalse(store.state.value.player.isPlaying)
+            assertEquals(original, store.state.value.player.queue)
+
+            store.playTarget("playlist:42:1001")
+            runCurrent()
+            assertTrue(store.state.value.player.isPlaying)
+            assertEquals("62", store.state.value.player.currentTrack?.id)
+        } finally {
+            response.complete(Unit)
+            store.release()
+            api.close()
+        }
+    }
+
+    @Test
     fun stopCancelsWaveBeforeTheFirstTrackArrives() = runTest {
         val requested = CompletableDeferred<Unit>()
         val response = CompletableDeferred<Unit>()
