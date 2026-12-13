@@ -76,6 +76,32 @@ interface AudioPlayer {
         load(url = url, userAgent = userAgent, autoPlay = true, expectFlac = expectFlac)
     }
 
+    /**
+     * Extended DJ Mix v2 crossfade entry point supporting [DjMixSettings], intro cue seek,
+     * and outgoing BPM tempo sync. Defaults to delegating to the legacy 5-arg [crossfadeTo].
+     */
+    fun crossfadeTo(
+        url: String,
+        userAgent: String = "",
+        expectFlac: Boolean = false,
+        durationSec: Float,
+        djMode: Boolean = false,
+        djSettings: DjMixSettings,
+        seekToSec: Float = 0f,
+        outgoingBpm: Float? = null,
+    ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+        )
+    }
+
+    /** Updates active DJ Mix studio settings for the player. */
+    fun setDjSettings(settings: DjMixSettings, enabled: Boolean) {}
+
     fun play()
     fun pause()
     fun stop()

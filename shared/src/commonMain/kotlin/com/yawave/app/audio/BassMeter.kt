@@ -175,6 +175,8 @@ class BassMeter(
     private var prevLog = 0f
 
     private val internalSmoother = BeatEnvelopeSmoother()
+    private val bpmTracker = BpmTracker()
+    private var elapsedMs = 0.0
 
     var lastTargetEnergy: Float = 0f
         private set
@@ -191,8 +193,11 @@ class BassMeter(
         varLog = 0.09f
         prevLog = 0f
         lastTargetEnergy = 0f
+        elapsedMs = 0.0
         internalSmoother.reset()
+        bpmTracker.reset()
         BassMeterBus.reset()
+        DjTelemetryBus.resetTrack()
     }
 
     /**
@@ -325,6 +330,7 @@ class BassMeter(
         val dt = (if (dtSec.isFinite()) dtSec else 0.023f).coerceIn(0.004f, 0.08f)
 
         var target = 0f
+        var fluxForBpm = 0f
         if (energy < 1.5e-4f) {
             silentSec += dt
             if (silentSec > 0.40f) {
@@ -347,6 +353,7 @@ class BassMeter(
 
                 val z = (x - meanLog) / sigma
                 val flux = max(0f, x - prevLog) / sigma
+                fluxForBpm = flux
                 prevLog = x
 
                 val normZ = ((z + 0.40f) / 1.95f).coerceIn(0f, 1f)
@@ -360,11 +367,17 @@ class BassMeter(
             }
         }
 
+        elapsedMs += dt.toDouble() * 1000.0
+        bpmTracker.onBandEnergy(safeLow, safeMid, fluxForBpm, elapsedMs.toLong())
+
         lastTargetEnergy = target
         if (publishToBus) {
             BassMeterBus.publishTargetEnergy(target)
             val smoothed = internalSmoother.step(target, dt.toDouble(), sharpness)
             BassMeterBus.publishPcmLevel(smoothed)
+            if (BassMeterBus.captureEnabled) {
+                DjTelemetryBus.updateFromTracker(bpmTracker)
+            }
         }
         return target
     }
