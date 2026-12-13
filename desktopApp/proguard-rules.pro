@@ -4,6 +4,9 @@
 # JNA resolves native entry points and its own JNI bindings by name.
 -keep class com.sun.jna.** { *; }
 -keep interface * extends com.sun.jna.Library { *; }
+-keep interface * extends com.sun.jna.Callback { *; }
+-keep class * implements com.sun.jna.Callback { *; }
+-keep class * extends com.sun.jna.Structure { *; }
 
 # OkHttp 5.5.1 selects these optional TLS providers only when explicitly installed.
 # The bundled JDK uses its built-in Jdk9Platform; Graal classes are native-image tooling.

@@ -12,14 +12,22 @@ import androidx.compose.runtime.setValue
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.SystemMediaAction
+import io.ktor.client.request.get
+import io.ktor.client.statement.readRawBytes
+import io.ktor.http.HttpHeaders
+import io.ktor.http.isSuccess
 import java.awt.AWTEvent
 import java.awt.GraphicsEnvironment
 import java.awt.Toolkit
 import java.awt.event.AWTEventListener
 import java.awt.event.KeyEvent
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.URI
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
@@ -44,6 +52,66 @@ internal fun classifyAwtMediaKeyCode(keyCode: Int, extendedKeyCode: Int): System
     return match(keyCode) ?: match(extendedKeyCode)
 }
 
+internal const val MAX_SMTC_COVER_BYTES = 4 * 1024 * 1024
+
+internal suspend fun loadCoverArtBytes(
+    coverUrl: String?,
+    api: YaMusicApi?,
+    maxBytes: Int = MAX_SMTC_COVER_BYTES,
+): ByteArray? {
+    val trimmed = coverUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return runCatching {
+        when {
+            trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> {
+                if (api != null) {
+                    val response = api.client.get(trimmed)
+                    if (!response.status.isSuccess()) return@runCatching null
+                    val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+                    if (contentLength != null && contentLength > maxBytes) return@runCatching null
+                    val bytes = response.readRawBytes()
+                    bytes.takeIf { it.isNotEmpty() && it.size <= maxBytes }
+                } else {
+                    val connection = URI(trimmed).toURL().openConnection().apply {
+                        connectTimeout = 10_000
+                        readTimeout = 15_000
+                    }
+                    val contentLength = connection.contentLengthLong
+                    if (contentLength > maxBytes) return@runCatching null
+                    connection.getInputStream().use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read < 0) break
+                            total += read
+                            if (total > maxBytes) return@runCatching null
+                            out.write(buf, 0, read)
+                        }
+                        out.toByteArray().takeIf { it.isNotEmpty() }
+                    }
+                }
+            }
+            trimmed.startsWith("file://", ignoreCase = true) -> {
+                val file = File(URI(trimmed))
+                if (file.isFile && file.canRead() && file.length() in 1L..maxBytes.toLong()) {
+                    file.readBytes().takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
+            }
+            else -> {
+                val file = File(trimmed)
+                if (file.isFile && file.canRead() && file.length() in 1L..maxBytes.toLong()) {
+                    file.readBytes().takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
+            }
+        }
+    }.getOrNull()
+}
+
 @Composable
 internal actual fun PlatformMediaControlsEffect(
     metadata: PlatformMediaMetadata?,
@@ -54,41 +122,79 @@ internal actual fun PlatformMediaControlsEffect(
     api: YaMusicApi?,
 ) {
     val currentOnAction by rememberUpdatedState(onAction)
+    val currentOnSeekToSec by rememberUpdatedState(onSeekToSec)
     val latestMetadata by rememberUpdatedState(metadata)
 
     var mprisController by remember { mutableStateOf<MprisMediaController?>(null) }
+    var windowsController by remember { mutableStateOf<WindowsMediaController?>(null) }
+    val timelineCoordinator = remember { SmtcTimelineSyncCoordinator() }
+    var cachedCover by remember { mutableStateOf<Pair<String, ByteArray>?>(null) }
 
     LaunchedEffect(Unit) {
         if (GraphicsEnvironment.isHeadless()) return@LaunchedEffect
-        val isLinux = System.getProperty("os.name").orEmpty().lowercase().contains("linux")
-        if (!isLinux) return@LaunchedEffect
+        val osName = System.getProperty("os.name").orEmpty()
+        val isLinux = osName.lowercase().contains("linux")
+        val isWindows = isWindowsMediaOs(osName)
 
-        val controller = MprisMediaController(
-            callbacks = MprisCallbacks(
-                onPlay = { currentOnAction(SystemMediaAction.Play, SystemMediaSource.OsMediaSession) },
-                onPause = { currentOnAction(SystemMediaAction.Pause, SystemMediaSource.OsMediaSession) },
-                onPlayPause = { currentOnAction(SystemMediaAction.PlayPause, SystemMediaSource.OsMediaSession) },
-                onStop = { currentOnAction(SystemMediaAction.Stop, SystemMediaSource.OsMediaSession) },
-                onNext = { currentOnAction(SystemMediaAction.NextTrack, SystemMediaSource.OsMediaSession) },
-                onPrevious = { currentOnAction(SystemMediaAction.PrevTrack, SystemMediaSource.OsMediaSession) },
-            ),
-            dispatch = { action -> SwingUtilities.invokeLater(action) },
-        )
-        val started = withContext(Dispatchers.IO) { controller.start() }
-        if (!started) {
-            controller.close()
-            return@LaunchedEffect
-        }
-        mprisController = controller
-        try {
-            withContext(Dispatchers.IO) {
-                controller.updateMetadata(latestMetadata)
-            }
-            awaitCancellation()
-        } finally {
-            mprisController = null
-            withContext(Dispatchers.IO) {
+        if (isLinux) {
+            val controller = MprisMediaController(
+                callbacks = MprisCallbacks(
+                    onPlay = { currentOnAction(SystemMediaAction.Play, SystemMediaSource.OsMediaSession) },
+                    onPause = { currentOnAction(SystemMediaAction.Pause, SystemMediaSource.OsMediaSession) },
+                    onPlayPause = { currentOnAction(SystemMediaAction.PlayPause, SystemMediaSource.OsMediaSession) },
+                    onStop = { currentOnAction(SystemMediaAction.Stop, SystemMediaSource.OsMediaSession) },
+                    onNext = { currentOnAction(SystemMediaAction.NextTrack, SystemMediaSource.OsMediaSession) },
+                    onPrevious = { currentOnAction(SystemMediaAction.PrevTrack, SystemMediaSource.OsMediaSession) },
+                ),
+                dispatch = { action -> SwingUtilities.invokeLater(action) },
+            )
+            val started = withContext(Dispatchers.IO) { controller.start() }
+            if (!started) {
                 controller.close()
+                return@LaunchedEffect
+            }
+            mprisController = controller
+            try {
+                withContext(Dispatchers.IO) {
+                    controller.updateMetadata(latestMetadata)
+                }
+                awaitCancellation()
+            } finally {
+                mprisController = null
+                withContext(Dispatchers.IO) {
+                    controller.close()
+                }
+            }
+        } else if (isWindows) {
+            val controller = WindowsMediaController(
+                callbacks = WindowsMediaCallbacks(
+                    onAction = { action -> currentOnAction(action, SystemMediaSource.OsMediaSession) },
+                    onSeekToSec = { targetSec ->
+                        timelineCoordinator.requestForceSync()
+                        currentOnSeekToSec(targetSec)
+                    },
+                ),
+                dispatch = { action -> SwingUtilities.invokeLater(action) },
+            )
+            val started = withContext(Dispatchers.IO) { controller.start() }
+            if (!started) {
+                controller.close()
+                return@LaunchedEffect
+            }
+            windowsController = controller
+            try {
+                val initialMeta = latestMetadata
+                val initialCover = initialMeta?.coverUrl?.let { url ->
+                    cachedCover?.takeIf { it.first == url }?.second
+                }
+                controller.updateMetadata(initialMeta, initialCover)
+                timelineCoordinator.recordMetadataPublished(initialMeta)
+                awaitCancellation()
+            } finally {
+                windowsController = null
+                withContext(Dispatchers.IO) {
+                    controller.close()
+                }
             }
         }
     }
@@ -120,6 +226,11 @@ internal actual fun PlatformMediaControlsEffect(
 
     SideEffect {
         mprisController?.updatePositionSnapshot(metadata)
+        val winController = windowsController
+        val meta = metadata
+        if (winController != null && meta != null && timelineCoordinator.shouldPushTimelineOnly(meta)) {
+            winController.updateTimeline(meta)
+        }
     }
 
     LaunchedEffect(
@@ -137,6 +248,60 @@ internal actual fun PlatformMediaControlsEffect(
         val controller = mprisController ?: return@LaunchedEffect
         withContext(Dispatchers.IO) {
             controller.updateMetadata(metadata)
+        }
+    }
+
+    LaunchedEffect(windowsController, metadata?.coverUrl, api) {
+        val controller = windowsController ?: return@LaunchedEffect
+        val url = metadata?.coverUrl?.takeIf { it.isNotBlank() }
+        if (url == null) {
+            cachedCover = null
+            return@LaunchedEffect
+        }
+        if (cachedCover?.first == url) return@LaunchedEffect
+
+        val bytes = withContext(Dispatchers.IO) {
+            loadCoverArtBytes(url, api)
+        } ?: return@LaunchedEffect
+
+        cachedCover = url to bytes
+        val meta = latestMetadata
+        if (meta != null && meta.coverUrl == url) {
+            controller.updateMetadata(meta, bytes)
+            timelineCoordinator.recordMetadataPublished(meta)
+        }
+    }
+
+    LaunchedEffect(
+        windowsController,
+        metadata?.trackId,
+        metadata?.title,
+        metadata?.artists,
+        metadata?.album,
+        metadata?.coverUrl,
+        metadata?.durationMs,
+        metadata?.isPlaying,
+        metadata?.canGoNext,
+        metadata?.canGoPrevious,
+    ) {
+        val controller = windowsController ?: return@LaunchedEffect
+        val coverBytes = metadata?.coverUrl?.let { url ->
+            cachedCover?.takeIf { it.first == url }?.second
+        }
+        controller.updateMetadata(metadata, coverBytes)
+        timelineCoordinator.recordMetadataPublished(metadata)
+    }
+
+    LaunchedEffect(windowsController, metadata?.trackId, metadata?.isPlaying) {
+        val controller = windowsController ?: return@LaunchedEffect
+        if (metadata?.isPlaying != true) return@LaunchedEffect
+        while (true) {
+            delay(4_500L)
+            val meta = latestMetadata ?: break
+            if (!meta.isPlaying) break
+            if (timelineCoordinator.shouldPushTimelineOnly(meta)) {
+                controller.updateTimeline(meta)
+            }
         }
     }
 }
