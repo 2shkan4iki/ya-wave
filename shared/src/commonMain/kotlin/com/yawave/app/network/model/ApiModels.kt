@@ -87,6 +87,11 @@ data class Track(
     val streamProgress: Float? = null,
     val backgroundVideoUri: String? = null,
     val clipIds: List<String> = emptyList(),
+    val r128I: Float? = null,
+    val fadeInStartSec: Float? = null,
+    val fadeInStopSec: Float? = null,
+    val fadeOutStartSec: Float? = null,
+    val fadeOutStopSec: Float? = null,
 ) {
     fun matches(queryLower: String): Boolean =
         queryLower.isEmpty() || title.lowercase().contains(queryLower) || artists.lowercase().contains(queryLower)

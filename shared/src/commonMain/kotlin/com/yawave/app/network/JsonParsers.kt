@@ -265,6 +265,11 @@ object JsonParsers {
             streamProgress = obj.pointer("/streamProgress/endPositionSec").asDouble()?.toFloat(),
             backgroundVideoUri = obj["backgroundVideoUri"].asStr()?.takeIf { it.isNotEmpty() },
             clipIds = obj["clipIds"].asArr().orEmpty().mapNotNull(::s),
+            r128I = obj.pointer("/r128/i").asDouble()?.toFloat(),
+            fadeInStartSec = obj.pointer("/fade/inStart").asDouble()?.toFloat(),
+            fadeInStopSec = obj.pointer("/fade/inStop").asDouble()?.toFloat(),
+            fadeOutStartSec = obj.pointer("/fade/outStart").asDouble()?.toFloat(),
+            fadeOutStopSec = obj.pointer("/fade/outStop").asDouble()?.toFloat(),
         )
     }
 

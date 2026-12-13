@@ -62,6 +62,59 @@ enum class DjLimiterMode {
     ClubHard,
 }
 
+@Serializable
+enum class DjV2Mode {
+    Auto,
+    Manual,
+}
+
+@Serializable
+enum class DjAutoScope {
+    FullTrack,
+    ClubSet,
+    HighlightParty,
+    CustomWindow,
+}
+
+@Serializable
+enum class DjAutoIntensity {
+    Smooth,
+    Balanced,
+    Club,
+    Wild,
+}
+
+@Serializable
+enum class DjMixOutMode {
+    FromEnd,
+    Percent,
+    Timestamp,
+    SmartPhrase,
+}
+
+@Serializable
+enum class DjMixInMode {
+    FromStart,
+    Percent,
+    Timestamp,
+    SmartPhrase,
+}
+
+@Serializable
+enum class DjPhraseZone {
+    Early,
+    Mid,
+    Late,
+    Outro,
+}
+
+@Serializable
+enum class DjInPhraseTarget {
+    FirstBeat,
+    FirstDrop,
+    PeakHook,
+}
+
 /**
  * Full configuration for the DJ Mix engine (V1 legacy crossover & V2 Pro DJ Studio).
  */
@@ -108,18 +161,45 @@ data class DjMixSettings(
     val autoGainMatch: Boolean = true,
     val limiterMode: DjLimiterMode = DjLimiterMode.SoftTanh,
     val limiterCeilingDb: Float = -0.5f,
+    // V2 Auto / Manual Mode & Cueing
+    val v2Mode: DjV2Mode = DjV2Mode.Auto,
+    val autoScope: DjAutoScope = DjAutoScope.ClubSet,
+    val autoIntensity: DjAutoIntensity = DjAutoIntensity.Balanced,
+    val autoAllowMidTrackOut: Boolean = true,
+    val autoAllowMidTrackIn: Boolean = true,
+    val autoMixOutMinPct: Float = 0.45f,
+    val autoMixOutMaxPct: Float = 0.88f,
+    val autoMixInMinPct: Float = 0.0f,
+    val autoMixInMaxPct: Float = 0.40f,
+    val autoAllowTempoSync: Boolean = true,
+    val autoAllowColorFx: Boolean = true,
+    val autoAllowVinylBrake: Boolean = true,
+    val mixOutMode: DjMixOutMode = DjMixOutMode.FromEnd,
+    val mixOutPercent: Float = 0.85f,
+    val mixOutTimestampSec: Float = 90f,
+    val mixOutPhraseZone: DjPhraseZone = DjPhraseZone.Late,
+    val mixInMode: DjMixInMode = DjMixInMode.FromStart,
+    val mixInPercent: Float = 0.0f,
+    val mixInTimestampSec: Float = 0f,
+    val mixInPhraseTarget: DjInPhraseTarget = DjInPhraseTarget.FirstBeat,
 ) {
     /**
      * Guards against NaN/Infinity, clamps every field to its valid bounds, and ensures
-     * `highCrossHz >= lowCrossHz + 600`.
+     * `highCrossHz >= lowCrossHz + 600` as well as valid Auto mix-out/in window gaps.
      */
     fun sanitized(): DjMixSettings {
         val cleanLowCross = lowCrossHz.coerceIn(120, 450)
         val cleanHighCross = highCrossHz.coerceIn(2000, 6000).coerceAtLeast(cleanLowCross + 600)
+        val cleanAutoOutMin = autoMixOutMinPct.finiteOr(0.45f, 0.15f, 0.90f)
+        val cleanAutoOutMax = autoMixOutMaxPct.finiteOr(0.88f, 0.25f, 0.98f)
+            .coerceAtLeast(cleanAutoOutMin + 0.08f)
+        val cleanAutoInMin = autoMixInMinPct.finiteOr(0.0f, 0.0f, 0.65f)
+        val cleanAutoInMax = autoMixInMaxPct.finiteOr(0.40f, 0.05f, 0.75f)
+            .coerceAtLeast(cleanAutoInMin + 0.05f)
         return copy(
             durationSec = durationSec.finiteOr(14f, 2f, 32f),
-            earlyOutroOffsetSec = earlyOutroOffsetSec.finiteOr(2f, 0f, 15f),
-            cueInSkipSec = cueInSkipSec.finiteOr(0f, 0f, 20f),
+            earlyOutroOffsetSec = earlyOutroOffsetSec.finiteOr(2f, 0f, 90f),
+            cueInSkipSec = cueInSkipSec.finiteOr(0f, 0f, 90f),
             minTrackLengthSec = minTrackLengthSec.coerceIn(15, 90),
             manualSkipDurationSec = manualSkipDurationSec.finiteOr(3.5f, 1f, 8f),
             curveTension = curveTension.finiteOr(0f, -1f, 1f),
@@ -139,12 +219,30 @@ data class DjMixSettings(
             vinylBrakeDepth = vinylBrakeDepth.finiteOr(0.70f, 0f, 1.0f),
             maxPitchShiftPct = maxPitchShiftPct.finiteOr(6f, 2f, 12f),
             limiterCeilingDb = limiterCeilingDb.finiteOr(-0.5f, -3.0f, 0.0f),
+            autoMixOutMinPct = cleanAutoOutMin,
+            autoMixOutMaxPct = cleanAutoOutMax,
+            autoMixInMinPct = cleanAutoInMin,
+            autoMixInMaxPct = cleanAutoInMax,
+            mixOutPercent = mixOutPercent.finiteOr(0.85f, 0.15f, 0.95f),
+            mixOutTimestampSec = mixOutTimestampSec.finiteOr(90f, 15f, 360f),
+            mixInPercent = mixInPercent.finiteOr(0.0f, 0.0f, 0.75f),
+            mixInTimestampSec = mixInTimestampSec.finiteOr(0f, 0f, 240f),
         )
     }
 
+    fun requiresFullTrackAnalysis(): Boolean =
+        engineVersion == DjEngineVersion.V2 &&
+            (v2Mode == DjV2Mode.Auto ||
+                mixOutMode == DjMixOutMode.SmartPhrase ||
+                mixInMode == DjMixInMode.SmartPhrase)
+
     fun requiresAudioAnalysis(): Boolean =
         engineVersion == DjEngineVersion.V2 &&
-            (beatQuantizeSwap || tempoSyncMode != DjTempoSyncMode.Off || smartOutroTrim || autoGainMatch)
+            (v2Mode == DjV2Mode.Auto ||
+                beatQuantizeSwap ||
+                tempoSyncMode != DjTempoSyncMode.Off ||
+                smartOutroTrim ||
+                autoGainMatch)
 
     fun effectiveDurationSec(manualSkip: Boolean = false): Float {
         val clean = sanitized()
@@ -155,15 +253,21 @@ data class DjMixSettings(
         private fun Float.finiteOr(fallback: Float, min: Float, max: Float): Float =
             (if (isFinite()) this else fallback).coerceIn(min, max)
 
-        fun forPreset(preset: DjPreset, version: DjEngineVersion = DjEngineVersion.V2): DjMixSettings {
+        fun forPreset(
+            preset: DjPreset,
+            version: DjEngineVersion = DjEngineVersion.V2,
+            v2Mode: DjV2Mode = DjV2Mode.Manual,
+        ): DjMixSettings {
             val base = when (preset) {
                 DjPreset.Club -> DjMixSettings(
                     engineVersion = version,
                     preset = DjPreset.Club,
+                    v2Mode = v2Mode,
                 )
                 DjPreset.DnB -> DjMixSettings(
                     engineVersion = version,
                     preset = DjPreset.DnB,
+                    v2Mode = v2Mode,
                     durationSec = 8f,
                     earlyOutroOffsetSec = 4f,
                     cueInSkipSec = 4f,
@@ -195,6 +299,7 @@ data class DjMixSettings(
                 DjPreset.Chill -> DjMixSettings(
                     engineVersion = version,
                     preset = DjPreset.Chill,
+                    v2Mode = v2Mode,
                     durationSec = 22f,
                     earlyOutroOffsetSec = 3f,
                     cueInSkipSec = 0f,
@@ -225,6 +330,7 @@ data class DjMixSettings(
                 DjPreset.Radio -> DjMixSettings(
                     engineVersion = version,
                     preset = DjPreset.Radio,
+                    v2Mode = v2Mode,
                     durationSec = 6f,
                     earlyOutroOffsetSec = 1f,
                     cueInSkipSec = 0f,
@@ -252,6 +358,7 @@ data class DjMixSettings(
                 DjPreset.Vinyl -> DjMixSettings(
                     engineVersion = version,
                     preset = DjPreset.Vinyl,
+                    v2Mode = v2Mode,
                     durationSec = 10f,
                     earlyOutroOffsetSec = 2f,
                     cueInSkipSec = 0f,
@@ -281,6 +388,7 @@ data class DjMixSettings(
                 DjPreset.Mashup -> DjMixSettings(
                     engineVersion = version,
                     preset = DjPreset.Mashup,
+                    v2Mode = v2Mode,
                     durationSec = 20f,
                     earlyOutroOffsetSec = 5f,
                     cueInSkipSec = 2f,
@@ -312,6 +420,7 @@ data class DjMixSettings(
                 DjPreset.Custom -> DjMixSettings(
                     engineVersion = version,
                     preset = DjPreset.Custom,
+                    v2Mode = v2Mode,
                 )
             }
             return base.sanitized()

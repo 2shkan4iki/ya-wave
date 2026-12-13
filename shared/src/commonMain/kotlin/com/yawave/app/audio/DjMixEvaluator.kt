@@ -311,9 +311,9 @@ object DjMixEvaluator {
 
         // Auto-gain match tapering smoothly back to unity at p = 1
         if (s.autoGainMatch && p < 1f) {
-            val trim = (if (incomingGainTrim.isFinite()) incomingGainTrim else 1f).coerceIn(0.63f, 1.58f)
+            val trim = (if (incomingGainTrim.isFinite()) incomingGainTrim else 1f).coerceIn(0.5f, 2.0f)
             val effectiveTrim = lerp(trim, 1f, smoothstep(p))
-            inVol = (inVol * effectiveTrim).coerceIn(0f, 1.6f)
+            inVol = (inVol * effectiveTrim).coerceIn(0f, 2.0f)
         }
 
         val ceilingLinear = 10f.pow(s.limiterCeilingDb / 20f).coerceIn(0.5f, 1.0f)

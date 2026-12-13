@@ -73,6 +73,112 @@ class DjMixEngineTest {
 
         val v1 = clean.copy(engineVersion = DjEngineVersion.V1)
         assertFalse(v1.requiresAudioAnalysis())
+        assertFalse(v1.requiresFullTrackAnalysis())
+    }
+
+    @Test
+    fun expandedBoundsAutoManualSanitizationAndAnalysisFlagsWorkCorrectly() {
+        val expanded = DjMixSettings(
+            engineVersion = DjEngineVersion.V2,
+            v2Mode = DjV2Mode.Manual,
+            earlyOutroOffsetSec = 45f,
+            cueInSkipSec = 60f,
+            mixOutMode = DjMixOutMode.Percent,
+            mixOutPercent = 0.40f,
+            mixInMode = DjMixInMode.Percent,
+            mixInPercent = 0.50f,
+        ).sanitized()
+        assertEquals(45f, expanded.earlyOutroOffsetSec)
+        assertEquals(60f, expanded.cueInSkipSec)
+        assertEquals(0.40f, expanded.mixOutPercent)
+        assertEquals(0.50f, expanded.mixInPercent)
+
+        val clampedMax = DjMixSettings(
+            engineVersion = DjEngineVersion.V2,
+            earlyOutroOffsetSec = 150f,
+            cueInSkipSec = 140f,
+            autoMixOutMinPct = 0.85f,
+            autoMixOutMaxPct = 0.50f, // enforced >= 0.85 + 0.08 = 0.93
+            autoMixInMinPct = 0.60f,
+            autoMixInMaxPct = 0.10f, // enforced >= 0.60 + 0.05 = 0.65
+            mixOutPercent = 0.99f,
+            mixOutTimestampSec = 500f,
+            mixInPercent = 0.95f,
+            mixInTimestampSec = 300f,
+        ).sanitized()
+        assertEquals(90f, clampedMax.earlyOutroOffsetSec)
+        assertEquals(90f, clampedMax.cueInSkipSec)
+        assertEquals(0.85f, clampedMax.autoMixOutMinPct, 1e-5f)
+        assertEquals(0.93f, clampedMax.autoMixOutMaxPct, 1e-5f)
+        assertEquals(0.60f, clampedMax.autoMixInMinPct, 1e-5f)
+        assertEquals(0.65f, clampedMax.autoMixInMaxPct, 1e-5f)
+        assertEquals(0.95f, clampedMax.mixOutPercent)
+        assertEquals(360f, clampedMax.mixOutTimestampSec)
+        assertEquals(0.75f, clampedMax.mixInPercent)
+        assertEquals(240f, clampedMax.mixInTimestampSec)
+
+        // NaN defaults for new Auto/Manual fields
+        val nanClean = DjMixSettings(
+            autoMixOutMinPct = Float.NaN,
+            autoMixOutMaxPct = Float.POSITIVE_INFINITY,
+            autoMixInMinPct = Float.NEGATIVE_INFINITY,
+            autoMixInMaxPct = Float.NaN,
+            mixOutPercent = Float.NaN,
+            mixOutTimestampSec = Float.NaN,
+            mixInPercent = Float.NaN,
+            mixInTimestampSec = Float.NaN,
+        ).sanitized()
+        assertEquals(0.45f, nanClean.autoMixOutMinPct)
+        assertEquals(0.88f, nanClean.autoMixOutMaxPct)
+        assertEquals(0.0f, nanClean.autoMixInMinPct)
+        assertEquals(0.40f, nanClean.autoMixInMaxPct)
+        assertEquals(0.85f, nanClean.mixOutPercent)
+        assertEquals(90f, nanClean.mixOutTimestampSec)
+        assertEquals(0.0f, nanClean.mixInPercent)
+        assertEquals(0f, nanClean.mixInTimestampSec)
+
+        // requiresFullTrackAnalysis & requiresAudioAnalysis
+        val manualNoAnalysis = DjMixSettings(
+            engineVersion = DjEngineVersion.V2,
+            v2Mode = DjV2Mode.Manual,
+            mixOutMode = DjMixOutMode.FromEnd,
+            mixInMode = DjMixInMode.FromStart,
+            beatQuantizeSwap = false,
+            tempoSyncMode = DjTempoSyncMode.Off,
+            smartOutroTrim = false,
+            autoGainMatch = false,
+        )
+        assertFalse(manualNoAnalysis.requiresFullTrackAnalysis())
+        assertFalse(manualNoAnalysis.requiresAudioAnalysis())
+
+        val manualSmartOut = manualNoAnalysis.copy(mixOutMode = DjMixOutMode.SmartPhrase)
+        assertTrue(manualSmartOut.requiresFullTrackAnalysis())
+
+        val manualSmartIn = manualNoAnalysis.copy(mixInMode = DjMixInMode.SmartPhrase)
+        assertTrue(manualSmartIn.requiresFullTrackAnalysis())
+
+        val autoV2 = manualNoAnalysis.copy(v2Mode = DjV2Mode.Auto)
+        assertTrue(autoV2.requiresFullTrackAnalysis())
+        assertTrue(autoV2.requiresAudioAnalysis())
+
+        // forPreset defaults to Manual mode unless explicitly overridden
+        val presetDefault = DjMixSettings.forPreset(DjPreset.Club)
+        assertEquals(DjV2Mode.Manual, presetDefault.v2Mode)
+        val presetAuto = DjMixSettings.forPreset(DjPreset.Club, v2Mode = DjV2Mode.Auto)
+        assertEquals(DjV2Mode.Auto, presetAuto.v2Mode)
+
+        // evaluateV2 supports ±6 dB (0.5..2.0) incomingGainTrim while computeAutoGainTrim stays ±4 dB
+        val trimCfg = DjMixSettings(
+            engineVersion = DjEngineVersion.V2,
+            autoGainMatch = true,
+            volumeCurve = DjVolumeCurve.Linear,
+            overlapRatio = 1.0f,
+        )
+        val boosted = DjMixEvaluator.evaluate(trimCfg, progress = 0.5f, incomingGainTrim = 2.0f)
+        // At p=0.5, smoothstep(0.5)=0.5 -> effectiveTrim = lerp(2.0, 1.0, 0.5) = 1.5; inVol = 0.5 * 1.5 = 0.75
+        assertEquals(0.75f, boosted.incoming.volume, 1e-3f)
+        val nearEndBoosted = DjMixEvaluator.evaluate(trimCfg, progress = 0.9f, incomingGainTrim = 2.5f)
+        assertTrue(nearEndBoosted.incoming.volume <= 2.0f)
     }
 
     @Test
