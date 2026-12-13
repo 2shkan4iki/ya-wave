@@ -87,7 +87,7 @@ internal suspend fun runOfflineReserveBackgroundWork(
                     speedLimiter = limiter,
                     onProgress = { _ -> },
                     canContinue = { accountActive() && networkAllowed() },
-                    uncensoredTracks = settings.uncensoredTracks,
+                    uncensoredTracks = settingsStorage.load().normalized().uncensoredTracks,
                 )
             },
         )

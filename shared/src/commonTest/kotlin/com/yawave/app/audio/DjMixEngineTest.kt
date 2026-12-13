@@ -128,10 +128,10 @@ class DjMixEngineTest {
             mixInPercent = Float.NaN,
             mixInTimestampSec = Float.NaN,
         ).sanitized()
-        assertEquals(0.45f, nanClean.autoMixOutMinPct)
+        assertEquals(0.50f, nanClean.autoMixOutMinPct)
         assertEquals(0.88f, nanClean.autoMixOutMaxPct)
         assertEquals(0.0f, nanClean.autoMixInMinPct)
-        assertEquals(0.40f, nanClean.autoMixInMaxPct)
+        assertEquals(0.35f, nanClean.autoMixInMaxPct)
         assertEquals(0.85f, nanClean.mixOutPercent)
         assertEquals(90f, nanClean.mixOutTimestampSec)
         assertEquals(0.0f, nanClean.mixInPercent)

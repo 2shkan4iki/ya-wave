@@ -2501,7 +2501,10 @@ class AppStore(
             val targetUncensored = curSt.uncensoredTracks
             val targetOffline = curSt.offlineMode
 
-            val localReplacement = com.yawave.app.network.LocalAudioReplacements.localAudioPath(nextTrack.id)
+            val localReplacement = com.yawave.app.network.FckCensorService.localReplacementPath(
+                nextTrack.id,
+                allowWhenDisabled = targetUncensored,
+            )
             val resolved: PreloadedTrackStream? = when {
                 localReplacement != null -> PreloadedTrackStream(
                     trackId = nextTrack.id,
@@ -2745,7 +2748,10 @@ class AppStore(
         }
         if (getCachedTrackProfile(nextTrack.id)?.isFullAnalysis == true) return
         val resolvedUrl = preloadedNext?.takeIf { it.trackId == nextTrack.id }?.url
-            ?: com.yawave.app.network.LocalAudioReplacements.localAudioPath(nextTrack.id)
+            ?: com.yawave.app.network.FckCensorService.localReplacementPath(
+                nextTrack.id,
+                allowWhenDisabled = st.uncensoredTracks,
+            )
             ?: (if (shouldUseOfflineTrack(nextTrack.id, st)) OfflineMusicStore.localFilePath(nextTrack.id, st.uid) else null)
             ?: return
         if (nextTrackAnalysisJob?.isActive == true && nextAnalysisTrackId == nextTrack.id) return
@@ -2981,7 +2987,10 @@ class AppStore(
         }
         streamLoadJob = scope.launch {
             var stoppedForSwitch = crossfadeSec > 0f || preloadHit == null
-            val localReplacementPath = com.yawave.app.network.LocalAudioReplacements.localAudioPath(track.id)
+            val localReplacementPath = com.yawave.app.network.FckCensorService.localReplacementPath(
+                track.id,
+                allowWhenDisabled = _state.value.uncensoredTracks,
+            )
             if (localReplacementPath != null) {
                 if (preloadHit != null && !preloadHit.isLocal) {
                     audioPlayer?.clearPreload()
@@ -4789,7 +4798,7 @@ class AppStore(
         val p = st.player
         val cur = p.currentTrack ?: return
         if (cur.id != downloadedTrackId || p.trailerMode || activePlaybackFile != null || p.formatLabel == "OFFLINE") return
-        if (com.yawave.app.network.LocalAudioReplacements.localAudioPath(cur.id) != null) return
+        if (com.yawave.app.network.FckCensorService.localReplacementPath(cur.id, allowWhenDisabled = st.uncensoredTracks) != null) return
         if (!shouldUseOfflineTrack(cur.id, st)) return
         if (!OfflineMusicStore.isDownloaded(cur.id, st.uid)) return
         val audio = audioPlayer?.state?.value

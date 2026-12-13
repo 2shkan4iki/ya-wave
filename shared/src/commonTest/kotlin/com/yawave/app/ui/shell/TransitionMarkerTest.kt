@@ -328,4 +328,38 @@ class TransitionMarkerTest {
         assertTrue(grayDarkHsl.second < 10f, "Grayscale dark saturation should stay neutral: ${grayDarkHsl.second}")
         assertTrue(grayDarkHsl.third in 68f..76f, "Grayscale dark lightness: ${grayDarkHsl.third}")
     }
+
+    @Test
+    fun updatesFractionWhenPlayerDurationSecUpdates() {
+        val next = track("2", durationMs = 200_000L)
+        assertNull(
+            computeTransitionStartFraction(
+                AppUiState(
+                    crossfade = true,
+                    crossfadeSecs = 6,
+                    player = PlayerUiState(queue = listOf(track("1", durationMs = 0L), next), index = 0),
+                ),
+            ),
+        )
+
+        val resolved = computeTransitionStartFraction(
+            AppUiState(
+                crossfade = true,
+                crossfadeSecs = 6,
+                player = PlayerUiState(queue = listOf(track("1", durationMs = 200_000L), next), index = 0),
+            ),
+        )
+        assertNotNull(resolved)
+        assertTrue(abs(resolved - (194f / 200f)) < 0.001f, "Expected ~0.97, got $resolved")
+
+        val updated = computeTransitionStartFraction(
+            AppUiState(
+                crossfade = true,
+                crossfadeSecs = 6,
+                player = PlayerUiState(queue = listOf(track("1", durationMs = 240_000L), next), index = 0),
+            ),
+        )
+        assertNotNull(updated)
+        assertTrue(abs(updated - (234f / 240f)) < 0.001f, "Expected ~0.975, got $updated")
+    }
 }

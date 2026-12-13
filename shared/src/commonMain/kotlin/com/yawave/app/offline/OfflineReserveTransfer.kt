@@ -132,6 +132,7 @@ internal suspend fun downloadOfflineReserveTrack(
         val chunk = ByteArray(32 * 1024)
         var lastError: Throwable? = null
         var completed = false
+        var completedUrl: String? = null
 
         suspend fun resetStagingFile() {
             withContext(NonCancellable) {
@@ -255,6 +256,7 @@ internal suspend fun downloadOfflineReserveTrack(
                         "Incomplete audio download: $size/$expectedTotalLength"
                     }
                     completed = true
+                    completedUrl = currentUrl
                     break
                 } catch (err: Throwable) {
                     if (err is CancellationException) throw err
@@ -283,7 +285,7 @@ internal suspend fun downloadOfflineReserveTrack(
         }
 
         file.close()
-        val extension = detectReserveAudioExtension(prefix.toByteArray(), formatLabel, candidateUrls.firstOrNull())
+        val extension = detectReserveAudioExtension(prefix.toByteArray(), formatLabel, completedUrl ?: candidateUrls.firstOrNull())
         val metadata = OfflineTrackMeta.fromTrack(
             track, "${OfflineIndexCodec.sanitizeTrackId(track.id)}.$extension", formatLabel, size, currentEpochMillis(),
             isAutoDownloaded = true,

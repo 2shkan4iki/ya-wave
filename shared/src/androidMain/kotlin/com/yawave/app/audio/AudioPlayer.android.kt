@@ -58,6 +58,7 @@ internal class AndroidAudioPlayer(
     private var fadeIncomingGainTrim: Float = 1f
     private var incomingTrimLatched: Boolean = false
     private var pendingCueInSec: Float = 0f
+    private var pendingCueSeekInstanceId: Long = -1L
     private var lastIncomingRate: Float = 1f
     private var lastIncomingPreservePitch: Boolean = true
     private var lastIncomingPlaybackParamsMs: Long = 0L
@@ -349,6 +350,7 @@ internal class AndroidAudioPlayer(
     private fun preparePlayer(url: String, autoPlay: Boolean) {
         val instanceId = ++playbackInstanceId
         prepared = false
+        pendingCueSeekInstanceId = -1L
         desiredPlaying = autoPlay
         resumeOnFocusGain = false
         _state.value = AudioPlaybackState(
@@ -406,7 +408,6 @@ internal class AndroidAudioPlayer(
 
     private fun onPlayerPrepared(player: MediaPlayer, instanceId: Long) {
         if (mediaPlayer !== player || playbackInstanceId != instanceId) return
-        prepared = true
         val dur = (player.duration.coerceAtLeast(0)) / 1000f
         var initialPosSec = 0f
         val cueIn = pendingCueInSec
@@ -434,10 +435,14 @@ internal class AndroidAudioPlayer(
 
         if (clampedCue > 0.05f) {
             initialPosSec = clampedCue
+            pendingCueSeekInstanceId = instanceId
             var seekHandled = false
             fun completeSeekStart() {
-                if (seekHandled || released || mediaPlayer !== player || playbackInstanceId != instanceId) return
+                if (seekHandled || released || mediaPlayer !== player ||
+                    playbackInstanceId != instanceId || pendingCueSeekInstanceId != instanceId
+                ) return
                 seekHandled = true
+                pendingCueSeekInstanceId = -1L
                 runCatching { player.setOnSeekCompleteListener(null) }
                 completePlayerPreparedStart(player, instanceId, dur, initialPosSec)
             }
@@ -466,6 +471,7 @@ internal class AndroidAudioPlayer(
             return
         }
 
+        pendingCueSeekInstanceId = -1L
         completePlayerPreparedStart(player, instanceId, dur, initialPosSec)
     }
 
@@ -476,9 +482,12 @@ internal class AndroidAudioPlayer(
         initialPosSec: Float,
     ) {
         if (released || mediaPlayer !== player || playbackInstanceId != instanceId) return
+        prepared = true
         if (desiredPlaying) {
             when (requestAudioFocus()) {
                 AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+                    applyVolume(player)
+                    outgoingPlayer?.let(::applyVolume)
                     if (outgoingPlayer != null && fadeDjMode && fadeDjSettings.engineVersion == DjEngineVersion.V2) {
                         val initPair = DjMixEvaluator.evaluate(
                             settings = fadeDjSettings,
@@ -496,8 +505,6 @@ internal class AndroidAudioPlayer(
                             beforeStart = true,
                         )
                     }
-                    applyVolume(player)
-                    outgoingPlayer?.let(::applyVolume)
                     player.start()
                     startCrossfade()
                     if (BassMeterBus.captureEnabled) {
@@ -708,7 +715,19 @@ internal class AndroidAudioPlayer(
         val clamped = positionSec.coerceAtLeast(0f)
         _state.update { it.copy(positionSec = clamped) }
         val mp = mediaPlayer ?: return
-        if (!prepared) return
+        val cancellingCueSeek = pendingCueSeekInstanceId == playbackInstanceId
+        if (cancellingCueSeek) {
+            pendingCueSeekInstanceId = -1L
+            runCatching { mp.setOnSeekCompleteListener(null) }
+        }
+        if (!prepared) {
+            if (cancellingCueSeek) {
+                val dur = runCatching { (mp.duration.coerceAtLeast(0)) / 1000f }.getOrDefault(0f)
+                runCatching { mp.seekTo((clamped * 1000f).toInt()) }
+                completePlayerPreparedStart(mp, playbackInstanceId, dur, clamped)
+            }
+            return
+        }
         runCatching {
             mp.seekTo((clamped * 1000f).toInt())
         }
@@ -1244,6 +1263,7 @@ internal class AndroidAudioPlayer(
         activeEqualizer?.release()
         activeEqualizer = null
         prepared = false
+        pendingCueSeekInstanceId = -1L
         releaseVisualizer()
         BassMeterBus.reset()
         if (waveformScratch.size > 2048) {
@@ -1252,7 +1272,10 @@ internal class AndroidAudioPlayer(
         val current = mediaPlayer
         mediaPlayer = null
         needsPlaybackParamsReset = false
-        current?.let(::releaseMediaPlayer)
+        current?.let { player ->
+            runCatching { player.setOnSeekCompleteListener(null) }
+            releaseMediaPlayer(player)
+        }
     }
 
     private fun releaseMediaPlayer(player: MediaPlayer) {

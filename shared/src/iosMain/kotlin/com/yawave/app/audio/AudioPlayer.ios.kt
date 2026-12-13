@@ -1484,7 +1484,10 @@ private class IosBeatTapState {
     @kotlin.concurrent.Volatile
     private var pendingDspReset: Boolean = false
     @kotlin.concurrent.Volatile
-    private var rampOutRequested: Boolean = false
+    private var frameGen: Int = 0
+    @kotlin.concurrent.Volatile
+    private var rampOutForGen: Int = -1
+    private var lastObservedGen: Int = 0
     private var bypassRampActive: Boolean = false
     private var bypassRampDoneFrames: Int = 0
     private var bypassRampTotalFrames: Int = 1
@@ -1538,22 +1541,20 @@ private class IosBeatTapState {
     }
 
     fun setDjFrame(frame: DjDeckDspFrame?) {
-        rampOutRequested = false
-        bypassRampActive = false
-        bypassRampDoneFrames = 0
         currentFrame = frame
         djDsp.setFrame(frame)
+        rampOutForGen = -1
+        frameGen = frameGen + 1
     }
 
     fun clearDjFrame(smooth: Boolean = false) {
         val frame = currentFrame
         if (!smooth || frame == null || !canProcessDjBands) {
-            rampOutRequested = false
-            bypassRampActive = false
-            bypassRampDoneFrames = 0
             currentFrame = null
             djDsp.setFrame(null)
             pendingDspReset = true
+            rampOutForGen = -1
+            frameGen = frameGen + 1
             return
         }
         val unity = frame.copy(
@@ -1568,16 +1569,22 @@ private class IosBeatTapState {
         )
         currentFrame = unity
         djDsp.setFrame(unity)
-        rampOutRequested = true
+        val nextGen = frameGen + 1
+        rampOutForGen = nextGen
+        frameGen = nextGen
     }
 
     fun processAudioBuffers(bufferListPtr: CPointer<AudioBufferList>, frames: Int) {
         val meterActive = isActive && BassMeterBus.captureEnabled
-        if (rampOutRequested && !bypassRampActive) {
-            rampOutRequested = false
-            bypassRampActive = true
+        val gen = frameGen
+        if (gen != lastObservedGen) {
+            lastObservedGen = gen
             bypassRampDoneFrames = 0
-            bypassRampTotalFrames = (sampleRate * 0.04).toInt().coerceAtLeast(1)
+            val wantRamp = (rampOutForGen == gen)
+            bypassRampActive = wantRamp
+            if (wantRamp) {
+                bypassRampTotalFrames = (sampleRate * 0.04).toInt().coerceAtLeast(1)
+            }
         }
         val processDj = currentFrame != null && canProcessDjBands
         if (!meterActive && !processDj) return
@@ -1779,9 +1786,11 @@ private class IosBeatTapState {
             if (bypassRampDoneFrames >= rampTotal) {
                 bypassRampActive = false
                 bypassRampDoneFrames = 0
-                currentFrame = null
-                djDsp.setFrame(null)
-                pendingDspReset = true
+                if (frameGen == gen) {
+                    currentFrame = null
+                    djDsp.setFrame(null)
+                    pendingDspReset = true
+                }
             }
         }
     }

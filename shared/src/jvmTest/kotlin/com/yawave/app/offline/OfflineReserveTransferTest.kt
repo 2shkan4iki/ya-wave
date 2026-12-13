@@ -330,4 +330,57 @@ class OfflineReserveTransferTest {
             api.client.close()
         }
     }
+
+    @Test
+    fun detectsExtensionFromSucceededFallbackUrlRatherThanFailedFirstCandidate() = runTest {
+        // Unrecognized magic bytes so extension detection falls back to the succeeded URL path.
+        val unknownHeaderAudio = ByteArray(64) { 0x22 }
+        val catalogJson = """
+            {
+              "sources": [
+                {
+                  "supportedVersions": ">=2.0.0",
+                  "tracksStorages": [
+                    {
+                      "urlTemplate": "raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/tracks/%%.m4a",
+                      "trackIds": ["fallback-ext"]
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val client = HttpClient(MockEngine { request ->
+            when (request.url.toString()) {
+                "https://censor.kajitsy.xyz/list_v2.json" -> respond(catalogJson, HttpStatusCode.OK)
+                "https://cdn.jsdelivr.net/gh/Kajitsy/FckCensorData@main/tracks/fallback-ext.m4a",
+                "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/tracks/fallback-ext.m4a",
+                -> respond(
+                    unknownHeaderAudio,
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentLength, unknownHeaderAudio.size.toString()),
+                )
+                else -> respond("Not found", HttpStatusCode.NotFound)
+            }
+        })
+        val api = YaMusicApi(client = client).apply { quality = 0; offlineMode = false }
+        val staging = Staging()
+        try {
+            val result = downloadOfflineReserveTrack(
+                api,
+                "42",
+                Track(id = "fallback-ext", title = "Fallback"),
+                OfflineTrackOwner.AutoWave,
+                { 0 },
+                DownloadSpeedLimiter(),
+                {},
+                { staging },
+                uncensoredTracks = true,
+            )
+            assertTrue(result.meta.fileName.endsWith(".m4a"), "Expected .m4a from succeeded URL, got ${result.meta.fileName}")
+        } finally {
+            staging.delete()
+            api.client.close()
+        }
+    }
 }

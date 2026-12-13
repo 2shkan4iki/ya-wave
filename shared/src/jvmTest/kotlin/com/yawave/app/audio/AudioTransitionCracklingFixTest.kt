@@ -304,4 +304,141 @@ class AudioTransitionCracklingFixTest {
             player.release()
         }
     }
+
+    @Test
+    fun mpvDjFilterSessionEchoWetRampsFromZeroWithoutDryDrop() {
+        val settings = DjMixSettings.forPreset(DjPreset.Club, DjEngineVersion.V2).copy(
+            echoTailEnabled = true,
+            echoWetMix = 0.50f,
+            echoFeedback = 0.45f,
+            echoDelayMs = 240,
+        )
+        val pair0 = DjMixEvaluator.evaluate(settings = settings, progress = 0f)
+        val session = MpvDjFilterSession(pair0.outgoing, includeEcho = true)
+        val chain = session.buildChain()
+
+        assertTrue(
+            chain.contains("@dj_echo:lavfi=[asplit=2[dry][wet];[wet]aecho=0.0:1.0:"),
+            "Expected parallel wet-only aecho branch in chain: $chain",
+        )
+        assertTrue(
+            chain.contains("volume@dj_echo_wet=0.00[ew];[dry][ew]amix=inputs=2:duration=first:normalize=0]"),
+            "Expected initial 0.00 wet mix and dry passthrough in chain: $chain",
+        )
+
+        val wetCommands = mutableListOf<Float>()
+        for (step in 1..20) {
+            val pair = DjMixEvaluator.evaluate(settings = settings, progress = step / 20f)
+            for (cmd in session.diffCommands(pair.outgoing)) {
+                if (cmd.size == 5 && cmd[0] == "af-command" && cmd[1] == "dj_echo" && cmd[2] == "volume" && cmd[4] == "volume@dj_echo_wet") {
+                    wetCommands += cmd[3].toFloat()
+                }
+            }
+        }
+        assertTrue(wetCommands.isNotEmpty(), "Expected echo wet af-commands during transition")
+        assertTrue(wetCommands.first() > 0f && wetCommands.first() < 0.20f, "Expected smooth ramp from 0, got ${wetCommands.first()}")
+        assertTrue(wetCommands.last() >= 0.48f, "Expected echo wet to reach ~0.50, got ${wetCommands.last()}")
+    }
+
+    @Test
+    fun mpvRestoresIncomingFullGainWhenFadeInFinishesBeforeOutgoingExits() {
+        val player = MpvAudioPlayer()
+        val alive = AtomicBoolean(true)
+        val fakeOutProc = object : Process() {
+            override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+            override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+            override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+            override fun waitFor(): Int = 0
+            override fun exitValue(): Int = if (alive.get()) throw IllegalThreadStateException() else 0
+            override fun destroy() { alive.set(false) }
+            override fun destroyForcibly(): Process { alive.set(false); return this }
+            override fun isAlive(): Boolean = alive.get()
+        }
+        val incomingCommands = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val incomingWriter = BufferedWriter(object : Writer() {
+            private val buf = StringBuilder()
+            override fun write(cbuf: CharArray, off: Int, len: Int) {
+                synchronized(incomingCommands) { buf.appendRange(cbuf, off, off + len) }
+            }
+            override fun flush() {
+                synchronized(incomingCommands) {
+                    var idx = buf.indexOf('\n')
+                    while (idx >= 0) {
+                        val line = buf.substring(0, idx).trim()
+                        if (line.isNotEmpty()) incomingCommands.add(line)
+                        buf.delete(0, idx + 1)
+                        idx = buf.indexOf('\n')
+                    }
+                }
+            }
+            override fun close() = flush()
+        })
+        val outWriter = BufferedWriter(object : Writer() {
+            override fun write(cbuf: CharArray, off: Int, len: Int) = Unit
+            override fun flush() = Unit
+            override fun close() = Unit
+        })
+
+        val writerField = MpvAudioPlayer::class.java.getDeclaredField("writer").apply { isAccessible = true }
+        val fadeInFactorField = MpvAudioPlayer::class.java.getDeclaredField("fadeInGainFactor").apply { isAccessible = true }
+        val outgoingFadeField = MpvAudioPlayer::class.java.getDeclaredField("outgoingFade").apply { isAccessible = true }
+        val loadSeqField = MpvAudioPlayer::class.java.getDeclaredField("loadSeq").apply { isAccessible = true }
+        val spawnMethod = MpvAudioPlayer::class.java.getDeclaredMethod(
+            "spawnMpvFadeOut",
+            Process::class.java,
+            BufferedWriter::class.java,
+            java.nio.channels.SocketChannel::class.java,
+            Path::class.java,
+            Float::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+
+        try {
+            writerField.set(player, incomingWriter)
+            fadeInFactorField.setFloat(player, 1f)
+            player.setVolume(1.0f)
+
+            val seq = (loadSeqField.get(player) as java.util.concurrent.atomic.AtomicLong).get()
+            spawnMethod.invoke(player, fakeOutProc, outWriter, null, null, 0.5f, false, seq, false)
+            assertTrue(outgoingFadeField.get(player) != null)
+
+            // Simulate fadeInThread having already finished at 1.0f while outgoingFade is still active:
+            // incoming gain is attenuated below 0 dB due to headroom.
+            player.setVolume(1.0f)
+            val gainRegex = Regex(""""volume-gain",(-?\d+(?:\.\d+)?)""")
+            val midDeadline = System.currentTimeMillis() + 1_000L
+            var sawAttenuated = false
+            while (System.currentTimeMillis() < midDeadline) {
+                val snapshot = synchronized(incomingCommands) { incomingCommands.toList() }
+                val lastDb = snapshot.mapNotNull { gainRegex.find(it)?.groupValues?.get(1)?.toDoubleOrNull() }.lastOrNull()
+                if (lastDb != null && lastDb < -0.5) {
+                    sawAttenuated = true
+                    break
+                }
+                Thread.sleep(15L)
+            }
+            assertTrue(sawAttenuated, "Expected incoming gain to be attenuated while outgoingFade is active")
+
+            // Once outgoingFade finishes and clears outgoingFade = null, full 0 dB gain must be restored automatically.
+            val endDeadline = System.currentTimeMillis() + 3_000L
+            var restoredFullGain = false
+            while (System.currentTimeMillis() < endDeadline) {
+                if (outgoingFadeField.get(player) == null) {
+                    val snapshot = synchronized(incomingCommands) { incomingCommands.toList() }
+                    val lastDb = snapshot.mapNotNull { gainRegex.find(it)?.groupValues?.get(1)?.toDoubleOrNull() }.lastOrNull()
+                    if (lastDb != null && kotlin.math.abs(lastDb) < 0.01) {
+                        restoredFullGain = true
+                        break
+                    }
+                }
+                Thread.sleep(25L)
+            }
+            assertTrue(restoredFullGain, "Expected incoming gain to restore to 0 dB after outgoingFade exits: $incomingCommands")
+        } finally {
+            writerField.set(player, null)
+            player.release()
+        }
+    }
 }

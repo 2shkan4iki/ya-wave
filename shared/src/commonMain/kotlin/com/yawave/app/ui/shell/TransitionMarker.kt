@@ -96,6 +96,7 @@ internal fun rememberTransitionStartFraction(state: AppUiState): Float? {
         state.djSettings,
         state.activeDjPlan,
         player.currentTrack,
+        player.durationSec,
         player.queue,
         player.index,
         player.repeatMode,
