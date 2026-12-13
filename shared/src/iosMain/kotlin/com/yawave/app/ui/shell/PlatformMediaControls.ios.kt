@@ -247,12 +247,12 @@ private class IosNowPlayingController {
                             val data = NSData.dataWithContentsOfURL(nsUrl) ?: return@runCatching null
                             val image = UIImage.imageWithData(data) ?: return@runCatching null
                             val sourceSize = image.size.useContents {
-                                width.toDouble() to height.toDouble()
+                                width to height
                             }
                             val artworkBound = maxOf(sourceSize.first, sourceSize.second)
                             val artwork = MPMediaItemArtwork(boundsSize = CGSizeMake(artworkBound, artworkBound)) { requestedSize ->
                                 val targetSize = requestedSize.useContents {
-                                    width.toDouble() to height.toDouble()
+                                    width to height
                                 }
                                 val rect = calculateArtworkAspectFillRect(
                                     sourceWidth = sourceSize.first,

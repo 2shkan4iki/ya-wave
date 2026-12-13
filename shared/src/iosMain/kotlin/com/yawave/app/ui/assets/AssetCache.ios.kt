@@ -148,6 +148,7 @@ private class HighQualitySkiaDecoder(
     private val source: ImageSource,
     private val options: Options,
 ) : Decoder {
+    @OptIn(coil3.annotation.ExperimentalCoilApi::class)
     override suspend fun decode(): DecodeResult {
         val buffered = source.source()
         val bytes = try {
@@ -174,6 +175,7 @@ private class HighQualitySkiaDecoder(
                 dstWidth = dst.first,
                 dstHeight = dst.second,
                 scale = options.scale,
+                maxSize = options.maxBitmapSize,
             )
             if (options.precision == Precision.INEXACT) {
                 multiplier = multiplier.coerceAtMost(1.0)

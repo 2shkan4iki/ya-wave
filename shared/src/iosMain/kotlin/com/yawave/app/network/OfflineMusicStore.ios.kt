@@ -168,7 +168,6 @@ actual object OfflineMusicStore {
             leases.remove(path)
             if (pendingDeletion.remove(path)) NSFileManager.defaultManager.removeItemAtPath(path, error = null)
         }
-        Unit
     }
 
     private fun deleteWhenUnused(path: String) {
