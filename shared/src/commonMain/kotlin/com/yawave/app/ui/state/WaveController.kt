@@ -375,6 +375,8 @@ internal class WaveController(
                     )
                 }
                 store.offlineReserve?.offerWave(freshTracks)
+                store.recomputeActiveDjPlan()
+                store.scheduleNextTrackAnalysisIfNeeded()
                 if (store.pendingWaveAdvance) {
                     store.pendingWaveAdvance = false
                     store.selectQueueIndex(firstFreshIndex)
@@ -512,6 +514,8 @@ internal class WaveController(
                 )
             }
             store.offlineReserve?.offerWave(batch.tracks)
+            store.recomputeActiveDjPlan()
+            store.scheduleNextTrackAnalysisIfNeeded()
             store.persistSettingsDebounced()
             if (shouldAdvance) store.selectQueueIndex(store._state.value.player.index + 1)
         }

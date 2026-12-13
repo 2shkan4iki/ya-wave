@@ -191,11 +191,13 @@ data class DjMixSettings(
         val cleanLowCross = lowCrossHz.coerceIn(120, 450)
         val cleanHighCross = highCrossHz.coerceIn(2000, 6000).coerceAtLeast(cleanLowCross + 600)
         val cleanAutoOutMin = autoMixOutMinPct.finiteOr(0.45f, 0.15f, 0.90f)
-        val cleanAutoOutMax = autoMixOutMaxPct.finiteOr(0.88f, 0.25f, 0.98f)
+        val cleanAutoOutMax = autoMixOutMaxPct.finiteOr(0.88f, 0.23f, 0.98f)
             .coerceAtLeast(cleanAutoOutMin + 0.08f)
-        val cleanAutoInMin = autoMixInMinPct.finiteOr(0.0f, 0.0f, 0.65f)
+            .coerceAtMost(0.98f)
+        val cleanAutoInMin = autoMixInMinPct.finiteOr(0.0f, 0.0f, 0.70f)
         val cleanAutoInMax = autoMixInMaxPct.finiteOr(0.40f, 0.05f, 0.75f)
             .coerceAtLeast(cleanAutoInMin + 0.05f)
+            .coerceAtMost(0.75f)
         return copy(
             durationSec = durationSec.finiteOr(14f, 2f, 32f),
             earlyOutroOffsetSec = earlyOutroOffsetSec.finiteOr(2f, 0f, 90f),

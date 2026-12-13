@@ -278,7 +278,8 @@ object AutoDjPlanner {
                 resolveSmartOutCue(curDur, dur, currentProfile, s.mixOutPhraseZone, s.beatQuantizeSwap)
             }
         }
-        val mixOutSec = rawOut.coerceIn(0f, maxOut)
+        val minOut = min(12f, curDur * 0.25f).coerceAtMost(maxOut)
+        val mixOutSec = rawOut.coerceIn(minOut, maxOut)
 
         val (rawIn, inKind) = when (s.mixInMode) {
             DjMixInMode.FromStart -> {

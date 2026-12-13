@@ -24,8 +24,8 @@ import kotlin.math.sqrt
  */
 class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
     private val safeSampleRate: Int = sampleRate.coerceIn(4000, 192_000)
-    private val hopSamples: Int = (safeSampleRate * 0.023f).roundToInt().coerceAtLeast(64)
-    private val framePeriodSec: Float = hopSamples.toFloat() / safeSampleRate.toFloat()
+    private var activeHopSize: Int = (safeSampleRate * 0.023f).roundToInt().coerceAtLeast(64)
+    private var activeFramePeriodSec: Float = activeHopSize.toFloat() / safeSampleRate.toFloat()
 
     // Cascaded 2nd-order Butterworth LPF @ min(2200 Hz, 0.45 * sr)
     private val lpHighCutB0: Double
@@ -139,8 +139,6 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
         val absSample = abs(sample)
         if (absSample > globalPeak) globalPeak = absSample
 
-        if (frameCount >= MAX_FRAMES) return
-
         val x = sample.toDouble()
         // 2 cascaded RBJ Butterworth 2nd-order LPFs at 2200 Hz
         val y1h = lpHighCutB0 * x + lpHighCutZ1a
@@ -170,14 +168,14 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
         sumSqHigh += high * high
         hopCount++
 
-        if (hopCount >= hopSamples) {
+        if (hopCount >= activeHopSize) {
             flushFrame(hopCount)
         }
     }
 
     private fun flushFrame(samplesInHop: Int) {
-        if (samplesInHop <= 0 || frameCount >= MAX_FRAMES) return
-        if (frameCount >= capacity) {
+        if (samplesInHop <= 0) return
+        if (frameCount >= capacity && capacity < MAX_FRAMES) {
             val nextCap = min(MAX_FRAMES, capacity * 2)
             frameTotal = frameTotal.copyOf(nextCap)
             frameLow = frameLow.copyOf(nextCap)
@@ -197,10 +195,29 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
         sumSqLow = 0.0
         sumSqMid = 0.0
         sumSqHigh = 0.0
+
+        if (frameCount >= MAX_FRAMES) {
+            foldFrames2x()
+        }
+    }
+
+    private fun foldFrames2x() {
+        val half = frameCount / 2
+        for (i in 0 until half) {
+            val a = 2 * i
+            val b = a + 1
+            frameTotal[i] = sqrt(0.5f * (frameTotal[a] * frameTotal[a] + frameTotal[b] * frameTotal[b]))
+            frameLow[i] = sqrt(0.5f * (frameLow[a] * frameLow[a] + frameLow[b] * frameLow[b]))
+            frameMid[i] = sqrt(0.5f * (frameMid[a] * frameMid[a] + frameMid[b] * frameMid[b]))
+            frameHigh[i] = sqrt(0.5f * (frameHigh[a] * frameHigh[a] + frameHigh[b] * frameHigh[b]))
+        }
+        frameCount = half
+        activeHopSize *= 2
+        activeFramePeriodSec *= 2f
     }
 
     fun finish(trackId: String): TrackAudioProfile {
-        if (frameCount < MAX_FRAMES && hopCount > 0 && (frameCount == 0 || hopCount >= hopSamples / 2)) {
+        if (hopCount > 0 && (frameCount == 0 || hopCount >= activeHopSize / 2)) {
             flushFrame(hopCount)
         }
 
@@ -379,7 +396,7 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
             prevH = curH
         }
         // Adaptive local mean subtraction (~0.35s half-window)
-        val halfWin = (0.35f / framePeriodSec).roundToInt().coerceIn(4, 24)
+        val halfWin = (0.35f / activeFramePeriodSec).roundToInt().coerceIn(4, 24)
         val onset = FloatArray(n)
         val prefix = FloatArray(n + 1)
         for (i in 0 until n) prefix[i + 1] = prefix[i] + raw[i]
@@ -403,7 +420,7 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
         }
         if (acf0 <= 1e-8) return BpmEstimate(null, 0f)
 
-        val frameRate = 1f / framePeriodSec
+        val frameRate = 1f / activeFramePeriodSec
         val minLag = floor(60f * frameRate / 185f).toInt().coerceAtLeast(2)
         val maxLag = ceil(60f * frameRate / 65f).toInt().coerceAtMost(n / 3)
         if (maxLag <= minLag + 2) return BpmEstimate(null, 0f)
@@ -430,7 +447,6 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
 
         for (lag in minLag..maxLag) {
             val bpm = 60f * frameRate / lag.toFloat()
-            if (bpm < 64f || bpm > 186f) continue
             val r1 = acf[lag]
             val r2 = if (lag * 2 <= acfLimit) acf[lag * 2] else 0f
             val rHalf = if (lag / 2 >= minComputedLag) {
@@ -444,7 +460,7 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
             val prior = exp(-0.5f * (octDist / priorSigma) * (octDist / priorSigma))
             val score = comb * prior
             scores[lag] = score
-            if (score > bestScore) {
+            if (bpm in 65f..185f && score > bestScore) {
                 bestScore = score
                 bestLag = lag
             }
@@ -493,7 +509,7 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
                 break
             }
         }
-        val firstActiveSec = (firstActiveIdx * framePeriodSec).coerceIn(0f, dur * 0.25f)
+        val firstActiveSec = (firstActiveIdx * activeFramePeriodSec).coerceIn(0f, dur * 0.25f)
         if (beatPeriodSec == null || beatPeriodSec <= 0.1f) {
             return firstActiveSec
         }
@@ -507,7 +523,7 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
             var score = 0f
             var t = phi
             while (t < maxSearchSec) {
-                val idx = (t / framePeriodSec).roundToInt()
+                val idx = (t / activeFramePeriodSec).roundToInt()
                 if (idx in 0 until n) {
                     val peakLocal = max(
                         onset[idx],
@@ -538,7 +554,7 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
         val silenceThresh = max(1e-3f, energyScaleRms * 0.04f)
         for (i in n - 1 downTo 0) {
             if (frameTotal[i] >= silenceThresh) {
-                return ((i + 1) * framePeriodSec + 0.25f).coerceIn(min(dur, 1f), dur)
+                return ((i + 1) * activeFramePeriodSec + 0.25f).coerceIn(min(dur, 1f), dur)
             }
         }
         return dur
@@ -552,20 +568,20 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
         dur: Float,
         beatPeriodSec: Float?,
     ): Float {
-        val smooth = smoothArray(frameTotal, n, radiusFrames = (0.75f / framePeriodSec).roundToInt().coerceAtLeast(8))
+        val smooth = smoothArray(frameTotal, n, radiusFrames = (0.75f / activeFramePeriodSec).roundToInt().coerceAtLeast(8))
         val medEnergy = medianAbove(smooth, n, energyScaleRms * 0.15f).coerceAtLeast(energyScaleRms * 0.45f)
         val bodyThreshold = medEnergy * 0.55f
-        val endIdx = ((endOfAudioSec / framePeriodSec).roundToInt()).coerceIn(1, n - 1)
-        val minIdx = ((max(firstBeatSec + 4f, dur * 0.55f) / framePeriodSec).roundToInt()).coerceIn(0, endIdx)
+        val endIdx = ((endOfAudioSec / activeFramePeriodSec).roundToInt()).coerceIn(1, n - 1)
+        val minIdx = ((max(firstBeatSec + 4f, dur * 0.55f) / activeFramePeriodSec).roundToInt()).coerceIn(0, endIdx)
 
-        var outroIdx = (endIdx - (4f / framePeriodSec).roundToInt()).coerceAtLeast(minIdx)
+        var outroIdx = (endIdx - (4f / activeFramePeriodSec).roundToInt()).coerceAtLeast(minIdx)
         for (i in endIdx downTo minIdx) {
             if (smooth[i] >= bodyThreshold) {
                 outroIdx = i
                 break
             }
         }
-        var outroSec = (outroIdx * framePeriodSec).coerceIn(dur * 0.55f, endOfAudioSec)
+        var outroSec = (outroIdx * activeFramePeriodSec).coerceIn(dur * 0.55f, endOfAudioSec)
         if (beatPeriodSec != null && beatPeriodSec > 0.1f) {
             val bar = beatPeriodSec * 4f
             val k = ((outroSec - firstBeatSec) / bar).roundToInt()
@@ -585,13 +601,13 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
         outroStartSec: Float,
         dur: Float,
     ): Float {
-        val radius = (0.75f / framePeriodSec).roundToInt().coerceAtLeast(8)
+        val radius = (0.75f / activeFramePeriodSec).roundToInt().coerceAtLeast(8)
         val smoothE = smoothArray(frameTotal, n, radius)
         val smoothL = smoothArray(frameLow, n, radius)
 
-        val startIdx = ((firstBeatSec / framePeriodSec).roundToInt()).coerceIn(0, n - 1)
-        val endIdx = ((min(dur * 0.55f, outroStartSec) / framePeriodSec).roundToInt()).coerceIn(startIdx, n - 1)
-        val jumpOffset = (2.0f / framePeriodSec).roundToInt().coerceAtLeast(10)
+        val startIdx = ((firstBeatSec / activeFramePeriodSec).roundToInt()).coerceIn(0, n - 1)
+        val endIdx = ((min(dur * 0.55f, outroStartSec) / activeFramePeriodSec).roundToInt()).coerceIn(startIdx, n - 1)
+        val jumpOffset = (2.0f / activeFramePeriodSec).roundToInt().coerceAtLeast(10)
 
         for (i in startIdx..endIdx) {
             val eHigh = smoothE[i] >= energyScaleRms * 0.72f
@@ -599,12 +615,12 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
             val prevE = smoothE[(i - jumpOffset).coerceAtLeast(0)]
             val jumped = (smoothE[i] - prevE) >= energyScaleRms * 0.22f
             if (eHigh && lHigh && (jumped || i <= startIdx + jumpOffset)) {
-                return (i * framePeriodSec).coerceIn(firstBeatSec, outroStartSec)
+                return (i * activeFramePeriodSec).coerceIn(firstBeatSec, outroStartSec)
             }
         }
         for (i in startIdx..endIdx) {
             if (smoothE[i] >= energyScaleRms * 0.72f && smoothL[i] >= lowScale * 0.50f) {
-                return (i * framePeriodSec).coerceIn(firstBeatSec, outroStartSec)
+                return (i * activeFramePeriodSec).coerceIn(firstBeatSec, outroStartSec)
             }
         }
         return min(dur * 0.12f, outroStartSec).coerceAtLeast(firstBeatSec)
@@ -617,14 +633,14 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
         outroStartSec: Float,
     ): List<Float> {
         if (outroStartSec - firstDropSec < 20f) return emptyList()
-        val smooth = smoothArray(frameTotal, n, radiusFrames = (2.0f / framePeriodSec).roundToInt().coerceAtLeast(16))
+        val smooth = smoothArray(frameTotal, n, radiusFrames = (2.0f / activeFramePeriodSec).roundToInt().coerceAtLeast(16))
         val medEnergy = medianAbove(smooth, n, energyScaleRms * 0.15f).coerceAtLeast(energyScaleRms * 0.45f)
-        val startIdx = (((firstDropSec + 8f) / framePeriodSec).roundToInt()).coerceIn(1, n - 2)
-        val endIdx = (((outroStartSec - 8f) / framePeriodSec).roundToInt()).coerceIn(startIdx, n - 2)
+        val startIdx = (((firstDropSec + 8f) / activeFramePeriodSec).roundToInt()).coerceIn(1, n - 2)
+        val endIdx = (((outroStartSec - 8f) / activeFramePeriodSec).roundToInt()).coerceIn(startIdx, n - 2)
         if (endIdx <= startIdx) return emptyList()
 
-        val lookback = (6.0f / framePeriodSec).roundToInt().coerceAtLeast(20)
-        val step = (0.5f / framePeriodSec).roundToInt().coerceAtLeast(4)
+        val lookback = (6.0f / activeFramePeriodSec).roundToInt().coerceAtLeast(20)
+        val step = (0.5f / activeFramePeriodSec).roundToInt().coerceAtLeast(4)
         val candidates = mutableListOf<Pair<Float, Float>>()
 
         var i = startIdx
@@ -642,7 +658,7 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
                             minIdx = j
                         }
                     }
-                    candidates += (minIdx * framePeriodSec) to localMin
+                    candidates += (minIdx * activeFramePeriodSec) to localMin
                     i = searchEnd
                 }
             }
@@ -670,9 +686,9 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
         val hiSec = outroStartSec.coerceAtLeast(loSec)
         if (hiSec - loSec <= 2f) return loSec
 
-        val winFrames = (8.0f / framePeriodSec).roundToInt().coerceIn(8, n)
-        val startIdx = ((loSec / framePeriodSec).roundToInt()).coerceIn(0, (n - 1).coerceAtLeast(0))
-        val endIdx = ((hiSec / framePeriodSec).roundToInt()).coerceIn(startIdx, (n - 1).coerceAtLeast(0))
+        val winFrames = (8.0f / activeFramePeriodSec).roundToInt().coerceIn(8, n)
+        val startIdx = ((loSec / activeFramePeriodSec).roundToInt()).coerceIn(0, (n - 1).coerceAtLeast(0))
+        val endIdx = ((hiSec / activeFramePeriodSec).roundToInt()).coerceIn(startIdx, (n - 1).coerceAtLeast(0))
 
         val prefE = FloatArray(n + 1)
         val prefM = FloatArray(n + 1)
@@ -683,7 +699,7 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
             prefM[i + 1] = prefM[i] + (frameMid[i] * invM).coerceIn(0f, 1.5f)
         }
 
-        val step = (0.5f / framePeriodSec).roundToInt().coerceAtLeast(1)
+        val step = (0.5f / activeFramePeriodSec).roundToInt().coerceAtLeast(1)
         var bestScore = -1f
         var bestIdx = startIdx
         var i = startIdx
@@ -699,7 +715,7 @@ class StreamingTrackAnalyzer(val sampleRate: Int = 8000) {
             }
             i += step
         }
-        return (bestIdx * framePeriodSec).coerceIn(loSec, hiSec)
+        return (bestIdx * activeFramePeriodSec).coerceIn(loSec, hiSec)
     }
 
     private fun buildPhraseCues(

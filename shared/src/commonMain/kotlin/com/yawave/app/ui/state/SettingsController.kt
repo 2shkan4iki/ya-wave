@@ -6,6 +6,7 @@ import com.yawave.app.audio.AudioLoudness
 import com.yawave.app.audio.DjEngineVersion
 import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.audio.DjPreset
+import com.yawave.app.audio.DjV2Mode
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.history
 import com.yawave.app.network.playlist
@@ -145,6 +146,7 @@ internal class SettingsController(
         val next = store._state.value
         store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
         syncBeatCaptureEnabled(next)
+        store.onDjSettingsChanged()
         store.persistSettingsNow()
     }
 
@@ -196,6 +198,7 @@ internal class SettingsController(
         val next = store._state.value
         store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
         syncBeatCaptureEnabled(next)
+        store.onDjSettingsChanged()
         store.persistSettingsNow()
     }
 
@@ -206,21 +209,53 @@ internal class SettingsController(
         val next = store._state.value
         store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
         syncBeatCaptureEnabled(next)
+        store.onDjSettingsChanged()
+        store.persistSettingsNow()
+    }
+
+    fun setDjV2Mode(mode: DjV2Mode) {
+        store._state.update {
+            it.copy(djSettings = it.djSettings.copy(v2Mode = mode).sanitized())
+        }
+        val next = store._state.value
+        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
+        syncBeatCaptureEnabled(next)
+        store.onDjSettingsChanged()
         store.persistSettingsNow()
     }
 
     fun applyDjPreset(preset: DjPreset) {
         store._state.update {
+            val cur = it.djSettings
             val nextDj = if (preset == DjPreset.Custom) {
-                it.djSettings.copy(preset = DjPreset.Custom).sanitized()
+                cur.copy(preset = DjPreset.Custom, v2Mode = DjV2Mode.Manual).sanitized()
             } else {
-                DjMixSettings.forPreset(preset, version = it.djSettings.engineVersion).sanitized()
+                DjMixSettings.forPreset(
+                    preset,
+                    version = cur.engineVersion,
+                    v2Mode = DjV2Mode.Manual,
+                ).copy(
+                    autoScope = cur.autoScope,
+                    autoIntensity = cur.autoIntensity,
+                    autoAllowMidTrackOut = cur.autoAllowMidTrackOut,
+                    autoAllowMidTrackIn = cur.autoAllowMidTrackIn,
+                    autoMixOutMinPct = cur.autoMixOutMinPct,
+                    autoMixOutMaxPct = cur.autoMixOutMaxPct,
+                    autoMixInMinPct = cur.autoMixInMinPct,
+                    autoMixInMaxPct = cur.autoMixInMaxPct,
+                    autoAllowTempoSync = cur.autoAllowTempoSync,
+                    autoAllowColorFx = cur.autoAllowColorFx,
+                    autoAllowVinylBrake = cur.autoAllowVinylBrake,
+                    mixOnManualSkip = cur.mixOnManualSkip,
+                    manualSkipDurationSec = cur.manualSkipDurationSec,
+                ).sanitized()
             }
             it.copy(djSettings = nextDj)
         }
         val next = store._state.value
         store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
         syncBeatCaptureEnabled(next)
+        store.onDjSettingsChanged()
         store.persistSettingsNow()
     }
 
@@ -228,11 +263,27 @@ internal class SettingsController(
         store._state.update {
             val cur = it.djSettings.sanitized()
             val transformed = transform(cur).sanitized()
-            val tuningChanged =
-                transformed.copy(engineVersion = cur.engineVersion, preset = cur.preset) != cur
-            val finalDj = if (transformed.preset == cur.preset &&
+            val manualFieldsChanged =
+                transformed.copy(
+                    engineVersion = cur.engineVersion,
+                    preset = cur.preset,
+                    v2Mode = cur.v2Mode,
+                    autoScope = cur.autoScope,
+                    autoIntensity = cur.autoIntensity,
+                    autoAllowMidTrackOut = cur.autoAllowMidTrackOut,
+                    autoAllowMidTrackIn = cur.autoAllowMidTrackIn,
+                    autoMixOutMinPct = cur.autoMixOutMinPct,
+                    autoMixOutMaxPct = cur.autoMixOutMaxPct,
+                    autoMixInMinPct = cur.autoMixInMinPct,
+                    autoMixInMaxPct = cur.autoMixInMaxPct,
+                    autoAllowTempoSync = cur.autoAllowTempoSync,
+                    autoAllowColorFx = cur.autoAllowColorFx,
+                    autoAllowVinylBrake = cur.autoAllowVinylBrake,
+                ) != cur
+            val finalDj = if (transformed.v2Mode == DjV2Mode.Manual &&
+                transformed.preset == cur.preset &&
                 transformed.preset != DjPreset.Custom &&
-                tuningChanged
+                manualFieldsChanged
             ) {
                 transformed.copy(preset = DjPreset.Custom)
             } else {
@@ -243,6 +294,7 @@ internal class SettingsController(
         val next = store._state.value
         store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
         syncBeatCaptureEnabled(next)
+        store.onDjSettingsChanged()
         if (debounced) {
             store.persistSettingsDebounced()
         } else {
@@ -252,16 +304,25 @@ internal class SettingsController(
 
     fun resetDjSettings() {
         store._state.update {
-            it.copy(
-                djSettings = DjMixSettings.forPreset(
+            val cur = it.djSettings
+            val nextDj = if (cur.v2Mode == DjV2Mode.Auto) {
+                DjMixSettings(
+                    engineVersion = cur.engineVersion,
+                    v2Mode = DjV2Mode.Auto,
+                ).sanitized()
+            } else {
+                DjMixSettings.forPreset(
                     DjPreset.Club,
-                    version = it.djSettings.engineVersion,
-                ).sanitized(),
-            )
+                    version = cur.engineVersion,
+                    v2Mode = DjV2Mode.Manual,
+                ).sanitized()
+            }
+            it.copy(djSettings = nextDj)
         }
         val next = store._state.value
         store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
         syncBeatCaptureEnabled(next)
+        store.onDjSettingsChanged()
         store.persistSettingsNow()
     }
 

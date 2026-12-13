@@ -4,14 +4,18 @@ import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.audio.BassMeterBus
 import com.yawave.app.audio.BpmTracker
+import com.yawave.app.audio.DjAutoIntensity
 import com.yawave.app.audio.DjColorFilterType
 import com.yawave.app.audio.DjEngineVersion
 import com.yawave.app.audio.DjLimiterMode
+import com.yawave.app.audio.DjMixInMode
+import com.yawave.app.audio.DjMixOutMode
 import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjTelemetryBus
 import com.yawave.app.audio.DjTempoSyncMode
 import com.yawave.app.audio.DjTransitionStyle
+import com.yawave.app.audio.DjV2Mode
 import com.yawave.app.audio.DjVolumeCurve
 import com.yawave.app.audio.PlaybackStatus
 import com.yawave.app.network.YaMusicApi
@@ -26,6 +30,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -59,6 +64,8 @@ class DjSettingsPersistenceTest {
             val djSettings: DjMixSettings?,
             val seekToSec: Float,
             val outgoingBpm: Float?,
+            val incomingBpm: Float? = null,
+            val incomingGainTrim: Float? = null,
         )
 
         val crossfades = mutableListOf<CrossfadeCall>()
@@ -83,6 +90,32 @@ class DjSettingsPersistenceTest {
             seekToSec: Float,
             outgoingBpm: Float?,
         ) {
+            crossfadeTo(
+                url = url,
+                userAgent = userAgent,
+                expectFlac = expectFlac,
+                durationSec = durationSec,
+                djMode = djMode,
+                djSettings = djSettings,
+                seekToSec = seekToSec,
+                outgoingBpm = outgoingBpm,
+                incomingBpm = null,
+                incomingGainTrim = null,
+            )
+        }
+
+        override fun crossfadeTo(
+            url: String,
+            userAgent: String,
+            expectFlac: Boolean,
+            durationSec: Float,
+            djMode: Boolean,
+            djSettings: DjMixSettings,
+            seekToSec: Float,
+            outgoingBpm: Float?,
+            incomingBpm: Float?,
+            incomingGainTrim: Float?,
+        ) {
             crossfades += CrossfadeCall(
                 url = url,
                 durationSec = durationSec,
@@ -90,6 +123,8 @@ class DjSettingsPersistenceTest {
                 djSettings = djSettings,
                 seekToSec = seekToSec,
                 outgoingBpm = outgoingBpm,
+                incomingBpm = incomingBpm,
+                incomingGainTrim = incomingGainTrim,
             )
             _state.value = AudioPlaybackState(
                 status = PlaybackStatus.Playing,
@@ -252,7 +287,15 @@ class DjSettingsPersistenceTest {
                 "echoWetMix": 0.01,
                 "vinylBrakeDepth": -1.0,
                 "maxPitchShiftPct": 30.0,
-                "limiterCeilingDb": 2.0
+                "limiterCeilingDb": 2.0,
+                "autoMixOutMinPct": 0.01,
+                "autoMixOutMaxPct": 1.5,
+                "autoMixInMinPct": -0.5,
+                "autoMixInMaxPct": 0.99,
+                "mixOutPercent": 0.02,
+                "mixOutTimestampSec": 999.0,
+                "mixInPercent": 0.99,
+                "mixInTimestampSec": -5.0
               }
             }
         """.trimIndent()
@@ -264,7 +307,7 @@ class DjSettingsPersistenceTest {
         assertEquals(DjPreset.Mashup, dj.preset)
         assertEquals(32f, dj.durationSec)
         assertEquals(0f, dj.earlyOutroOffsetSec)
-        assertEquals(20f, dj.cueInSkipSec)
+        assertEquals(90f, dj.cueInSkipSec)
         assertEquals(15, dj.minTrackLengthSec)
         assertEquals(1f, dj.manualSkipDurationSec)
         assertEquals(1f, dj.curveTension)
@@ -285,6 +328,23 @@ class DjSettingsPersistenceTest {
         assertEquals(0f, dj.vinylBrakeDepth)
         assertEquals(12f, dj.maxPitchShiftPct)
         assertEquals(0.0f, dj.limiterCeilingDb)
+        assertEquals(0.15f, dj.autoMixOutMinPct)
+        assertEquals(0.98f, dj.autoMixOutMaxPct)
+        assertEquals(0.0f, dj.autoMixInMinPct)
+        assertEquals(0.75f, dj.autoMixInMaxPct)
+        assertEquals(0.15f, dj.mixOutPercent)
+        assertEquals(360f, dj.mixOutTimestampSec)
+        assertEquals(0.75f, dj.mixInPercent)
+        assertEquals(0f, dj.mixInTimestampSec)
+
+        val invertedWindow = DjMixSettings(
+            autoMixOutMinPct = 0.85f,
+            autoMixOutMaxPct = 0.40f,
+            autoMixInMinPct = 0.60f,
+            autoMixInMaxPct = 0.20f,
+        ).sanitized()
+        assertTrue(invertedWindow.autoMixOutMaxPct >= invertedWindow.autoMixOutMinPct + 0.08f)
+        assertTrue(invertedWindow.autoMixInMaxPct >= invertedWindow.autoMixInMinPct + 0.05f)
     }
 
     @Test
@@ -425,14 +485,286 @@ class DjSettingsPersistenceTest {
             assertEquals(DjEngineVersion.V2, autoCall.djSettings.engineVersion)
             assertTrue((autoCall.outgoingBpm ?: 0f) > 0f)
 
-            // Manual skip to short track (durationMs = 20_000L -> cueIn capped by (20 - 4 - 5) = 11 and 20*0.25 = 5f)
+            // Manual skip to short track (durationMs = 20_000L -> cueIn capped only by (20 - 4 - 5) = 11 -> 6f stays 6f)
             store.nextTrack()
             runCurrent()
             assertEquals(2, player.crossfades.size)
             val skipCall = player.crossfades[1]
             assertTrue(skipCall.djMode)
             assertEquals(4f, skipCall.durationSec)
-            assertEquals(5f, skipCall.seekToSec)
+            assertEquals(6f, skipCall.seekToSec)
+        } finally {
+            DjTelemetryBus.resetTrack()
+            store.release()
+            api.close()
+        }
+    }
+
+    @Test
+    fun setDjV2ModeSwitchesModesAndAutoModeComputesActiveDjPlan() = runTest {
+        val api = mockApi(StandardTestDispatcher(testScheduler))
+        val storage = FakeSettingsStorage(
+            PersistedSettings(
+                djMix = true,
+                djSettings = DjMixSettings(
+                    engineVersion = DjEngineVersion.V2,
+                    v2Mode = DjV2Mode.Manual,
+                ),
+            ),
+        )
+        val player = RecordingAudioPlayer()
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            audioPlayer = player,
+            settingsStorage = storage,
+        )
+        try {
+            val tracks = listOf(
+                Track(id = "1", title = "One", artists = "A", durationMs = 180_000L),
+                Track(id = "2", title = "Two", artists = "B", durationMs = 190_000L),
+            )
+            store.playQueue(tracks, 0)
+            runCurrent()
+
+            assertEquals(DjV2Mode.Manual, store.state.value.djSettings.v2Mode)
+            assertNull(store.state.value.activeDjPlan)
+
+            // Switching to Auto immediately computes activeDjPlan
+            store.setDjV2Mode(DjV2Mode.Auto)
+            runCurrent()
+            assertEquals(DjV2Mode.Auto, store.state.value.djSettings.v2Mode)
+            val plan = store.state.value.activeDjPlan
+            assertNotNull(plan)
+            assertEquals("1", plan.currentTrackId)
+            assertEquals("2", plan.nextTrackId)
+
+            // Editing Auto intensity does not clobber preset
+            val presetBefore = store.state.value.djSettings.preset
+            store.updateDjSettings { it.copy(autoIntensity = DjAutoIntensity.Club) }
+            runCurrent()
+            assertEquals(presetBefore, store.state.value.djSettings.preset)
+            assertEquals(DjAutoIntensity.Club, store.state.value.djSettings.autoIntensity)
+
+            // Resetting in Auto mode preserves Auto mode
+            store.resetDjSettings()
+            runCurrent()
+            assertEquals(DjV2Mode.Auto, store.state.value.djSettings.v2Mode)
+            assertNotNull(store.state.value.activeDjPlan)
+
+            // Applying a preset forces Manual mode and clears activeDjPlan
+            store.applyDjPreset(DjPreset.DnB)
+            runCurrent()
+            assertEquals(DjV2Mode.Manual, store.state.value.djSettings.v2Mode)
+            assertEquals(DjPreset.DnB, store.state.value.djSettings.preset)
+            assertNull(store.state.value.activeDjPlan)
+
+            // Resetting in Manual mode restores Club preset in Manual mode
+            store.resetDjSettings()
+            runCurrent()
+            assertEquals(DjV2Mode.Manual, store.state.value.djSettings.v2Mode)
+            assertEquals(DjPreset.Club, store.state.value.djSettings.preset)
+        } finally {
+            store.release()
+            api.close()
+        }
+    }
+
+    @Test
+    fun manualMidTrackPercentMixOutAndMixInTriggersPast25Percent() = runTest {
+        val api = mockApi(StandardTestDispatcher(testScheduler))
+        val v2Settings = DjMixSettings.forPreset(DjPreset.Club, DjEngineVersion.V2).copy(
+            v2Mode = DjV2Mode.Manual,
+            mixOutMode = DjMixOutMode.Percent,
+            mixOutPercent = 0.45f,
+            mixInMode = DjMixInMode.Percent,
+            mixInPercent = 0.40f,
+            durationSec = 10f,
+            minTrackLengthSec = 30,
+        )
+        val storage = FakeSettingsStorage(
+            PersistedSettings(
+                djMix = true,
+                djSettings = v2Settings,
+            ),
+        )
+        val player = RecordingAudioPlayer()
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            audioPlayer = player,
+            settingsStorage = storage,
+        )
+        try {
+            val tracks = listOf(
+                Track(id = "1", title = "One", artists = "A", durationMs = 200_000L),
+                Track(id = "2", title = "Two", artists = "B", durationMs = 200_000L),
+            )
+            store.playQueue(tracks, 0)
+            runCurrent()
+
+            // Before 45% (90s): no crossfade
+            player.emitPosition(positionSec = 85f, durationSec = 200f)
+            runCurrent()
+            assertEquals(0, player.crossfades.size)
+
+            // Inside mid-track window [90s, 94s]: triggers with 40% (80s) cue-in, well past 25%
+            player.emitPosition(positionSec = 90.5f, durationSec = 200f)
+            runCurrent()
+            assertEquals(1, player.crossfades.size)
+            val call = player.crossfades[0]
+            assertTrue(call.djMode)
+            assertEquals(10f, call.durationSec)
+            assertEquals(80f, call.seekToSec)
+        } finally {
+            DjTelemetryBus.resetTrack()
+            store.release()
+            api.close()
+        }
+    }
+
+    @Test
+    fun seekPastMixOutSecSuppressesImmediateTriggerUntilNearEnd() = runTest {
+        val api = mockApi(StandardTestDispatcher(testScheduler))
+        val v2Settings = DjMixSettings.forPreset(DjPreset.Club, DjEngineVersion.V2).copy(
+            v2Mode = DjV2Mode.Manual,
+            mixOutMode = DjMixOutMode.Percent,
+            mixOutPercent = 0.45f,
+            mixInMode = DjMixInMode.Percent,
+            mixInPercent = 0.30f,
+            durationSec = 10f,
+            minTrackLengthSec = 30,
+        )
+        val storage = FakeSettingsStorage(
+            PersistedSettings(
+                djMix = true,
+                djSettings = v2Settings,
+            ),
+        )
+        val player = RecordingAudioPlayer()
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            audioPlayer = player,
+            settingsStorage = storage,
+        )
+        try {
+            val tracks = listOf(
+                Track(id = "1", title = "One", artists = "A", durationMs = 200_000L),
+                Track(id = "2", title = "Two", artists = "B", durationMs = 200_000L),
+            )
+            store.playQueue(tracks, 0)
+            runCurrent()
+
+            // Seek past mixOutSec (90s)
+            store.seekToPosition(90.5f)
+            runCurrent()
+
+            // Next position tick inside [90s, 94s] must NOT immediately trigger crossfade
+            player.emitPosition(positionSec = 91.0f, durationSec = 200f)
+            runCurrent()
+            assertEquals(0, player.crossfades.size)
+
+            // Seeking back before mixOutSec - 1.5f re-arms the mid-track trigger
+            store.seekToPosition(80.0f)
+            runCurrent()
+            player.emitPosition(positionSec = 91.0f, durationSec = 200f)
+            runCurrent()
+            assertEquals(1, player.crossfades.size)
+            assertEquals(60f, player.crossfades[0].seekToSec, 0.01f)
+        } finally {
+            DjTelemetryBus.resetTrack()
+            store.release()
+            api.close()
+        }
+    }
+
+    @Test
+    fun seekPastMixOutSecTriggersNearEndFallbackWhenStayingBypassed() = runTest {
+        val api = mockApi(StandardTestDispatcher(testScheduler))
+        val v2Settings = DjMixSettings.forPreset(DjPreset.Club, DjEngineVersion.V2).copy(
+            v2Mode = DjV2Mode.Manual,
+            mixOutMode = DjMixOutMode.Percent,
+            mixOutPercent = 0.45f,
+            mixInMode = DjMixInMode.Percent,
+            mixInPercent = 0.30f,
+            durationSec = 10f,
+            minTrackLengthSec = 30,
+        )
+        val storage = FakeSettingsStorage(
+            PersistedSettings(
+                djMix = true,
+                djSettings = v2Settings,
+            ),
+        )
+        val player = RecordingAudioPlayer()
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            audioPlayer = player,
+            settingsStorage = storage,
+        )
+        try {
+            val tracks = listOf(
+                Track(id = "1", title = "One", artists = "A", durationMs = 200_000L),
+                Track(id = "2", title = "Two", artists = "B", durationMs = 200_000L),
+            )
+            store.playQueue(tracks, 0)
+            runCurrent()
+
+            store.seekToPosition(90.5f)
+            runCurrent()
+
+            player.emitPosition(positionSec = 91.0f, durationSec = 200f)
+            runCurrent()
+            assertEquals(0, player.crossfades.size)
+
+            // Staying bypassed past mixOutSec triggers the near-end fallback when dur - pos <= durationSec + 1.5f
+            player.emitPosition(positionSec = 189.0f, durationSec = 200f)
+            runCurrent()
+            assertEquals(1, player.crossfades.size)
+            assertEquals(60f, player.crossfades[0].seekToSec, 0.01f)
+        } finally {
+            DjTelemetryBus.resetTrack()
+            store.release()
+            api.close()
+        }
+    }
+
+    @Test
+    fun manualFromEndWithLargeEarlyOutroOffsetDoesNotImmediatelySkip() = runTest {
+        val api = mockApi(StandardTestDispatcher(testScheduler))
+        val v2Settings = DjMixSettings.forPreset(DjPreset.Club, DjEngineVersion.V2).copy(
+            v2Mode = DjV2Mode.Manual,
+            mixOutMode = DjMixOutMode.FromEnd,
+            earlyOutroOffsetSec = 60f,
+            durationSec = 14f,
+            minTrackLengthSec = 30,
+        )
+        val storage = FakeSettingsStorage(
+            PersistedSettings(
+                djMix = true,
+                djSettings = v2Settings,
+            ),
+        )
+        val player = RecordingAudioPlayer()
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            audioPlayer = player,
+            settingsStorage = storage,
+        )
+        try {
+            val tracks = listOf(
+                Track(id = "1", title = "One", artists = "A", durationMs = 70_000L),
+                Track(id = "2", title = "Two", artists = "B", durationMs = 70_000L),
+            )
+            store.playQueue(tracks, 0)
+            runCurrent()
+
+            player.emitPosition(positionSec = 1.0f, durationSec = 70f)
+            runCurrent()
+            assertEquals(0, player.crossfades.size)
         } finally {
             DjTelemetryBus.resetTrack()
             store.release()

@@ -3,11 +3,16 @@ package com.yawave.app.ui.state
 import com.yawave.app.audio.AudioLoudness
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
+import com.yawave.app.audio.AutoDjPlanner
 import com.yawave.app.audio.DjEngineVersion
+import com.yawave.app.audio.DjMixOutMode
 import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjTelemetryBus
+import com.yawave.app.audio.DjV2Mode
+import com.yawave.app.audio.PlatformTrackAnalyzer
 import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.audio.TrackAudioProfile
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.auth.openBrowserUrl
 import com.yawave.app.network.ApiTarget
@@ -110,6 +115,7 @@ import kotlinx.serialization.json.JsonElement
 
 const val TRAILER_PREVIEW_LIMIT_MS = 30_000L
 private const val PRELOAD_TTL_MS = 12L * 60L * 1000L
+private const val MAX_TRACK_PROFILES = 16
 
 class AppStore(
     val api: YaMusicApi,
@@ -311,6 +317,13 @@ class AppStore(
     private var trailerLimitHandledForGen: Long = -1L
     private var sloplessCheckJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private val trackProfileCache = MutableStateFlow<Map<String, TrackAudioProfile>>(emptyMap())
+    private var currentTrackResolvedUrl: Pair<String, String>? = null
+    private var currentTrackAnalysisJob: Job? = null
+    private var currentAnalysisTrackId: String? = null
+    private var nextTrackAnalysisJob: Job? = null
+    private var nextAnalysisTrackId: String? = null
+    private var djMixOutBypassedForGen: Long = -1L
     private data class PreloadedTrackStream(
         val trackId: String,
         val url: String,
@@ -414,7 +427,15 @@ class AppStore(
                     if (nextId != null && preloadedTriggeredForGen == playbackGeneration) {
                         scheduleNextTrackPreload()
                     }
+                    recomputeActiveDjPlan()
+                    if (nextId != null) {
+                        scheduleNextTrackAnalysisIfNeeded()
+                    }
                 }
+        }
+        if (initialRestoredQueue.isNotEmpty()) {
+            recomputeActiveDjPlan()
+            scheduleNextTrackAnalysisIfNeeded()
         }
     }
 
@@ -455,6 +476,10 @@ class AppStore(
         streamLoadJob?.cancel()
         waveMoreJob?.cancel()
         audioObserverJob?.cancel()
+        currentTrackAnalysisJob?.cancel()
+        currentTrackAnalysisJob = null
+        nextTrackAnalysisJob?.cancel()
+        nextTrackAnalysisJob = null
         settingsSaveJob?.cancel()
         pendingPersistGeneration++
         pendingQueuePersistJob?.cancel()
@@ -1419,6 +1444,7 @@ class AppStore(
     fun setDisableAds(enabled: Boolean) = settingsController.setDisableAds(enabled)
     fun setDjMix(enabled: Boolean) = settingsController.setDjMix(enabled)
     fun setDjEngineVersion(version: DjEngineVersion) = settingsController.setDjEngineVersion(version)
+    fun setDjV2Mode(mode: DjV2Mode) = settingsController.setDjV2Mode(mode)
     fun applyDjPreset(preset: DjPreset) = settingsController.applyDjPreset(preset)
     fun updateDjSettings(debounced: Boolean = false, transform: (DjMixSettings) -> DjMixSettings) =
         settingsController.updateDjSettings(debounced, transform)
@@ -1676,6 +1702,8 @@ class AppStore(
         if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
             scheduleNextTrackPreload()
         }
+        recomputeActiveDjPlan()
+        scheduleNextTrackAnalysisIfNeeded()
         showToast(strings.trackAddedNext)
     }
 
@@ -1697,6 +1725,8 @@ class AppStore(
         if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
             scheduleNextTrackPreload()
         }
+        recomputeActiveDjPlan()
+        scheduleNextTrackAnalysisIfNeeded()
         showToast(strings.trackAddedToEnd)
     }
 
@@ -1723,6 +1753,8 @@ class AppStore(
         if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
             scheduleNextTrackPreload()
         }
+        recomputeActiveDjPlan()
+        scheduleNextTrackAnalysisIfNeeded()
         showToast(strings.tracksAddedNext)
     }
 
@@ -1745,6 +1777,8 @@ class AppStore(
         if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
             scheduleNextTrackPreload()
         }
+        recomputeActiveDjPlan()
+        scheduleNextTrackAnalysisIfNeeded()
         showToast(strings.tracksAddedToEnd)
     }
 
@@ -1775,12 +1809,16 @@ class AppStore(
         wavePlayJob?.cancel()
         waveMoreJob?.cancel()
         clearPreloadedNext()
+        cancelTrackAnalysisJobs()
+        updateDjAnalysisInProgress()
+        djMixOutBypassedForGen = -1L
         crossfadeActiveUntilMs = 0L
         stopUnavailablePlayback()
         _state.update {
             it.copy(
                 player = it.player.copy(isPlaying = false, positionSec = 0f, formatLabel = ""),
                 wave = it.wave.copy(loading = false),
+                activeDjPlan = null,
             )
         }
         lastPlayedAtMs = currentEpochMillis()
@@ -1891,12 +1929,12 @@ class AppStore(
         selectQueueIndexWithOptionalManualDjMix(index, recordFeedback = true)
     }
 
-    private fun computeSafeCueInSec(track: Track?, dj: DjMixSettings, fadeSec: Float): Float {
-        val skip = dj.cueInSkipSec.coerceAtLeast(0f)
+    private fun computeSafeCueInSec(rawCueInSec: Float, track: Track?, fadeSec: Float): Float {
+        val skip = rawCueInSec.coerceAtLeast(0f)
         if (skip <= 0f) return 0f
         val nextDur = (track?.durationMs ?: 0L) / 1000f
         return if (nextDur > 0f) {
-            minOf(skip, (nextDur - fadeSec - 5f).coerceAtLeast(0f), nextDur * 0.25f).coerceAtLeast(0f)
+            minOf(skip, (nextDur - fadeSec - 5f).coerceAtLeast(0f)).coerceAtLeast(0f)
         } else {
             skip
         }
@@ -1917,20 +1955,59 @@ class AppStore(
         ) {
             val dj = st.djSettings.sanitized()
             val fadeSec = dj.manualSkipDurationSec
-            val cueInSec = computeSafeCueInSec(p.queue.getOrNull(index), dj, fadeSec)
+            val currentTrack = p.currentTrack
+            val nextTrack = p.queue[index]
             DjTelemetryBus.snapshotOutgoingTelemetry()
-            val outgoingBpm = DjTelemetryBus.detectedBpm.takeIf {
+            val liveBpm = DjTelemetryBus.detectedBpm.takeIf {
                 it > 0f && DjTelemetryBus.bpmConfidence >= 0.35f
             }
-            selectQueueIndexInternal(
-                index = index,
-                recordFeedback = recordFeedback,
-                crossfadeSec = fadeSec,
-                djMode = true,
-                djSettings = dj,
-                seekToSec = cueInSec,
-                outgoingBpm = outgoingBpm,
-            )
+            if (dj.v2Mode == DjV2Mode.Auto) {
+                val plan = st.activeDjPlan?.takeIf {
+                    it.currentTrackId == currentTrack?.id && it.nextTrackId == nextTrack.id
+                } ?: currentTrack?.let { cur ->
+                    AutoDjPlanner.plan(
+                        currentProfile = getCachedTrackProfile(cur.id) ?: metadataProfileFor(cur),
+                        nextProfile = getCachedTrackProfile(nextTrack.id) ?: metadataProfileFor(nextTrack),
+                        settings = dj,
+                    )
+                }
+                val cueInSec = computeSafeCueInSec(plan?.mixInSec ?: dj.cueInSkipSec, nextTrack, fadeSec)
+                selectQueueIndexInternal(
+                    index = index,
+                    recordFeedback = recordFeedback,
+                    crossfadeSec = fadeSec,
+                    djMode = true,
+                    djSettings = plan?.resolvedSettings ?: dj,
+                    seekToSec = cueInSec,
+                    outgoingBpm = plan?.outgoingBpm ?: liveBpm,
+                    incomingBpm = plan?.incomingBpm,
+                    incomingGainTrim = plan?.incomingGainTrim,
+                )
+            } else {
+                val curDur = p.durationSec.takeIf { it > 0f } ?: ((currentTrack?.durationMs ?: 0L) / 1000f)
+                val nxtDur = (nextTrack.durationMs / 1000f).coerceAtLeast(1f)
+                val curProfile = currentTrack?.let { getCachedTrackProfile(it.id) ?: metadataProfileFor(it) }
+                val nextProfile = getCachedTrackProfile(nextTrack.id) ?: metadataProfileFor(nextTrack)
+                val manual = AutoDjPlanner.resolveManualCuePoints(
+                    currentDurSec = curDur,
+                    nextDurSec = nxtDur,
+                    currentProfile = curProfile,
+                    nextProfile = nextProfile,
+                    settings = dj,
+                )
+                val cueInSec = computeSafeCueInSec(manual.mixInSec, nextTrack, fadeSec)
+                selectQueueIndexInternal(
+                    index = index,
+                    recordFeedback = recordFeedback,
+                    crossfadeSec = fadeSec,
+                    djMode = true,
+                    djSettings = dj,
+                    seekToSec = cueInSec,
+                    outgoingBpm = liveBpm,
+                    incomingBpm = nextProfile.takeIf { it.isFullAnalysis }?.bpm,
+                    incomingGainTrim = null,
+                )
+            }
         } else {
             selectQueueIndexInternal(index, recordFeedback = recordFeedback)
         }
@@ -1944,6 +2021,8 @@ class AppStore(
         djSettings: DjMixSettings = DjMixSettings(),
         seekToSec: Float = 0f,
         outgoingBpm: Float? = null,
+        incomingBpm: Float? = null,
+        incomingGainTrim: Float? = null,
     ) {
         val p = _state.value.player
         if (index !in p.queue.indices) return
@@ -1979,6 +2058,8 @@ class AppStore(
             djSettings = djSettings,
             seekToSec = seekToSec,
             outgoingBpm = outgoingBpm,
+            incomingBpm = incomingBpm,
+            incomingGainTrim = incomingGainTrim,
         )
         loadTrackMetadata(track)
         if (p.isWaveQueue) {
@@ -1998,11 +2079,48 @@ class AppStore(
         seekToPosition(p.positionSec + deltaSec)
     }
 
+    private fun activePlannedMixOutSec(
+        st: AppUiState,
+        p: PlayerUiState,
+        track: Track? = p.currentTrack,
+    ): Float? {
+        if (!st.djMix || st.djSettings.engineVersion != DjEngineVersion.V2) return null
+        if (p.trailerMode || p.repeatMode == RepeatMode.One) return null
+        val dj = st.djSettings.sanitized()
+        val currentTrack = track ?: return null
+        val nextTrack = computeNextIndex(p, reshuffleOnWrap = false)?.let { p.queue.getOrNull(it) }
+            ?: return null
+        val curDur = p.durationSec.takeIf { it > 0f } ?: (currentTrack.durationMs / 1000f)
+        return if (dj.v2Mode == DjV2Mode.Auto) {
+            if (currentTrack.isNonMusic() || curDur < dj.minTrackLengthSec) return null
+            val plan = st.activeDjPlan?.takeIf {
+                it.currentTrackId == currentTrack.id && it.nextTrackId == nextTrack.id
+            } ?: AutoDjPlanner.plan(
+                currentProfile = getCachedTrackProfile(currentTrack.id) ?: metadataProfileFor(currentTrack),
+                nextProfile = getCachedTrackProfile(nextTrack.id) ?: metadataProfileFor(nextTrack),
+                settings = dj,
+            )
+            plan.mixOutSec.takeIf { it < curDur - plan.durationSec - 4f }
+        } else {
+            if (curDur < dj.minTrackLengthSec || curDur <= dj.durationSec + 5f) return null
+            val nxtDur = (nextTrack.durationMs / 1000f).coerceAtLeast(1f)
+            val manual = AutoDjPlanner.resolveManualCuePoints(
+                currentDurSec = curDur,
+                nextDurSec = nxtDur,
+                currentProfile = getCachedTrackProfile(currentTrack.id) ?: metadataProfileFor(currentTrack),
+                nextProfile = getCachedTrackProfile(nextTrack.id) ?: metadataProfileFor(nextTrack),
+                settings = dj,
+            )
+            manual.mixOutSec.takeIf { it < curDur - manual.durationSec - 4f }
+        }
+    }
+
     fun seekToPosition(sec: Float) {
         if (!sec.isFinite()) return
         updateListenedTime(false)
         playbackWatchdog?.cancel()
-        val p = _state.value.player
+        val st = _state.value
+        val p = st.player
         val maxSec = if (p.trailerMode) {
             val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
             if (p.durationSec > 0f) minOf(p.durationSec, trailerLimitSec) else trailerLimitSec
@@ -2010,6 +2128,14 @@ class AppStore(
             p.durationSec
         }
         val clamped = if (maxSec > 0f) sec.coerceIn(0f, maxSec) else sec.coerceAtLeast(0f)
+        val mixOutSec = activePlannedMixOutSec(st, p)
+        if (mixOutSec != null) {
+            if (clamped >= mixOutSec - 0.5f) {
+                djMixOutBypassedForGen = playbackGeneration
+            } else if (clamped < mixOutSec - 1.5f) {
+                djMixOutBypassedForGen = -1L
+            }
+        }
         trailerLimitHandledForGen = -1L
         _state.update { it.copy(player = it.player.copy(positionSec = clamped)) }
         if (audioPlayer != null) {
@@ -2058,6 +2184,8 @@ class AppStore(
         if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
             scheduleNextTrackPreload()
         }
+        recomputeActiveDjPlan()
+        scheduleNextTrackAnalysisIfNeeded()
         persistSettingsNow()
     }
 
@@ -2074,6 +2202,8 @@ class AppStore(
         if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
             scheduleNextTrackPreload()
         }
+        recomputeActiveDjPlan()
+        scheduleNextTrackAnalysisIfNeeded()
         persistSettingsNow()
     }
 
@@ -2188,6 +2318,7 @@ class AppStore(
         val p = _state.value.player
         val current = p.currentTrack ?: return
         trailerLimitHandledForGen = -1L
+        djMixOutBypassedForGen = -1L
         _state.update { it.copy(player = it.player.copy(positionSec = 0f, isPlaying = true)) }
         if (audioPlayer != null) {
             val st = audioPlayer.state.value.status
@@ -2445,6 +2576,215 @@ class AppStore(
             preloadedNext = resolved
             preloadPendingTrackId = null
             audioPlayer?.preloadNext(resolved.url, api.userAgent(), resolved.expectFlac)
+            recomputeActiveDjPlan()
+            scheduleNextTrackAnalysisIfNeeded()
+        }
+    }
+
+    private fun getCachedTrackProfile(trackId: String): TrackAudioProfile? =
+        trackProfileCache.value[trackId]
+
+    private fun putCachedTrackProfile(profile: TrackAudioProfile) {
+        trackProfileCache.update { cur ->
+            LinkedHashMap(cur).apply {
+                remove(profile.trackId)
+                while (size >= MAX_TRACK_PROFILES) {
+                    val oldestKey = keys.firstOrNull() ?: break
+                    remove(oldestKey)
+                }
+                put(profile.trackId, profile)
+            }
+        }
+    }
+
+    private fun metadataProfileFor(track: Track): TrackAudioProfile =
+        TrackAudioProfile.fromMetadata(
+            trackId = track.id,
+            durationSec = (track.durationMs / 1000f).coerceAtLeast(1f),
+            energyHint = track.mood?.energy,
+            r128I = track.r128I,
+            fadeInStartSec = track.fadeInStartSec,
+            fadeInStopSec = track.fadeInStopSec,
+            fadeOutStartSec = track.fadeOutStartSec,
+            fadeOutStopSec = track.fadeOutStopSec,
+        )
+
+    private fun cancelTrackAnalysisJobs() {
+        currentTrackAnalysisJob?.cancel()
+        currentTrackAnalysisJob = null
+        currentAnalysisTrackId = null
+        nextTrackAnalysisJob?.cancel()
+        nextTrackAnalysisJob = null
+        nextAnalysisTrackId = null
+    }
+
+    private fun updateDjAnalysisInProgress() {
+        val inProgress = currentTrackAnalysisJob?.isActive == true || nextTrackAnalysisJob?.isActive == true
+        _state.update {
+            if (it.djAnalysisInProgress == inProgress) it else it.copy(djAnalysisInProgress = inProgress)
+        }
+    }
+
+    internal fun onDjSettingsChanged() {
+        val st = _state.value
+        if (!st.djMix || st.djSettings.engineVersion != DjEngineVersion.V2) {
+            cancelTrackAnalysisJobs()
+            _state.update { it.copy(activeDjPlan = null, djAnalysisInProgress = false) }
+            return
+        }
+        if (st.djSettings.requiresFullTrackAnalysis()) {
+            scheduleCurrentTrackAnalysisIfNeeded()
+            scheduleNextTrackAnalysisIfNeeded()
+        } else {
+            cancelTrackAnalysisJobs()
+        }
+        recomputeActiveDjPlan()
+    }
+
+    private fun scheduleCurrentTrackAnalysisIfNeeded() {
+        val st = _state.value
+        if (released || !st.djMix || !st.djSettings.requiresFullTrackAnalysis()) return
+        val p = st.player
+        if (p.trailerMode) return
+        val current = p.currentTrack ?: return
+        if (current.isNonMusic()) return
+        if (getCachedTrackProfile(current.id)?.isFullAnalysis == true) return
+        val resolvedUrl = currentTrackResolvedUrl?.takeIf { it.first == current.id }?.second ?: return
+        if (currentTrackAnalysisJob?.isActive == true && currentAnalysisTrackId == current.id) return
+
+        currentTrackAnalysisJob?.cancel()
+        currentAnalysisTrackId = current.id
+        val durSec = (current.durationMs / 1000f).coerceAtLeast(1f)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val profile = PlatformTrackAnalyzer.analyzeTrack(
+                    trackId = current.id,
+                    urlOrPath = resolvedUrl,
+                    userAgent = api.userAgent(),
+                    durationHintSec = durSec,
+                )
+                if (profile != null) {
+                    putCachedTrackProfile(profile)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Non-fatal: metadata profile remains available for planning.
+            } finally {
+                if (currentTrackAnalysisJob === coroutineContext[Job]) {
+                    currentTrackAnalysisJob = null
+                    currentAnalysisTrackId = null
+                }
+                if (!released) {
+                    recomputeActiveDjPlan()
+                }
+            }
+        }
+        currentTrackAnalysisJob = job
+        job.start()
+        updateDjAnalysisInProgress()
+    }
+
+    internal fun scheduleNextTrackAnalysisIfNeeded() {
+        val st = _state.value
+        if (released || !st.djMix || !st.djSettings.requiresFullTrackAnalysis()) return
+        val p = st.player
+        if (p.trailerMode || p.repeatMode == RepeatMode.One) {
+            nextTrackAnalysisJob?.cancel()
+            nextTrackAnalysisJob = null
+            nextAnalysisTrackId = null
+            updateDjAnalysisInProgress()
+            return
+        }
+        val nextIdx = computeNextIndex(p, reshuffleOnWrap = false)
+        val nextTrack = nextIdx?.let { p.queue.getOrNull(it) }
+        if (nextTrack == null || nextTrack.id == p.currentTrack?.id || nextTrack.isNonMusic()) {
+            nextTrackAnalysisJob?.cancel()
+            nextTrackAnalysisJob = null
+            nextAnalysisTrackId = null
+            updateDjAnalysisInProgress()
+            return
+        }
+        if (nextAnalysisTrackId != null && nextAnalysisTrackId != nextTrack.id) {
+            nextTrackAnalysisJob?.cancel()
+            nextTrackAnalysisJob = null
+            nextAnalysisTrackId = null
+            updateDjAnalysisInProgress()
+        }
+        if (getCachedTrackProfile(nextTrack.id)?.isFullAnalysis == true) return
+        val resolvedUrl = preloadedNext?.takeIf { it.trackId == nextTrack.id }?.url
+            ?: com.yawave.app.network.LocalAudioReplacements.localAudioPath(nextTrack.id)
+            ?: OfflineMusicStore.localFilePath(nextTrack.id, st.uid)
+            ?: return
+        if (nextTrackAnalysisJob?.isActive == true && nextAnalysisTrackId == nextTrack.id) return
+
+        nextTrackAnalysisJob?.cancel()
+        nextAnalysisTrackId = nextTrack.id
+        val durSec = (nextTrack.durationMs / 1000f).coerceAtLeast(1f)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val profile = PlatformTrackAnalyzer.analyzeTrack(
+                    trackId = nextTrack.id,
+                    urlOrPath = resolvedUrl,
+                    userAgent = api.userAgent(),
+                    durationHintSec = durSec,
+                )
+                if (profile != null) {
+                    putCachedTrackProfile(profile)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Non-fatal: metadata profile remains available for planning.
+            } finally {
+                if (nextTrackAnalysisJob === coroutineContext[Job]) {
+                    nextTrackAnalysisJob = null
+                    nextAnalysisTrackId = null
+                }
+                if (!released) {
+                    recomputeActiveDjPlan()
+                }
+            }
+        }
+        nextTrackAnalysisJob = job
+        job.start()
+        updateDjAnalysisInProgress()
+    }
+
+    internal fun recomputeActiveDjPlan() {
+        val st = _state.value
+        val p = st.player
+        val inProgress = currentTrackAnalysisJob?.isActive == true || nextTrackAnalysisJob?.isActive == true
+        val dj = st.djSettings.sanitized()
+        val currentTrack = p.currentTrack
+        val nextTrack = if (!p.trailerMode && p.repeatMode != RepeatMode.One) {
+            computeNextIndex(p, reshuffleOnWrap = false)?.let { p.queue.getOrNull(it) }
+        } else {
+            null
+        }?.takeIf { it.id != currentTrack?.id }
+
+        val plan = if (st.djMix &&
+            dj.engineVersion == DjEngineVersion.V2 &&
+            dj.v2Mode == DjV2Mode.Auto &&
+            !p.trailerMode &&
+            p.repeatMode != RepeatMode.One &&
+            currentTrack != null &&
+            !currentTrack.isNonMusic() &&
+            nextTrack != null
+        ) {
+            val curProfile = getCachedTrackProfile(currentTrack.id) ?: metadataProfileFor(currentTrack)
+            val nextProfile = getCachedTrackProfile(nextTrack.id) ?: metadataProfileFor(nextTrack)
+            AutoDjPlanner.plan(curProfile, nextProfile, dj)
+        } else {
+            null
+        }
+
+        _state.update {
+            if (it.activeDjPlan == plan && it.djAnalysisInProgress == inProgress) {
+                it
+            } else {
+                it.copy(activeDjPlan = plan, djAnalysisInProgress = inProgress)
+            }
         }
     }
 
@@ -2457,6 +2797,8 @@ class AppStore(
         djSettings: DjMixSettings,
         seekToSec: Float,
         outgoingBpm: Float?,
+        incomingBpm: Float? = null,
+        incomingGainTrim: Float? = null,
     ) {
         if (djMode) {
             player.crossfadeTo(
@@ -2468,6 +2810,8 @@ class AppStore(
                 djSettings = djSettings,
                 seekToSec = seekToSec,
                 outgoingBpm = outgoingBpm,
+                incomingBpm = incomingBpm,
+                incomingGainTrim = incomingGainTrim,
             )
         } else {
             player.crossfadeTo(
@@ -2488,6 +2832,8 @@ class AppStore(
         djSettings: DjMixSettings = DjMixSettings(),
         seekToSec: Float = 0f,
         outgoingBpm: Float? = null,
+        incomingBpm: Float? = null,
+        incomingGainTrim: Float? = null,
         preservePlayState: Boolean = false,
         preserveFeedbackState: Boolean = false,
     ) {
@@ -2511,8 +2857,37 @@ class AppStore(
         }
         trackEndedHandledForGen = -1L
         crossfadeTriggeredForGen = -1L
+        djMixOutBypassedForGen = -1L
         trailerLimitHandledForGen = -1L
         preloadedTriggeredForGen = -1L
+        if (currentTrackResolvedUrl?.first != track.id) {
+            currentTrackResolvedUrl = null
+        }
+        if (currentAnalysisTrackId != track.id) {
+            currentTrackAnalysisJob?.cancel()
+            currentTrackAnalysisJob = null
+            currentAnalysisTrackId = null
+        }
+        val curPlayerForPlan = _state.value.player
+        val upcomingNextIdForPlan = if (!curPlayerForPlan.trailerMode && curPlayerForPlan.repeatMode != RepeatMode.One) {
+            computeNextIndex(curPlayerForPlan, reshuffleOnWrap = false)?.let { curPlayerForPlan.queue.getOrNull(it)?.id }
+        } else {
+            null
+        }
+        if (nextAnalysisTrackId != upcomingNextIdForPlan) {
+            nextTrackAnalysisJob?.cancel()
+            nextTrackAnalysisJob = null
+            nextAnalysisTrackId = null
+        }
+        recomputeActiveDjPlan()
+        scheduleNextTrackAnalysisIfNeeded()
+        if (startPositionSec > 0f) {
+            val latestSt = _state.value
+            val bypassMixOutSec = activePlannedMixOutSec(latestSt, latestSt.player, track)
+            if (bypassMixOutSec != null && startPositionSec >= bypassMixOutSec - 0.5f) {
+                djMixOutBypassedForGen = gen
+            }
+        }
         currentStreamExpectsFlac = false
         flacFallbackAttemptedForGen = -1L
         remainingUncensoredUrls.clear()
@@ -2581,6 +2956,10 @@ class AppStore(
                     audioPlayer?.clearPreload()
                 }
                 activePlaybackFile = offlinePath
+                if (gen == playbackGeneration) {
+                    currentTrackResolvedUrl = track.id to offlinePath
+                    scheduleCurrentTrackAnalysisIfNeeded()
+                }
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(formatLabel = "OFFLINE")) }
                 }
@@ -2597,6 +2976,8 @@ class AppStore(
                             djSettings = djSettings,
                             seekToSec = seekToSec,
                             outgoingBpm = outgoingBpm,
+                            incomingBpm = incomingBpm,
+                            incomingGainTrim = incomingGainTrim,
                         )
                     } else {
                         audioPlayer.load(offlinePath, api.userAgent(), shouldPlay, expectFlac = false)
@@ -2621,6 +3002,10 @@ class AppStore(
                 if (preloadHit != null && !preloadHit.isLocal) {
                     audioPlayer?.clearPreload()
                 }
+                if (gen == playbackGeneration) {
+                    currentTrackResolvedUrl = track.id to localReplacementPath
+                    scheduleCurrentTrackAnalysisIfNeeded()
+                }
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(formatLabel = "LOCAL")) }
                 }
@@ -2637,6 +3022,8 @@ class AppStore(
                             djSettings = djSettings,
                             seekToSec = seekToSec,
                             outgoingBpm = outgoingBpm,
+                            incomingBpm = incomingBpm,
+                            incomingGainTrim = incomingGainTrim,
                         )
                     } else {
                         audioPlayer.load(
@@ -2656,6 +3043,10 @@ class AppStore(
                     activeUncensoredUrl = preloadHit.url
                     remainingUncensoredUrls.addAll(preloadHit.fallbackUrls)
                 }
+                if (gen == playbackGeneration) {
+                    currentTrackResolvedUrl = track.id to preloadHit.url
+                    scheduleCurrentTrackAnalysisIfNeeded()
+                }
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(formatLabel = preloadHit.formatLabel)) }
                 }
@@ -2672,6 +3063,8 @@ class AppStore(
                             djSettings = djSettings,
                             seekToSec = seekToSec,
                             outgoingBpm = outgoingBpm,
+                            incomingBpm = incomingBpm,
+                            incomingGainTrim = incomingGainTrim,
                         )
                     } else {
                         audioPlayer.load(
@@ -2711,6 +3104,8 @@ class AppStore(
                         },
                     )
                 }
+                currentTrackResolvedUrl = track.id to primaryUrl
+                scheduleCurrentTrackAnalysisIfNeeded()
                 if (_state.value.player.currentTrack?.id == track.id) {
                     val label = if (isHttp) "UNCENSORED" else "LOCAL"
                     _state.update { it.copy(player = it.player.copy(formatLabel = label)) }
@@ -2728,6 +3123,8 @@ class AppStore(
                             djSettings = djSettings,
                             seekToSec = seekToSec,
                             outgoingBpm = outgoingBpm,
+                            incomingBpm = incomingBpm,
+                            incomingGainTrim = incomingGainTrim,
                         )
                     } else {
                         audioPlayer.load(
@@ -2748,6 +3145,8 @@ class AppStore(
                 if (gen != playbackGeneration) return@onSuccess
                 val expectsFlac = stream.expectsFlac()
                 currentStreamExpectsFlac = expectsFlac
+                currentTrackResolvedUrl = track.id to stream.url
+                scheduleCurrentTrackAnalysisIfNeeded()
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(formatLabel = stream.format)) }
                 }
@@ -2764,6 +3163,8 @@ class AppStore(
                             djSettings = djSettings,
                             seekToSec = seekToSec,
                             outgoingBpm = outgoingBpm,
+                            incomingBpm = incomingBpm,
+                            incomingGainTrim = incomingGainTrim,
                         )
                     } else {
                         audioPlayer.load(
@@ -2782,6 +3183,8 @@ class AppStore(
                 val offlinePath = OfflineMusicStore.acquireTrack(track.id, _state.value.uid)
                 if (offlinePath != null) {
                     activePlaybackFile = offlinePath
+                    currentTrackResolvedUrl = track.id to offlinePath
+                    scheduleCurrentTrackAnalysisIfNeeded()
                     if (_state.value.player.currentTrack?.id == track.id) {
                         _state.update { it.copy(player = it.player.copy(formatLabel = "OFFLINE")) }
                     }
@@ -2798,6 +3201,8 @@ class AppStore(
                                 djSettings = djSettings,
                                 seekToSec = seekToSec,
                                 outgoingBpm = outgoingBpm,
+                                incomingBpm = incomingBpm,
+                                incomingGainTrim = incomingGainTrim,
                             )
                         } else {
                             audioPlayer.load(
@@ -2919,38 +3324,143 @@ class AppStore(
                         val dur = p.durationSec
                         if (st.djMix && st.djSettings.engineVersion == DjEngineVersion.V2) {
                             val dj = st.djSettings.sanitized()
-                            val fadeSec = dj.durationSec
-                            val earlyOffset = dj.earlyOutroOffsetSec
-                            if (dur >= dj.minTrackLengthSec && dur > fadeSec + earlyOffset + 5f) {
-                                val remaining = dur - audio.positionSec
-                                val normalTrigger = remaining <= fadeSec + earlyOffset
-                                val smartTrimTrigger = dj.smartOutroTrim &&
-                                    audio.positionSec >= maxOf(10f, dur * 0.4f) &&
-                                    remaining <= fadeSec + earlyOffset + 8f &&
-                                    DjTelemetryBus.lowEnergySec >= 1.2f
-                                if (normalTrigger || smartTrimTrigger) {
-                                    val nextIdx = computeNextIndex(p, reshuffleOnWrap = true)
-                                    if (nextIdx != null) {
-                                        crossfadeTriggeredForGen = gen
-                                        autoDownloadFinishedTrack()
-                                        if (p.isWaveQueue) {
-                                            recordWaveFeedback("trackFinished", p.currentTrack, audio.positionSec)
+                            val currentTrack = p.currentTrack
+                            val nextIdx = computeNextIndex(p, reshuffleOnWrap = false)
+                            val nextTrack = nextIdx?.let { p.queue.getOrNull(it) }
+                            if (currentTrack != null && nextTrack != null) {
+                                if (dj.v2Mode == DjV2Mode.Auto) {
+                                    if (!currentTrack.isNonMusic() && dur >= dj.minTrackLengthSec) {
+                                        val curProfile = getCachedTrackProfile(currentTrack.id)
+                                            ?: metadataProfileFor(currentTrack)
+                                        val nextProfile = getCachedTrackProfile(nextTrack.id)
+                                            ?: metadataProfileFor(nextTrack)
+                                        val plan = st.activeDjPlan?.takeIf {
+                                            it.currentTrackId == currentTrack.id && it.nextTrackId == nextTrack.id
+                                        } ?: AutoDjPlanner.plan(curProfile, nextProfile, dj)
+                                        val isMidTrackOut = plan.mixOutSec < dur - plan.durationSec - 4f
+                                        val triggerHit = if (isMidTrackOut) {
+                                            (djMixOutBypassedForGen != gen &&
+                                                audio.positionSec in plan.mixOutSec..(plan.mixOutSec + 4f)) ||
+                                                (dur - audio.positionSec <= plan.durationSec + 1.5f)
+                                        } else {
+                                            audio.positionSec >= plan.mixOutSec ||
+                                                dur - audio.positionSec <= plan.durationSec + 1.5f
                                         }
-                                        val cueInSec = computeSafeCueInSec(p.queue.getOrNull(nextIdx), dj, fadeSec)
-                                        DjTelemetryBus.snapshotOutgoingTelemetry()
-                                        val outgoingBpm = DjTelemetryBus.detectedBpm.takeIf {
-                                            it > 0f && DjTelemetryBus.bpmConfidence >= 0.35f
+                                        if (triggerHit) {
+                                            val targetIdx = computeNextIndex(p, reshuffleOnWrap = true) ?: nextIdx
+                                            val targetNext = p.queue.getOrNull(targetIdx) ?: nextTrack
+                                            val effectivePlan = if (targetNext.id != nextTrack.id) {
+                                                val targetProfile = getCachedTrackProfile(targetNext.id)
+                                                    ?: metadataProfileFor(targetNext)
+                                                AutoDjPlanner.plan(curProfile, targetProfile, dj)
+                                            } else {
+                                                plan
+                                            }
+                                            crossfadeTriggeredForGen = gen
+                                            autoDownloadFinishedTrack()
+                                            if (p.isWaveQueue) {
+                                                recordWaveFeedback("trackFinished", currentTrack, audio.positionSec)
+                                            }
+                                            val fadeSec = effectivePlan.durationSec
+                                            val cueInSec = computeSafeCueInSec(effectivePlan.mixInSec, targetNext, fadeSec)
+                                            DjTelemetryBus.snapshotOutgoingTelemetry()
+                                            val liveBpm = DjTelemetryBus.detectedBpm.takeIf {
+                                                it > 0f && DjTelemetryBus.bpmConfidence >= 0.35f
+                                            }
+                                            selectQueueIndexInternal(
+                                                index = targetIdx,
+                                                recordFeedback = false,
+                                                crossfadeSec = fadeSec,
+                                                djMode = true,
+                                                djSettings = effectivePlan.resolvedSettings,
+                                                seekToSec = cueInSec,
+                                                outgoingBpm = effectivePlan.outgoingBpm ?: liveBpm,
+                                                incomingBpm = effectivePlan.incomingBpm,
+                                                incomingGainTrim = effectivePlan.incomingGainTrim,
+                                            )
+                                            return
                                         }
-                                        selectQueueIndexInternal(
-                                            index = nextIdx,
-                                            recordFeedback = false,
-                                            crossfadeSec = fadeSec,
-                                            djMode = true,
-                                            djSettings = dj,
-                                            seekToSec = cueInSec,
-                                            outgoingBpm = outgoingBpm,
+                                    }
+                                } else {
+                                    if (dur >= dj.minTrackLengthSec && dur > dj.durationSec + 5f) {
+                                        val nextDur = (nextTrack.durationMs / 1000f).coerceAtLeast(1f)
+                                        val curProfile = getCachedTrackProfile(currentTrack.id)
+                                            ?: metadataProfileFor(currentTrack)
+                                        val nextProfile = getCachedTrackProfile(nextTrack.id)
+                                            ?: metadataProfileFor(nextTrack)
+                                        val manual = AutoDjPlanner.resolveManualCuePoints(
+                                            currentDurSec = dur,
+                                            nextDurSec = nextDur,
+                                            currentProfile = curProfile,
+                                            nextProfile = nextProfile,
+                                            settings = dj,
                                         )
-                                        return
+                                        val isMidTrackOut = manual.mixOutSec < dur - manual.durationSec - 4f
+                                        val triggerHit = if (dj.mixOutMode == DjMixOutMode.FromEnd) {
+                                            val remaining = dur - audio.positionSec
+                                            val normalTrigger = if (isMidTrackOut) {
+                                                (djMixOutBypassedForGen != gen &&
+                                                    audio.positionSec in manual.mixOutSec..(manual.mixOutSec + 4f)) ||
+                                                    (remaining <= manual.durationSec + 1.5f)
+                                            } else {
+                                                audio.positionSec >= manual.mixOutSec
+                                            }
+                                            val smartTrimTrigger = dj.smartOutroTrim &&
+                                                djMixOutBypassedForGen != gen &&
+                                                audio.positionSec >= maxOf(10f, dur * 0.4f) &&
+                                                remaining <= manual.durationSec + dj.earlyOutroOffsetSec + 8f &&
+                                                DjTelemetryBus.lowEnergySec >= 1.2f
+                                            normalTrigger || smartTrimTrigger
+                                        } else {
+                                            (djMixOutBypassedForGen != gen &&
+                                                audio.positionSec in manual.mixOutSec..(manual.mixOutSec + 4f)) ||
+                                                (dur - audio.positionSec <= manual.durationSec + 1.5f)
+                                        }
+                                        if (triggerHit) {
+                                            val targetIdx = computeNextIndex(p, reshuffleOnWrap = true) ?: nextIdx
+                                            val targetNext = p.queue.getOrNull(targetIdx) ?: nextTrack
+                                            val effectiveNextProfile = if (targetNext.id != nextTrack.id) {
+                                                getCachedTrackProfile(targetNext.id) ?: metadataProfileFor(targetNext)
+                                            } else {
+                                                nextProfile
+                                            }
+                                            val effectiveManual = if (targetNext.id != nextTrack.id) {
+                                                val targetDur = (targetNext.durationMs / 1000f).coerceAtLeast(1f)
+                                                AutoDjPlanner.resolveManualCuePoints(
+                                                    currentDurSec = dur,
+                                                    nextDurSec = targetDur,
+                                                    currentProfile = curProfile,
+                                                    nextProfile = effectiveNextProfile,
+                                                    settings = dj,
+                                                )
+                                            } else {
+                                                manual
+                                            }
+                                            crossfadeTriggeredForGen = gen
+                                            autoDownloadFinishedTrack()
+                                            if (p.isWaveQueue) {
+                                                recordWaveFeedback("trackFinished", currentTrack, audio.positionSec)
+                                            }
+                                            val fadeSec = effectiveManual.durationSec
+                                            val cueInSec = computeSafeCueInSec(effectiveManual.mixInSec, targetNext, fadeSec)
+                                            DjTelemetryBus.snapshotOutgoingTelemetry()
+                                            val outgoingBpm = DjTelemetryBus.detectedBpm.takeIf {
+                                                it > 0f && DjTelemetryBus.bpmConfidence >= 0.35f
+                                            }
+                                            val incomingBpm = effectiveNextProfile.takeIf { it.isFullAnalysis }?.bpm
+                                            selectQueueIndexInternal(
+                                                index = targetIdx,
+                                                recordFeedback = false,
+                                                crossfadeSec = fadeSec,
+                                                djMode = true,
+                                                djSettings = dj,
+                                                seekToSec = cueInSec,
+                                                outgoingBpm = outgoingBpm,
+                                                incomingBpm = incomingBpm,
+                                                incomingGainTrim = null,
+                                            )
+                                            return
+                                        }
                                     }
                                 }
                             }
