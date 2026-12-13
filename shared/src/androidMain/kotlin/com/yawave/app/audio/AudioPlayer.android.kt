@@ -1,9 +1,15 @@
 package com.yawave.app.audio
 
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.audiofx.Equalizer
 import android.media.audiofx.Visualizer
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import com.yawave.app.ui.assets.PlatformAssetStorage
@@ -54,6 +60,28 @@ internal class AndroidAudioPlayer(
     private var volume = 0.8f
     private var loudness = AudioLoudness.Square
     private var muted = false
+    private var duckGain = 1f
+    private var hasAudioFocus = false
+    private var resumeOnFocusGain = false
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var released = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
+
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            handleAudioFocusChange(focusChange)
+        } else {
+            mainHandler.post { handleAudioFocusChange(focusChange) }
+        }
+    }
+
+    private companion object {
+        const val DUCK_GAIN = 0.2f
+    }
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
         releasePlayerOnly()
@@ -98,6 +126,7 @@ internal class AndroidAudioPlayer(
         val instanceId = ++playbackInstanceId
         prepared = false
         desiredPlaying = autoPlay
+        resumeOnFocusGain = false
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
             buffering = autoPlay,
@@ -110,12 +139,7 @@ internal class AndroidAudioPlayer(
             PlatformAssetStorage.contextOrNull()?.let { ctx ->
                 runCatching { mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK) }
             }
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build(),
-            )
+            mp.setAudioAttributes(audioAttributes)
             mp.setDataSource(url)
             applyVolume(mp)
             mp.setOnPreparedListener { player ->
@@ -128,18 +152,51 @@ internal class AndroidAudioPlayer(
                 }
                 applyCrossfadeProgress(0f)
                 if (desiredPlaying) {
-                    player.start()
-                    startCrossfade()
-                    if (BassMeterBus.captureEnabled) {
-                        attachVisualizer(player, enabled = true)
+                    when (requestAudioFocus()) {
+                        AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+                            applyVolume(player)
+                            outgoingPlayer?.let(::applyVolume)
+                            player.start()
+                            startCrossfade()
+                            if (BassMeterBus.captureEnabled) {
+                                attachVisualizer(player, enabled = true)
+                            }
+                            _state.value = AudioPlaybackState(
+                                status = PlaybackStatus.Playing,
+                                positionSec = 0f,
+                                durationSec = dur,
+                                playbackInstanceId = instanceId,
+                            )
+                            startPositionPolling()
+                        }
+                        AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
+                            resumeOnFocusGain = true
+                            desiredPlaying = false
+                            outgoingPlayer?.let { outgoing -> runCatching { if (outgoing.isPlaying) outgoing.pause() } }
+                            if (BassMeterBus.captureEnabled) {
+                                attachVisualizer(player, enabled = false)
+                            }
+                            _state.value = AudioPlaybackState(
+                                status = PlaybackStatus.Paused,
+                                positionSec = 0f,
+                                durationSec = dur,
+                                playbackInstanceId = instanceId,
+                            )
+                        }
+                        else -> {
+                            desiredPlaying = false
+                            outgoingPlayer?.let { outgoing -> runCatching { if (outgoing.isPlaying) outgoing.pause() } }
+                            if (BassMeterBus.captureEnabled) {
+                                attachVisualizer(player, enabled = false)
+                            }
+                            _state.value = AudioPlaybackState(
+                                status = PlaybackStatus.Paused,
+                                positionSec = 0f,
+                                durationSec = dur,
+                                playbackInstanceId = instanceId,
+                            )
+                        }
                     }
-                    _state.value = AudioPlaybackState(
-                        status = PlaybackStatus.Playing,
-                        positionSec = 0f,
-                        durationSec = dur,
-                        playbackInstanceId = instanceId,
-                    )
-                    startPositionPolling()
                 } else {
                     if (BassMeterBus.captureEnabled) {
                         attachVisualizer(player, enabled = false)
@@ -185,6 +242,7 @@ internal class AndroidAudioPlayer(
         }
         mp.setOnCompletionListener { player ->
             if (mediaPlayer !== player) return@setOnCompletionListener
+            desiredPlaying = false
             positionJob?.cancel()
             finishCrossfade()
             setVisualizerEnabled(false)
@@ -209,39 +267,67 @@ internal class AndroidAudioPlayer(
     private fun handleCurrentPlayerFailure(failed: MediaPlayer, message: String) {
         if (mediaPlayer !== failed) return
         desiredPlaying = false
+        resumeOnFocusGain = false
         releasePlayerOnly()
+        abandonAudioFocus()
         _state.value = AudioPlaybackState(status = PlaybackStatus.Error, error = message, playbackInstanceId = playbackInstanceId)
     }
 
     override fun play() {
-        desiredPlaying = true
-        outgoingPlayer?.let { runCatching { it.start() } }
-        val mp = mediaPlayer ?: return
+        resumeOnFocusGain = false
+        val mp = mediaPlayer ?: run {
+            desiredPlaying = true
+            return
+        }
         if (!prepared) {
+            desiredPlaying = true
             _state.update { it.copy(status = PlaybackStatus.Loading, buffering = true) }
             return
         }
-        runCatching {
-            if (_state.value.status == PlaybackStatus.Ended) {
-                mp.seekTo(0)
-            }
-            mp.start()
-            startCrossfade()
-            if (BassMeterBus.captureEnabled) {
-                if (visualizer == null) {
-                    attachVisualizer(mp, enabled = true)
-                } else {
-                    setVisualizerEnabled(true)
+        when (requestAudioFocus()) {
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+                desiredPlaying = true
+                outgoingPlayer?.let { runCatching { it.start() } }
+                runCatching {
+                    if (_state.value.status == PlaybackStatus.Ended) {
+                        mp.seekTo(0)
+                    }
+                    mp.start()
+                    applyVolume(mp)
+                    outgoingPlayer?.let(::applyVolume)
+                    startCrossfade()
+                    if (BassMeterBus.captureEnabled) {
+                        if (visualizer == null) {
+                            attachVisualizer(mp, enabled = true)
+                        } else {
+                            setVisualizerEnabled(true)
+                        }
+                    } else if (visualizer != null) {
+                        releaseVisualizer()
+                    }
+                    _state.update { it.copy(status = PlaybackStatus.Playing) }
+                    startPositionPolling()
                 }
-            } else if (visualizer != null) {
-                releaseVisualizer()
             }
-            _state.update { it.copy(status = PlaybackStatus.Playing) }
-            startPositionPolling()
+            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
+                resumeOnFocusGain = true
+                desiredPlaying = false
+                _state.update { it.copy(status = PlaybackStatus.Paused, buffering = false) }
+            }
+            else -> {
+                desiredPlaying = false
+                _state.update { it.copy(status = PlaybackStatus.Paused, buffering = false) }
+            }
         }
     }
 
     override fun pause() {
+        resumeOnFocusGain = false
+        pauseInternal()
+        abandonAudioFocus()
+    }
+
+    private fun pauseInternal() {
         desiredPlaying = false
         fadeJob?.cancel()
         fadeJob = null
@@ -264,7 +350,9 @@ internal class AndroidAudioPlayer(
 
     override fun stop() {
         desiredPlaying = false
+        resumeOnFocusGain = false
         releasePlayerOnly()
+        abandonAudioFocus()
         _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = playbackInstanceId)
     }
 
@@ -298,14 +386,122 @@ internal class AndroidAudioPlayer(
     }
 
     override fun release() {
+        released = true
+        desiredPlaying = false
+        resumeOnFocusGain = false
         releasePlayerOnly()
+        abandonAudioFocus()
+        mainHandler.removeCallbacksAndMessages(null)
         scope.cancel()
+    }
+
+    private fun applyVolumeToPlayers() {
+        mediaPlayer?.let(::applyVolume)
+        outgoingPlayer?.let(::applyVolume)
     }
 
     private fun applyVolume(mp: MediaPlayer) {
         val factor = if (mp === outgoingPlayer) outgoingGain else incomingGain
-        val v = if (muted) 0f else loudness.gainFor(volume) * factor
+        val v = if (muted) 0f else (loudness.gainFor(volume) * factor * duckGain).coerceIn(0f, 1f)
         runCatching { mp.setVolume(v, v) }
+    }
+
+    private fun audioManager(): AudioManager? =
+        PlatformAssetStorage.contextOrNull()?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+
+    private fun requestAudioFocus(): Int {
+        if (hasAudioFocus) {
+            if (duckGain != 1f) {
+                duckGain = 1f
+                applyVolumeToPlayers()
+            }
+            return AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+        val manager = audioManager() ?: run {
+            if (duckGain != 1f) {
+                duckGain = 1f
+                applyVolumeToPlayers()
+            }
+            return AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val request = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(audioAttributes)
+                .setAcceptsDelayedFocusGain(true)
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener(audioFocusChangeListener, mainHandler)
+                .build()
+                .also { audioFocusRequest = it }
+            manager.requestAudioFocus(request)
+        } else {
+            @Suppress("DEPRECATION")
+            manager.requestAudioFocus(
+                audioFocusChangeListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN,
+            )
+        }
+        hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (hasAudioFocus && duckGain != 1f) {
+            duckGain = 1f
+            applyVolumeToPlayers()
+        }
+        return result
+    }
+
+    private fun abandonAudioFocus() {
+        hasAudioFocus = false
+        if (duckGain != 1f) {
+            duckGain = 1f
+            applyVolumeToPlayers()
+        }
+        val manager = audioManager() ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioFocusRequest?.let { request ->
+                manager.abandonAudioFocusRequest(request)
+                audioFocusRequest = null
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            manager.abandonAudioFocus(audioFocusChangeListener)
+        }
+    }
+
+    private fun handleAudioFocusChange(focusChange: Int) {
+        if (released) return
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                duckGain = DUCK_GAIN
+                applyVolumeToPlayers()
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                duckGain = 1f
+                applyVolumeToPlayers()
+                if (resumeOnFocusGain) {
+                    resumeOnFocusGain = false
+                    play()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                hasAudioFocus = false
+                if (_state.value.status != PlaybackStatus.Ended &&
+                    (desiredPlaying || _state.value.status == PlaybackStatus.Playing)
+                ) {
+                    resumeOnFocusGain = true
+                    pauseInternal()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                resumeOnFocusGain = false
+                duckGain = 1f
+                hasAudioFocus = false
+                if (_state.value.status != PlaybackStatus.Ended) {
+                    pauseInternal()
+                }
+                abandonAudioFocus()
+            }
+        }
     }
 
     private fun startCrossfade() {
