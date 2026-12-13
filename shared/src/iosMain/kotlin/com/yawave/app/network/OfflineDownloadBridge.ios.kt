@@ -54,6 +54,10 @@ actual object OfflineDownloadBridge {
         private set
 
     @Volatile
+    var isMusicPlaying: Boolean = false
+        internal set
+
+    @Volatile
     var cancelHandler: (() -> Unit)? = null
         private set
 

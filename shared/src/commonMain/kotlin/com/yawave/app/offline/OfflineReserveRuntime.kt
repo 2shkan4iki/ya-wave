@@ -45,13 +45,24 @@ class OfflineReserveRuntime(
     private val settingsMutex = Mutex()
     private val pendingLikes = MutableStateFlow<Set<String>>(emptySet())
     private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val bridgeReporter = OfflineReserveDownloadBridgeReporter(
+        canEmitProgress = { !closed && canRun() },
+        canEmitEnd = { canRun() },
+    )
     private val coordinator = OfflineReserveCoordinator(
         uid = uid, store = store, catalog = catalog,
         canRun = { !closed && canRun() }, isAccountActive = { !closed && isAccountActive() },
         downloader = downloader ?: { track, owner ->
-            downloadOfflineReserveTrack(api, uid, track, owner, speedLimitKbps, downloadSpeedLimiter,
-                onProgress = { fraction -> progress(track, fraction) },
+            val remaining = store.load(uid).downloadJobs.size
+            bridgeReporter.onTrackStarted(track, remaining)
+            val result = downloadOfflineReserveTrack(api, uid, track, owner, speedLimitKbps, downloadSpeedLimiter,
+                onProgress = { fraction ->
+                    progress(track, fraction)
+                    bridgeReporter.onTrackProgress(track, fraction)
+                },
             )
+            bridgeReporter.onTrackCompleted()
+            result
         },
     )
 
@@ -72,7 +83,11 @@ class OfflineReserveRuntime(
             while (isActive && !closed && isAccountActive()) {
                 if (canRun()) safely {
                     fetchPendingLikes()
-                    val result = coordinator.runPending()
+                    val result = try {
+                        coordinator.runPending()
+                    } finally {
+                        bridgeReporter.resetAndFinish()
+                    }
                     if (result.likesQuotaReached) {
                         likesGeneration++
                         pendingLikes.value = emptySet()
@@ -93,6 +108,7 @@ class OfflineReserveRuntime(
         loop = null
         likesJob?.cancel()
         likesJob = null
+        bridgeReporter.resetAndFinish()
     }
 
     fun close() {

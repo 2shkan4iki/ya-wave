@@ -2,16 +2,96 @@ package com.yawave.app.offline
 
 import com.yawave.app.auth.TokenStorage
 import com.yawave.app.auth.createTokenStorage
+import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.HttpClientFactory
+import com.yawave.app.network.OfflineDownloadBridge
 import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.AppSettingsStorage
 import com.yawave.app.ui.state.Bypass451Mode
 import com.yawave.app.ui.state.createAppSettingsStorage
+import kotlin.concurrent.Volatile
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+internal class OfflineReserveDownloadBridgeReporter(
+    private val canEmitProgress: () -> Boolean,
+    private val canEmitEnd: () -> Boolean,
+) {
+    @Volatile private var emittedActive: Boolean = false
+    private var completedCount: Int = 0
+    private var totalCount: Int = 0
+    private var currentTrackId: String? = null
+    private var lastUpdateMs: Long = 0L
+    private var lastOverallProgress: Float = -1f
+
+    fun onTrackStarted(track: Track, remainingJobsCount: Int) {
+        val estimatedTotal = completedCount + remainingJobsCount.coerceAtLeast(1)
+        totalCount = maxOf(totalCount, estimatedTotal)
+        emit(track = track, fraction = 0f, force = true)
+    }
+
+    fun onTrackProgress(track: Track, fraction: Float) {
+        emit(track = track, fraction = fraction, force = false)
+    }
+
+    fun onTrackCompleted() {
+        completedCount++
+    }
+
+    fun resetAndFinish() {
+        val hadEmitted = emittedActive
+        emittedActive = false
+        completedCount = 0
+        totalCount = 0
+        currentTrackId = null
+        lastUpdateMs = 0L
+        lastOverallProgress = -1f
+        if (hadEmitted && canEmitEnd()) {
+            OfflineDownloadBridge.updateProgress(
+                activeCount = 0,
+                completedCount = 0,
+                totalCount = 0,
+                overallProgress = 0f,
+                currentTrackTitle = "",
+                currentTrackArtist = "",
+                isActive = false,
+            )
+        }
+    }
+
+    private fun emit(track: Track, fraction: Float, force: Boolean) {
+        if (!canEmitProgress()) return
+        val safeFraction = fraction.coerceIn(0f, 1f)
+        val safeTotal = totalCount.coerceAtLeast(completedCount + 1)
+        val overallProgress = ((completedCount + safeFraction) / safeTotal.toFloat()).coerceIn(0f, 1f)
+        val nowMs = currentEpochMillis()
+        if (!force && emittedActive) {
+            val delta = abs(overallProgress - lastOverallProgress)
+            val elapsed = nowMs - lastUpdateMs
+            if (elapsed < 400L && delta < 0.02f && track.id == currentTrackId) {
+                return
+            }
+        }
+        val artist = track.artists.ifBlank { track.artistList.joinToString(", ") { it.name } }
+        emittedActive = true
+        lastUpdateMs = nowMs
+        lastOverallProgress = overallProgress
+        currentTrackId = track.id
+        OfflineDownloadBridge.updateProgress(
+            activeCount = 1,
+            completedCount = completedCount,
+            totalCount = safeTotal,
+            overallProgress = overallProgress,
+            currentTrackTitle = track.title,
+            currentTrackArtist = artist,
+            isActive = true,
+        )
+    }
+}
 
 /** Reconcile OS scheduling after authentication, policy or durable queue changes. */
 expect fun refreshOfflineReserveBackgroundWork()
@@ -71,19 +151,32 @@ internal suspend fun runOfflineReserveBackgroundWork(
             }
         }
         val limiter = DownloadSpeedLimiter()
+        val bridgeReporter = OfflineReserveDownloadBridgeReporter(
+            canEmitProgress = { accountActive() && networkAllowed() },
+            canEmitEnd = { true },
+        )
         val coordinator = OfflineReserveCoordinator(
             uid = uid, store = store, catalog = catalog(uid),
             isAccountActive = ::accountActive, canRun = ::networkAllowed,
             downloader = downloader ?: { track, owner ->
-                downloadOfflineReserveTrack(
+                val remaining = store.load(uid).downloadJobs.size
+                bridgeReporter.onTrackStarted(track, remaining)
+                val result = downloadOfflineReserveTrack(
                     api, uid, track, owner,
                     speedLimitKbps = { settingsStorage.load().downloadSpeedLimitKbps },
-                    speedLimiter = limiter, onProgress = {},
+                    speedLimiter = limiter,
+                    onProgress = { fraction -> bridgeReporter.onTrackProgress(track, fraction) },
                     canContinue = { accountActive() && networkAllowed() },
                 )
+                bridgeReporter.onTrackCompleted()
+                result
             },
         )
-        return coordinator.runPending()
+        return try {
+            coordinator.runPending()
+        } finally {
+            bridgeReporter.resetAndFinish()
+        }
     } finally {
         api.close()
     }

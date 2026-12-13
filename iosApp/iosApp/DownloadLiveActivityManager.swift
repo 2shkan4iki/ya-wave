@@ -4,13 +4,10 @@ import BackgroundTasks
 import Foundation
 import Shared
 import UIKit
-import UserNotifications
 
-final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandler, UNUserNotificationCenterDelegate {
+final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandler {
     static let shared = DownloadLiveActivityManager()
     static let backgroundTaskIdentifier = "com.yawave.app.ya-wave.manual-download"
-    private static let progressNotificationIdentifier = "yawave.download.progress"
-    private static let completeNotificationIdentifier = "yawave.download.complete"
 
     private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
     private var silentKeepAlivePlayer: AVAudioPlayer?
@@ -18,18 +15,9 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
     private var currentActivityStorage: Any?
     private var pendingActivityTask: Task<Void, Never>?
     private var bgTaskRegistered: Bool = false
-    private var hadLiveActivityForCurrentBatch: Bool = false
-    private var lastProgressNotificationDate: Date = .distantPast
-    private var lastProgressNotificationPercent: Int = -1
-    private var lastProgressNotificationCompleted: Int = -1
-    private var progressNotificationGeneration: Int = 0
 
     private override init() {
         super.init()
-        let center = UNUserNotificationCenter.current()
-        if center.delegate == nil {
-            center.delegate = self
-        }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleDidEnterBackground),
@@ -70,7 +58,6 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
         currentTrackArtist: String,
         isActive: Bool
     ) {
-        let wasActive = isDownloadActive
         isDownloadActive = isActive
         let clampedProgress = min(max(overallProgress, 0.0), 1.0)
         let normalizedCompleted = Int(completedCount)
@@ -79,20 +66,14 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
         if isActive {
             beginBackgroundTaskIfNeeded()
             startSilentAudioKeepAliveIfNeeded()
-            if !wasActive {
-                hadLiveActivityForCurrentBatch = false
-                requestNotificationAuthorizationIfNeeded()
-            }
         } else {
-            progressNotificationGeneration += 1
             stopSilentAudioKeepAlive()
             endBackgroundTaskIfNeeded()
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.backgroundTaskIdentifier)
         }
 
-        var liveActivitiesActive = false
         if #available(iOS 16.1, *) {
-            liveActivitiesActive = updateLiveActivity(
+            updateLiveActivity(
                 activeCount: Int(activeCount),
                 completedCount: normalizedCompleted,
                 totalCount: normalizedTotal,
@@ -102,46 +83,6 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
                 isActive: isActive
             )
         }
-
-        updateLocalNotifications(
-            completedCount: normalizedCompleted,
-            totalCount: normalizedTotal,
-            overallProgress: clampedProgress,
-            currentTrackTitle: currentTrackTitle,
-            currentTrackArtist: currentTrackArtist,
-            isActive: isActive,
-            liveActivitiesActive: liveActivitiesActive
-        )
-
-        if !isActive {
-            hadLiveActivityForCurrentBatch = false
-        }
-    }
-
-    func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification,
-        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
-    ) {
-        let isCompletion = notification.request.identifier == Self.completeNotificationIdentifier
-        if #available(iOS 14.0, *) {
-            completionHandler(isCompletion ? [.banner, .list, .sound] : [.banner, .list])
-        } else {
-            completionHandler(isCompletion ? [.alert, .sound] : [.alert])
-        }
-    }
-
-    func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse,
-        withCompletionHandler completionHandler: @escaping () -> Void
-    ) {
-        if response.notification.request.identifier.hasPrefix("yawave.download.") {
-            DispatchQueue.main.async {
-                DeepLinkBus.shared.emit(url: "yandexmusic://offline")
-            }
-        }
-        completionHandler()
     }
 
     @objc private func handleDidEnterBackground() {
@@ -204,15 +145,17 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
     }
 
     private func startSilentAudioKeepAliveIfNeeded() {
+        if OfflineDownloadBridge.shared.isMusicPlaying {
+            stopSilentAudioKeepAlive(deactivateSession: false)
+            return
+        }
         if let existing = silentKeepAlivePlayer, existing.isPlaying {
             return
         }
         let session = AVAudioSession.sharedInstance()
-        // Only configure .mixWithOthers if AudioPlayer hasn't already activated playback,
-        // so we never interrupt music playback in YaWave or in other apps.
-        if session.category != .playback {
-            try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-        }
+        // Explicitly set .default route sharing policy and .mixWithOthers so iOS does not
+        // display an empty Now Playing widget in Dynamic Island while downloads are active.
+        try? session.setCategory(.playback, mode: .default, policy: .default, options: [.mixWithOthers])
         try? session.setActive(true, options: [])
 
         if silentKeepAlivePlayer == nil {
@@ -227,9 +170,12 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
         silentKeepAlivePlayer?.play()
     }
 
-    private func stopSilentAudioKeepAlive() {
+    private func stopSilentAudioKeepAlive(deactivateSession: Bool = true) {
         silentKeepAlivePlayer?.stop()
         silentKeepAlivePlayer = nil
+        if deactivateSession && !OfflineDownloadBridge.shared.isMusicPlaying {
+            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        }
     }
 
     /// Generates a tiny 1-second 8 kHz 16-bit mono PCM silent WAV buffer in memory (~16 KB).
@@ -269,124 +215,7 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
         return data
     }
 
-    private func requestNotificationAuthorizationIfNeeded() {
-        let center = UNUserNotificationCenter.current()
-        center.getNotificationSettings { settings in
-            guard settings.authorizationStatus == .notDetermined else { return }
-            center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
-        }
-    }
-
-    private func updateLocalNotifications(
-        completedCount: Int,
-        totalCount: Int,
-        overallProgress: Double,
-        currentTrackTitle: String,
-        currentTrackArtist: String,
-        isActive: Bool,
-        liveActivitiesActive: Bool
-    ) {
-        let center = UNUserNotificationCenter.current()
-        if isActive {
-            if liveActivitiesActive {
-                removeProgressNotification(center: center)
-                return
-            }
-            let percent = Int((overallProgress * 100.0).rounded()).clamped(to: 0...100)
-            let now = Date()
-            let shouldPost = lastProgressNotificationPercent < 0
-                || completedCount != lastProgressNotificationCompleted
-                || abs(percent - lastProgressNotificationPercent) >= 5
-                || now.timeIntervalSince(lastProgressNotificationDate) >= 1.5
-            guard shouldPost else { return }
-
-            lastProgressNotificationDate = now
-            lastProgressNotificationPercent = percent
-            lastProgressNotificationCompleted = completedCount
-
-            let trackLabel = [
-                currentTrackArtist.trimmingCharacters(in: .whitespacesAndNewlines),
-                currentTrackTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            ].filter { !$0.isEmpty }.joined(separator: " — ")
-
-            let content = UNMutableNotificationContent()
-            content.title = totalCount > 1
-                ? "Скачивание треков (\(completedCount)/\(totalCount))"
-                : "Скачивание трека"
-            content.body = trackLabel.isEmpty ? "\(percent)%" : "\(trackLabel) • \(percent)%"
-            content.sound = nil
-            if #available(iOS 15.0, *) {
-                content.interruptionLevel = .passive
-            }
-
-            let request = UNNotificationRequest(
-                identifier: Self.progressNotificationIdentifier,
-                content: content,
-                trigger: nil
-            )
-            let gen = progressNotificationGeneration
-            center.getNotificationSettings { [weak self] settings in
-                guard Self.isNotificationAuthorized(settings.authorizationStatus) else { return }
-                DispatchQueue.main.async {
-                    guard let self = self,
-                          self.isDownloadActive,
-                          self.progressNotificationGeneration == gen else { return }
-                    center.add(request) { _ in }
-                }
-            }
-            return
-        }
-
-        removeProgressNotification(center: center)
-        lastProgressNotificationDate = .distantPast
-        lastProgressNotificationPercent = -1
-        lastProgressNotificationCompleted = -1
-
-        guard completedCount > 0 else { return }
-        let appNotActive = UIApplication.shared.applicationState != .active
-        guard appNotActive || !liveActivitiesActive else { return }
-
-        let isSingleTrack = completedCount == 1 && totalCount <= 1
-        let trackLabel = [
-            currentTrackArtist.trimmingCharacters(in: .whitespacesAndNewlines),
-            currentTrackTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        ].filter { !$0.isEmpty }.joined(separator: " — ")
-
-        let content = UNMutableNotificationContent()
-        content.title = isSingleTrack ? "Трек скачан" : "Загрузка завершена"
-        content.body = (completedCount == 1 && !trackLabel.isEmpty)
-            ? trackLabel
-            : "Скачано треков: \(completedCount)"
-        content.sound = .default
-
-        let request = UNNotificationRequest(
-            identifier: Self.completeNotificationIdentifier,
-            content: content,
-            trigger: nil
-        )
-        center.getNotificationSettings { settings in
-            guard Self.isNotificationAuthorized(settings.authorizationStatus) else { return }
-            center.add(request) { _ in }
-        }
-    }
-
-    private func removeProgressNotification(center: UNUserNotificationCenter) {
-        progressNotificationGeneration += 1
-        center.removeDeliveredNotifications(withIdentifiers: [Self.progressNotificationIdentifier])
-        center.removePendingNotificationRequests(withIdentifiers: [Self.progressNotificationIdentifier])
-    }
-
-    private static func isNotificationAuthorized(_ status: UNAuthorizationStatus) -> Bool {
-        switch status {
-        case .authorized, .provisional, .ephemeral:
-            return true
-        default:
-            return false
-        }
-    }
-
     @available(iOS 16.1, *)
-    @discardableResult
     private func updateLiveActivity(
         activeCount: Int,
         completedCount: Int,
@@ -395,14 +224,14 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
         currentTrackTitle: String,
         currentTrackArtist: String,
         isActive: Bool
-    ) -> Bool {
+    ) {
         let clampedProgress = min(max(overallProgress, 0.0), 1.0)
         let normalizedTotal = max(totalCount, completedCount)
 
         if isActive {
             guard ActivityAuthorizationInfo().areActivitiesEnabled else {
                 currentActivity = nil
-                return false
+                return
             }
             if let existing = currentActivity, existing.activityState != .active {
                 currentActivity = nil
@@ -423,7 +252,6 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
                 isFinished: false
             )
             if let existing = currentActivity {
-                hadLiveActivityForCurrentBatch = true
                 let previous = pendingActivityTask
                 pendingActivityTask = Task {
                     await previous?.value
@@ -433,7 +261,6 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
                         await existing.update(using: state)
                     }
                 }
-                return true
             } else {
                 let attributes = DownloadActivityAttributes(sessionId: UUID().uuidString)
                 do {
@@ -452,11 +279,8 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
                         )
                     }
                     currentActivity = activity
-                    hadLiveActivityForCurrentBatch = true
-                    return true
                 } catch {
                     // ActivityKit may reject requests if system limits or permissions prevent starting.
-                    return false
                 }
             }
         } else {
@@ -472,9 +296,8 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
                     return activity.activityState == .active
                 }
             }
-            let wasLiveActivityActive = hadLiveActivityForCurrentBatch || !activeToEnd.isEmpty
             guard !activeToEnd.isEmpty else {
-                return wasLiveActivityActive
+                return
             }
             let previous = pendingActivityTask
             pendingActivityTask = Task {
@@ -510,13 +333,6 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
                     }
                 }
             }
-            return wasLiveActivityActive
         }
-    }
-}
-
-private extension Comparable {
-    func clamped(to limits: ClosedRange<Self>) -> Self {
-        min(max(self, limits.lowerBound), limits.upperBound)
     }
 }
