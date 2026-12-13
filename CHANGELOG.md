@@ -5,6 +5,38 @@ All notable changes to **YaWave** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-beta.2.1]
+
+### Mobile Fixes (Android & iOS)
+
+- **Android Startup Crash Fix**: Fixed an immediate `UninitializedPropertyAccessException` (`lateinit property assetStore has not been initialized`) on Android startup by initializing all `AndroidProcessRuntime` properties before launching immediate `Dispatchers.Main.immediate` collectors.
+- **iOS Audio Playback Fixes**:
+  - Fixed a regression where `play()` left `AVPlayer` paused after pause, audio session interruptions, track completion, or Repeat One by resetting `playbackStartedGen` and tracking initial cue-in application separately.
+  - Replaced private `AVURLAssetHTTPHeaderFieldsKey` with public `AVURLAssetHTTPUserAgentKey`, added `HttpTimeout` and streaming `prepareGet` format probing, stopped forcing `audio/flac` MIME overrides onto `flac-mp4` containers, and switched remote fallback caching to bounded disk streaming while allowing FLAC errors to fall back cleanly to MP3.
+  - Hardened `MTAudioProcessingTap` (`item.audioMix`) teardown, wrapped CoreAudio C callbacks in `runCatching`, and added automatic tap-free retry if an audio mix fails.
+  - Prevented `DownloadLiveActivityManager` from deactivating the shared `AVAudioSession` when keep-alive was never active, stopped keep-alive on foreground return, and added `AVAudioSessionCategoryPlayback` fallback in `configureAudioSession()`.
+
+### Windows Integration
+
+- **Windows SMTC (`SystemMediaTransportControls`)**: Added native Windows media session integration with track metadata, offline-safe cover art thumbnails, playback controls, **real-time timeline position & seek** (`UpdateTimelineProperties` / `PlaybackPositionChangeRequested`, enabling synchronized lyrics in Wallpaper Engine and third-party media widgets), and **Shuffle / AutoRepeatMode** sync.
+- **Native Aero Snap & Snap Layouts**: Added Win32 window chrome subclassing (`WM_NCCALCSIZE`, multi-monitor DPI-aware `WM_GETMINMAXINFO`, `WM_NCHITTEST` on frame and Skiko canvas) so dragging the custom title bar snaps to screen edges, opens the Windows 11 Snap Layouts bar, restores smoothly from maximized state, and renders native DWM shadows and rounded corners.
+- **Taskbar Thumbnail Toolbar, Jump List & AppUserModelID**:
+  - Added `ITaskbarList3` preview buttons (`Previous`, `Play/Pause`, `Next`), dynamic track tooltips, and offline download progress on the taskbar icon.
+  - Added `ICustomDestinationList` Jump List quick tasks (`My Wave`, `Liked Tracks`, `Play / Pause`, `Next Track`) with `WM_COPYDATA` single-instance forwarding so actions route to the running window instead of opening duplicates.
+  - Unified process and Inno Setup shortcut `AppUserModelID` (`YaWave.Desktop`) for consistent Windows media flyout, taskbar grouping, and Jump List identity.
+
+### Linux Integration
+
+- **Upgraded MPRIS2**: Added `CanSeek`, `SetPosition`, `Seek`, `Seeked` signal emission, `Shuffle`, `LoopStatus`, `Volume` (via `Properties.Set`), `Raise` / `Quit`, Flatpak-aware `DesktopEntry`, and local `file://` cached artwork (`mpris:artUrl`).
+- **Desktop Notifications, Dock Progress & Suspend Inhibit**: Added D-Bus track-change notifications (`org.freedesktop.Notifications` with notification replacement, cached cover art, and Pause/Next actions when unfocused), dock download progress (`com.canonical.Unity.LauncherEntry`), and suspend inhibition (`org.freedesktop.ScreenSaver`) during active offline downloads.
+- **Single-Instance IPC, Desktop Actions & PipeWire Identity**: Added Unix-socket single-instance command forwarding, `.desktop` quick actions (`My Wave`, `Liked Tracks`, `Play / Pause`, `Next Track`) and `yandexmusic://` handler across AppImage/Arch/Flatpak packages, and `PULSE_PROP_*` metadata so YaWave shows its name and icon in PulseAudio/PipeWire mixers.
+
+### Build, Packaging & CI
+
+- **Linux Packaging**: Updated Flatpak runtime/SDK from EOL `24.08` to `26.08` and added validated AppStream metadata (`ya-wave.appdata.xml`) to AppImage builds.
+- **Desktop ProGuard**: Eliminated all 92 duplicate resource/class warnings and the unknown Android-only `coil3.target.GenericViewTarget` note while keeping `joinOutputJars` enabled, and added JNA `Callback`/`Structure` keep rules.
+- **Compiler & CI Cleanup**: Upgraded GitHub Actions workflow actions to Node.js 24 versions, set a stable iOS `Shared.framework` bundle ID (`com.yawave.app.shared`), fixed 3 Clang Objective-C warnings in `YWAnimatedArtworkManager.m`, and removed unused `Unit` expressions in `OfflineMusicStore.android.kt` and `LinuxTrayConnectionTest.kt`.
+
 ## [1.0.0-beta.2]
 
 ### DJ Studio & Playback
