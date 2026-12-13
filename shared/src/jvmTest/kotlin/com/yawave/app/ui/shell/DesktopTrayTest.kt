@@ -4,8 +4,10 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
+import java.awt.EventQueue
 import java.awt.SystemTray
 import java.awt.image.BufferedImage
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -89,11 +91,19 @@ class DesktopTrayTest {
     @Test
     fun pendingNativeRegistrationDoesNotEnableHidingAndCanBeDisposedTwice() {
         if (SystemTray.isSupported()) return
-        val tray = DesktopTray(onShow = {}, onExit = {})
-        tray.bind(null, "ru")
-        assertFalse(tray.install(BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB)))
-        tray.dispose()
-        tray.dispose()
-        assertFalse(tray.isAvailable)
+        val dir = Files.createTempDirectory("yawave-tray")
+        try {
+            EventQueue.invokeAndWait {
+                val tray = DesktopTray(onShow = {}, onExit = {})
+                tray.bind(null, "ru")
+                val image = BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB)
+                assertFalse(tray.install(image, dir.resolve("bus")))
+                tray.dispose()
+                tray.dispose()
+                assertFalse(tray.isAvailable)
+            }
+        } finally {
+            Files.delete(dir)
+        }
     }
 }

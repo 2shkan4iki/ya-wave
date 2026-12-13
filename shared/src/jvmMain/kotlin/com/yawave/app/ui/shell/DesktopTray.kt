@@ -12,6 +12,8 @@ import java.awt.SystemTray
 import java.awt.TrayIcon
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.beans.PropertyChangeListener
+import java.nio.file.Path
 import java.util.concurrent.Executor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -93,13 +95,17 @@ class DesktopTray(
 
     private var linux: LinuxTray? = null
     private var linuxAvailable = false
-    val isAvailable: Boolean get() = menu != null || linuxAvailable
+    val isAvailable: Boolean get() = menu?.available == true || linuxAvailable
 
     fun install(image: Image): Boolean {
-        if (menu != null || linux != null) return isAvailable
         val path = if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             runCatching { parseDbusSessionUnixPath() }.getOrNull()
         } else null
+        return install(image, path)
+    }
+
+    internal fun install(image: Image, path: Path?): Boolean {
+        if (menu != null || linux != null) return isAvailable
         if (path == null || System.getenv("WAYLAND_DISPLAY").isNullOrBlank()) installAwt(image)
         if (path != null && menu == null) {
             runCatching {
@@ -130,16 +136,17 @@ class DesktopTray(
         if (menu != null) return
         runCatching {
             if (!SystemTray.isSupported()) return
-            val installed = TrayMenu(image)
+            val installed = TrayMenu(image, SystemTray.getSystemTray())
             installed.update(desktopTrayState(store?.state?.value, language))
-            SystemTray.getSystemTray().add(installed.icon)
+            installed.install()
             menu = installed
         }
     }
 
     private fun removeAwt() {
-        menu?.let { runCatching { SystemTray.getSystemTray().remove(it.icon) } }
+        val installed = menu ?: return
         menu = null
+        installed.dispose()
     }
 
     fun bind(store: AppStore?, lang: String) {
@@ -190,22 +197,48 @@ class DesktopTray(
         }
     }
 
-    private inner class TrayMenu(image: Image) {
+    private inner class TrayMenu(image: Image, private val tray: SystemTray) {
+        var available = false
+            private set
+
         private val popup = PopupMenu().apply {
             for (entry in desktopTrayState(null, language).menuEntries()) {
                 val action = entry.action
                 if (action == null) addSeparator() else add(MenuItem().apply {
-                    addActionListener { activate(action) }
+                    addActionListener { if (menu === this@TrayMenu) activate(action) }
                 })
             }
         }
-        val icon = TrayIcon(image, "YaWave", popup).apply {
+        private val icon = TrayIcon(image, "YaWave", popup).apply {
             isImageAutoSize = true
             addMouseListener(object : MouseAdapter() {
                 override fun mouseClicked(event: MouseEvent) {
-                    if (event.button == MouseEvent.BUTTON1 && event.clickCount == 1) onShow()
+                    if (menu === this@TrayMenu && event.button == MouseEvent.BUTTON1 && event.clickCount == 1) onShow()
                 }
             })
+        }
+
+        // XEmbed can lose its host while the JDK retains the icon for a later panel restart.
+        private val listener = PropertyChangeListener {
+            EventQueue.invokeLater {
+                if (menu !== this) return@invokeLater
+                val wasAvailable = isAvailable
+                available = SystemTray.isSupported() && icon in tray.trayIcons
+                if (wasAvailable && !isAvailable) onUnavailable()
+            }
+        }
+
+        fun install() {
+            tray.add(icon)
+            tray.addPropertyChangeListener("systemTray", listener)
+            tray.addPropertyChangeListener("trayIcons", listener)
+            available = SystemTray.isSupported() && icon in tray.trayIcons
+        }
+
+        fun dispose() {
+            tray.removePropertyChangeListener("systemTray", listener)
+            tray.removePropertyChangeListener("trayIcons", listener)
+            runCatching { tray.remove(icon) }
         }
 
         fun update(state: DesktopTrayState) {
