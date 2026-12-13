@@ -61,6 +61,7 @@ import com.yawave.app.AppBuildInfo
 import com.yawave.app.Platform
 import com.yawave.app.getPlatform
 import com.yawave.app.network.model.RgbColor
+import com.yawave.app.offline.OFFLINE_RESERVE_UNLIMITED
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.YaCircleButton
@@ -829,7 +830,14 @@ internal fun NetworkSettingsContent(
                 enabled = state.uid.isNotBlank(),
                 onClick = { store.setAutoLikedDownloads(!state.offlineWaveSettings.autoLikesEnabled) },
             )
-            val reserveQuotaPresets = listOf(250_000_000L, 500_000_000L, 1_000_000_000L, 2_000_000_000L, 4_000_000_000L)
+            val reserveQuotaPresets = listOf(
+                250_000_000L,
+                500_000_000L,
+                1_000_000_000L,
+                2_000_000_000L,
+                4_000_000_000L,
+                OFFLINE_RESERVE_UNLIMITED,
+            )
             SettingChipRow(
                 title = strings.settingsOfflineReserveQuota,
                 description = strings.settingsOfflineReserveQuotaDesc,

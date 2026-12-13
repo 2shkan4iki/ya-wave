@@ -1,5 +1,6 @@
 package com.yawave.app.ui.i18n
 
+import com.yawave.app.offline.OFFLINE_RESERVE_UNLIMITED
 import com.yawave.app.ui.state.HotkeyAction
 import com.yawave.app.ui.state.ThemeMode
 
@@ -345,8 +346,11 @@ object EnStrings : AppStrings {
     override val settingsOfflineReserveDesc: String = "Save music for listening without an internet connection"
     override val settingsOfflineReserveQuota: String = "Automatic downloads storage"
     override val settingsOfflineReserveQuotaDesc: String = "Shared limit for My Vibe and liked tracks. Manual downloads are kept separately"
-    override fun formatOfflineReserveQuota(bytes: Long): String =
-        if (bytes >= 1_000_000_000L && bytes % 1_000_000_000L == 0L) "${bytes / 1_000_000_000L} GB" else "${bytes / 1_000_000L} MB"
+    override fun formatOfflineReserveQuota(bytes: Long): String = when {
+        bytes == OFFLINE_RESERVE_UNLIMITED -> settingsDownloadSpeedUnlimited
+        bytes >= 1_000_000_000L && bytes % 1_000_000_000L == 0L -> "${bytes / 1_000_000_000L} GB"
+        else -> "${bytes / 1_000_000L} MB"
+    }
     override fun formatDownloadSpeedLimit(kbps: Int): String = when {
         kbps <= 0 -> settingsDownloadSpeedUnlimited
         kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} MB/s"

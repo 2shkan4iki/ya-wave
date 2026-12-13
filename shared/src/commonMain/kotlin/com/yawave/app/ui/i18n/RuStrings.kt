@@ -1,5 +1,6 @@
 package com.yawave.app.ui.i18n
 
+import com.yawave.app.offline.OFFLINE_RESERVE_UNLIMITED
 import com.yawave.app.ui.state.HotkeyAction
 import com.yawave.app.ui.state.ThemeMode
 
@@ -345,8 +346,11 @@ object RuStrings : AppStrings {
     override val settingsOfflineReserveDesc: String = "Сохранять музыку для прослушивания без интернета"
     override val settingsOfflineReserveQuota: String = "Место для автоматических загрузок"
     override val settingsOfflineReserveQuotaDesc: String = "Общий лимит для Моей волны и любимых треков. Ручные загрузки сохраняются отдельно"
-    override fun formatOfflineReserveQuota(bytes: Long): String =
-        if (bytes >= 1_000_000_000L && bytes % 1_000_000_000L == 0L) "${bytes / 1_000_000_000L} ГБ" else "${bytes / 1_000_000L} МБ"
+    override fun formatOfflineReserveQuota(bytes: Long): String = when {
+        bytes == OFFLINE_RESERVE_UNLIMITED -> settingsDownloadSpeedUnlimited
+        bytes >= 1_000_000_000L && bytes % 1_000_000_000L == 0L -> "${bytes / 1_000_000_000L} ГБ"
+        else -> "${bytes / 1_000_000L} МБ"
+    }
     override fun formatDownloadSpeedLimit(kbps: Int): String = when {
         kbps <= 0 -> settingsDownloadSpeedUnlimited
         kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} МБ/с"

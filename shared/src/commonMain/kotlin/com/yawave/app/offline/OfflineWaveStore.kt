@@ -8,6 +8,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+const val OFFLINE_RESERVE_UNLIMITED: Long = Long.MAX_VALUE
+
 @Serializable
 data class OfflineWaveSettings(
     val autoWaveEnabled: Boolean = false,
