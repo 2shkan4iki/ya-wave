@@ -130,11 +130,11 @@ internal fun WindowsCaptionButtons(
     val ink = if (darkBackground) Color.White else Color.Black
     Row {
         CaptionButton(CaptionIcon.Minimize, if (english) "Minimize" else "Свернуть", ink, onMinimize)
-        if (maximized) {
-            CaptionButton(CaptionIcon.Restore, if (english) "Restore" else "Восстановить", ink, onToggleMaximize)
-        } else {
-            CaptionButton(CaptionIcon.Maximize, if (english) "Maximize" else "Развернуть", ink, onToggleMaximize)
+        val placementLabel = when {
+            maximized -> if (english) "Restore" else "Восстановить"
+            else -> if (english) "Maximize" else "Развернуть"
         }
+        CaptionButton(if (maximized) CaptionIcon.Restore else CaptionIcon.Maximize, placementLabel, ink, onToggleMaximize)
         CaptionButton(CaptionIcon.Close, strings.close, ink, onClose)
     }
 }
