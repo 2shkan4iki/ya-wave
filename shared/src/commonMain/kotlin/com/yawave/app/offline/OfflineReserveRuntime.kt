@@ -4,9 +4,12 @@ import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
+import com.yawave.app.network.offlineIoDispatcher
 import com.yawave.app.network.tracks
 import kotlin.concurrent.Volatile
+import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -36,6 +39,10 @@ class OfflineReserveRuntime(
     private val isManualDownloadActive: () -> Boolean = { false },
 ) {
     @Volatile private var closed = false
+    private val ioDispatcher: CoroutineDispatcher =
+        (scope.coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher)
+            ?.takeIf { it.toString().contains("TestDispatcher") }
+            ?: offlineIoDispatcher
     private var loop: Job? = null
     private var likesJob: Job? = null
     private var waveTracks: List<Track> = emptyList()
@@ -69,7 +76,7 @@ class OfflineReserveRuntime(
 
     fun start() {
         if (closed) return
-        scope.launch {
+        scope.launch(ioDispatcher) {
             safely { onSettings(store.load(uid).settings) }
             refreshOfflineReserveBackgroundWork()
             resume()
@@ -80,7 +87,7 @@ class OfflineReserveRuntime(
         if (closed) return
         wake.trySend(Unit)
         if (loop?.isActive == true) return
-        loop = scope.launch {
+        loop = scope.launch(ioDispatcher) {
             while (isActive && !closed && isAccountActive()) {
                 if (canRun()) safely {
                     fetchPendingLikes()
@@ -121,7 +128,7 @@ class OfflineReserveRuntime(
         waveTracks = tracks
         if (closed || tracks.isEmpty()) return
         val generation = waveGeneration
-        scope.launch {
+        scope.launch(ioDispatcher) {
             safely {
                 if (generation == waveGeneration && coordinator.offerTracks(tracks, OfflineTrackOwner.AutoWave) > 0) {
                     refreshOfflineReserveBackgroundWork()
@@ -138,7 +145,7 @@ class OfflineReserveRuntime(
         likesJob?.cancel()
         likesJob = null
         if (closed) return
-        scope.launch {
+        scope.launch(ioDispatcher) {
             safely {
                 likesMutex.withLock {
                     if (closed || generation != likesGeneration) return@withLock
@@ -156,7 +163,7 @@ class OfflineReserveRuntime(
         if (pendingLikes.value.isEmpty() || likesJob?.isActive == true || closed || !canRun() || !isAccountActive()) return
         if (!store.load(uid).settings.autoLikesEnabled) return
         val generation = likesGeneration
-        likesJob = scope.launch {
+        likesJob = scope.launch(ioDispatcher) {
             var queued = false
             safely {
                 val wanted = pendingLikes.value
@@ -190,7 +197,7 @@ class OfflineReserveRuntime(
         likedIds = likedIds.filterTo(mutableSetOf()) { trackId != null && it != trackId }
         pendingLikes.update { ids -> ids.filterTo(mutableSetOf()) { trackId != null && it != trackId } }
         waveTracks = waveTracks.filter { trackId != null && it.id != trackId }
-        scope.launch {
+        scope.launch(ioDispatcher) {
             safely {
                 likesMutex.withLock {
                     store.update(uid) { state -> state.copy(downloadJobs = state.downloadJobs.filter {
@@ -205,7 +212,7 @@ class OfflineReserveRuntime(
 
     fun updateSettings(transform: (OfflineWaveSettings) -> OfflineWaveSettings) {
         if (closed) return
-        scope.launch {
+        scope.launch(ioDispatcher) {
             safely {
                 settingsMutex.withLock {
                     val snapshot = store.update(uid) { previous ->

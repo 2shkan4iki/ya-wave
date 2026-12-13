@@ -4,6 +4,7 @@ import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.Track
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -557,6 +558,8 @@ internal object OfflineIndexCodec {
     }
 }
 
+internal expect val offlineIoDispatcher: CoroutineDispatcher
+
 /**
  * Cross-platform local storage for tracks downloaded for offline listening.
  */
@@ -580,6 +583,7 @@ expect object OfflineMusicStore {
     fun updateTrackMetadata(meta: OfflineTrackMeta): Boolean
     fun addOwner(trackId: String, owner: OfflineTrackOwner): Boolean
     fun addOwner(trackId: String, owner: OfflineTrackOwner, accountUid: String): Boolean
+    fun addOwnerBatch(trackIds: Set<String>, owner: OfflineTrackOwner, accountUid: String): Boolean
     fun removeOwner(trackId: String, owner: OfflineTrackOwner): Boolean
     fun removeOwner(trackId: String, owner: OfflineTrackOwner, accountUid: String): Boolean
     fun removeAutomaticOwners(trackId: String, accountUid: String): Boolean

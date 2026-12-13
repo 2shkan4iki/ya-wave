@@ -5,6 +5,10 @@ import android.util.AtomicFile
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+
+internal actual val offlineIoDispatcher: CoroutineDispatcher = Dispatchers.IO
 
 actual object OfflineMusicStore {
     private const val INDEX_FILE = "index.json"
@@ -220,7 +224,34 @@ actual object OfflineMusicStore {
     actual fun addOwner(trackId: String, owner: OfflineTrackOwner, accountUid: String): Boolean = synchronized(lock) {
         ensureLoaded()
         val existing = metaById[OfflineIndexCodec.storageKey(trackId, accountUid)] ?: return@synchronized false
+        if (owner in existing.owners) return@synchronized true
         updateTrackMetadataLocked(existing, existing.owners + owner)
+    }
+
+    actual fun addOwnerBatch(trackIds: Set<String>, owner: OfflineTrackOwner, accountUid: String): Boolean {
+        if (trackIds.isEmpty()) return true
+        return synchronized(lock) {
+            ensureLoaded()
+            var changed = false
+            val previousEntries = LinkedHashMap<String, OfflineTrackMeta>()
+            for (trackId in trackIds) {
+                if (trackId.isBlank()) continue
+                val key = OfflineIndexCodec.storageKey(trackId, accountUid)
+                val existing = metaById[key] ?: continue
+                if (owner in existing.owners) continue
+                previousEntries[key] = existing
+                metaById[key] = existing.withOwners(existing.owners + owner)
+                changed = true
+            }
+            if (!changed) return@synchronized true
+            try {
+                persistIndexLocked()
+                true
+            } catch (_: Throwable) {
+                previousEntries.forEach { (key, previous) -> metaById[key] = previous }
+                false
+            }
+        }
     }
 
     actual fun removeOwner(trackId: String, owner: OfflineTrackOwner): Boolean = synchronized(lock) {

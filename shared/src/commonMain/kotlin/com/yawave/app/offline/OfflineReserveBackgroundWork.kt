@@ -32,9 +32,18 @@ internal class OfflineReserveDownloadBridgeReporter(
     private var lastUpdateMs: Long = 0L
     private var lastOverallProgress: Float = -1f
 
+    private data class BridgeSnapshot(
+        val activeCount: Int,
+        val completedCount: Int,
+        val totalCount: Int,
+        val overallProgress: Float,
+        val currentTrackTitle: String,
+        val currentTrackArtist: String,
+    )
+
     private inline fun <T> withReporterLock(block: () -> T): T {
         while (!lock.compareAndSet(expectedValue = false, newValue = true)) {
-            // Brief spin to serialize state transitions and bridge dispatches across threads.
+            // Brief spin to serialize pure in-memory state transitions across threads.
         }
         return try {
             block()
@@ -44,18 +53,24 @@ internal class OfflineReserveDownloadBridgeReporter(
     }
 
     fun onTrackStarted(track: Track, remainingJobsCount: Int) {
-        withReporterLock {
+        val allowed = canEmitProgress()
+        val nowMs = currentEpochMillis()
+        val snapshot = withReporterLock {
             sessionActive = true
             val estimatedTotal = completedCount + remainingJobsCount.coerceAtLeast(1)
             totalCount = maxOf(totalCount, estimatedTotal)
-            emitLocked(track = track, fraction = 0f, force = true)
+            if (!allowed) null else buildSnapshotLocked(track = track, fraction = 0f, force = true, nowMs = nowMs)
         }
+        snapshot?.let(::dispatchSnapshot)
     }
 
     fun onTrackProgress(track: Track, fraction: Float) {
-        withReporterLock {
-            emitLocked(track = track, fraction = fraction, force = false)
+        if (!canEmitProgress()) return
+        val nowMs = currentEpochMillis()
+        val snapshot = withReporterLock {
+            buildSnapshotLocked(track = track, fraction = fraction, force = false, nowMs = nowMs)
         }
+        snapshot?.let(::dispatchSnapshot)
     }
 
     fun onTrackCompleted() {
@@ -67,8 +82,8 @@ internal class OfflineReserveDownloadBridgeReporter(
     }
 
     fun resetAndFinish() {
-        withReporterLock {
-            val hadEmitted = emittedActive
+        val hadEmitted = withReporterLock {
+            val emitted = emittedActive
             sessionActive = false
             emittedActive = false
             completedCount = 0
@@ -76,31 +91,39 @@ internal class OfflineReserveDownloadBridgeReporter(
             currentTrackId = null
             lastUpdateMs = 0L
             lastOverallProgress = -1f
-            if (hadEmitted && canEmitEnd()) {
-                OfflineDownloadBridge.updateProgress(
-                    activeCount = 0,
-                    completedCount = 0,
-                    totalCount = 0,
-                    overallProgress = 0f,
-                    currentTrackTitle = "",
-                    currentTrackArtist = "",
-                    isActive = false,
-                )
-            }
+            emitted
+        }
+        if (hadEmitted && canEmitEnd()) {
+            OfflineDownloadBridge.updateProgress(
+                activeCount = 0,
+                completedCount = 0,
+                totalCount = 0,
+                overallProgress = 0f,
+                currentTrackTitle = "",
+                currentTrackArtist = "",
+                isActive = false,
+            )
         }
     }
 
-    private fun emitLocked(track: Track, fraction: Float, force: Boolean) {
-        if (!sessionActive || !canEmitProgress()) return
+    private fun buildSnapshotLocked(
+        track: Track,
+        fraction: Float,
+        force: Boolean,
+        nowMs: Long,
+    ): BridgeSnapshot? {
+        if (!sessionActive) return null
         val safeFraction = fraction.coerceIn(0f, 1f)
         val safeTotal = totalCount.coerceAtLeast(completedCount + 1)
         val overallProgress = ((completedCount + safeFraction) / safeTotal.toFloat()).coerceIn(0f, 1f)
-        val nowMs = currentEpochMillis()
         if (!force && emittedActive) {
             val delta = abs(overallProgress - lastOverallProgress)
             val elapsed = nowMs - lastUpdateMs
-            if (elapsed < 400L && delta < 0.02f && track.id == currentTrackId) {
-                return
+            if (elapsed < 400L && overallProgress < 1f && track.id == currentTrackId) {
+                return null
+            }
+            if (delta < 0.01f && elapsed < 1_000L && track.id == currentTrackId) {
+                return null
             }
         }
         val artist = track.artists.ifBlank { track.artistList.joinToString(", ") { it.name } }
@@ -108,13 +131,24 @@ internal class OfflineReserveDownloadBridgeReporter(
         lastUpdateMs = nowMs
         lastOverallProgress = overallProgress
         currentTrackId = track.id
-        OfflineDownloadBridge.updateProgress(
+        return BridgeSnapshot(
             activeCount = 1,
             completedCount = completedCount,
             totalCount = safeTotal,
             overallProgress = overallProgress,
             currentTrackTitle = track.title,
             currentTrackArtist = artist,
+        )
+    }
+
+    private fun dispatchSnapshot(snapshot: BridgeSnapshot) {
+        OfflineDownloadBridge.updateProgress(
+            activeCount = snapshot.activeCount,
+            completedCount = snapshot.completedCount,
+            totalCount = snapshot.totalCount,
+            overallProgress = snapshot.overallProgress,
+            currentTrackTitle = snapshot.currentTrackTitle,
+            currentTrackArtist = snapshot.currentTrackArtist,
             isActive = true,
         )
     }

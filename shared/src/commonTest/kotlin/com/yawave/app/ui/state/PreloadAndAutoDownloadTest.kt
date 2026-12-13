@@ -7,6 +7,7 @@ import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.getPlatform
 import com.yawave.app.network.FckCensorService
 import com.yawave.app.network.OfflineMusicStore
+import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountInfo
@@ -638,6 +639,158 @@ class PreloadAndAutoDownloadTest {
                 assertTrue(OfflineMusicStore.isDownloaded("401", uid))
                 val meta = OfflineMusicStore.loadIndex(uid).first { it.id == "401" }
                 assertEquals("UNCENSORED", meta.formatLabel)
+            }
+        } finally {
+            store.release()
+            OfflineMusicStore.clearAccount(uid)
+            api.close()
+        }
+    }
+
+    @Test
+    fun addOwnerShortCircuitsAndAddOwnerBatchPromotesWithoutDroppingExistingOwners() {
+        if (getPlatform().isAndroid) return
+        val uid = "batch-owner-${currentEpochMillis()}"
+        val audio = fakeMp3Bytes()
+        try {
+            OfflineMusicStore.saveTrack(
+                OfflineTrackMeta(
+                    id = "b1",
+                    title = "B1",
+                    fileName = "b1.mp3",
+                    accountUid = uid,
+                    owners = setOf(OfflineTrackOwner.AutoWave),
+                    isAutoDownloaded = true,
+                ),
+                audio,
+            ).getOrThrow()
+            OfflineMusicStore.saveTrack(
+                OfflineTrackMeta(
+                    id = "b2",
+                    title = "B2",
+                    fileName = "b2.mp3",
+                    accountUid = uid,
+                    owners = setOf(OfflineTrackOwner.AutoLikes),
+                    isAutoDownloaded = true,
+                ),
+                audio,
+            ).getOrThrow()
+            OfflineMusicStore.saveTrack(
+                OfflineTrackMeta(
+                    id = "b3",
+                    title = "B3",
+                    fileName = "b3.mp3",
+                    accountUid = uid,
+                    owners = setOf(OfflineTrackOwner.Manual),
+                    isAutoDownloaded = false,
+                ),
+                audio,
+            ).getOrThrow()
+
+            // Already-present owner short-circuits cleanly and returns true.
+            assertTrue(OfflineMusicStore.addOwner("b3", OfflineTrackOwner.Manual, uid))
+            assertTrue(OfflineMusicStore.addOwner("b1", OfflineTrackOwner.AutoWave, uid))
+
+            // Batch promotion adds Manual without dropping AutoWave / AutoLikes and ignores missing IDs.
+            assertTrue(
+                OfflineMusicStore.addOwnerBatch(
+                    setOf("b1", "b2", "b3", "missing-track"),
+                    OfflineTrackOwner.Manual,
+                    uid,
+                ),
+            )
+            val byId = OfflineMusicStore.loadIndex(uid).associateBy { it.id }
+            assertEquals(setOf(OfflineTrackOwner.AutoWave, OfflineTrackOwner.Manual), byId.getValue("b1").owners)
+            assertFalse(byId.getValue("b1").isAutoDownloaded)
+            assertEquals(setOf(OfflineTrackOwner.AutoLikes, OfflineTrackOwner.Manual), byId.getValue("b2").owners)
+            assertFalse(byId.getValue("b2").isAutoDownloaded)
+            assertEquals(setOf(OfflineTrackOwner.Manual), byId.getValue("b3").owners)
+
+            // Idempotent re-run with no changes returns true.
+            assertTrue(OfflineMusicStore.addOwnerBatch(setOf("b1", "b2", "b3"), OfflineTrackOwner.Manual, uid))
+        } finally {
+            OfflineMusicStore.clearAccount(uid)
+        }
+    }
+
+    @Test
+    fun downloadTracksPromotesAlreadyDownloadedTracksAndDownloadsRemaining() = runTest {
+        val uidNum = 600_000L + (currentEpochMillis() % 100_000L)
+        val uid = uidNum.toString()
+        val audioPayload = fakeMp3Bytes()
+        val requestedTrackIds = mutableListOf<String>()
+
+        val engine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { req ->
+                val url = req.url.toString()
+                when {
+                    req.url.encodedPath.endsWith("/get-file-info") -> {
+                        val trackId = req.url.parameters["trackId"] ?: "0"
+                        requestedTrackIds += trackId
+                        respond(
+                            """{"result":{"downloadInfo":{"trackId":"$trackId","codec":"mp3","url":"https://cdn.example/track-$trackId.mp3"}}}""",
+                            HttpStatusCode.OK,
+                            headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    url == "https://cdn.example/track-603.mp3" -> respond(
+                        content = audioPayload,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(
+                            HttpHeaders.ContentType to listOf("audio/mpeg"),
+                            HttpHeaders.ContentLength to listOf(audioPayload.size.toString()),
+                        ),
+                    )
+                    else -> respond("""{"result":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine)).apply { quality = 1 }
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(account = AccountInfo(uid = uidNum)),
+            offlineWaveStorage = InMemoryOfflineWaveStore(),
+            offlineReactionStorage = InMemoryOfflineReactionStorage(),
+        )
+        try {
+            if (!getPlatform().isAndroid) {
+                OfflineMusicStore.saveTrack(
+                    OfflineTrackMeta(
+                        id = "601",
+                        title = "Track 601",
+                        fileName = "601.mp3",
+                        accountUid = uid,
+                        owners = setOf(OfflineTrackOwner.AutoLikes),
+                        isAutoDownloaded = true,
+                    ),
+                    audioPayload,
+                ).getOrThrow()
+                OfflineMusicStore.saveTrack(
+                    OfflineTrackMeta(
+                        id = "602",
+                        title = "Track 602",
+                        fileName = "602.mp3",
+                        accountUid = uid,
+                        owners = setOf(OfflineTrackOwner.AutoWave),
+                        isAutoDownloaded = true,
+                    ),
+                    audioPayload,
+                ).getOrThrow()
+                store.refreshOfflineDownloads()
+            }
+
+            store.downloadTracks(listOf(sampleTrack("601"), sampleTrack("602"), sampleTrack("603")))
+            runCurrent()
+
+            if (!getPlatform().isAndroid) {
+                assertEquals(listOf("603"), requestedTrackIds)
+                assertTrue(OfflineMusicStore.isDownloaded("603", uid))
+                val byId = OfflineMusicStore.loadIndex(uid).associateBy { it.id }
+                assertEquals(setOf(OfflineTrackOwner.AutoLikes, OfflineTrackOwner.Manual), byId.getValue("601").owners)
+                assertEquals(setOf(OfflineTrackOwner.AutoWave, OfflineTrackOwner.Manual), byId.getValue("602").owners)
+                assertEquals(setOf(OfflineTrackOwner.Manual), byId.getValue("603").owners)
             }
         } finally {
             store.release()

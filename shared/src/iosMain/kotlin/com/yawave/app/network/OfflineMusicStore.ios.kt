@@ -4,6 +4,9 @@ package com.yawave.app.network
 
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import platform.Foundation.NSData
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
@@ -14,10 +17,13 @@ import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSString
 import platform.Foundation.NSURL
 import platform.Foundation.NSUTF8StringEncoding
+import platform.Foundation.NSUUID
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
 import platform.Foundation.stringWithContentsOfFile
 import platform.Foundation.writeToFile
+
+internal actual val offlineIoDispatcher: CoroutineDispatcher = Dispatchers.IO
 
 actual object OfflineMusicStore {
     private const val INDEX_FILE = "index.json"
@@ -179,7 +185,7 @@ actual object OfflineMusicStore {
         val data = if (bytes.isEmpty()) NSData() else bytes.usePinned { pinned ->
             NSData.create(bytes = pinned.addressOf(0), length = bytes.size.toULong())
         }
-        check(data.writeToFile(path, atomically = true)) { "Unable to write offline audio" }
+        check(data.writeToFile(path, atomically = false)) { "Unable to write offline audio" }
         bytes.size.toLong()
     }
 
@@ -193,24 +199,24 @@ actual object OfflineMusicStore {
     }
 
     private fun storeTrack(meta: OfflineTrackMeta, write: (String) -> Long): Result<String> = runCatching {
-        locked {
-            ensureLoaded()
-            val key = OfflineIndexCodec.storageKey(meta.id, meta.accountUid)
-            val previous = metaById[key]
-            val tDir = tracksPath() ?: error("Не удалось открыть директорию офлайн-хранилища")
-            check(ensureDirectory(tDir)) { "Не удалось создать директорию офлайн-хранилища" }
-            val requestedName = OfflineIndexCodec.fileName(meta)
-            var storedName = requestedName
-            var version = 1
-            val fm = NSFileManager.defaultManager
-            while (fm.fileExistsAtPath("$tDir/$storedName")) {
-                storedName = OfflineIndexCodec.replacementFileName(requestedName, meta.savedAtMs, version++)
-            }
-            val target = "$tDir/$storedName"
-            val temporary = "$target.tmp"
-            try {
-                fm.removeItemAtPath(temporary, error = null)
-                val sizeBytes = write(temporary)
+        val tDir = tracksPath() ?: error("Не удалось открыть директорию офлайн-хранилища")
+        check(ensureDirectory(tDir)) { "Не удалось создать директорию офлайн-хранилища" }
+        val requestedName = OfflineIndexCodec.fileName(meta)
+        val fm = NSFileManager.defaultManager
+        val temporary = "$tDir/.stage-${OfflineIndexCodec.sanitizeTrackId(meta.id)}-${meta.savedAtMs}-${NSUUID().UUIDString}.tmp"
+        try {
+            fm.removeItemAtPath(temporary, error = null)
+            val sizeBytes = write(temporary)
+            locked {
+                ensureLoaded()
+                val key = OfflineIndexCodec.storageKey(meta.id, meta.accountUid)
+                val previous = metaById[key]
+                var storedName = requestedName
+                var version = 1
+                while (fm.fileExistsAtPath("$tDir/$storedName")) {
+                    storedName = OfflineIndexCodec.replacementFileName(requestedName, meta.savedAtMs, version++)
+                }
+                val target = "$tDir/$storedName"
                 check(fm.moveItemAtPath(temporary, toPath = target, error = null)) { "Unable to publish offline audio" }
                 metaById[key] = meta.preservingOwners(previous).copy(fileName = storedName, sizeBytes = sizeBytes)
                 if (!persistIndex()) {
@@ -222,9 +228,9 @@ actual object OfflineMusicStore {
                     deleteWhenUnused("$tDir/${previous.fileName}")
                 }
                 target
-            } finally {
-                fm.removeItemAtPath(temporary, error = null)
             }
+        } finally {
+            fm.removeItemAtPath(temporary, error = null)
         }
     }
 
@@ -252,7 +258,32 @@ actual object OfflineMusicStore {
     actual fun addOwner(trackId: String, owner: OfflineTrackOwner, accountUid: String): Boolean = locked {
         ensureLoaded()
         val existing = metaById[OfflineIndexCodec.storageKey(trackId, accountUid)] ?: return@locked false
+        if (owner in existing.owners) return@locked true
         updateTrackMetadataLocked(existing, existing.owners + owner)
+    }
+
+    actual fun addOwnerBatch(trackIds: Set<String>, owner: OfflineTrackOwner, accountUid: String): Boolean {
+        if (trackIds.isEmpty()) return true
+        return locked {
+            ensureLoaded()
+            var changed = false
+            val previousEntries = LinkedHashMap<String, OfflineTrackMeta>()
+            for (trackId in trackIds) {
+                if (trackId.isBlank()) continue
+                val key = OfflineIndexCodec.storageKey(trackId, accountUid)
+                val existing = metaById[key] ?: continue
+                if (owner in existing.owners) continue
+                previousEntries[key] = existing
+                metaById[key] = existing.withOwners(existing.owners + owner)
+                changed = true
+            }
+            if (!changed) return@locked true
+            if (!persistIndex()) {
+                previousEntries.forEach { (key, previous) -> metaById[key] = previous }
+                return@locked false
+            }
+            true
+        }
     }
 
     actual fun removeOwner(trackId: String, owner: OfflineTrackOwner): Boolean = locked {
