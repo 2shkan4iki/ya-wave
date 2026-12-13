@@ -41,6 +41,12 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
         )
         NotificationCenter.default.addObserver(
             self,
+            selector: #selector(handleWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
             selector: #selector(handleAudioInterruption(_:)),
             name: AVAudioSession.interruptionNotification,
             object: AVAudioSession.sharedInstance()
@@ -183,6 +189,13 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
         scheduleBackgroundProcessingFallback()
     }
 
+    @objc private func handleWillEnterForeground() {
+        stopSilentAudioKeepAlive(
+            deactivateSession: !OfflineDownloadBridge.shared.isMusicPlaying,
+            resetFailure: false
+        )
+    }
+
     @objc private func handleAudioInterruption(_ notification: Notification) {
         guard isDownloadActive else { return }
         guard UIApplication.shared.applicationState != .active else { return }
@@ -289,9 +302,10 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
         if resetFailure {
             keepAliveFailedForBatch = false
         }
+        let wasKeepAliveActive = silentKeepAlivePlayer != nil
         silentKeepAlivePlayer?.stop()
         silentKeepAlivePlayer = nil
-        if deactivateSession && !OfflineDownloadBridge.shared.isMusicPlaying {
+        if wasKeepAliveActive && deactivateSession && !OfflineDownloadBridge.shared.isMusicPlaying {
             try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
         }
     }
