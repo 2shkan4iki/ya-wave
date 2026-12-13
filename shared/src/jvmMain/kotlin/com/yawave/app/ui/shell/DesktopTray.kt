@@ -124,12 +124,7 @@ class DesktopTray(private val onShow: () -> Unit, private val onExit: () -> Unit
         init { popup.addSeparator() }
         private val previous = item { store?.prevTrack() }
         private val playPause = item { store?.togglePlayPause() }
-        private val stop = item {
-            store?.let {
-                it.pause()
-                it.seekTo(0f)
-            }
-        }
+        private val stop = item { store?.stopPlayback() }
         private val next = item { store?.nextTrack() }
         init { popup.addSeparator() }
         private val like = item { store?.let { it.state.value.player.currentTrack?.let(it::toggleLike) } }

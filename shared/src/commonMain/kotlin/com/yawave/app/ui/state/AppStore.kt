@@ -1506,6 +1506,29 @@ class AppStore(
         }
     }
 
+    /** Keep the queue ready for Play while releasing the decoder and any local files. */
+    fun stopPlayback() {
+        // Invalidate callbacks before cancellation can deliver a final stream or wave event.
+        playbackGeneration++
+        playbackPauseGeneration++
+        waveGeneration++
+        pendingWaveAdvance = false
+        pendingSeekSec = null
+        streamLoadJob?.cancel()
+        sloplessCheckJob?.cancel()
+        wavePlayJob?.cancel()
+        waveMoreJob?.cancel()
+        stopUnavailablePlayback()
+        _state.update {
+            it.copy(
+                player = it.player.copy(isPlaying = false, positionSec = 0f, formatLabel = ""),
+                wave = it.wave.copy(loading = false),
+            )
+        }
+        lastPlayedAtMs = currentEpochMillis()
+        persistSettingsDebounced()
+    }
+
     fun togglePlayPause() {
         val p = _state.value.player
         val current = p.currentTrack

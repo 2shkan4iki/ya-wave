@@ -19,6 +19,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -117,7 +118,7 @@ class PlayerControlsTest {
         }
     }
 
-    private fun mockStreamApi(dispatcher: CoroutineDispatcher): YaMusicApi {
+    private fun mockStreamApi(dispatcher: CoroutineDispatcher, beforeStream: suspend () -> Unit = {}): YaMusicApi {
         val engine = MockEngine.create {
             this.dispatcher = dispatcher
             addHandler { req ->
@@ -125,6 +126,7 @@ class PlayerControlsTest {
 
                 val body = when {
                     path.endsWith("/get-file-info") -> {
+                        beforeStream()
                         val trackId = req.url.parameters["trackId"] ?: "0"
                         """{"result":{"downloadInfo":{"trackId":"$trackId","codec":"flac-mp4","url":"https://cdn.example/track-$trackId.flac"}}}"""
                     }
@@ -150,6 +152,79 @@ class PlayerControlsTest {
         repeat(50) {
             if (predicate()) return
             withContext(Dispatchers.Default) { delay(10L) }
+        }
+    }
+
+    @Test
+    fun stopReleasesAudioIgnoresLateEventsAndRestartsTheSameTrackFromZero() = runTest {
+        val api = mockStreamApi(StandardTestDispatcher(testScheduler))
+        val fake = FakeAudioPlayer()
+        val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
+        try {
+            val queue = listOf(sampleTrack("31"), sampleTrack("32"), sampleTrack("33"))
+            store.playQueue(queue, 1)
+            runCurrent()
+            assertEquals(1, fake.loadedUrls.size)
+            fake.emitPosition(20f)
+            runCurrent()
+            assertEquals(20f, store.state.value.player.positionSec)
+            val stops = fake.stopCalls
+
+            store.stopPlayback()
+            runCurrent()
+            assertEquals(stops + 1, fake.stopCalls)
+            assertEquals(PlaybackStatus.Idle, fake.state.value.status)
+            assertTrue(fake.seeks.isEmpty())
+            fake.emitEnded()
+            runCurrent()
+            val stopped = store.state.value.player
+            assertFalse(stopped.isPlaying)
+            assertEquals(0f, stopped.positionSec)
+            assertEquals(queue, stopped.queue)
+            assertEquals(1, stopped.index)
+            assertEquals(1, fake.loadedUrls.size)
+
+            store.play()
+            runCurrent()
+            assertTrue(store.state.value.player.isPlaying)
+            assertEquals(0f, store.state.value.player.positionSec)
+            assertEquals(List(2) { "https://cdn.example/track-32.flac" }, fake.loadedUrls)
+        } finally {
+            store.release()
+            api.close()
+        }
+    }
+
+    @Test
+    fun stopWhileResolvingStreamCancelsPendingLoadAndSeek() = runTest {
+        val requested = CompletableDeferred<Unit>()
+        val response = CompletableDeferred<Unit>()
+        val api = mockStreamApi(StandardTestDispatcher(testScheduler)) {
+            requested.complete(Unit)
+            response.await()
+        }
+        val fake = FakeAudioPlayer()
+        val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
+        try {
+            store.playQueue(listOf(sampleTrack("41")))
+            runCurrent()
+            assertTrue(requested.isCompleted)
+            store.seekTo(0.5f)
+            store.stopPlayback()
+            response.complete(Unit)
+            runCurrent()
+            assertTrue(fake.loadedUrls.isEmpty())
+            assertFalse(store.state.value.player.isPlaying)
+            assertEquals(0f, store.state.value.player.positionSec)
+
+            store.play()
+            runCurrent()
+            assertEquals(1, fake.loadedUrls.size)
+            assertTrue(fake.seeks.isEmpty())
+        } finally {
+            response.complete(Unit)
+            store.release()
+            api.close()
         }
     }
 
