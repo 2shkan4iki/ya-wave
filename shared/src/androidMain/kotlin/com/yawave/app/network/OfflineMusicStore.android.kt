@@ -121,6 +121,21 @@ actual object OfflineMusicStore {
         }
     }
 
+    actual fun trackMeta(trackId: String, accountUid: String): OfflineTrackMeta? = synchronized(lock) {
+        ensureLoaded()
+        val key = OfflineIndexCodec.storageKey(trackId, accountUid)
+        val entry = metaById[key] ?: return@synchronized null
+        if (accountUid.isBlank() && !entry.hasManualOwnership) return@synchronized null
+        val file = File(tracksDir(), entry.fileName)
+        if (file.isFile) {
+            entry
+        } else {
+            metaById.remove(key)
+            runCatching { persistIndexLocked() }
+            null
+        }
+    }
+
     actual fun isDownloaded(trackId: String): Boolean = localFilePath(trackId) != null
     actual fun isDownloaded(trackId: String, accountUid: String): Boolean = localFilePath(trackId, accountUid) != null
 

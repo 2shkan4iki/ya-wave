@@ -77,6 +77,11 @@ actual object LocalAudioReplacements {
         }
     }
 
+    actual fun readLocalAudioBytes(path: String): ByteArray? {
+        if (path.isBlank()) return null
+        return runCatching { Files.readAllBytes(Path.of(path)) }.getOrNull()
+    }
+
     actual fun hasLocalAudio(trackId: String): Boolean = localAudioPath(trackId) != null
 
     actual fun hasAnyLocalReplacements(): Boolean = hasAnyLocalReplacementsIn(baseDir())

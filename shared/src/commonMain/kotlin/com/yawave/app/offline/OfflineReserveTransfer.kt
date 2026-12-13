@@ -3,6 +3,7 @@ package com.yawave.app.offline
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.FckCensorService
+import com.yawave.app.network.LocalAudioReplacements
 import com.yawave.app.network.OfflineIndexCodec
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
@@ -34,6 +35,30 @@ internal interface OfflineReserveStagingFile {
 
 internal expect suspend fun createOfflineReserveStagingFile(): OfflineReserveStagingFile
 
+private val RECOGNIZED_RESERVE_EXTENSIONS = setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus")
+
+private fun detectReserveAudioExtension(
+    magicPrefix: ByteArray,
+    formatLabel: String,
+    sourcePathOrUrl: String? = null,
+): String {
+    com.yawave.app.audio.detectAudioFormatFromMagic(magicPrefix)?.extension?.let { return it }
+    val pathExt = sourcePathOrUrl
+        ?.substringBefore('?')
+        ?.substringBefore('#')
+        ?.replace('\\', '/')
+        ?.substringAfterLast('/')
+        ?.substringAfterLast('.', missingDelimiterValue = "")
+        ?.lowercase()
+        ?.takeIf { it in RECOGNIZED_RESERVE_EXTENSIONS }
+    if (pathExt != null) return pathExt
+    return when {
+        formatLabel.contains("flac", true) -> "flac"
+        formatLabel.contains("aac", true) || formatLabel.contains("m4a", true) -> "m4a"
+        else -> "mp3"
+    }
+}
+
 /** Streams one complete audio file to staging with bounded memory; publication is coordinator-owned. */
 internal suspend fun downloadOfflineReserveTrack(
     api: YaMusicApi,
@@ -45,25 +70,32 @@ internal suspend fun downloadOfflineReserveTrack(
     onProgress: (Float) -> Unit,
     stagingFile: suspend () -> OfflineReserveStagingFile = ::createOfflineReserveStagingFile,
     canContinue: () -> Boolean = { true },
+    uncensoredTracks: Boolean = FckCensorService.enabled,
 ): OfflineReserveDownload {
     if (!canContinue()) throw CancellationException("Automatic download policy changed")
     check(!api.offlineMode) { "Offline mode" }
 
-    val uncensoredUrls = if (FckCensorService.enabled) {
-        runCatching { FckCensorService.ensureLoaded(api.client) }
+    if (uncensoredTracks) {
+        runCatching { FckCensorService.ensureLoaded(api.client, force = true) }
             .onFailure { if (it is CancellationException) throw it }
-        FckCensorService.replacementUrls(track.id).filter {
-            it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true)
-        }
-    } else {
-        emptyList()
     }
+    val localPath = FckCensorService.localReplacementPath(track.id, allowWhenDisabled = uncensoredTracks)
+    val localBytes = localPath?.let(LocalAudioReplacements::readLocalAudioBytes)?.takeIf { it.isNotEmpty() }
 
-    val (candidateUrls, formatLabel) = if (uncensoredUrls.isNotEmpty()) {
-        uncensoredUrls to "UNCENSORED"
+    val (candidateUrls, formatLabel) = if (localBytes != null) {
+        emptyList<String>() to "LOCAL"
     } else {
-        val stream = api.streamUrl(track.id).getOrThrow()
-        listOf(stream.url) to stream.format
+        val uncensoredUrls = if (uncensoredTracks) {
+            FckCensorService.remoteReplacementUrls(track.id, allowWhenDisabled = true)
+        } else {
+            emptyList()
+        }
+        if (uncensoredUrls.isNotEmpty()) {
+            uncensoredUrls to "UNCENSORED"
+        } else {
+            val stream = api.streamUrl(track.id).getOrThrow()
+            listOf(stream.url) to stream.format
+        }
     }
 
     currentCoroutineContext().ensureActive()
@@ -71,6 +103,29 @@ internal suspend fun downloadOfflineReserveTrack(
     var succeeded = false
     try {
         currentCoroutineContext().ensureActive()
+        if (localBytes != null) {
+            val chunkSize = 32 * 1024
+            val buffer = ByteArray(minOf(chunkSize, localBytes.size))
+            var offset = 0
+            while (offset < localBytes.size) {
+                currentCoroutineContext().ensureActive()
+                if (!canContinue()) throw CancellationException("Automatic download policy changed")
+                val length = minOf(chunkSize, localBytes.size - offset)
+                localBytes.copyInto(buffer, startIndex = offset, endIndex = offset + length)
+                file.append(buffer, length)
+                offset += length
+            }
+            onProgress(1f)
+            file.close()
+            val extension = detectReserveAudioExtension(localBytes, "LOCAL", localPath)
+            val metadata = OfflineTrackMeta.fromTrack(
+                track, "${OfflineIndexCodec.sanitizeTrackId(track.id)}.$extension", "LOCAL", localBytes.size.toLong(), currentEpochMillis(),
+                isAutoDownloaded = true,
+            ).copy(accountUid = uid, owners = setOf(owner))
+            succeeded = true
+            return OfflineReserveDownload(metadata, file.path)
+        }
+
         var size = 0L
         var expectedTotalLength = -1L
         val prefix = mutableListOf<Byte>()
@@ -228,11 +283,7 @@ internal suspend fun downloadOfflineReserveTrack(
         }
 
         file.close()
-        val extension = com.yawave.app.audio.detectAudioFormatFromMagic(prefix.toByteArray())?.extension ?: when {
-            formatLabel.contains("flac", true) -> "flac"
-            formatLabel.contains("aac", true) || formatLabel.contains("m4a", true) -> "m4a"
-            else -> "mp3"
-        }
+        val extension = detectReserveAudioExtension(prefix.toByteArray(), formatLabel, candidateUrls.firstOrNull())
         val metadata = OfflineTrackMeta.fromTrack(
             track, "${OfflineIndexCodec.sanitizeTrackId(track.id)}.$extension", formatLabel, size, currentEpochMillis(),
             isAutoDownloaded = true,

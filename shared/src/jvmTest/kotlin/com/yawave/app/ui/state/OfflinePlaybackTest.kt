@@ -3,10 +3,16 @@ package com.yawave.app.ui.state
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.network.FckCensorService
+import com.yawave.app.network.LocalAudioReplacements
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.model.AccountInfo
+import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Track
+import com.yawave.app.offline.InMemoryOfflineWaveStore
+import com.yawave.app.offline.reactions.InMemoryOfflineReactionStorage
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -25,6 +31,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
@@ -235,6 +242,201 @@ class OfflinePlaybackTest {
         } finally {
             store.release()
             OfflineMusicStore.removeTrack(track.id)
+            api.close()
+        }
+    }
+
+    @Test
+    fun localReplacementDownloadsDirectlyAndIsNotShadowedInOfflineMode() = runTest {
+        val uidNum = 500_111L
+        val uid = uidNum.toString()
+        val track = Track(id = "local-dl-${UUID.randomUUID()}", title = "Local Track", artists = "Artist")
+        val localBytes = byteArrayOf(0x49, 0x44, 0x33, 0x03, 0x77, 0x66, 0x55)
+        val cachedYandexBytes = byteArrayOf(0x49, 0x44, 0x33, 0x03, 0x11, 0x22, 0x33)
+        val srcFile = Files.createTempFile("yawave-local-test-", ".mp3")
+        Files.write(srcFile, localBytes)
+
+        val requestedUrls = mutableListOf<String>()
+        val engine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { req ->
+                requestedUrls += req.url.toString()
+                respond("{}", HttpStatusCode.ServiceUnavailable)
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine))
+        val player = RecordingPlayer()
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(account = AccountInfo(uid = uidNum)),
+            audioPlayer = player,
+            offlineWaveStorage = InMemoryOfflineWaveStore(),
+            offlineReactionStorage = InMemoryOfflineReactionStorage(),
+        )
+        try {
+            val localPath = LocalAudioReplacements.replaceTrackAudio(track.id, srcFile.toString()).getOrThrow()
+            FckCensorService.enabled = true
+            FckCensorService.setCatalogForTest(
+                FckCensorService.Catalog(
+                    remoteAudio = mapOf(
+                        track.id to "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/tracks/${track.id}.mp3",
+                    ),
+                ),
+            )
+            // remoteReplacementUrls still returns remote mirrors even when local replacement exists.
+            assertTrue(FckCensorService.remoteReplacementUrls(track.id).isNotEmpty())
+
+            // Even if a cached offline file exists, offlineMode playback must prioritize the local replacement.
+            OfflineMusicStore.saveTrack(
+                OfflineTrackMeta.fromTrack(track, "${track.id}.mp3", "MP3", cachedYandexBytes.size.toLong(), 1L)
+                    .copy(accountUid = uid),
+                cachedYandexBytes,
+            ).getOrThrow()
+            store.setOfflineMode(true)
+            store.playQueue(listOf(track))
+            runCurrent()
+            assertEquals(localPath, player.loadedUrls.last())
+            assertEquals("LOCAL", store.state.value.player.formatLabel)
+
+            // Download with local replacement saves local bytes as LOCAL without hitting network for audio.
+            OfflineMusicStore.removeTrack(track.id, uid)
+            store.setOfflineMode(false)
+            store.setUncensoredTracks(true)
+            requestedUrls.clear()
+            store.downloadTrack(track)
+            runCurrent()
+
+            assertTrue(OfflineMusicStore.isDownloaded(track.id, uid))
+            val savedMeta = OfflineMusicStore.trackMeta(track.id, uid)
+            assertEquals("LOCAL", savedMeta?.formatLabel)
+            assertContentEquals(localBytes, Files.readAllBytes(Paths.get(OfflineMusicStore.localFilePath(track.id, uid)!!)))
+            assertTrue(requestedUrls.none { it.contains("get-file-info") || it.contains("censor.kajitsy.xyz/tracks") })
+        } finally {
+            store.release()
+            FckCensorService.enabled = false
+            FckCensorService.resetCacheForTest()
+            LocalAudioReplacements.removeLocalAudio(track.id)
+            OfflineMusicStore.clearAccount(uid)
+            Files.deleteIfExists(srcFile)
+            api.close()
+        }
+    }
+
+    @Test
+    fun togglingUncensoredTracksSkipsMismatchedOfflineCacheOnlineWhileKeepingOfflinePlayback() = runTest {
+        val uidNum = 500_222L
+        val uid = uidNum.toString()
+        val uncensoredCachedTrack = Track(id = "toggle-unc-${UUID.randomUUID()}", title = "Unc Cached", artists = "Artist")
+        val censoredCachedTrack = Track(id = "toggle-cen-${UUID.randomUUID()}", title = "Cen Cached", artists = "Artist")
+        val plainOfflineTrack = Track(id = "toggle-plain-${UUID.randomUUID()}", title = "Plain Offline", artists = "Artist")
+        val dummyBytes = byteArrayOf(0x49, 0x44, 0x33, 0x03)
+
+        var failYandexStream = false
+        val engine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { req ->
+                val path = req.url.encodedPath
+                when {
+                    path == "/get-file-info" -> {
+                        if (failYandexStream) {
+                            respond("unavailable", HttpStatusCode.NotFound)
+                        } else {
+                            val id = req.url.parameters["trackId"]
+                            respond(
+                                """{"result":{"downloadInfo":{"trackId":"$id","codec":"mp3","url":"https://cdn.example/yandex-$id.mp3"}}}""",
+                                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                        }
+                    }
+                    else -> respond("""{"result":{}}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine))
+        val player = RecordingPlayer()
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(account = AccountInfo(uid = uidNum)),
+            audioPlayer = player,
+            offlineWaveStorage = InMemoryOfflineWaveStore(),
+            offlineReactionStorage = InMemoryOfflineReactionStorage(),
+        )
+        try {
+            FckCensorService.setCatalogForTest(
+                FckCensorService.Catalog(
+                    remoteAudio = mapOf(
+                        censoredCachedTrack.id to "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/tracks/${censoredCachedTrack.id}.mp3",
+                    ),
+                ),
+                useMirror = true,
+            )
+            OfflineMusicStore.saveTrack(
+                OfflineTrackMeta.fromTrack(uncensoredCachedTrack, "${uncensoredCachedTrack.id}.mp3", "UNCENSORED", 4L, 1L)
+                    .copy(accountUid = uid),
+                dummyBytes,
+            ).getOrThrow()
+            OfflineMusicStore.saveTrack(
+                OfflineTrackMeta.fromTrack(censoredCachedTrack, "${censoredCachedTrack.id}.mp3", "MP3", 4L, 1L)
+                    .copy(accountUid = uid),
+                dummyBytes,
+            ).getOrThrow()
+            OfflineMusicStore.saveTrack(
+                OfflineTrackMeta.fromTrack(plainOfflineTrack, "${plainOfflineTrack.id}.mp3", "MP3", 4L, 1L)
+                    .copy(accountUid = uid),
+                dummyBytes,
+            ).getOrThrow()
+
+            // 1. uncensoredTracks = false online: cached UNCENSORED track is skipped -> Yandex stream plays.
+            store.setUncensoredTracks(false)
+            store.playQueue(listOf(uncensoredCachedTrack))
+            runCurrent()
+            assertEquals("https://cdn.example/yandex-${uncensoredCachedTrack.id}.mp3", player.loadedUrls.last())
+            assertEquals("MP3 HQ", store.state.value.player.formatLabel)
+
+            // If Yandex stream fails while online & uncensoredTracks = false, do NOT fall back to cached UNCENSORED file.
+            failYandexStream = true
+            val loadsBeforeFailure = player.loadedUrls.size
+            store.playQueue(listOf(uncensoredCachedTrack))
+            advanceTimeBy(11_000L)
+            runCurrent()
+            assertEquals(loadsBeforeFailure, player.loadedUrls.size)
+            assertFalse(store.state.value.player.isPlaying)
+            failYandexStream = false
+
+            // In offlineMode, cached UNCENSORED track STILL plays.
+            store.setOfflineMode(true)
+            store.playQueue(listOf(uncensoredCachedTrack))
+            runCurrent()
+            assertEquals(OfflineMusicStore.localFilePath(uncensoredCachedTrack.id, uid), player.loadedUrls.last())
+            assertEquals("OFFLINE", store.state.value.player.formatLabel)
+
+            // 2. uncensoredTracks = true online: cached MP3 track with FckCensorData replacement is skipped -> uncensored stream plays.
+            store.setOfflineMode(false)
+            store.setUncensoredTracks(true)
+            store.playQueue(listOf(censoredCachedTrack))
+            runCurrent()
+            assertEquals("https://censor.kajitsy.xyz/tracks/${censoredCachedTrack.id}.mp3", player.loadedUrls.last())
+            assertEquals("UNCENSORED", store.state.value.player.formatLabel)
+
+            // Cached MP3 track WITHOUT FckCensorData replacement STILL plays offline-first when uncensoredTracks = true.
+            store.playQueue(listOf(plainOfflineTrack))
+            runCurrent()
+            assertEquals(OfflineMusicStore.localFilePath(plainOfflineTrack.id, uid), player.loadedUrls.last())
+            assertEquals("OFFLINE", store.state.value.player.formatLabel)
+
+            // In offlineMode, cached MP3 track with replacement STILL plays.
+            store.setOfflineMode(true)
+            store.playQueue(listOf(censoredCachedTrack))
+            runCurrent()
+            assertEquals(OfflineMusicStore.localFilePath(censoredCachedTrack.id, uid), player.loadedUrls.last())
+            assertEquals("OFFLINE", store.state.value.player.formatLabel)
+        } finally {
+            store.release()
+            FckCensorService.enabled = false
+            FckCensorService.resetCacheForTest()
+            OfflineMusicStore.clearAccount(uid)
             api.close()
         }
     }

@@ -412,4 +412,31 @@ class FckCensorAlbumAndAudioSniffTest {
         assertTrue(fallbackUrls[0].startsWith("https://censor.kajitsy.xyz/lrclib/get"))
         assertTrue(fallbackUrls[1].startsWith("https://lrclib.net/api/get"))
     }
+
+    @Test
+    fun remoteReplacementUrlsIgnoreLocalOverridesAndRespectAllowWhenDisabled() {
+        FckCensorService.enabled = false
+        FckCensorService.setCatalogForTest(
+            FckCensorService.Catalog(
+                remoteAudio = mapOf(
+                    "101" to "https://raw.githubusercontent.com/Kajitsy/FckCensorData/refs/heads/main/tracks/101.mp3",
+                ),
+                tracks = mapOf(
+                    "102" to FckCensorService.TrackOverride(audioSourceId = "101"),
+                ),
+            ),
+            useMirror = true,
+        )
+
+        assertTrue(FckCensorService.remoteReplacementUrls("101").isEmpty())
+        assertFalse(FckCensorService.hasRemoteAudio("101"))
+
+        val direct = FckCensorService.remoteReplacementUrls("101", allowWhenDisabled = true)
+        assertEquals("https://censor.kajitsy.xyz/tracks/101.mp3", direct.firstOrNull())
+        assertTrue(FckCensorService.hasRemoteAudio("101", allowWhenDisabled = true))
+
+        val aliased = FckCensorService.remoteReplacementUrls("102", allowWhenDisabled = true)
+        assertEquals(direct, aliased)
+        assertTrue(FckCensorService.hasRemoteAudio("102", allowWhenDisabled = true))
+    }
 }

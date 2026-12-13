@@ -11,6 +11,7 @@ data class LocalZipStats(
  */
 expect object LocalAudioReplacements {
     fun localAudioPath(trackId: String): String?
+    fun readLocalAudioBytes(path: String): ByteArray?
     fun hasLocalAudio(trackId: String): Boolean
     fun hasAnyLocalReplacements(): Boolean
     fun replaceTrackAudio(trackId: String, sourcePath: String): Result<String>

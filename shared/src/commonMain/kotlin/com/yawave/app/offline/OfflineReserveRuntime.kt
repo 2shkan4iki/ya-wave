@@ -1,6 +1,7 @@
 package com.yawave.app.offline
 
 import com.yawave.app.network.DownloadSpeedLimiter
+import com.yawave.app.network.FckCensorService
 import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
@@ -38,6 +39,7 @@ class OfflineReserveRuntime(
     downloader: (suspend (Track, OfflineTrackOwner) -> OfflineReserveDownload)? = null,
     @Suppress("UNUSED_PARAMETER")
     isManualDownloadActive: () -> Boolean = { false },
+    uncensoredTracks: () -> Boolean = { FckCensorService.enabled },
 ) {
     @Volatile private var closed = false
     private val ioDispatcher: CoroutineDispatcher =
@@ -60,6 +62,7 @@ class OfflineReserveRuntime(
         downloader = downloader ?: { track, owner ->
             downloadOfflineReserveTrack(api, uid, track, owner, speedLimitKbps, downloadSpeedLimiter,
                 onProgress = { fraction -> progress(track, fraction) },
+                uncensoredTracks = uncensoredTracks(),
             )
         },
     )

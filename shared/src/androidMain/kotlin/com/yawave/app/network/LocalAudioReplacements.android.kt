@@ -2,6 +2,7 @@ package com.yawave.app.network
 
 actual object LocalAudioReplacements {
     actual fun localAudioPath(trackId: String): String? = null
+    actual fun readLocalAudioBytes(path: String): ByteArray? = null
     actual fun hasLocalAudio(trackId: String): Boolean = false
     actual fun hasAnyLocalReplacements(): Boolean = false
     actual fun replaceTrackAudio(trackId: String, sourcePath: String): Result<String> =

@@ -106,14 +106,14 @@ object FckCensorService {
     fun isMirrorPreferred(): Boolean =
         mirrorAvailable && currentEpochMillis() >= mirrorCooldownUntilMs
 
-    suspend fun ensureLoaded(client: HttpClient = plainClient) {
-        if (!enabled || HttpClientFactory.offlineMode) return
+    suspend fun ensureLoaded(client: HttpClient = plainClient, force: Boolean = false) {
+        if ((!enabled && !force) || HttpClientFactory.offlineMode) return
         val now = currentEpochMillis()
         if (lastLoadedAtMs > 0L && now - lastLoadedAtMs < REFRESH_INTERVAL_MS) return
         if (lastErrorAtMs > 0L && now - lastErrorAtMs < ERROR_COOLDOWN_MS) return
 
         mutex.withLock {
-            if (!enabled || HttpClientFactory.offlineMode) return
+            if ((!enabled && !force) || HttpClientFactory.offlineMode) return
             val now2 = currentEpochMillis()
             if (lastLoadedAtMs > 0L && now2 - lastLoadedAtMs < REFRESH_INTERVAL_MS) return
             if (lastErrorAtMs > 0L && now2 - lastErrorAtMs < ERROR_COOLDOWN_MS) return
@@ -171,20 +171,36 @@ object FckCensorService {
         }
     }
 
-    fun replacementUrls(trackId: String): List<String> {
-        LocalAudioReplacements.localAudioPath(trackId)?.let { return listOf(it) }
-        if (!enabled) return emptyList()
+    fun localReplacementPath(trackId: String, allowWhenDisabled: Boolean = false): String? {
+        LocalAudioReplacements.localAudioPath(trackId)?.let { return it }
+        if (!enabled && !allowWhenDisabled) return null
+        val srcId = catalog.tracks[trackId]?.audioSourceId
+        if (!srcId.isNullOrBlank() && srcId != trackId) {
+            LocalAudioReplacements.localAudioPath(srcId)?.let { return it }
+        }
+        return null
+    }
+
+    fun remoteReplacementUrls(trackId: String, allowWhenDisabled: Boolean = false): List<String> {
+        if (!enabled && !allowWhenDisabled) return emptyList()
         val cat = catalog
         val remote = cat.remoteAudio[trackId] ?: run {
             val srcId = cat.tracks[trackId]?.audioSourceId
             if (!srcId.isNullOrBlank() && srcId != trackId) {
-                LocalAudioReplacements.localAudioPath(srcId)?.let { return listOf(it) }
                 cat.remoteAudio[srcId]
             } else {
                 null
             }
         }
         return remote?.let(::candidateUrlsForRemote).orEmpty()
+    }
+
+    fun hasRemoteAudio(trackId: String, allowWhenDisabled: Boolean = false): Boolean =
+        remoteReplacementUrls(trackId, allowWhenDisabled).isNotEmpty()
+
+    fun replacementUrls(trackId: String): List<String> {
+        localReplacementPath(trackId)?.let { return listOf(it) }
+        return remoteReplacementUrls(trackId)
     }
 
     fun replacementUrl(trackId: String): String? =

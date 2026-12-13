@@ -623,6 +623,7 @@ expect object OfflineMusicStore {
     fun bindLegacy(accountUid: String): Boolean
     fun localFilePath(trackId: String): String?
     fun localFilePath(trackId: String, accountUid: String): String?
+    fun trackMeta(trackId: String, accountUid: String = ""): OfflineTrackMeta?
     /** Retains the audio file until releaseTrack is called, including during cache eviction. */
     fun acquireTrack(trackId: String): String?
     fun acquireTrack(trackId: String, accountUid: String): String?
