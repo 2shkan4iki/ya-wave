@@ -1,0 +1,16 @@
+YaWave for Windows includes the unmodified FFmpeg 9.0.1 Essentials x64 executable.
+Copyright (c) 2000-2026 the FFmpeg developers.
+
+FFmpeg runs as a separate program and is distributed under the GNU General Public
+License version 3. See COPYING.GPLv3 in this directory for the license text.
+
+FFmpeg project and corresponding release source code
+https://ffmpeg.org/
+https://ffmpeg.org/releases/ffmpeg-9.0.1.tar.xz
+
+Windows build by Gyan Doshi
+https://www.gyan.dev/ffmpeg/builds/
+Run ffmpeg.exe -buildconf to display the build configuration.
+
+Binary supplied by JAVE2 in ws.schild:jave-nativebin-win64:4.2.0
+https://github.com/a-schild/jave2

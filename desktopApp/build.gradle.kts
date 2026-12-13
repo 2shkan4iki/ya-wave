@@ -2,6 +2,8 @@ import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.security.MessageDigest
+import java.util.HexFormat
 
 plugins {
     alias(libs.plugins.kotlinJvm)
@@ -9,13 +11,40 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
+// Keep the Windows decoder out of the JVM classpath and other platforms' distributions.
+val windowsFfmpeg by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
 dependencies {
     implementation(project(":shared"))
+    windowsFfmpeg(libs.jave.nativebin.win64)
 
     implementation(libs.compose.ui)
     implementation(libs.kotlinx.coroutinesSwing)
 
     implementation(libs.compose.uiToolingPreview)
+}
+
+val prepareWindowsFfmpeg by tasks.registering(Sync::class) {
+    into(layout.buildDirectory.dir("generated/windowsAppResources"))
+    from(zipTree(windowsFfmpeg.elements.map { it.single().asFile })) {
+        include("ws/schild/jave/nativebin/ffmpeg-amd64.exe")
+        includeEmptyDirs = false
+        eachFile { path = "windows/ffmpeg/ffmpeg.exe" }
+    }
+    from(rootProject.layout.projectDirectory.dir("packaging/windows/ffmpeg")) {
+        into("windows/ffmpeg")
+    }
+    doLast {
+        val executable = (this as Sync).destinationDir.resolve("windows/ffmpeg/ffmpeg.exe")
+        val digest = MessageDigest.getInstance("SHA-256")
+        executable.forEachBlock { bytes, size -> digest.update(bytes, 0, size) }
+        check(HexFormat.of().formatHex(digest.digest()) == "72a489eccd008c2ec2c0a5856c5c75bc3d8bbfa90166c4566865c246445e6aa3") {
+            "Unexpected SHA-256 for the Windows FFmpeg executable"
+        }
+    }
 }
 
 val rawAppVersion: String =
@@ -54,6 +83,9 @@ compose.desktop {
         }
 
         nativeDistributions {
+            if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+                appResourcesRootDir.set(layout.dir(prepareWindowsFfmpeg.map { it.destinationDir }))
+            }
             targetFormats(
                 TargetFormat.Deb,
                 TargetFormat.Rpm,
