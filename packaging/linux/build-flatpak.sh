@@ -88,6 +88,7 @@ finish-args:
   - --socket=pulseaudio
   - --device=dri
   - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
   - --own-name=org.mpris.MediaPlayer2.YaWave
   - --filesystem=xdg-music
   - --filesystem=xdg-download

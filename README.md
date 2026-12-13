@@ -25,6 +25,8 @@ By default, closing the window hides YaWave in the system tray and keeps music p
 
 To quit when you close the window, turn off **Settings → Keep running in the background**. Closing the window also quits YaWave if the system tray is unavailable.
 
+On Linux with Hyprland and Waybar, add `"tray"` to Waybar’s `modules-right` list and reload the panel. The icon appears automatically even if Waybar starts after YaWave. If the tray disappears while YaWave is hidden, the window reopens.
+
 ## Tech stack
 
 - Kotlin 2.4, Compose Multiplatform 1.13
