@@ -337,21 +337,13 @@ fun TrackRow(
                 modifier = Modifier.size(28.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    YaIcon(
-                        icon = YaIconId.DownloadSmall,
-                        size = 14.dp,
-                        tint = colors.controlsColorPrimaryDefaultEnabled,
-                        contentDescription = strings.offlineDownloaded,
-                        modifier = Modifier.offset(y = (-0.5).dp),
-                    )
-                }
+                YaIcon(
+                    icon = YaIconId.DownloadSmall,
+                    size = 14.dp,
+                    tint = colors.controlsColorPrimaryDefaultEnabled,
+                    contentDescription = strings.offlineDownloaded,
+                    modifier = Modifier.offset(y = (-0.5).dp),
+                )
             }
         }
 
