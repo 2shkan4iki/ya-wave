@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
 import kotlinx.coroutines.flow.StateFlow
 
@@ -23,6 +24,8 @@ internal actual fun PlatformMediaControlsEffect(
     onAction: (SystemMediaAction, SystemMediaSource) -> Unit,
     onSeekToSec: (Float) -> Unit,
     onToggleLike: () -> Unit,
+    onSetShuffle: (Boolean) -> Unit,
+    onSetRepeatMode: (RepeatMode) -> Unit,
     stateFlow: StateFlow<AppUiState>?,
     api: YaMusicApi?,
 ) {

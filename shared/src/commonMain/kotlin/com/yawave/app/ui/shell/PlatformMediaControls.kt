@@ -82,6 +82,8 @@ internal data class PlatformMediaMetadata(
     val canGoNext: Boolean,
     val canGoPrevious: Boolean,
     val isLiked: Boolean = false,
+    val isShuffled: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.Off,
 )
 
 internal data class ArtworkAspectFillRect(
@@ -154,6 +156,8 @@ internal fun buildPlatformMediaMetadata(
         canGoNext = canGoNext,
         canGoPrevious = canGoPrevious,
         isLiked = isLiked,
+        isShuffled = player.shuffle,
+        repeatMode = player.repeatMode,
     )
 }
 
@@ -176,6 +180,8 @@ internal class NowPlayingSyncTracker(
         val canGoNext: Boolean,
         val canGoPrevious: Boolean,
         val isLiked: Boolean,
+        val isShuffled: Boolean = false,
+        val repeatMode: RepeatMode = RepeatMode.Off,
     )
 
     private var lastKey: PublishKey? = null
@@ -201,18 +207,7 @@ internal class NowPlayingSyncTracker(
 
         hasPublishedNull = false
         val nowMs = clockMs()
-        val key = PublishKey(
-            trackId = metadata.trackId,
-            title = metadata.title,
-            artists = metadata.artists,
-            album = metadata.album,
-            coverUrl = metadata.coverUrl,
-            durationMs = metadata.durationMs,
-            isPlaying = metadata.isPlaying,
-            canGoNext = metadata.canGoNext,
-            canGoPrevious = metadata.canGoPrevious,
-            isLiked = metadata.isLiked,
-        )
+        val key = metadata.toPublishKey()
 
         if (key != lastKey) {
             lastKey = key
@@ -242,18 +237,7 @@ internal class NowPlayingSyncTracker(
             forceNextSync = false
             hasPublishedNull = true
         } else {
-            lastKey = PublishKey(
-                trackId = metadata.trackId,
-                title = metadata.title,
-                artists = metadata.artists,
-                album = metadata.album,
-                coverUrl = metadata.coverUrl,
-                durationMs = metadata.durationMs,
-                isPlaying = metadata.isPlaying,
-                canGoNext = metadata.canGoNext,
-                canGoPrevious = metadata.canGoPrevious,
-                isLiked = metadata.isLiked,
-            )
+            lastKey = metadata.toPublishKey()
             lastPositionMs = metadata.positionMs
             lastMarkMs = clockMs()
             wasPlaying = metadata.isPlaying
@@ -270,6 +254,22 @@ internal class NowPlayingSyncTracker(
     }
 }
 
+internal fun PlatformMediaMetadata.toPublishKey(): NowPlayingSyncTracker.PublishKey =
+    NowPlayingSyncTracker.PublishKey(
+        trackId = trackId,
+        title = title,
+        artists = artists,
+        album = album,
+        coverUrl = coverUrl,
+        durationMs = durationMs,
+        isPlaying = isPlaying,
+        canGoNext = canGoNext,
+        canGoPrevious = canGoPrevious,
+        isLiked = isLiked,
+        isShuffled = isShuffled,
+        repeatMode = repeatMode,
+    )
+
 /**
  * System media controls and OS global media key bindings.
  */
@@ -279,6 +279,8 @@ internal expect fun PlatformMediaControlsEffect(
     onAction: (SystemMediaAction, SystemMediaSource) -> Unit,
     onSeekToSec: (Float) -> Unit = {},
     onToggleLike: () -> Unit = {},
+    onSetShuffle: (Boolean) -> Unit = {},
+    onSetRepeatMode: (RepeatMode) -> Unit = {},
     stateFlow: StateFlow<AppUiState>? = null,
     api: YaMusicApi? = null,
 )

@@ -10,6 +10,7 @@ import com.yawave.app.network.ClipsApi
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
@@ -55,6 +56,8 @@ internal actual fun PlatformMediaControlsEffect(
     onAction: (SystemMediaAction, SystemMediaSource) -> Unit,
     onSeekToSec: (Float) -> Unit,
     onToggleLike: () -> Unit,
+    onSetShuffle: (Boolean) -> Unit,
+    onSetRepeatMode: (RepeatMode) -> Unit,
     stateFlow: StateFlow<AppUiState>?,
     api: YaMusicApi?,
 ) {

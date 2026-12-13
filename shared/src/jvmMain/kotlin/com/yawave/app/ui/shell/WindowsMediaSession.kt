@@ -7,10 +7,12 @@ import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.WString
+import com.sun.jna.ptr.ByteByReference
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.LongByReference
 import com.sun.jna.ptr.PointerByReference
 import com.sun.jna.win32.StdCallLibrary
+import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -90,6 +92,19 @@ internal fun mapSmtcButtonToAction(buttonCode: Int): SystemMediaAction? = when (
     else -> null
 }
 
+internal fun mapRepeatModeToSmtcAutoRepeatMode(repeatMode: RepeatMode): Int = when (repeatMode) {
+    RepeatMode.Off -> SMTC_AUTO_REPEAT_NONE
+    RepeatMode.One -> SMTC_AUTO_REPEAT_TRACK
+    RepeatMode.All -> SMTC_AUTO_REPEAT_LIST
+}
+
+internal fun mapSmtcAutoRepeatModeToRepeatMode(modeCode: Int): RepeatMode? = when (modeCode) {
+    SMTC_AUTO_REPEAT_NONE -> RepeatMode.Off
+    SMTC_AUTO_REPEAT_TRACK -> RepeatMode.One
+    SMTC_AUTO_REPEAT_LIST -> RepeatMode.All
+    else -> null
+}
+
 /**
  * Coordinates timeline pushes for Windows SMTC: suppresses 250ms tick spam while catching
  * seek jumps (> [driftThresholdMs]), forced syncs, and periodic refreshes during playback.
@@ -137,19 +152,6 @@ internal class SmtcTimelineSyncCoordinator(
             return false
         }
     }
-
-    private fun PlatformMediaMetadata.toPublishKey() = NowPlayingSyncTracker.PublishKey(
-        trackId = trackId,
-        title = title,
-        artists = artists,
-        album = album,
-        coverUrl = coverUrl,
-        durationMs = durationMs,
-        isPlaying = isPlaying,
-        canGoNext = canGoNext,
-        canGoPrevious = canGoPrevious,
-        isLiked = isLiked,
-    )
 }
 
 internal interface SmtcCombase : StdCallLibrary {
@@ -258,6 +260,8 @@ internal class WinMsg : Structure() {
 internal data class WindowsMediaCallbacks(
     val onAction: (SystemMediaAction) -> Unit,
     val onSeekToSec: (Float) -> Unit,
+    val onSetShuffle: (Boolean) -> Unit = {},
+    val onSetRepeatMode: (RepeatMode) -> Unit = {},
 )
 
 /**
@@ -506,6 +510,14 @@ private class StaSmtcSession(
     private var seekToken: Long = 0L
     private var hasSeekToken: Boolean = false
 
+    private var shuffleHandler: ComTypedEventHandler? = null
+    private var shuffleToken: Long = 0L
+    private var hasShuffleToken: Boolean = false
+
+    private var autoRepeatHandler: ComTypedEventHandler? = null
+    private var autoRepeatToken: Long = 0L
+    private var hasAutoRepeatToken: Boolean = false
+
     private var shutdownDone = false
 
     fun initialize(): Boolean {
@@ -556,6 +568,36 @@ private class StaSmtcSession(
                 seekToken = posTokenRef.value
                 hasSeekToken = true
             }
+
+            val shufHandler = ComTypedEventHandler(IID_TYPED_EVENT_HANDLER_SHUFFLE_ENABLED_CHANGE) { _, args ->
+                if (closed.get() || args == null) return@ComTypedEventHandler
+                val shuffleRef = ByteByReference()
+                if (vtableCall(args, SHUFFLE_EVENT_ARGS_GET_REQUESTED_SHUFFLE, shuffleRef) >= 0) {
+                    val requested = shuffleRef.value.toInt() != 0
+                    dispatch { callbacks.onSetShuffle(requested) }
+                }
+            }
+            val shufTokenRef = LongByReference()
+            if (vtableCall(s2, SMTC2_ADD_SHUFFLE_ENABLED_CHANGE_REQUESTED, shufHandler.comPtr, shufTokenRef) >= 0) {
+                shuffleHandler = shufHandler
+                shuffleToken = shufTokenRef.value
+                hasShuffleToken = true
+            }
+
+            val repeatHandler = ComTypedEventHandler(IID_TYPED_EVENT_HANDLER_AUTO_REPEAT_MODE_CHANGE) { _, args ->
+                if (closed.get() || args == null) return@ComTypedEventHandler
+                val repeatRef = IntByReference()
+                if (vtableCall(args, AUTO_REPEAT_EVENT_ARGS_GET_REQUESTED_MODE, repeatRef) >= 0) {
+                    val mode = mapSmtcAutoRepeatModeToRepeatMode(repeatRef.value) ?: return@ComTypedEventHandler
+                    dispatch { callbacks.onSetRepeatMode(mode) }
+                }
+            }
+            val repeatTokenRef = LongByReference()
+            if (vtableCall(s2, SMTC2_ADD_AUTO_REPEAT_MODE_CHANGE_REQUESTED, repeatHandler.comPtr, repeatTokenRef) >= 0) {
+                autoRepeatHandler = repeatHandler
+                autoRepeatToken = repeatTokenRef.value
+                hasAutoRepeatToken = true
+            }
         }
 
         return true
@@ -571,6 +613,8 @@ private class StaSmtcSession(
                 vtableCall(updater, UPDATER_UPDATE)
             }
             smtc2?.let { s2 ->
+                vtableCall(s2, SMTC2_PUT_SHUFFLE_ENABLED, 0.toByte())
+                vtableCall(s2, SMTC2_PUT_AUTO_REPEAT_MODE, SMTC_AUTO_REPEAT_NONE)
                 applyTimelineTicks(s2, SmtcTimelineTicks(0L, 0L, 0L, 0L, 0L))
             }
             return
@@ -642,6 +686,8 @@ private class StaSmtcSession(
 
         smtc2?.let { s2 ->
             vtableCall(s2, SMTC2_PUT_PLAYBACK_RATE, 1.0)
+            vtableCall(s2, SMTC2_PUT_SHUFFLE_ENABLED, if (metadata.isShuffled) 1.toByte() else 0.toByte())
+            vtableCall(s2, SMTC2_PUT_AUTO_REPEAT_MODE, mapRepeatModeToSmtcAutoRepeatMode(metadata.repeatMode))
         }
         applyTimeline(metadata)
     }
@@ -676,10 +722,20 @@ private class StaSmtcSession(
             runCatching { vtableCall(smtc2Ptr, SMTC2_REMOVE_PLAYBACK_POSITION_CHANGE_REQUESTED, seekToken) }
             hasSeekToken = false
         }
+        if (smtc2Ptr != null && hasShuffleToken) {
+            runCatching { vtableCall(smtc2Ptr, SMTC2_REMOVE_SHUFFLE_ENABLED_CHANGE_REQUESTED, shuffleToken) }
+            hasShuffleToken = false
+        }
+        if (smtc2Ptr != null && hasAutoRepeatToken) {
+            runCatching { vtableCall(smtc2Ptr, SMTC2_REMOVE_AUTO_REPEAT_MODE_CHANGE_REQUESTED, autoRepeatToken) }
+            hasAutoRepeatToken = false
+        }
 
         // Release handler JVM references only after remove_* has unregistered them from WinRT.
         buttonHandler = null
         seekHandler = null
+        shuffleHandler = null
+        autoRepeatHandler = null
 
         if (smtcPtr != null) {
             runCatching {
@@ -884,6 +940,11 @@ private const val SMTC_BUTTON_STOP = 2
 private const val SMTC_BUTTON_NEXT = 6
 private const val SMTC_BUTTON_PREVIOUS = 7
 
+// MediaPlaybackAutoRepeatMode
+private const val SMTC_AUTO_REPEAT_NONE = 0
+private const val SMTC_AUTO_REPEAT_TRACK = 1
+private const val SMTC_AUTO_REPEAT_LIST = 2
+
 // 0-based vtable slots
 private const val IUNKNOWN_QUERY_INTERFACE = 0
 private const val IUNKNOWN_RELEASE = 2
@@ -901,10 +962,16 @@ private const val SMTC_PUT_IS_NEXT_ENABLED = 27
 private const val SMTC_ADD_BUTTON_PRESSED = 32
 private const val SMTC_REMOVE_BUTTON_PRESSED = 33
 
+private const val SMTC2_PUT_AUTO_REPEAT_MODE = 7
+private const val SMTC2_PUT_SHUFFLE_ENABLED = 9
 private const val SMTC2_PUT_PLAYBACK_RATE = 11
 private const val SMTC2_UPDATE_TIMELINE_PROPERTIES = 12
 private const val SMTC2_ADD_PLAYBACK_POSITION_CHANGE_REQUESTED = 13
 private const val SMTC2_REMOVE_PLAYBACK_POSITION_CHANGE_REQUESTED = 14
+private const val SMTC2_ADD_SHUFFLE_ENABLED_CHANGE_REQUESTED = 17
+private const val SMTC2_REMOVE_SHUFFLE_ENABLED_CHANGE_REQUESTED = 18
+private const val SMTC2_ADD_AUTO_REPEAT_MODE_CHANGE_REQUESTED = 19
+private const val SMTC2_REMOVE_AUTO_REPEAT_MODE_CHANGE_REQUESTED = 20
 
 private const val UPDATER_PUT_TYPE = 7
 private const val UPDATER_PUT_APP_MEDIA_ID = 9
@@ -925,6 +992,8 @@ private const val TIMELINE_PUT_POSITION = 15
 
 private const val BUTTON_EVENT_ARGS_GET_BUTTON = 6
 private const val POSITION_EVENT_ARGS_GET_REQUESTED_POSITION = 6
+private const val SHUFFLE_EVENT_ARGS_GET_REQUESTED_SHUFFLE = 6
+private const val AUTO_REPEAT_EVENT_ARGS_GET_REQUESTED_MODE = 6
 private const val RAS_REF_STATICS_CREATE_FROM_STREAM = 8
 
 // Exact GUIDs
@@ -937,5 +1006,7 @@ private val IID_MUSIC_DISPLAY_PROPERTIES_2 = winRtGuidBytes("00368462-97D3-44B9-
 private val IID_SMTC_TIMELINE_PROPERTIES = winRtGuidBytes("5125316A-C3A2-475B-8507-93534DC88F15")
 private val IID_TYPED_EVENT_HANDLER_BUTTON_PRESSED = winRtGuidBytes("0557E996-7B23-5BAE-AA81-EA0D671143A4")
 private val IID_TYPED_EVENT_HANDLER_POSITION_CHANGE = winRtGuidBytes("44E34F15-BDC0-50A7-ACE4-39E91FB753F1")
+private val IID_TYPED_EVENT_HANDLER_SHUFFLE_ENABLED_CHANGE = winRtGuidBytes("17ECEA80-27E4-5DAE-ABB4-C858AD1C5307")
+private val IID_TYPED_EVENT_HANDLER_AUTO_REPEAT_MODE_CHANGE = winRtGuidBytes("A6214BDE-02D5-55B3-AB0D-C6031BE70DA1")
 private val IID_IRANDOM_ACCESS_STREAM_REFERENCE_STATICS = winRtGuidBytes("857309DC-3FBF-4E7D-986F-EF3B1A07A964")
 private val IID_IRANDOM_ACCESS_STREAM = winRtGuidBytes("905A0FE1-BC53-11DF-8C49-001E4FC686DA")

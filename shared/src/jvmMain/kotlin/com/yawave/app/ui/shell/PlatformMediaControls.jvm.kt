@@ -11,6 +11,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
 import io.ktor.client.request.get
 import io.ktor.client.statement.readRawBytes
@@ -118,11 +119,15 @@ internal actual fun PlatformMediaControlsEffect(
     onAction: (SystemMediaAction, SystemMediaSource) -> Unit,
     onSeekToSec: (Float) -> Unit,
     onToggleLike: () -> Unit,
+    onSetShuffle: (Boolean) -> Unit,
+    onSetRepeatMode: (RepeatMode) -> Unit,
     stateFlow: StateFlow<AppUiState>?,
     api: YaMusicApi?,
 ) {
     val currentOnAction by rememberUpdatedState(onAction)
     val currentOnSeekToSec by rememberUpdatedState(onSeekToSec)
+    val currentOnSetShuffle by rememberUpdatedState(onSetShuffle)
+    val currentOnSetRepeatMode by rememberUpdatedState(onSetRepeatMode)
     val latestMetadata by rememberUpdatedState(metadata)
 
     var mprisController by remember { mutableStateOf<MprisMediaController?>(null) }
@@ -173,6 +178,8 @@ internal actual fun PlatformMediaControlsEffect(
                         timelineCoordinator.requestForceSync()
                         currentOnSeekToSec(targetSec)
                     },
+                    onSetShuffle = { enabled -> currentOnSetShuffle(enabled) },
+                    onSetRepeatMode = { mode -> currentOnSetRepeatMode(mode) },
                 ),
                 dispatch = { action -> SwingUtilities.invokeLater(action) },
             )
@@ -283,6 +290,8 @@ internal actual fun PlatformMediaControlsEffect(
         metadata?.isPlaying,
         metadata?.canGoNext,
         metadata?.canGoPrevious,
+        metadata?.isShuffled,
+        metadata?.repeatMode,
     ) {
         val controller = windowsController ?: return@LaunchedEffect
         val coverBytes = metadata?.coverUrl?.let { url ->

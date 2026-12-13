@@ -194,6 +194,8 @@ fun AppShell(
         onAction = handleSystemMediaAction,
         onSeekToSec = store::seekToPosition,
         onToggleLike = { store.state.value.player.currentTrack?.let(store::toggleLike) },
+        onSetShuffle = store::setShuffle,
+        onSetRepeatMode = store::setRepeatMode,
         stateFlow = store.state,
         api = store.api,
     )

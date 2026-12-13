@@ -2195,17 +2195,31 @@ class AppStore(
         persistSettingsNow()
     }
 
-    fun toggleShuffle() {
+    fun setShuffle(enabled: Boolean) {
         val p = _state.value.player
-        if (p.isWaveQueue) return
-        val nextShuffle = !p.shuffle
-        shuffleOrder = if (nextShuffle && p.queue.isNotEmpty()) {
+        if (p.isWaveQueue || p.shuffle == enabled) return
+        shuffleOrder = if (enabled && p.queue.isNotEmpty()) {
             val cur = p.index.coerceIn(0, p.queue.lastIndex)
             buildShuffleOrder(p.queue.size, cur)
         } else {
             emptyList()
         }
-        _state.update { it.copy(player = it.player.copy(shuffle = nextShuffle)) }
+        _state.update { it.copy(player = it.player.copy(shuffle = enabled)) }
+        if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
+            scheduleNextTrackPreload()
+        }
+        recomputeActiveDjPlan()
+        scheduleNextTrackAnalysisIfNeeded()
+        persistSettingsNow()
+    }
+
+    fun toggleShuffle() {
+        setShuffle(!_state.value.player.shuffle)
+    }
+
+    fun setRepeatMode(mode: RepeatMode) {
+        if (_state.value.player.repeatMode == mode) return
+        _state.update { st -> st.copy(player = st.player.copy(repeatMode = mode)) }
         if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
             scheduleNextTrackPreload()
         }
@@ -2215,21 +2229,12 @@ class AppStore(
     }
 
     fun cycleRepeat() {
-        _state.update { st ->
-
-            val next = when (st.player.repeatMode) {
-                RepeatMode.Off -> RepeatMode.All
-                RepeatMode.All -> RepeatMode.One
-                RepeatMode.One -> RepeatMode.Off
-            }
-            st.copy(player = st.player.copy(repeatMode = next))
+        val next = when (_state.value.player.repeatMode) {
+            RepeatMode.Off -> RepeatMode.All
+            RepeatMode.All -> RepeatMode.One
+            RepeatMode.One -> RepeatMode.Off
         }
-        if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
-            scheduleNextTrackPreload()
-        }
-        recomputeActiveDjPlan()
-        scheduleNextTrackAnalysisIfNeeded()
-        persistSettingsNow()
+        setRepeatMode(next)
     }
 
     fun setFullscreen(open: Boolean) {

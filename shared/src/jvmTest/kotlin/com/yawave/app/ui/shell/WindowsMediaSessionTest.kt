@@ -1,6 +1,9 @@
 package com.yawave.app.ui.shell
 
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.model.Track
+import com.yawave.app.ui.state.PlayerUiState
+import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -57,6 +60,42 @@ class WindowsMediaSessionTest {
             ),
             btnHandler,
         )
+
+        // ISystemMediaTransportControls2: EA98D2F6-7F3C-4AF2-A586-72889808EFB1
+        val smtc2 = winRtGuidBytes("EA98D2F6-7F3C-4AF2-A586-72889808EFB1")
+        assertContentEquals(
+            byteArrayOf(
+                0xF6.toByte(), 0xD2.toByte(), 0x98.toByte(), 0xEA.toByte(),
+                0x3C, 0x7F,
+                0xF2.toByte(), 0x4A,
+                0xA5.toByte(), 0x86.toByte(), 0x72, 0x88.toByte(), 0x98.toByte(), 0x08, 0xEF.toByte(), 0xB1.toByte(),
+            ),
+            smtc2,
+        )
+
+        // ITypedEventHandler<SMTC, ShuffleEnabledChangeRequestedEventArgs>: 17ECEA80-27E4-5DAE-ABB4-C858AD1C5307
+        val shuffleHandler = winRtGuidBytes("17ECEA80-27E4-5DAE-ABB4-C858AD1C5307")
+        assertContentEquals(
+            byteArrayOf(
+                0x80.toByte(), 0xEA.toByte(), 0xEC.toByte(), 0x17,
+                0xE4.toByte(), 0x27,
+                0xAE.toByte(), 0x5D,
+                0xAB.toByte(), 0xB4.toByte(), 0xC8.toByte(), 0x58, 0xAD.toByte(), 0x1C, 0x53, 0x07,
+            ),
+            shuffleHandler,
+        )
+
+        // ITypedEventHandler<SMTC, AutoRepeatModeChangeRequestedEventArgs>: A6214BDE-02D5-55B3-AB0D-C6031BE70DA1
+        val autoRepeatHandler = winRtGuidBytes("A6214BDE-02D5-55B3-AB0D-C6031BE70DA1")
+        assertContentEquals(
+            byteArrayOf(
+                0xDE.toByte(), 0x4B, 0x21, 0xA6.toByte(),
+                0xD5.toByte(), 0x02,
+                0xB3.toByte(), 0x55,
+                0xAB.toByte(), 0x0D, 0xC6.toByte(), 0x03, 0x1B, 0xE7.toByte(), 0x0D, 0xA1.toByte(),
+            ),
+            autoRepeatHandler,
+        )
     }
 
     @Test
@@ -106,6 +145,67 @@ class WindowsMediaSessionTest {
         assertNull(mapSmtcButtonToAction(4)) // FastForward
         assertNull(mapSmtcButtonToAction(5)) // Rewind
         assertNull(mapSmtcButtonToAction(-1))
+    }
+
+    @Test
+    fun smtcAutoRepeatModeMappingRoundtripsValidValues() {
+        assertEquals(0, mapRepeatModeToSmtcAutoRepeatMode(RepeatMode.Off))
+        assertEquals(1, mapRepeatModeToSmtcAutoRepeatMode(RepeatMode.One))
+        assertEquals(2, mapRepeatModeToSmtcAutoRepeatMode(RepeatMode.All))
+
+        assertEquals(RepeatMode.Off, mapSmtcAutoRepeatModeToRepeatMode(0))
+        assertEquals(RepeatMode.One, mapSmtcAutoRepeatModeToRepeatMode(1))
+        assertEquals(RepeatMode.All, mapSmtcAutoRepeatModeToRepeatMode(2))
+        assertNull(mapSmtcAutoRepeatModeToRepeatMode(-1))
+        assertNull(mapSmtcAutoRepeatModeToRepeatMode(3))
+    }
+
+    @Test
+    fun platformMediaMetadataAndSyncTrackerReflectShuffleAndRepeatMode() {
+        val track = Track(id = "t1", title = "Track 1", artists = "Artist", durationMs = 120_000L)
+        val metaDefault = buildPlatformMediaMetadata(PlayerUiState(queue = listOf(track), index = 0))
+        assertEquals(false, metaDefault?.isShuffled)
+        assertEquals(RepeatMode.Off, metaDefault?.repeatMode)
+
+        val metaShuffledRepeatOne = buildPlatformMediaMetadata(
+            PlayerUiState(
+                queue = listOf(track),
+                index = 0,
+                shuffle = true,
+                repeatMode = RepeatMode.One,
+            ),
+        )
+        assertEquals(true, metaShuffledRepeatOne?.isShuffled)
+        assertEquals(RepeatMode.One, metaShuffledRepeatOne?.repeatMode)
+
+        val metaRepeatAll = buildPlatformMediaMetadata(
+            PlayerUiState(
+                queue = listOf(track),
+                index = 0,
+                shuffle = false,
+                repeatMode = RepeatMode.All,
+            ),
+        )
+        assertEquals(false, metaRepeatAll?.isShuffled)
+        assertEquals(RepeatMode.All, metaRepeatAll?.repeatMode)
+
+        var nowMs = 5_000L
+        val coordinator = SmtcTimelineSyncCoordinator(clockMs = { nowMs })
+        val tracker = NowPlayingSyncTracker(clockMs = { nowMs })
+
+        val base = metaDefault!!
+        assertTrue(tracker.shouldPublish(base))
+        coordinator.recordMetadataPublished(base)
+
+        // Changing shuffle or repeatMode triggers NowPlayingSyncTracker publish and defers timeline-only in coordinator
+        val shuffled = base.copy(isShuffled = true)
+        assertTrue(tracker.shouldPublish(shuffled))
+        assertFalse(coordinator.shouldPushTimelineOnly(shuffled))
+
+        coordinator.recordMetadataPublished(shuffled)
+        val repeatAll = shuffled.copy(repeatMode = RepeatMode.All)
+        assertTrue(tracker.shouldPublish(repeatAll))
+        assertFalse(coordinator.shouldPushTimelineOnly(repeatAll))
     }
 
     @Test
