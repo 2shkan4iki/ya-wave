@@ -581,14 +581,28 @@ fun MobileNavbar(
     onOpenSettings: () -> Unit = {},
     onOpenShortcuts: () -> Unit = {},
     onLogout: () -> Unit = {},
+    lightIconsOnTransparent: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors
     val strings = LocalStrings.current
     val isDark = YaWaveTheme.isDark
     val isWave = currentRoute is AppRoute.Wave
-    val barBg = (if (isWave && isDark) Color.Black else colors.backgroundColorPrimaryEnabledBasic)
-        .copy(alpha = 0.86f)
+    val bgAlpha by animateFloatAsState(
+        targetValue = if (isWave) 0f else 0.86f,
+        animationSpec = tween(durationMillis = 180),
+        label = "mobileNavbarBgAlpha",
+    )
+    val dividerAlpha by animateFloatAsState(
+        targetValue = if (isWave) 0f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "mobileNavbarDividerAlpha",
+    )
+    val barBg = if (bgAlpha <= 0.01f) {
+        Color.Transparent
+    } else {
+        colors.backgroundColorPrimaryEnabledBasic.copy(alpha = bgAlpha)
+    }
 
     Box(
         modifier = modifier
@@ -609,7 +623,7 @@ fun MobileNavbar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(0.5.dp)
-                .background(colors.outlineColorPrimaryDisabled),
+                .background(colors.outlineColorPrimaryDisabled.copy(alpha = dividerAlpha)),
         )
         Row(
             modifier = Modifier
@@ -626,10 +640,12 @@ fun MobileNavbar(
                 hideNavNonMusic = hideNavNonMusic,
             ).forEach { section ->
                 val selected = currentRoute == section.route
+                val useLightOverlayIcons = isWave && lightIconsOnTransparent
 
                 val iconTint = when {
                     selected && section.route == AppRoute.Wave -> colors.controlsColorPrimaryDefaultEnabled
-                    selected -> if (isDark) Color.White else Color.Black
+                    selected -> if (isDark || useLightOverlayIcons) Color.White else Color.Black
+                    useLightOverlayIcons -> Color.White.copy(alpha = 0.72f)
                     else -> colors.controlsColorPrimaryTextEnabled
                 }
                 Box(

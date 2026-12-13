@@ -528,6 +528,7 @@ fun AppShell(
                             hideNavTrends = state.hideNavTrends,
                             hideNavConcerts = state.hideNavConcerts,
                             hideNavNonMusic = state.hideNavNonMusic,
+                            lightIconsOnTransparent = mobileTopBarController.lightIconsOnTransparent,
                             onSelectRoute = store::navigate,
                         )
                     }

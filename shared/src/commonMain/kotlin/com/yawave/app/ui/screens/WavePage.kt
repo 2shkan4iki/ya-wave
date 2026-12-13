@@ -2287,10 +2287,9 @@ private fun WaveBackgroundLayers(
                         .background(
                             Brush.verticalGradient(
                                 0.00f to Color.Transparent,
-                                0.28f to Color.Black.copy(alpha = 0.38f),
-                                0.64f to Color.Black.copy(alpha = 0.78f),
-                                0.88f to Color.Black.copy(alpha = 0.94f),
-                                1.00f to Color.Black,
+                                0.42f to Color.Black.copy(alpha = 0.34f),
+                                0.78f to Color.Black.copy(alpha = 0.62f),
+                                1.00f to Color.Black.copy(alpha = 0.76f),
                             ),
                         ),
                 )
@@ -2438,10 +2437,9 @@ private fun WaveBackgroundLayers(
                                 .background(
                                     Brush.verticalGradient(
                                         0.00f to Color.Transparent,
-                                        0.28f to Color.Black.copy(alpha = 0.38f),
-                                        0.64f to Color.Black.copy(alpha = 0.78f),
-                                        0.88f to Color.Black.copy(alpha = 0.94f),
-                                        1.00f to Color.Black,
+                                        0.42f to Color.Black.copy(alpha = 0.34f),
+                                        0.78f to Color.Black.copy(alpha = 0.62f),
+                                        1.00f to Color.Black.copy(alpha = 0.76f),
                                     ),
                                 ),
                         )
