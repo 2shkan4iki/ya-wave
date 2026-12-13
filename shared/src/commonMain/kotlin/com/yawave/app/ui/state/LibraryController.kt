@@ -1,6 +1,7 @@
 package com.yawave.app.ui.state
 
 import com.yawave.app.network.ApiTarget
+import com.yawave.app.network.FckCensorService
 import com.yawave.app.network.addToPlaylist
 import com.yawave.app.network.album
 import com.yawave.app.network.collection
@@ -24,6 +25,7 @@ import com.yawave.app.network.playlists
 import com.yawave.app.network.setPlaylistField
 import com.yawave.app.network.tracks
 import com.yawave.app.network.trailer
+import com.yawave.app.offline.reactions.isPermanentTrackRejection
 import com.yawave.app.ui.components.isLikesTarget
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
@@ -44,30 +46,47 @@ internal class LibraryController(
         store.reactionEditGeneration++
         val uid = store._state.value.uid
         val currentlyLiked = track.id in store._state.value.likedTrackIds
+        val desiredLiked = !currentlyLiked
         store._state.update { st ->
             val next = st.likedTrackIds.toMutableSet()
             if (currentlyLiked) next.remove(track.id) else next.add(track.id)
+            val nextListPage = when {
+                !currentlyLiked && store.offlineReactions != null && st.listPage.target == "likes" ->
+                    st.listPage.copy(tracks = st.listPage.tracks.filterNot { it.id == track.id })
+                else -> st.listPage
+            }
+            val updatedListPage = if (nextListPage.target == "likes" || (isLikesTarget(nextListPage.target) && nextListPage.playlist?.uid == uid)) {
+                updateLikesPageTracks(nextListPage, track, desiredLiked)
+            } else {
+                nextListPage
+            }
+            var updatedCached = if (!currentlyLiked && store.offlineReactions != null) {
+                st.cachedListPages["dislikes"]?.let { page ->
+                    st.cachedListPages + ("dislikes" to page.copy(tracks = page.tracks.filterNot { it.id == track.id }))
+                } ?: st.cachedListPages
+            } else {
+                st.cachedListPages
+            }
+            updatedCached["likes"]?.let { likesPage ->
+                updatedCached = updatedCached + ("likes" to updateLikesPageTracks(likesPage, track, desiredLiked))
+            }
             st.copy(
                 likedTrackIds = next,
                 dislikedTrackIds = if (!currentlyLiked && store.offlineReactions != null) {
                     st.dislikedTrackIds - track.id
                 } else st.dislikedTrackIds,
-                listPage = if (!currentlyLiked && store.offlineReactions != null && st.listPage.target == "dislikes") {
-                    st.listPage.copy(tracks = st.listPage.tracks.filterNot { it.id == track.id })
-                } else st.listPage,
-                cachedListPages = if (!currentlyLiked && store.offlineReactions != null) {
-                    st.cachedListPages["dislikes"]?.let { page ->
-                        st.cachedListPages + ("dislikes" to page.copy(tracks = page.tracks.filterNot { it.id == track.id }))
-                    } ?: st.cachedListPages
-                } else st.cachedListPages,
+                listPage = updatedListPage,
+                cachedListPages = updatedCached,
             )
         }
         store.rebuildDownloadedPlaylistsForLikes()
         store.recordWaveFeedback(if (currentlyLiked) "unlike" else "like", track)
         if (persistTrackReaction(track)) return
         if (uid.isNotEmpty()) {
+            if (FckCensorService.isVirtualTrack(track.id)) return
             store.scope.launch {
-                store.api.like(uid, track.fullId(), remove = currentlyLiked).onFailure {
+                store.api.like(uid, track.fullId(), remove = currentlyLiked).onFailure { err ->
+                    if (!currentlyLiked && isPermanentTrackRejection(err)) return@onFailure
                     store._state.update { st ->
                         val revert = st.likedTrackIds.toMutableSet()
                         if (currentlyLiked) revert.add(track.id) else revert.remove(track.id)
@@ -77,6 +96,22 @@ internal class LibraryController(
                 }
             }
         }
+    }
+
+    private fun updateLikesPageTracks(
+        page: ListPageUiState,
+        track: Track,
+        liked: Boolean,
+    ): ListPageUiState {
+        val nextTracks = if (liked) {
+            if (page.tracks.any { it.id == track.id }) page.tracks else listOf(track) + page.tracks
+        } else {
+            page.tracks.filterNot { it.id == track.id }
+        }
+        return page.copy(
+            tracks = nextTracks,
+            subtitle = if (page.target == "likes") store.strings.tracksCount(nextTracks.size) else page.subtitle,
+        )
     }
 
     fun toggleDislike(track: Track) {
@@ -167,6 +202,7 @@ internal class LibraryController(
                         disliked = track.id in state.dislikedTrackIds,
                         baseLikedIds = state.likedTrackIds,
                         baseDislikedIds = state.dislikedTrackIds,
+                        track = track,
                     )
                 }
                 currentCoroutineContext().ensureActive()
@@ -608,14 +644,79 @@ internal class LibraryController(
     fun addTracksToPlaylist(tracks: List<Track>, playlist: Playlist) {
         val uid = store._state.value.uid
         if (uid.isEmpty() || tracks.isEmpty()) return
+        val targetUid = playlist.uid.ifBlank { uid }
+        val playlistKey = "$targetUid:${playlist.kind}"
+        val playlistTarget = ApiTarget.playlist(targetUid, playlist.kind)
+        val addToEnd = store._state.value.addToEnd
+        val (virtualTracks, remoteTracks) = tracks.partition { FckCensorService.isVirtualTrack(it.id) }
         store.scope.launch {
-            store.api.addToPlaylist(uid, playlist.kind, tracks).onSuccess {
+            if (remoteTracks.isEmpty()) {
+                store.offlineReactions?.addLocalPlaylistTracks(playlistKey, virtualTracks, addToEnd)
+                updatePlaylistPageTracks(playlistTarget, virtualTracks, addToEnd)
+                store.showToast(store.strings.addedToPlaylist(playlist.title))
+                return@launch
+            }
+            store.api.addToPlaylist(uid, playlist.kind, remoteTracks).onSuccess {
+                if (virtualTracks.isNotEmpty()) {
+                    store.offlineReactions?.addLocalPlaylistTracks(playlistKey, virtualTracks, addToEnd)
+                }
+                updatePlaylistPageTracks(playlistTarget, tracks, addToEnd)
                 store.showToast(store.strings.addedToPlaylist(playlist.title))
                 store.refreshUserPlaylists()
                 loadCollection()
             }.onFailure { err ->
-                store.showToast(err.message ?: store.strings.addToPlaylistFailed)
+                if (isPermanentTrackRejection(err)) {
+                    val localFallback = if (remoteTracks.size in 2..25) {
+                        val rejected = mutableListOf<Track>()
+                        for (t in remoteTracks) {
+                            store.api.addToPlaylist(uid, playlist.kind, listOf(t)).onFailure { itemErr ->
+                                if (isPermanentTrackRejection(itemErr)) {
+                                    rejected += t
+                                } else {
+                                    store.showToast(itemErr.message ?: store.strings.addToPlaylistFailed)
+                                    return@launch
+                                }
+                            }
+                        }
+                        rejected
+                    } else {
+                        remoteTracks
+                    }
+                    val allLocal = localFallback + virtualTracks
+                    store.offlineReactions?.addLocalPlaylistTracks(playlistKey, allLocal, addToEnd)
+                    updatePlaylistPageTracks(playlistTarget, tracks, addToEnd)
+                    store.showToast(store.strings.addedToPlaylist(playlist.title))
+                    store.refreshUserPlaylists()
+                    loadCollection()
+                } else {
+                    store.showToast(err.message ?: store.strings.addToPlaylistFailed)
+                }
             }
+        }
+    }
+
+    private fun updatePlaylistPageTracks(
+        playlistTarget: String,
+        added: List<Track>,
+        addToEnd: Boolean,
+    ) {
+        if (added.isEmpty()) return
+        fun merge(existing: List<Track>): List<Track> {
+            val existingIds = existing.mapTo(HashSet()) { it.id }
+            val unique = added.filter { it.id.isNotBlank() && existingIds.add(it.id) }
+            if (unique.isEmpty()) return existing
+            return if (addToEnd) existing + unique else unique + existing
+        }
+        store._state.update { st ->
+            val nextListPage = if (st.listPage.target == playlistTarget) {
+                st.listPage.copy(tracks = merge(st.listPage.tracks))
+            } else {
+                st.listPage
+            }
+            val nextCached = st.cachedListPages[playlistTarget]?.let { cached ->
+                st.cachedListPages + (playlistTarget to cached.copy(tracks = merge(cached.tracks)))
+            } ?: st.cachedListPages
+            st.copy(listPage = nextListPage, cachedListPages = nextCached)
         }
     }
 

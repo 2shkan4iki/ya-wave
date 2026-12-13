@@ -428,10 +428,20 @@ suspend fun YaMusicApi.tracks(
     ids: List<String>,
     includeUnavailable: Boolean = false,
 ): Result<List<Track>> = runCatching {
+    if (FckCensorService.enabled) {
+        runCatching { FckCensorService.ensureLoaded() }
+    }
+    val remoteIds = ids.filterNot { FckCensorService.isVirtualTrack(it) }
     val out = mutableListOf<Track>()
-    for (chunk in ids.chunked(250)) {
+    for (chunk in remoteIds.chunked(250)) {
         val v = send(HttpMethod.Post, "/tracks", form = listOf("track-ids" to chunk.joinToString(",")))
         out.addAll(v.asArr().orEmpty().mapNotNull { parseTrack(it, includeUnavailable) })
+    }
+    val returnedIds = out.mapTo(HashSet()) { it.id }
+    for (id in ids) {
+        if (id !in returnedIds && returnedIds.add(id)) {
+            FckCensorService.syntheticTrack(id)?.let { out.add(it) }
+        }
     }
     out
 }

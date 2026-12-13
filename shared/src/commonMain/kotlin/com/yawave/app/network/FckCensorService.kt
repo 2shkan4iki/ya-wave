@@ -9,6 +9,7 @@ import com.yawave.app.network.JsonParsers.asStr
 import com.yawave.app.network.JsonParsers.pointer
 import com.yawave.app.network.JsonParsers.s
 import com.yawave.app.network.model.Named
+import com.yawave.app.network.model.Track
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
@@ -162,6 +163,38 @@ object FckCensorService {
     fun albumOverride(albumId: String): AlbumOverride? {
         if (!enabled) return null
         return catalog.albums[albumId]
+    }
+
+    fun isVirtualTrack(trackId: String): Boolean =
+        enabled && catalog.tracks[trackId]?.virtual == true
+
+    fun isVirtualAlbum(albumId: String?): Boolean =
+        !albumId.isNullOrBlank() && enabled && catalog.albums[albumId]?.virtual == true
+
+    fun syntheticTrack(trackId: String): Track? {
+        val ov = trackOverride(trackId) ?: return null
+        if (ov.title.isNullOrBlank() && !ov.hasAudio) return null
+        val matchedAlbum = if (enabled) {
+            catalog.albums.entries.firstOrNull { (_, alb) ->
+                alb.volumes.any { vol -> trackId in vol }
+            }
+        } else {
+            null
+        }
+        val albId = matchedAlbum?.key
+        val albOv = matchedAlbum?.value
+        val artists = ov.artists.ifEmpty { albOv?.artists.orEmpty() }
+        return Track(
+            id = trackId,
+            albumId = albId,
+            title = ov.title ?: trackId,
+            artists = artists.joinToString(", ") { it.name },
+            artistList = artists,
+            durationMs = ov.durationMs ?: 0L,
+            cover = ov.cover ?: albOv?.cover,
+            albumTitle = albOv?.title ?: "",
+            year = albOv?.year,
+        )
     }
 
     internal fun setCatalogForTest(newCatalog: Catalog, useMirror: Boolean = true) {

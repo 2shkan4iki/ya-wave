@@ -1,13 +1,23 @@
 package com.yawave.app.offline.reactions
 
+import com.yawave.app.network.FckCensorService
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.dislike
 import com.yawave.app.network.like
+import com.yawave.app.network.model.Track
+import com.yawave.app.ui.state.PersistedTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+
+private val PERMANENT_TRACK_HTTP_CODE = Regex("""HTTP\s+(400|404|422)\b""")
+
+internal fun isPermanentTrackRejection(error: Throwable): Boolean {
+    val msg = error.message ?: return false
+    return PERMANENT_TRACK_HTTP_CODE.containsMatchIn(msg)
+}
 
 @Serializable
 data class PendingTrackReaction(
@@ -16,6 +26,7 @@ data class PendingTrackReaction(
     val liked: Boolean,
     val disliked: Boolean,
     val revision: Long,
+    val track: PersistedTrack? = null,
 )
 
 @Serializable
@@ -27,6 +38,8 @@ data class OfflineReactionSnapshot(
     val pending: Map<String, PendingTrackReaction> = emptyMap(),
     val acknowledged: Map<String, PendingTrackReaction> = emptyMap(),
     val revision: Long = 0L,
+    val localLikedTracks: Map<String, PersistedTrack> = emptyMap(),
+    val localPlaylistTracks: Map<String, List<PersistedTrack>> = emptyMap(),
 )
 
 interface OfflineReactionStorage {
@@ -82,6 +95,7 @@ class OfflineReactions(
         disliked: Boolean,
         baseLikedIds: Set<String>,
         baseDislikedIds: Set<String>,
+        track: Track? = null,
     ): OfflineReactionSnapshot = mutex.withLock {
         require(trackId.isNotBlank() && trackFullId.isNotBlank())
         require(!liked || !disliked)
@@ -92,13 +106,80 @@ class OfflineReactions(
             stored.overlay(baseLikedIds, baseDislikedIds)
         }
         val revision = previous.revision + 1L
-        val action = PendingTrackReaction(trackId, trackFullId, liked, disliked, revision)
-        save(previous.copy(
-            pending = previous.pending + (trackId to action),
-            acknowledged = previous.acknowledged - trackId,
+        if (liked && track != null && FckCensorService.isVirtualTrack(trackId)) {
+            val persisted = PersistedTrack.fromTrack(track)
+            return@withLock save(
+                previous.copy(
+                    pending = previous.pending - trackId,
+                    acknowledged = previous.acknowledged - trackId,
+                    localLikedTracks = previous.localLikedTracks + (trackId to persisted),
+                    revision = revision,
+                    hasTrackSnapshot = true,
+                ).overlay(previous.likedIds, previous.dislikedIds),
+            )
+        }
+        val nextLocalLikes = if (!liked) previous.localLikedTracks - trackId else previous.localLikedTracks
+        val action = PendingTrackReaction(
+            trackId = trackId,
+            trackFullId = trackFullId,
+            liked = liked,
+            disliked = disliked,
             revision = revision,
-            hasTrackSnapshot = true,
-        ).overlay(previous.likedIds, previous.dislikedIds))
+            track = track?.let(PersistedTrack::fromTrack),
+        )
+        save(
+            previous.copy(
+                pending = previous.pending + (trackId to action),
+                acknowledged = previous.acknowledged - trackId,
+                localLikedTracks = nextLocalLikes,
+                revision = revision,
+                hasTrackSnapshot = true,
+            ).overlay(previous.likedIds, previous.dislikedIds),
+        )
+    }
+
+    suspend fun localLikedTracks(): List<Track> = mutex.withLock {
+        load().localLikedTracks.values.mapNotNull { it.toTrack() }
+    }
+
+    suspend fun localPlaylistTracks(playlistKey: String): List<Track> = mutex.withLock {
+        load().localPlaylistTracks[playlistKey].orEmpty().mapNotNull { it.toTrack() }
+    }
+
+    suspend fun addLocalPlaylistTracks(
+        playlistKey: String,
+        tracks: List<Track>,
+        addToEnd: Boolean,
+    ): OfflineReactionSnapshot = mutex.withLock {
+        val previous = load()
+        if (tracks.isEmpty()) return@withLock previous
+        val existing = previous.localPlaylistTracks[playlistKey].orEmpty()
+        val existingIds = existing.mapTo(HashSet()) { it.id }
+        val additions = tracks
+            .filter { it.id.isNotBlank() && existingIds.add(it.id) }
+            .map(PersistedTrack::fromTrack)
+        if (additions.isEmpty()) return@withLock previous
+        val merged = if (addToEnd) existing + additions else additions + existing
+        save(
+            previous.copy(
+                localPlaylistTracks = previous.localPlaylistTracks + (playlistKey to merged),
+            ),
+        )
+    }
+
+    suspend fun removeLocalPlaylistTrack(
+        playlistKey: String,
+        trackId: String,
+    ): OfflineReactionSnapshot = mutex.withLock {
+        val previous = load()
+        val existing = previous.localPlaylistTracks[playlistKey] ?: return@withLock previous
+        val filtered = existing.filterNot { it.id == trackId }
+        val nextMap = if (filtered.isEmpty()) {
+            previous.localPlaylistTracks - playlistKey
+        } else {
+            previous.localPlaylistTracks + (playlistKey to filtered)
+        }
+        save(previous.copy(localPlaylistTracks = nextMap))
     }
 
     /** A nullable server set means that side has not been fetched successfully. */
@@ -129,23 +210,48 @@ class OfflineReactions(
         try {
             val actions = mutex.withLock { load().pending.values.toList() }
             for (action in actions) {
-                if (action.liked) {
-                    api.dislike(uid, action.trackFullId, remove = true).getOrThrow()
-                    api.like(uid, action.trackFullId, remove = false).getOrThrow()
-                } else if (action.disliked) {
-                    api.like(uid, action.trackFullId, remove = true).getOrThrow()
-                    api.dislike(uid, action.trackFullId, remove = false).getOrThrow()
-                } else {
-                    api.like(uid, action.trackFullId, remove = true).getOrThrow()
-                    api.dislike(uid, action.trackFullId, remove = true).getOrThrow()
-                }
-                mutex.withLock {
-                    val latest = load()
-                    if (latest.pending[action.trackId]?.revision == action.revision) {
-                        save(latest.copy(
-                            pending = latest.pending - action.trackId,
-                            acknowledged = latest.acknowledged + (action.trackId to action),
-                        ))
+                try {
+                    if (action.liked) {
+                        api.dislike(uid, action.trackFullId, remove = true).getOrThrow()
+                        api.like(uid, action.trackFullId, remove = false).getOrThrow()
+                    } else if (action.disliked) {
+                        api.like(uid, action.trackFullId, remove = true).getOrThrow()
+                        api.dislike(uid, action.trackFullId, remove = false).getOrThrow()
+                    } else {
+                        api.like(uid, action.trackFullId, remove = true).getOrThrow()
+                        api.dislike(uid, action.trackFullId, remove = true).getOrThrow()
+                    }
+                    mutex.withLock {
+                        val latest = load()
+                        if (latest.pending[action.trackId]?.revision == action.revision) {
+                            save(latest.copy(
+                                pending = latest.pending - action.trackId,
+                                acknowledged = latest.acknowledged + (action.trackId to action),
+                            ))
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (!isPermanentTrackRejection(error)) throw error
+                    mutex.withLock {
+                        val latest = load()
+                        if (latest.pending[action.trackId]?.revision == action.revision) {
+                            val nextLocalLikes = when {
+                                action.liked && action.track != null ->
+                                    latest.localLikedTracks + (action.trackId to action.track)
+                                !action.liked ->
+                                    latest.localLikedTracks - action.trackId
+                                else ->
+                                    latest.localLikedTracks
+                            }
+                            save(
+                                latest.copy(
+                                    pending = latest.pending - action.trackId,
+                                    localLikedTracks = nextLocalLikes,
+                                ).overlay(latest.likedIds, latest.dislikedIds),
+                            )
+                        }
                     }
                 }
             }
@@ -162,7 +268,7 @@ private fun OfflineReactionSnapshot.overlay(
     serverLikedIds: Set<String>,
     serverDislikedIds: Set<String>,
 ): OfflineReactionSnapshot {
-    val likes = serverLikedIds.toMutableSet()
+    val likes = (serverLikedIds + localLikedTracks.keys).toMutableSet()
     val dislikes = serverDislikedIds.toMutableSet()
     for (action in (acknowledged + pending).values) {
         if (action.liked) likes.add(action.trackId) else likes.remove(action.trackId)

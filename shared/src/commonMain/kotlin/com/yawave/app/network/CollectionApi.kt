@@ -376,6 +376,9 @@ suspend fun YaMusicApi.likedIds(uid: String): Result<List<String>> = runCatching
 }
 
 suspend fun YaMusicApi.likedTracks(uid: String): Result<List<Track>> = runCatching {
+    if (FckCensorService.enabled) {
+        runCatching { FckCensorService.ensureLoaded() }
+    }
     val ids = likedIds(uid).getOrThrow()
     val list = tracks(ids, includeUnavailable = true).getOrThrow()
     val pos = ids.withIndex().associate { (i, id) -> id to i }
@@ -384,7 +387,22 @@ suspend fun YaMusicApi.likedTracks(uid: String): Result<List<Track>> = runCatchi
 
 suspend fun YaMusicApi.like(uid: String, trackFullId: String, remove: Boolean): Result<Unit> = runCatching {
     val action = if (remove) "remove" else "add-multiple"
-    send(HttpMethod.Post, "/users/$uid/likes/tracks/$action", form = listOf("track-ids" to trackFullId)).let {}
+    val res = runCatching {
+        send(HttpMethod.Post, "/users/$uid/likes/tracks/$action", form = listOf("track-ids" to trackFullId)).let {}
+    }
+    res.onFailure { err ->
+        if (!remove && trackFullId.contains(":") &&
+            com.yawave.app.offline.reactions.isPermanentTrackRejection(err)
+        ) {
+            send(
+                HttpMethod.Post,
+                "/users/$uid/likes/tracks/$action",
+                form = listOf("track-ids" to trackFullId.substringBefore(":")),
+            ).let {}
+            return@runCatching
+        }
+        throw err
+    }
 }
 
 suspend fun YaMusicApi.dislike(uid: String, trackFullId: String, remove: Boolean): Result<Unit> = runCatching {
@@ -409,21 +427,30 @@ suspend fun YaMusicApi.dislikedIds(uid: String): Result<List<String>> = runCatch
 }
 
 private suspend fun YaMusicApi.parsePlaylistWithTracks(v: JsonElement): Pair<Playlist, List<Track>> {
+    if (FckCensorService.enabled) {
+        runCatching { FckCensorService.ensureLoaded() }
+    }
     val pl = parsePlaylist(v) ?: error("нет данных о плейлисте")
     val items = v.asObj()?.get("tracks").asArr().orEmpty()
     val revision = v.asObj()?.get("revision").asLong()
-    var tracks = items.mapIndexedNotNull { index, item ->
-        val t = item.asObj()?.get("track")?.let(::parseTrack) ?: return@mapIndexedNotNull null
-        playlistEntryTrack(item, t, revision, index)
+    val parsedByIndex = items.map { item ->
+        item.asObj()?.get("track")?.let { parseTrack(it, includeUnavailable = true) }
     }
-    if (tracks.isEmpty() && items.isNotEmpty()) {
-        val ids = items.mapNotNull { s(it.asObj()?.get("id")) }
-        val found = tracks(ids).getOrThrow().associateBy { it.id }
-        tracks = items.mapIndexedNotNull { index, item ->
-            val id = s(item.asObj()?.get("id")) ?: return@mapIndexedNotNull null
-            val t = found[id] ?: return@mapIndexedNotNull null
-            playlistEntryTrack(item, t, revision, index)
-        }
+    val missingIds = items.indices
+        .filter { idx -> parsedByIndex[idx] == null }
+        .mapNotNull { idx -> s(items[idx].asObj()?.get("id")) }
+        .distinct()
+    val fetchedById = if (missingIds.isNotEmpty()) {
+        runCatching { tracks(missingIds, includeUnavailable = true).getOrDefault(emptyList()) }
+            .getOrDefault(emptyList())
+            .associateBy { it.id }
+    } else {
+        emptyMap()
+    }
+    val tracks = items.mapIndexedNotNull { index, item ->
+        val id = s(item.asObj()?.get("id"))
+        val t = parsedByIndex[index] ?: id?.let { fetchedById[it] } ?: return@mapIndexedNotNull null
+        playlistEntryTrack(item, t, revision, index)
     }
     return pl to tracks
 }
@@ -469,32 +496,52 @@ suspend fun YaMusicApi.createPlaylist(uid: String, title: String): Result<Playli
 suspend fun YaMusicApi.addToPlaylist(uid: String, kind: String, tracks: List<Track>): Result<Unit> = runCatching {
     val v = get("/users/$uid/playlists/$kind")
     val revision = (v.asObj()?.get("revision").asLong() ?: 1L).toString()
-    val items = JsonArray(
-        tracks.map { t ->
-            buildJsonObject {
-                put("id", t.id)
-                t.albumId?.let { put("albumId", it) }
-            }
-        },
-    )
     val at = if (addToEnd) v.asObj()?.get("trackCount").asLong() ?: 0L else 0L
-    val diff = HttpClientFactory.json.encodeToString(
-        JsonElement.serializer(),
-        buildJsonArray {
-            add(
+
+    fun buildDiff(includeAlbumId: Boolean): String {
+        val items = JsonArray(
+            tracks.map { t ->
                 buildJsonObject {
-                    put("op", "insert")
-                    put("at", at)
-                    put("tracks", items)
-                },
-            )
-        },
-    )
-    send(
-        HttpMethod.Post,
-        "/users/$uid/playlists/$kind/change-relative",
-        form = listOf("kind" to kind, "revision" to revision, "diff" to diff),
-    ).let {}
+                    put("id", t.id)
+                    if (includeAlbumId) {
+                        t.albumId?.takeUnless { FckCensorService.isVirtualAlbum(it) }?.let { put("albumId", it) }
+                    }
+                }
+            },
+        )
+        return HttpClientFactory.json.encodeToString(
+            JsonElement.serializer(),
+            buildJsonArray {
+                add(
+                    buildJsonObject {
+                        put("op", "insert")
+                        put("at", at)
+                        put("tracks", items)
+                    },
+                )
+            },
+        )
+    }
+
+    val hasNonVirtualAlbumId = tracks.any { !it.albumId.isNullOrBlank() && !FckCensorService.isVirtualAlbum(it.albumId) }
+    val firstAttempt = runCatching {
+        send(
+            HttpMethod.Post,
+            "/users/$uid/playlists/$kind/change-relative",
+            form = listOf("kind" to kind, "revision" to revision, "diff" to buildDiff(includeAlbumId = true)),
+        ).let {}
+    }
+    firstAttempt.onFailure { err ->
+        if (hasNonVirtualAlbumId && com.yawave.app.offline.reactions.isPermanentTrackRejection(err)) {
+            send(
+                HttpMethod.Post,
+                "/users/$uid/playlists/$kind/change-relative",
+                form = listOf("kind" to kind, "revision" to revision, "diff" to buildDiff(includeAlbumId = false)),
+            ).let {}
+            return@runCatching
+        }
+        throw err
+    }
 }
 
 /** Remove a track from a playlist using its index and matching revision. */

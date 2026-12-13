@@ -349,8 +349,13 @@ internal class PagesController(
                     if (likesCover != null) {
                         store._state.update { it.copy(likesCover = likesCover) }
                     }
-                    tracksResult.onSuccess { tracks ->
+                    tracksResult.onSuccess { remoteTracks ->
                         if (store._state.value.listPage.target != target) return@onSuccess
+                        val tracks = mergeUniqueTracks(
+                            remoteTracks,
+                            store.offlineReactions?.localLikedTracks().orEmpty(),
+                            append = false,
+                        )
                         store._state.update {
                             val resolvedCover = likesCover ?: it.resolvedLikesCover
                             val loaded = ListPageUiState(
@@ -441,9 +446,22 @@ internal class PagesController(
                     if (parts.size >= 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
                         val pUid = parts[0]
                         val pKind = parts[1]
-                        store.api.playlist(pUid, pKind).onSuccess { (pl, tracks) ->
+                        store.api.playlist(pUid, pKind).onSuccess { (pl, remoteTracks) ->
                             if (store._state.value.listPage.target != target) return@onSuccess
                             val isLikesPlaylist = pKind == "3" || pl.kind == "3"
+                            val tracks = if (isLikesPlaylist && pUid == uid) {
+                                mergeUniqueTracks(
+                                    remoteTracks,
+                                    store.offlineReactions?.localLikedTracks().orEmpty(),
+                                    append = false,
+                                )
+                            } else {
+                                mergeUniqueTracks(
+                                    remoteTracks,
+                                    store.offlineReactions?.localPlaylistTracks("$pUid:$pKind").orEmpty(),
+                                    append = store._state.value.addToEnd,
+                                )
+                            }
                             store._state.update {
                                 val resolvedCovers = if (isLikesPlaylist) {
                                     listOfNotNull(
@@ -485,12 +503,30 @@ internal class PagesController(
                 target.startsWith("playlist-uuid:") -> {
                     val uuid = target.removePrefix("playlist-uuid:").trim()
                     if (uuid.isNotBlank()) {
-                        store.api.playlistByUuid(uuid).onSuccess { (pl, tracks) ->
+                        store.api.playlistByUuid(uuid).onSuccess { (pl, remoteTracks) ->
                             if (store._state.value.listPage.target != target) return@onSuccess
                             val resolvedTarget = if (pl.uid.isNotBlank() && pl.kind.isNotBlank()) {
                                 ApiTarget.playlist(pl.uid, pl.kind)
                             } else {
                                 target
+                            }
+                            val tracks = if (pl.uid.isNotBlank() && pl.kind.isNotBlank()) {
+                                val isLikesPlaylist = pl.kind == "3"
+                                if (isLikesPlaylist && pl.uid == uid) {
+                                    mergeUniqueTracks(
+                                        remoteTracks,
+                                        store.offlineReactions?.localLikedTracks().orEmpty(),
+                                        append = false,
+                                    )
+                                } else {
+                                    mergeUniqueTracks(
+                                        remoteTracks,
+                                        store.offlineReactions?.localPlaylistTracks("${pl.uid}:${pl.kind}").orEmpty(),
+                                        append = store._state.value.addToEnd,
+                                    )
+                                }
+                            } else {
+                                remoteTracks
                             }
                             store._state.update {
                                 val loaded = ListPageUiState(
@@ -1464,5 +1500,17 @@ internal class PagesController(
 
     fun selectHistoryDay(index: Int) {
         store._state.update { it.copy(history = it.history.copy(selectedDayIndex = index)) }
+    }
+
+    private fun mergeUniqueTracks(
+        base: List<Track>,
+        extra: List<Track>,
+        append: Boolean,
+    ): List<Track> {
+        if (extra.isEmpty()) return base
+        val baseIds = base.mapTo(HashSet()) { it.id }
+        val unique = extra.filter { it.id.isNotBlank() && baseIds.add(it.id) }
+        if (unique.isEmpty()) return base
+        return if (append) base + unique else unique + base
     }
 }
