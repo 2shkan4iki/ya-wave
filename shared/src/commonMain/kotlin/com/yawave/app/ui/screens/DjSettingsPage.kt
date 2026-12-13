@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -96,6 +97,8 @@ import com.yawave.app.audio.DjTransitionStyle
 import com.yawave.app.audio.DjV2Mode
 import com.yawave.app.audio.DjVolumeCurve
 import com.yawave.app.audio.TrackAudioProfile
+import com.yawave.app.network.model.RgbColor as NetworkRgbColor
+import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
@@ -103,6 +106,10 @@ import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.RepeatMode as PlayerRepeatMode
+import com.yawave.app.ui.theme.CoverColorSampler
+import com.yawave.app.ui.theme.RgbColor as ThemeRgbColor
+import com.yawave.app.ui.theme.WavePalette
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -116,6 +123,136 @@ private val ColorEchoWash = Color(0xFFA29BFE)
 private val ColorInVol = Color(0xFF00D2D3)
 private val ColorInBass = Color(0xFF1DD1A1)
 private val ColorFilterSweep = Color(0xFFC56CF0)
+
+private fun hslToComposeColor(
+    hueDeg: Float,
+    sat: Float,
+    light: Float,
+    alpha: Float = 1f,
+): Color {
+    val h = ((hueDeg % 360f) + 360f) % 360f
+    val s = sat.coerceIn(0f, 1f)
+    val l = light.coerceIn(0f, 1f)
+    val a = s * minOf(l, 1f - l)
+    fun channel(n: Float): Float {
+        val k = (n + h / 30f) % 12f
+        return l - a * maxOf(-1f, minOf(k - 3f, minOf(9f - k, 1f)))
+    }
+    return Color(
+        red = channel(0f).coerceIn(0f, 1f),
+        green = channel(8f).coerceIn(0f, 1f),
+        blue = channel(4f).coerceIn(0f, 1f),
+        alpha = alpha.coerceIn(0f, 1f),
+    )
+}
+
+internal fun djTrackAccentColor(
+    rgb: NetworkRgbColor?,
+    fallback: Color,
+    isDark: Boolean,
+): Color {
+    if (rgb == null) return fallback
+    val (h, s, l) = WavePalette.rgbToHsl(ThemeRgbColor(rgb.r, rgb.g, rgb.b))
+    if (s < 8f) {
+        val neutralS = (s * 0.5f).coerceIn(0f, 8f) / 100f
+        val neutralL = if (isDark) 0.72f else 0.38f
+        return hslToComposeColor(h, neutralS, neutralL)
+    }
+    val vividS = (s / 100f).coerceIn(0.58f, 0.92f)
+    val targetL = if (isDark) {
+        (l / 100f).coerceIn(0.56f, 0.72f)
+    } else {
+        (l / 100f).coerceIn(0.34f, 0.48f)
+    }
+    return hslToComposeColor(h, vividS, targetL)
+}
+
+private fun deriveDjBassColor(
+    primary: Color,
+    defaultPrimary: Color,
+    defaultBass: Color,
+    isDark: Boolean,
+): Color {
+    if (primary == defaultPrimary) return defaultBass
+    val rgb = ThemeRgbColor(
+        r = (primary.red * 255f).roundToInt().coerceIn(0, 255),
+        g = (primary.green * 255f).roundToInt().coerceIn(0, 255),
+        b = (primary.blue * 255f).roundToInt().coerceIn(0, 255),
+    )
+    val (h, s, l) = WavePalette.rgbToHsl(rgb)
+    if (s < 8f) {
+        val neutralS = (s / 100f).coerceIn(0f, 0.08f)
+        val shiftedL = if (isDark) 0.54f else 0.52f
+        return hslToComposeColor(h, neutralS, shiftedL)
+    }
+    val shiftedH = (h + 24f) % 360f
+    val shiftedS = (s / 100f).coerceIn(0.55f, 0.92f)
+    val shiftedL = if (isDark) {
+        (l / 100f + 0.06f).coerceIn(0.58f, 0.78f)
+    } else {
+        (l / 100f - 0.05f).coerceIn(0.28f, 0.44f)
+    }
+    return hslToComposeColor(shiftedH, shiftedS, shiftedL)
+}
+
+@Composable
+private fun rememberDjTrackColors(
+    currentTrack: Track?,
+    nextTrack: Track?,
+    offlineMode: Boolean,
+    store: AppStore,
+): Pair<Color, Color> {
+    val isDark = YaWaveTheme.isDark
+
+    var sampledCurrentColor by remember(currentTrack?.id, currentTrack?.cover) {
+        mutableStateOf(currentTrack?.color)
+    }
+    LaunchedEffect(currentTrack?.id, currentTrack?.cover, currentTrack?.color, offlineMode) {
+        val direct = currentTrack?.color
+        if (direct != null) {
+            sampledCurrentColor = direct
+            return@LaunchedEffect
+        }
+        if (offlineMode) return@LaunchedEffect
+        val url = currentTrack?.coverUrl(50) ?: return@LaunchedEffect
+        val rgb = CoverColorSampler.sample(store.api.client, url)
+        if (rgb != null) {
+            sampledCurrentColor = rgb
+        }
+    }
+
+    var sampledNextColor by remember(nextTrack?.id, nextTrack?.cover) {
+        mutableStateOf(nextTrack?.color)
+    }
+    LaunchedEffect(nextTrack?.id, nextTrack?.cover, nextTrack?.color, offlineMode) {
+        val direct = nextTrack?.color
+        if (direct != null) {
+            sampledNextColor = direct
+            return@LaunchedEffect
+        }
+        if (offlineMode) return@LaunchedEffect
+        val url = nextTrack?.coverUrl(50) ?: return@LaunchedEffect
+        val rgb = CoverColorSampler.sample(store.api.client, url)
+        if (rgb != null) {
+            sampledNextColor = rgb
+        }
+    }
+
+    val effectiveCurrentRgb = currentTrack?.color ?: sampledCurrentColor
+    val effectiveNextRgb = nextTrack?.color ?: sampledNextColor
+
+    val outColor by animateColorAsState(
+        targetValue = djTrackAccentColor(effectiveCurrentRgb, ColorOutVol, isDark),
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "djTrackOutColor",
+    )
+    val inColor by animateColorAsState(
+        targetValue = djTrackAccentColor(effectiveNextRgb, ColorInVol, isDark),
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "djTrackInColor",
+    )
+    return outColor to inColor
+}
 
 internal fun formatDjSettingsStatus(state: AppUiState, strings: AppStrings): String {
     if (!state.djMix) return strings.settingsDjStatusOff
@@ -602,6 +739,7 @@ private fun DjV2StudioConsole(
             )
         } else {
             DjV2ManualStudio(
+                state = state,
                 dj = dj,
                 store = store,
             )
@@ -684,6 +822,12 @@ private fun DjV2AutoStudio(
         null
     }
     val trackBTitle = nextQueueTrack?.title?.takeIf { it.isNotBlank() } ?: strings.settingsDjMixMapTrackBDemo
+    val (trackAColor, trackBColor) = rememberDjTrackColors(
+        currentTrack = if (!isDemoPlan) state.player.currentTrack else null,
+        nextTrack = nextQueueTrack,
+        offlineMode = state.offlineMode,
+        store = store,
+    )
 
     val playbackFractionState = rememberUpdatedState(
         if (!isDemoPlan &&
@@ -712,6 +856,8 @@ private fun DjV2AutoStudio(
             trackBTitle = trackBTitle,
             displayPlan = displayPlan,
             isDemoPlan = isDemoPlan,
+            trackAColor = trackAColor,
+            trackBColor = trackBColor,
             playbackFractionProvider = playbackFractionProvider,
         )
 
@@ -925,7 +1071,11 @@ private fun DjV2AutoStudio(
         }
 
         // Live curve preview of synthesized transition settings
-        DjTransitionVisualizer(dj = displayPlan.resolvedSettings)
+        DjTransitionVisualizer(
+            dj = displayPlan.resolvedSettings,
+            outColor = trackAColor,
+            inColor = trackBColor,
+        )
     }
 }
 
@@ -961,6 +1111,8 @@ private fun DjAutoMixMapCard(
     trackBTitle: String,
     displayPlan: AutoDjTransitionPlan,
     isDemoPlan: Boolean,
+    trackAColor: Color = ColorOutVol,
+    trackBColor: Color = ColorInVol,
     playbackFractionProvider: () -> Float?,
 ) {
     val strings = LocalStrings.current
@@ -1024,7 +1176,24 @@ private fun DjAutoMixMapCard(
             .fillMaxWidth()
             .clip(containerShape)
             .background(surfaceBg)
-            .border(1.dp, colors.outlineColorPrimaryDisabled, containerShape)
+            .background(
+                Brush.horizontalGradient(
+                    listOf(
+                        trackAColor.copy(alpha = if (isDark) 0.06f else 0.04f),
+                        trackBColor.copy(alpha = if (isDark) 0.06f else 0.04f),
+                    ),
+                ),
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.horizontalGradient(
+                    listOf(
+                        trackAColor.copy(alpha = if (isDark) 0.36f else 0.28f),
+                        trackBColor.copy(alpha = if (isDark) 0.36f else 0.28f),
+                    ),
+                ),
+                shape = containerShape,
+            )
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1072,7 +1241,7 @@ private fun DjAutoMixMapCard(
             windowStartSec = displayPlan.mixOutSec,
             windowDurationSec = displayPlan.durationSec,
             markerSec = displayPlan.mixOutSec,
-            accentColor = ColorOutVol,
+            accentColor = trackAColor,
             playbackFractionProvider = playbackFractionProvider,
         )
 
@@ -1122,7 +1291,7 @@ private fun DjAutoMixMapCard(
             windowStartSec = displayPlan.mixInSec,
             windowDurationSec = displayPlan.durationSec,
             markerSec = displayPlan.mixInSec,
-            accentColor = ColorInVol,
+            accentColor = trackBColor,
             playbackFractionProvider = null,
         )
     }
@@ -1210,7 +1379,7 @@ private fun DjMixMapTrackBar(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
                 .background(waveBg)
-                .border(1.dp, colors.outlineColorPrimaryDisabled, RoundedCornerShape(10.dp)),
+                .border(1.dp, accentColor.copy(alpha = if (isDark) 0.30f else 0.24f), RoundedCornerShape(10.dp)),
         ) {
             Canvas(
                 modifier = Modifier
@@ -1297,10 +1466,22 @@ private fun DjMixMapTrackBar(
 
 @Composable
 private fun DjV2ManualStudio(
+    state: AppUiState,
     dj: DjMixSettings,
     store: AppStore,
 ) {
     val strings = LocalStrings.current
+    val nextQueueTrack = remember(state.player.queue, state.player.index, state.player.repeatMode, state.player.isWaveQueue) {
+        val p = state.player
+        p.queue.getOrNull(p.index + 1)
+            ?: if (p.repeatMode == PlayerRepeatMode.All && !p.isWaveQueue && p.queue.size > 1) p.queue.firstOrNull() else null
+    }
+    val (trackAColor, trackBColor) = rememberDjTrackColors(
+        currentTrack = state.player.currentTrack,
+        nextTrack = nextQueueTrack,
+        offlineMode = state.offlineMode,
+        store = store,
+    )
 
     fun editDebounced(transform: (DjMixSettings) -> DjMixSettings) {
         store.updateDjSettings(debounced = true) { cur ->
@@ -1328,7 +1509,11 @@ private fun DjV2ManualStudio(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        DjTransitionVisualizer(dj = dj)
+        DjTransitionVisualizer(
+            dj = dj,
+            outColor = trackAColor,
+            inColor = trackBColor,
+        )
 
         // Preset selector + Reset bar
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1922,10 +2107,20 @@ private fun DjV2ManualStudio(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DjTransitionVisualizer(dj: DjMixSettings) {
+private fun DjTransitionVisualizer(
+    dj: DjMixSettings,
+    outColor: Color = ColorOutVol,
+    inColor: Color = ColorInVol,
+) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val isDark = YaWaveTheme.isDark
+    val outBassColor = remember(outColor, isDark) {
+        deriveDjBassColor(outColor, ColorOutVol, ColorOutBass, isDark)
+    }
+    val inBassColor = remember(inColor, isDark) {
+        deriveDjBassColor(inColor, ColorInVol, ColorInBass, isDark)
+    }
     val containerShape = RoundedCornerShape(16.dp)
     val surfaceBg = if (isDark) Color(0xFF0E0E13) else Color(0xFFF5F6FA)
     val gridColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
@@ -2133,7 +2328,7 @@ private fun DjTransitionVisualizer(dj: DjMixSettings) {
                 // Bass dashed curves
                 drawPath(
                     path = pathCache.outBassPath,
-                    color = ColorOutBass,
+                    color = outBassColor,
                     style = Stroke(
                         width = 1.8.dp.toPx(),
                         pathEffect = dashedEffect,
@@ -2143,7 +2338,7 @@ private fun DjTransitionVisualizer(dj: DjMixSettings) {
                 )
                 drawPath(
                     path = pathCache.inBassPath,
-                    color = ColorInBass,
+                    color = inBassColor,
                     style = Stroke(
                         width = 1.8.dp.toPx(),
                         pathEffect = dashedEffect,
@@ -2155,12 +2350,12 @@ private fun DjTransitionVisualizer(dj: DjMixSettings) {
                 // Main Volume curves
                 drawPath(
                     path = pathCache.outVolPath,
-                    color = ColorOutVol,
+                    color = outColor,
                     style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
                 drawPath(
                     path = pathCache.inVolPath,
-                    color = ColorInVol,
+                    color = inColor,
                     style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
 
@@ -2190,10 +2385,10 @@ private fun DjTransitionVisualizer(dj: DjMixSettings) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            DjLegendItem(ColorOutVol, strings.settingsDjLegendOutVol, dashed = false)
-            DjLegendItem(ColorOutBass, strings.settingsDjLegendOutBass, dashed = true)
-            DjLegendItem(ColorInVol, strings.settingsDjLegendInVol, dashed = false)
-            DjLegendItem(ColorInBass, strings.settingsDjLegendInBass, dashed = true)
+            DjLegendItem(outColor, strings.settingsDjLegendOutVol, dashed = false)
+            DjLegendItem(outBassColor, strings.settingsDjLegendOutBass, dashed = true)
+            DjLegendItem(inColor, strings.settingsDjLegendInVol, dashed = false)
+            DjLegendItem(inBassColor, strings.settingsDjLegendInBass, dashed = true)
             if (hasFilter) {
                 DjLegendItem(ColorFilterSweep, strings.settingsDjLegendFilter, dashed = false)
             }

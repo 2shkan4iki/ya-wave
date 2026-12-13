@@ -20,6 +20,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -69,8 +70,11 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -255,6 +259,7 @@ fun FullscreenPlayer(
     onCancelSleepTimer: () -> Unit = {},
     onGetCachedArtistBrief: (String) -> ArtistFull? = { null },
     onFetchArtistBrief: suspend (String) -> ArtistFull? = { null },
+    transitionStartFraction: Float? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors
@@ -408,6 +413,7 @@ fun FullscreenPlayer(
                     onGetCachedArtistBrief = onGetCachedArtistBrief,
                     onFetchArtistBrief = onFetchArtistBrief,
                     dismissOffsetY = mobileDismissOffsetY,
+                    transitionStartFraction = transitionStartFraction,
                 )
             } else {
                 DesktopFullscreenContent(
@@ -420,6 +426,7 @@ fun FullscreenPlayer(
                     displayPositionSec = displayPositionSec,
                     likedTrackIds = likedTrackIds,
                     lyricsUpperVisible = lyricsUpperVisible,
+                    transitionStartFraction = transitionStartFraction,
                     onDragProgress = { dragProgress = it },
                     onCommitSeek = {
                         dragProgress?.let(onSeek)
@@ -455,6 +462,7 @@ private fun DesktopFullscreenContent(
     displayPositionSec: Float,
     likedTrackIds: Set<String>,
     lyricsUpperVisible: Boolean,
+    transitionStartFraction: Float? = null,
     onDragProgress: (Float) -> Unit,
     onCommitSeek: () -> Unit,
     onClose: () -> Unit,
@@ -494,6 +502,7 @@ private fun DesktopFullscreenContent(
             displayProgress = displayProgress,
             displayPositionSec = displayPositionSec,
             isLiked = track != null && track.id in likedTrackIds,
+            transitionStartFraction = transitionStartFraction,
             onDragProgress = onDragProgress,
             onCommitSeek = onCommitSeek,
             onTogglePlay = onTogglePlay,
@@ -604,6 +613,7 @@ private fun DesktopPoster(
     displayProgress: Float,
     displayPositionSec: Float,
     isLiked: Boolean,
+    transitionStartFraction: Float? = null,
     onDragProgress: (Float) -> Unit,
     onCommitSeek: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -919,6 +929,7 @@ private fun DesktopPoster(
             onDragProgress = onDragProgress,
             onCommitSeek = onCommitSeek,
             showTimesAlways = false,
+            transitionStartFraction = transitionStartFraction,
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -933,6 +944,7 @@ internal fun FullscreenSeekBar(
     onDragProgress: (Float) -> Unit,
     onCommitSeek: () -> Unit,
     showTimesAlways: Boolean,
+    transitionStartFraction: Float? = null,
     modifier: Modifier = Modifier,
 ) {
     val typo = YaWaveTheme.typography
@@ -1000,6 +1012,17 @@ internal fun FullscreenSeekBar(
                     .clip(RoundedCornerShape(2.dp))
                     .background(Color.White.copy(alpha = 0.22f)),
             ) {
+                if (transitionStartFraction != null) {
+                    val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val startX = (size.width * clampedMarker).coerceIn(0f, size.width)
+                        drawRect(
+                            color = accentColor.copy(alpha = 0.28f),
+                            topLeft = Offset(startX, 0f),
+                            size = Size((size.width - startX).coerceAtLeast(0f), size.height),
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(clampedProgress)
@@ -1007,6 +1030,41 @@ internal fun FullscreenSeekBar(
                         .clip(RoundedCornerShape(2.dp))
                         .background(fillColor),
                 )
+            }
+            if (transitionStartFraction != null && barWidthPx > 1f) {
+                val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val markerX = (size.width * clampedMarker)
+                        .coerceIn(2.dp.toPx(), (size.width - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
+                    val cy = size.height * 0.5f
+                    val halfTick = 5.dp.toPx()
+                    drawLine(
+                        color = Color.Black.copy(alpha = 0.45f),
+                        start = Offset(markerX, cy - halfTick),
+                        end = Offset(markerX, cy + halfTick),
+                        strokeWidth = 3.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(markerX, cy - halfTick),
+                        end = Offset(markerX, cy + halfTick),
+                        strokeWidth = 1.8.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    if (accentColor != Color.White) {
+                        drawCircle(
+                            color = accentColor,
+                            radius = 2.6.dp.toPx(),
+                            center = Offset(markerX, cy),
+                        )
+                    }
+                    drawCircle(
+                        color = Color.White,
+                        radius = if (accentColor != Color.White) 1.3.dp.toPx() else 2.2.dp.toPx(),
+                        center = Offset(markerX, cy),
+                    )
+                }
             }
             if (active && barWidthPx > 1f) {
                 val thumbDp = 10.dp
@@ -1649,6 +1707,7 @@ private fun MobileFullscreenContent(
     displayPositionSec: Float,
     likedTrackIds: Set<String>,
     dislikedTrackIds: Set<String>,
+    transitionStartFraction: Float? = null,
     onDragProgress: (Float) -> Unit,
     onCommitSeek: () -> Unit,
     onClose: () -> Unit,
@@ -1890,6 +1949,7 @@ private fun MobileFullscreenContent(
             onDragProgress = onDragProgress,
             onCommitSeek = onCommitSeek,
             showTimesAlways = true,
+            transitionStartFraction = transitionStartFraction,
             modifier = Modifier.fillMaxWidth(),
         )
 

@@ -140,6 +140,7 @@ fun AppShell(
     val isWave = state.route is AppRoute.Wave
     val waveRgb = state.activeWaveColor?.let { RgbColor(it.r, it.g, it.b) }
     val waveStops = WavePalette.waveStopsForColor(waveRgb)
+    val transitionStartFraction = rememberTransitionStartFraction(state)
     val rootFocusRequester = remember { FocusRequester() }
     val textInputFocusTracker = remember { TextInputFocusTracker() }
     val mouseNavDebounce = remember { MouseNavDebounce() }
@@ -521,6 +522,7 @@ fun AppShell(
                                 onPrev = store::prevTrack,
                                 onNext = store::nextTrack,
                                 onSeek = store::seekTo,
+                                transitionStartFraction = transitionStartFraction,
                             )
                         }
                         MobileNavbar(
@@ -706,6 +708,7 @@ fun AppShell(
                             onOpenTrackMenu = { track -> store.openModal(ActiveModal.TrackMenu(track)) },
                             onArtistClick = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
                             onTrackTitleClick = { track -> store.onTrackTitleClick(track) },
+                            transitionStartFraction = transitionStartFraction,
                             modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                         )
                     }
@@ -778,6 +781,7 @@ fun AppShell(
                 onCancelSleepTimer = store::cancelSleepTimer,
                 onGetCachedArtistBrief = store::cachedArtistBrief,
                 onFetchArtistBrief = store::fetchArtistBrief,
+                transitionStartFraction = transitionStartFraction,
             )
         }
 

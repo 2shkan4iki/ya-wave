@@ -991,6 +991,57 @@ class SettingsPageRenderTest {
         store.resetDjSettings()
         assertEquals(DjPreset.Club, store.state.value.djSettings.preset)
 
+        // Verify track-colored Mix Map + TransitionVisualizer render cleanly in dark and light themes
+        val trackA = com.yawave.app.network.model.Track(
+            id = demoPlan.currentTrackId,
+            title = "Red Track",
+            artists = "Artist A",
+            durationMs = 200_000L,
+            color = com.yawave.app.network.model.RgbColor(220, 45, 75),
+        )
+        val trackB = com.yawave.app.network.model.Track(
+            id = demoPlan.nextTrackId,
+            title = "Blue Track",
+            artists = "Artist B",
+            durationMs = 210_000L,
+            color = com.yawave.app.network.model.RgbColor(35, 130, 240),
+        )
+        val coloredQueue = com.yawave.app.ui.state.PlayerUiState(
+            queue = listOf(trackA, trackB),
+            index = 0,
+            isPlaying = true,
+            positionSec = 60f,
+        )
+        for (dark in listOf(true, false)) {
+            val scene = ImageComposeScene(width = 1024, height = 800, density = Density(1f)) {
+                YaWaveTheme(dark = dark) {
+                    CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                        SettingsDetailPage(
+                            section = SettingsSection.DjMix,
+                            state = AppUiState(
+                                route = AppRoute.SettingsDetail(SettingsSection.DjMix),
+                                canBack = true,
+                                darkTheme = dark,
+                                djMix = true,
+                                djSettings = DjMixSettings(engineVersion = DjEngineVersion.V2, v2Mode = DjV2Mode.Auto),
+                                activeDjPlan = demoPlan,
+                                player = coloredQueue,
+                            ),
+                            store = store,
+                            narrow = false,
+                        )
+                    }
+                }
+            }
+            try {
+                val img = scene.render()
+                assertEquals(1024, img.width)
+                assertEquals(800, img.height)
+            } finally {
+                scene.close()
+            }
+        }
+
         scope.cancel()
         api.close()
     }

@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,7 +62,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -135,6 +139,7 @@ fun DesktopPlayerBar(
     onOpenTrackMenu: (Track) -> Unit,
     onArtistClick: (String) -> Unit,
     onTrackTitleClick: (Track) -> Unit = {},
+    transitionStartFraction: Float? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -710,23 +715,37 @@ fun DesktopPlayerBar(
         }
 
         // Top progress bar track inside the clipped bar container so its corners follow barShape exactly
-        if (track != null && (barHovered || railActive)) {
+        if (track != null && (barHovered || railActive || transitionStartFraction != null)) {
+            val railVisible = barHovered || railActive
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
-                    .height(4.dp)
-                    .background(Color.White.copy(alpha = 0.14f)),
+                    .height(if (railVisible) 4.dp else 2.dp)
+                    .background(if (railVisible) Color.White.copy(alpha = 0.14f) else Color.Transparent),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(displayProgress)
-                        .fillMaxHeight()
-                        .background(
-                            if (railActive) thumbColor
-                            else Color.White.copy(alpha = 0.24f),
-                        ),
-                )
+                if (railVisible) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(displayProgress)
+                            .fillMaxHeight()
+                            .background(
+                                if (railActive) thumbColor
+                                else Color.White.copy(alpha = 0.24f),
+                            ),
+                    )
+                }
+                if (transitionStartFraction != null) {
+                    val tailFrac = transitionStartFraction.coerceIn(0.01f, 0.99f)
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val startX = (size.width * tailFrac).coerceIn(0f, size.width)
+                        drawRect(
+                            color = thumbColor.copy(alpha = if (railVisible) 0.30f else 0.18f),
+                            topLeft = Offset(startX, 0f),
+                            size = Size((size.width - startX).coerceAtLeast(0f), size.height),
+                        )
+                    }
+                }
             }
         }
         }
@@ -789,6 +808,39 @@ fun DesktopPlayerBar(
                     )
                 },
         ) {
+            if (track != null && transitionStartFraction != null && barWidthPx > 0f) {
+                val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val markerX = (size.width * clampedMarker)
+                        .coerceIn(2.dp.toPx(), (size.width - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
+                    val railCenterY = 4.5.dp.toPx()
+                    val halfTick = if (railActive) 4.5.dp.toPx() else 3.2.dp.toPx()
+                    drawLine(
+                        color = Color.Black.copy(alpha = 0.45f),
+                        start = Offset(markerX, railCenterY - halfTick),
+                        end = Offset(markerX, railCenterY + halfTick),
+                        strokeWidth = 3.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = Color.White.copy(alpha = if (railActive) 0.95f else 0.80f),
+                        start = Offset(markerX, railCenterY - halfTick),
+                        end = Offset(markerX, railCenterY + halfTick),
+                        strokeWidth = 1.8.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawCircle(
+                        color = thumbColor,
+                        radius = if (railActive) 3.dp.toPx() else 2.3.dp.toPx(),
+                        center = Offset(markerX, railCenterY),
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = if (railActive) 1.3.dp.toPx() else 1.0.dp.toPx(),
+                        center = Offset(markerX, railCenterY),
+                    )
+                }
+            }
             if (track != null && railActive && barWidthPx > 0f) {
                 val thumbSizeDp = 12.dp
                 val thumbHalfPx = with(density) { (thumbSizeDp / 2).toPx() }
@@ -890,6 +942,7 @@ fun MiniPlayer(
     onPrev: () -> Unit = {},
     onNext: () -> Unit = {},
     onSeek: (Float) -> Unit = {},
+    transitionStartFraction: Float? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -1108,6 +1161,18 @@ fun MiniPlayer(
                             .fillMaxHeight()
                             .background(colors.controlsColorPrimaryDefaultEnabled),
                     )
+                    if (track != null && transitionStartFraction != null) {
+                        val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val markerX = (size.width * clampedMarker)
+                                .coerceIn(1.5.dp.toPx(), (size.width - 1.5.dp.toPx()).coerceAtLeast(1.5.dp.toPx()))
+                            drawRect(
+                                color = Color.White.copy(alpha = 0.24f),
+                                topLeft = Offset(markerX, 0f),
+                                size = Size((size.width - markerX).coerceAtLeast(0f), size.height),
+                            )
+                        }
+                    }
                 }
                 Row(
                     modifier = Modifier
@@ -1215,6 +1280,33 @@ fun MiniPlayer(
             }
         }
         }
+            if (track != null && transitionStartFraction != null) {
+                val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
+                Canvas(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .height(7.dp),
+                ) {
+                    val markerX = (size.width * clampedMarker)
+                        .coerceIn(2.dp.toPx(), (size.width - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
+                    val tickBottom = if (scrubActive) 7.dp.toPx() else 5.5.dp.toPx()
+                    drawLine(
+                        color = Color.Black.copy(alpha = 0.45f),
+                        start = Offset(markerX, 0f),
+                        end = Offset(markerX, tickBottom),
+                        strokeWidth = 3.2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(markerX, 0f),
+                        end = Offset(markerX, tickBottom),
+                        strokeWidth = 1.8.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
         }
     }
 }

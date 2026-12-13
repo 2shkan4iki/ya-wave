@@ -300,6 +300,7 @@ internal fun MobileFullscreenPlayerView(
     onGetCachedArtistBrief: (String) -> ArtistFull? = { null },
     onFetchArtistBrief: suspend (String) -> ArtistFull?,
     dismissOffsetY: Animatable<Float, *> = remember { Animatable(0f) },
+    transitionStartFraction: Float? = null,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -809,6 +810,7 @@ internal fun MobileFullscreenPlayerView(
                                 onDragProgress = onDragProgress,
                                 onCommitSeek = onCommitSeek,
                                 showTimesAlways = true,
+                                transitionStartFraction = transitionStartFraction,
                                 modifier = Modifier.fillMaxWidth(),
                             )
 

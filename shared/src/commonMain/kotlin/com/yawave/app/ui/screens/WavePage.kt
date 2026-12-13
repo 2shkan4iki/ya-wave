@@ -86,6 +86,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -140,6 +141,7 @@ import com.yawave.app.ui.components.nextHoverState
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.shell.rememberTransitionStartFraction
 import com.yawave.app.ui.i18n.localizeWaveText
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
@@ -496,6 +498,7 @@ fun WavePage(
     val selected = wave.selectedItem
     val currentTrack = state.player.currentTrack
     val isPlayingWave = state.player.isPlaying && currentTrack != null
+    val transitionStartFraction = rememberTransitionStartFraction(state)
     val selectedName = selected?.name?.takeIf { it.isNotEmpty() }?.let { localizeWaveText(it, strings.langCode) }
     val activeStation = wave.activeStation
     val canPinWave = activeStation.isNotBlank() && activeStation != com.yawave.app.network.model.WAVE
@@ -1012,6 +1015,25 @@ fun WavePage(
                                                 .fillMaxWidth(shownProgress)
                                                 .background(bubbleFill),
                                         )
+                                    }
+                                    if (transitionStartFraction != null) {
+                                        val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
+                                        Canvas(modifier = Modifier.fillMaxSize()) {
+                                            val markerX = (size.width * clampedMarker)
+                                                .coerceIn(2.dp.toPx(), (size.width - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
+                                            drawRect(
+                                                color = bubbleText.copy(alpha = 0.08f),
+                                                topLeft = Offset(markerX, 0f),
+                                                size = Size((size.width - markerX).coerceAtLeast(0f), size.height),
+                                            )
+                                            drawLine(
+                                                color = bubbleText.copy(alpha = 0.55f),
+                                                start = Offset(markerX, 6.dp.toPx()),
+                                                end = Offset(markerX, size.height - 6.dp.toPx()),
+                                                strokeWidth = 2.dp.toPx(),
+                                                cap = StrokeCap.Round,
+                                            )
+                                        }
                                     }
                                     Row(
                                         modifier = Modifier.fillMaxSize(),
@@ -1561,6 +1583,7 @@ fun WavePage(
                                 palette = stagePalette,
                                 onSeek = store::seekTo,
                                 onClick = { store.setFullscreen(true) },
+                                transitionStartFraction = transitionStartFraction,
                                 modifier = Modifier
                                     .weight(1f, fill = false)
                                     .widthIn(min = if (stageUltraTight) 64.dp else 120.dp, max = 346.dp),
@@ -2696,6 +2719,7 @@ internal fun WaveTrackTitlePill(
     artists: String = "",
     isPlaying: Boolean = true,
     palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
+    transitionStartFraction: Float? = null,
 ) {
     val typo = YaWaveTheme.typography
     val density = LocalDensity.current
@@ -2843,6 +2867,23 @@ internal fun WaveTrackTitlePill(
                     drawRect(
                         color = fillColor,
                         size = Size(fillW, size.height),
+                    )
+                }
+                if (transitionStartFraction != null) {
+                    val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
+                    val markerX = (size.width * clampedMarker)
+                        .coerceIn(2.dp.toPx(), (size.width - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
+                    drawRect(
+                        color = palette.pillText.copy(alpha = 0.08f),
+                        topLeft = Offset(markerX, 0f),
+                        size = Size((size.width - markerX).coerceAtLeast(0f), size.height),
+                    )
+                    drawLine(
+                        color = palette.pillText.copy(alpha = 0.55f),
+                        start = Offset(markerX, 6.dp.toPx()),
+                        end = Offset(markerX, size.height - 6.dp.toPx()),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
                     )
                 }
             }
