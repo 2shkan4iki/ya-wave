@@ -50,8 +50,30 @@ Comment=Cross-platform Yandex Music client
 Exec=ya-wave %U
 Icon=ya-wave
 Categories=AudioVideo;Audio;Music;Player;
+MimeType=x-scheme-handler/yandexmusic;
 Terminal=false
 StartupWMClass=com-yawave-app-MainKt
+Actions=wave;likes;play-pause;next;
+
+[Desktop Action wave]
+Name=My Wave
+Name[ru]=Моя волна
+Exec=ya-wave --jump-wave
+
+[Desktop Action likes]
+Name=Liked Tracks
+Name[ru]=Мне нравится
+Exec=ya-wave --jump-likes
+
+[Desktop Action play-pause]
+Name=Play / Pause
+Name[ru]=Пауза / Продолжить
+Exec=ya-wave --jump-play-pause
+
+[Desktop Action next]
+Name=Next Track
+Name[ru]=Следующий трек
+Exec=ya-wave --jump-next
 EOF
 cp "$APPDIR/ya-wave.desktop" "$APPDIR/usr/share/applications/ya-wave.desktop"
 
@@ -83,7 +105,14 @@ cat > "$APPDIR/AppRun" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 HERE="\$(dirname "\$(readlink -f "\$0")")"
-exec "\$HERE/usr/lib/ya-wave/bin/$APP_BIN" "\$@"
+PULSE_APP_NAME="\$(printenv PULSE_PROP_application.name 2>/dev/null || true)"
+PULSE_MEDIA_ROLE="\$(printenv PULSE_PROP_media.role 2>/dev/null || true)"
+PULSE_ICON_NAME="\$(printenv PULSE_PROP_application.icon_name 2>/dev/null || true)"
+exec env \\
+  "PULSE_PROP_application.name=\${PULSE_APP_NAME:-YaWave}" \\
+  "PULSE_PROP_media.role=\${PULSE_MEDIA_ROLE:-music}" \\
+  "PULSE_PROP_application.icon_name=\${PULSE_ICON_NAME:-ya-wave}" \\
+  "\$HERE/usr/lib/ya-wave/bin/$APP_BIN" "\$@"
 EOF
 chmod +x "$APPDIR/AppRun"
 

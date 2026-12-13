@@ -50,7 +50,19 @@ mkdir -p \
   "$PKG_ROOT/usr/share/licenses/ya-wave"
 
 cp -a "$DIST_DIR/." "$PKG_ROOT/opt/ya-wave/"
-ln -s "/opt/ya-wave/bin/$APP_BIN" "$PKG_ROOT/usr/bin/ya-wave"
+cat > "$PKG_ROOT/usr/bin/ya-wave" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+PULSE_APP_NAME="\$(printenv PULSE_PROP_application.name 2>/dev/null || true)"
+PULSE_MEDIA_ROLE="\$(printenv PULSE_PROP_media.role 2>/dev/null || true)"
+PULSE_ICON_NAME="\$(printenv PULSE_PROP_application.icon_name 2>/dev/null || true)"
+exec env \\
+  "PULSE_PROP_application.name=\${PULSE_APP_NAME:-YaWave}" \\
+  "PULSE_PROP_media.role=\${PULSE_MEDIA_ROLE:-music}" \\
+  "PULSE_PROP_application.icon_name=\${PULSE_ICON_NAME:-ya-wave}" \\
+  "/opt/ya-wave/bin/$APP_BIN" "\$@"
+EOF
+chmod +x "$PKG_ROOT/usr/bin/ya-wave"
 cp "$ICON_SRC" "$PKG_ROOT/usr/share/icons/hicolor/256x256/apps/ya-wave.png"
 if [ -f "$LICENSE_SRC" ]; then
   cp "$LICENSE_SRC" "$PKG_ROOT/usr/share/licenses/ya-wave/LICENSE"
@@ -64,8 +76,30 @@ Comment=Cross-platform Yandex Music client
 Exec=/usr/bin/ya-wave %U
 Icon=ya-wave
 Categories=AudioVideo;Audio;Music;Player;
+MimeType=x-scheme-handler/yandexmusic;
 Terminal=false
 StartupWMClass=com-yawave-app-MainKt
+Actions=wave;likes;play-pause;next;
+
+[Desktop Action wave]
+Name=My Wave
+Name[ru]=Моя волна
+Exec=/usr/bin/ya-wave --jump-wave
+
+[Desktop Action likes]
+Name=Liked Tracks
+Name[ru]=Мне нравится
+Exec=/usr/bin/ya-wave --jump-likes
+
+[Desktop Action play-pause]
+Name=Play / Pause
+Name[ru]=Пауза / Продолжить
+Exec=/usr/bin/ya-wave --jump-play-pause
+
+[Desktop Action next]
+Name=Next Track
+Name[ru]=Следующий трек
+Exec=/usr/bin/ya-wave --jump-next
 EOF
 
 INSTALLED_SIZE="$(du -sb "$PKG_ROOT" | awk '{print $1}')"

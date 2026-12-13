@@ -47,6 +47,20 @@ mkdir -p "$SRC_DIR/ya-wave"
 cp -a "$DIST_DIR/." "$SRC_DIR/ya-wave/"
 cp "$ICON_SRC" "$SRC_DIR/$APP_ID.png"
 
+cat > "$SRC_DIR/ya-wave-launcher.sh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+PULSE_APP_NAME="\$(printenv PULSE_PROP_application.name 2>/dev/null || true)"
+PULSE_MEDIA_ROLE="\$(printenv PULSE_PROP_media.role 2>/dev/null || true)"
+PULSE_ICON_NAME="\$(printenv PULSE_PROP_application.icon_name 2>/dev/null || true)"
+exec env \\
+  "PULSE_PROP_application.name=\${PULSE_APP_NAME:-YaWave}" \\
+  "PULSE_PROP_media.role=\${PULSE_MEDIA_ROLE:-music}" \\
+  "PULSE_PROP_application.icon_name=\${PULSE_ICON_NAME:-$APP_ID}" \\
+  "/app/lib/ya-wave/bin/$APP_BIN" "\$@"
+EOF
+chmod +x "$SRC_DIR/ya-wave-launcher.sh"
+
 cat > "$SRC_DIR/$APP_ID.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -55,8 +69,30 @@ Comment=Cross-platform Yandex Music client
 Exec=ya-wave %U
 Icon=$APP_ID
 Categories=AudioVideo;Audio;Music;Player;
+MimeType=x-scheme-handler/yandexmusic;
 Terminal=false
 StartupWMClass=com-yawave-app-MainKt
+Actions=wave;likes;play-pause;next;
+
+[Desktop Action wave]
+Name=My Wave
+Name[ru]=Моя волна
+Exec=ya-wave --jump-wave
+
+[Desktop Action likes]
+Name=Liked Tracks
+Name[ru]=Мне нравится
+Exec=ya-wave --jump-likes
+
+[Desktop Action play-pause]
+Name=Play / Pause
+Name[ru]=Пауза / Продолжить
+Exec=ya-wave --jump-play-pause
+
+[Desktop Action next]
+Name=Next Track
+Name[ru]=Следующий трек
+Exec=ya-wave --jump-next
 EOF
 
 RELEASE_DATE="$(date -u +%Y-%m-%d)"
@@ -110,7 +146,7 @@ modules:
     build-commands:
       - mkdir -p /app/lib /app/bin /app/share/icons/hicolor/256x256/apps /app/share/applications /app/share/metainfo
       - cp -a ya-wave /app/lib/ya-wave
-      - ln -s /app/lib/ya-wave/bin/$APP_BIN /app/bin/ya-wave
+      - install -Dm755 ya-wave-launcher.sh /app/bin/ya-wave
       - install -Dm644 $APP_ID.png /app/share/icons/hicolor/256x256/apps/$APP_ID.png
       - install -Dm644 $APP_ID.desktop /app/share/applications/$APP_ID.desktop
       - install -Dm644 $APP_ID.metainfo.xml /app/share/metainfo/$APP_ID.metainfo.xml
