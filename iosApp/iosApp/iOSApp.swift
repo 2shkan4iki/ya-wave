@@ -159,6 +159,7 @@ private final class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         OfflineReserveBackgroundManager.shared.register()
+        DownloadLiveActivityManager.shared.cleanupOrphanedActivitiesOnLaunch()
         NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
@@ -167,6 +168,10 @@ private final class AppDelegate: NSObject, UIApplicationDelegate {
             MainViewControllerKt.onIosMemoryWarning()
         }
         return true
+    }
+
+    func applicationWillTerminate(_ application: UIApplication) {
+        DownloadLiveActivityManager.shared.endAllActivitiesSynchronously()
     }
 }
 
