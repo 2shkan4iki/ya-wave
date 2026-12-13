@@ -250,6 +250,9 @@ data class ActiveMixVisual(
     val startedAtMs: Long,
     val durationMs: Long,
     val isDjMix: Boolean,
+    val outgoingTrackId: String = "",
+    val incomingTrackId: String = "",
+    val isLeadIn: Boolean = false,
 )
 
 @Immutable

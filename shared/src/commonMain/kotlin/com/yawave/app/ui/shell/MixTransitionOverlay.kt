@@ -1,10 +1,14 @@
 package com.yawave.app.ui.shell
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -98,7 +102,7 @@ fun MixTransitionOverlay(
     val defaultAccent = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled
     val effectiveDarkSurface = isDark || surface != MixVisualSurface.MiniBar
 
-    val (outColor, inColor) = remember(
+    val (targetOutColor, targetInColor) = remember(
         activeMix.outgoingColor,
         activeMix.incomingColor,
         effectiveDarkSurface,
@@ -111,7 +115,18 @@ fun MixTransitionOverlay(
             defaultAccent = defaultAccent,
         )
     }
+    val outColor by animateColorAsState(
+        targetValue = targetOutColor,
+        animationSpec = tween(durationMillis = 320),
+        label = "mixVisualOutColor",
+    )
+    val inColor by animateColorAsState(
+        targetValue = targetInColor,
+        animationSpec = tween(durationMillis = 320),
+        label = "mixVisualInColor",
+    )
 
+    val currentActiveMix by rememberUpdatedState(activeMix)
     val progressState = remember(activeMix.id) {
         val initialElapsed = (currentEpochMillis() - activeMix.startedAtMs).coerceAtLeast(0L)
         val initialDuration = activeMix.durationMs.coerceAtLeast(1L).toFloat()
@@ -123,7 +138,6 @@ fun MixTransitionOverlay(
 
     LaunchedEffect(activeMix.id, enabled, isPlaying) {
         if (!isPlaying) return@LaunchedEffect
-        val durationMs = activeMix.durationMs.coerceAtLeast(1L).toFloat()
         val smoother = BeatEnvelopeSmoother()
         var lastNanos = 0L
         while (true) {
@@ -134,7 +148,9 @@ fun MixTransitionOverlay(
                     (frameNanos - lastNanos) / 1_000_000_000.0
                 }
                 lastNanos = frameNanos
-                val elapsedMs = (currentEpochMillis() - activeMix.startedAtMs).coerceAtLeast(0L)
+                val mix = currentActiveMix
+                val durationMs = mix.durationMs.coerceAtLeast(1L).toFloat()
+                val elapsedMs = (currentEpochMillis() - mix.startedAtMs).coerceAtLeast(0L)
                 progressState.floatValue = (elapsedMs / durationMs).coerceIn(0f, 1.05f)
                 bassState.floatValue = if (BassMeterBus.captureEnabled) {
                     smoother.step(BassMeterBus.currentTargetEnergy(), dtSec, BassMeterBus.sharpness)

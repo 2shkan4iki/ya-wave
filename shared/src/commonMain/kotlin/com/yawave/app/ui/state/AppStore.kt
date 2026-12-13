@@ -117,6 +117,7 @@ import kotlinx.serialization.json.JsonElement
 const val TRAILER_PREVIEW_LIMIT_MS = 30_000L
 private const val PRELOAD_TTL_MS = 12L * 60L * 1000L
 private const val MAX_TRACK_PROFILES = 16
+private const val MIX_VISUAL_LEAD_IN_SEC = 3.5f
 
 class AppStore(
     val api: YaMusicApi,
@@ -319,6 +320,7 @@ class AppStore(
     private var crossfadeActiveUntilMs: Long = 0L
     private var mixVisualGen: Long = 0L
     private var mixVisualClearJob: Job? = null
+    private var mixVisualNextColorJob: Job? = null
     private var trailerLimitHandledForGen: Long = -1L
     private var sloplessCheckJob: Job? = null
     private var sleepTimerJob: Job? = null
@@ -2057,6 +2059,7 @@ class AppStore(
             shuffleOrder = buildShuffleOrder(p.queue.size, index)
         }
         val outgoingColor = prevTrack?.color
+        val outgoingTrackId = prevTrack?.id.orEmpty()
         _state.update {
             it.copy(
                 player = it.player.copy(
@@ -2080,6 +2083,7 @@ class AppStore(
             incomingBpm = incomingBpm,
             incomingGainTrim = incomingGainTrim,
             outgoingColor = outgoingColor,
+            outgoingTrackId = outgoingTrackId,
         )
         loadTrackMetadata(track)
         if (p.isWaveQueue) {
@@ -2887,9 +2891,86 @@ class AppStore(
     internal fun clearMixVisual() {
         mixVisualClearJob?.cancel()
         mixVisualClearJob = null
+        mixVisualNextColorJob?.cancel()
+        mixVisualNextColorJob = null
         mixVisualGen++
         if (_state.value.activeMixVisual != null) {
             _state.update { it.copy(activeMixVisual = null) }
+        }
+    }
+
+    private fun maybeStartMixVisualLeadIn(
+        outgoingTrack: Track,
+        incomingTrack: Track,
+        timeUntilMixSec: Float,
+        crossfadeSec: Float,
+        isDjMix: Boolean,
+    ) {
+        val st = _state.value
+        if (!st.mixTransitionAnimation || !st.player.isPlaying || crossfadeSec <= 0f) return
+        val existing = st.activeMixVisual
+        if (timeUntilMixSec in 0.05f..MIX_VISUAL_LEAD_IN_SEC) {
+            if (existing != null &&
+                existing.isLeadIn &&
+                existing.outgoingTrackId == outgoingTrack.id &&
+                existing.incomingTrackId == incomingTrack.id
+            ) {
+                return
+            }
+            mixVisualClearJob?.cancel()
+            mixVisualClearJob = null
+            mixVisualNextColorJob?.cancel()
+            mixVisualNextColorJob = null
+            val gen = ++mixVisualGen
+            val totalDurationMs = ((timeUntilMixSec + crossfadeSec) * 1000f).toLong().coerceAtLeast(1200L)
+            val visual = ActiveMixVisual(
+                id = gen,
+                outgoingColor = outgoingTrack.color,
+                incomingColor = incomingTrack.color,
+                startedAtMs = currentEpochMillis(),
+                durationMs = totalDurationMs,
+                isDjMix = isDjMix,
+                outgoingTrackId = outgoingTrack.id,
+                incomingTrackId = incomingTrack.id,
+                isLeadIn = true,
+            )
+            _state.update { it.copy(activeMixVisual = visual) }
+            mixVisualClearJob = scope.launch {
+                delay(totalDurationMs + 500L)
+                _state.update { s ->
+                    if (s.activeMixVisual?.id == gen) s.copy(activeMixVisual = null) else s
+                }
+            }
+            if (incomingTrack.color == null &&
+                !incomingTrack.cover.isNullOrBlank() &&
+                !st.offlineMode &&
+                st.networkAvailable
+            ) {
+                val url = incomingTrack.coverUrl(50)
+                if (url != null) {
+                    mixVisualNextColorJob = scope.launch {
+                        val rgb = CoverColorSampler.sample(api.client, url) ?: return@launch
+                        _state.update { s ->
+                            val updatedQueue = s.player.queue.map { q ->
+                                if (q.id == incomingTrack.id && q.color == null) q.copy(color = rgb) else q
+                            }
+                            val updatedMix = s.activeMixVisual?.let { mix ->
+                                if (mix.id == gen && mix.incomingColor == null) mix.copy(incomingColor = rgb) else mix
+                            }
+                            s.copy(
+                                player = s.player.copy(queue = updatedQueue),
+                                activeMixVisual = updatedMix,
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (existing != null &&
+            existing.isLeadIn &&
+            existing.outgoingTrackId == outgoingTrack.id &&
+            timeUntilMixSec > MIX_VISUAL_LEAD_IN_SEC + 1.0f
+        ) {
+            clearMixVisual()
         }
     }
 
@@ -2898,9 +2979,13 @@ class AppStore(
         incomingColor: RgbColor?,
         crossfadeSec: Float,
         isDjMix: Boolean,
+        outgoingTrackId: String = "",
+        incomingTrackId: String = "",
     ) {
         mixVisualClearJob?.cancel()
         mixVisualClearJob = null
+        mixVisualNextColorJob?.cancel()
+        mixVisualNextColorJob = null
         val st = _state.value
         if (crossfadeSec <= 0f || !st.mixTransitionAnimation || !st.player.isPlaying) {
             if (st.activeMixVisual != null) {
@@ -2909,21 +2994,43 @@ class AppStore(
             }
             return
         }
-        val gen = ++mixVisualGen
-        val durationMs = (crossfadeSec * 1000f).toLong().coerceAtLeast(800L)
-        val visual = ActiveMixVisual(
-            id = gen,
-            outgoingColor = outgoingColor,
-            incomingColor = incomingColor,
-            startedAtMs = currentEpochMillis(),
-            durationMs = durationMs,
-            isDjMix = isDjMix,
-        )
-        _state.update { it.copy(activeMixVisual = visual) }
+        val crossfadeDurationMs = (crossfadeSec * 1000f).toLong().coerceAtLeast(800L)
+        val nowMs = currentEpochMillis()
+        val existing = st.activeMixVisual
+        val continued = if (existing != null &&
+            existing.isLeadIn &&
+            outgoingTrackId.isNotEmpty() &&
+            existing.outgoingTrackId == outgoingTrackId &&
+            existing.incomingTrackId == incomingTrackId
+        ) {
+            val elapsedMs = (nowMs - existing.startedAtMs).coerceAtLeast(0L)
+            existing.copy(
+                outgoingColor = existing.outgoingColor ?: outgoingColor,
+                incomingColor = incomingColor ?: existing.incomingColor,
+                durationMs = elapsedMs + crossfadeDurationMs,
+                isDjMix = isDjMix,
+                isLeadIn = false,
+            )
+        } else {
+            val gen = ++mixVisualGen
+            ActiveMixVisual(
+                id = gen,
+                outgoingColor = outgoingColor,
+                incomingColor = incomingColor,
+                startedAtMs = nowMs,
+                durationMs = crossfadeDurationMs,
+                isDjMix = isDjMix,
+                outgoingTrackId = outgoingTrackId,
+                incomingTrackId = incomingTrackId,
+                isLeadIn = false,
+            )
+        }
+        val activeId = continued.id
+        _state.update { it.copy(activeMixVisual = continued) }
         mixVisualClearJob = scope.launch {
-            delay(durationMs + 150L)
+            delay(crossfadeDurationMs + 150L)
             _state.update { s ->
-                if (s.activeMixVisual?.id == gen) s.copy(activeMixVisual = null) else s
+                if (s.activeMixVisual?.id == activeId) s.copy(activeMixVisual = null) else s
             }
         }
     }
@@ -2941,6 +3048,7 @@ class AppStore(
         preservePlayState: Boolean = false,
         preserveFeedbackState: Boolean = false,
         outgoingColor: RgbColor? = null,
+        outgoingTrackId: String = "",
     ) {
         if (!waveController.validateOfflineSelection(track)) {
             clearPreloadedNext()
@@ -3022,6 +3130,8 @@ class AppStore(
                 incomingColor = track.color,
                 crossfadeSec = crossfadeSec,
                 isDjMix = djMode,
+                outgoingTrackId = outgoingTrackId,
+                incomingTrackId = track.id,
             )
             activePlaybackFile?.let(outgoingPlaybackFiles::add)
             activePlaybackFile = null
@@ -3512,6 +3622,19 @@ class AppStore(
                                                 incomingGainTrim = effectivePlan.incomingGainTrim,
                                             )
                                             return
+                                        } else {
+                                            val upcomingTriggerSec = if (isMidTrackOut && djMixOutBypassedForGen == gen) {
+                                                (dur - plan.durationSec - 1.5f).coerceAtLeast(0f)
+                                            } else {
+                                                plan.mixOutSec
+                                            }
+                                            maybeStartMixVisualLeadIn(
+                                                outgoingTrack = currentTrack,
+                                                incomingTrack = nextTrack,
+                                                timeUntilMixSec = upcomingTriggerSec - audio.positionSec,
+                                                crossfadeSec = plan.durationSec,
+                                                isDjMix = true,
+                                            )
                                         }
                                     }
                                 } else {
@@ -3593,6 +3716,21 @@ class AppStore(
                                                 incomingGainTrim = null,
                                             )
                                             return
+                                        } else {
+                                            val upcomingTriggerSec = if ((isMidTrackOut || dj.mixOutMode != DjMixOutMode.FromEnd) &&
+                                                djMixOutBypassedForGen == gen
+                                            ) {
+                                                (dur - manual.durationSec - 1.5f).coerceAtLeast(0f)
+                                            } else {
+                                                manual.mixOutSec
+                                            }
+                                            maybeStartMixVisualLeadIn(
+                                                outgoingTrack = currentTrack,
+                                                incomingTrack = nextTrack,
+                                                timeUntilMixSec = upcomingTriggerSec - audio.positionSec,
+                                                crossfadeSec = manual.durationSec,
+                                                isDjMix = true,
+                                            )
                                         }
                                     }
                                 }
@@ -3603,21 +3741,36 @@ class AppStore(
                             } else {
                                 st.crossfadeSecs.toFloat()
                             }
-                            if (dur > 3f * fadeSec && dur - audio.positionSec <= fadeSec) {
-                                val nextIdx = computeNextIndex(p, reshuffleOnWrap = true)
-                                if (nextIdx != null) {
-                                    crossfadeTriggeredForGen = gen
-                                    autoDownloadFinishedTrack()
-                                    if (p.isWaveQueue) {
-                                        recordWaveFeedback("trackFinished", p.currentTrack, audio.positionSec)
+                            if (dur > 3f * fadeSec) {
+                                if (dur - audio.positionSec <= fadeSec) {
+                                    val nextIdx = computeNextIndex(p, reshuffleOnWrap = true)
+                                    if (nextIdx != null) {
+                                        crossfadeTriggeredForGen = gen
+                                        autoDownloadFinishedTrack()
+                                        if (p.isWaveQueue) {
+                                            recordWaveFeedback("trackFinished", p.currentTrack, audio.positionSec)
+                                        }
+                                        selectQueueIndexInternal(
+                                            index = nextIdx,
+                                            recordFeedback = false,
+                                            crossfadeSec = fadeSec,
+                                            djMode = st.djMix,
+                                        )
+                                        return
                                     }
-                                    selectQueueIndexInternal(
-                                        index = nextIdx,
-                                        recordFeedback = false,
-                                        crossfadeSec = fadeSec,
-                                        djMode = st.djMix,
-                                    )
-                                    return
+                                } else {
+                                    val currentTrack = p.currentTrack
+                                    val nextTrack = computeNextIndex(p, reshuffleOnWrap = false)
+                                        ?.let { p.queue.getOrNull(it) }
+                                    if (currentTrack != null && nextTrack != null) {
+                                        maybeStartMixVisualLeadIn(
+                                            outgoingTrack = currentTrack,
+                                            incomingTrack = nextTrack,
+                                            timeUntilMixSec = (dur - fadeSec) - audio.positionSec,
+                                            crossfadeSec = fadeSec,
+                                            isDjMix = st.djMix,
+                                        )
+                                    }
                                 }
                             }
                         }

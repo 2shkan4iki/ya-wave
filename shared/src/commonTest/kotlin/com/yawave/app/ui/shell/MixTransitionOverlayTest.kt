@@ -333,4 +333,74 @@ class MixTransitionOverlayTest {
             api.close()
         }
     }
+
+    @Test
+    fun leadInStartsSmoothlyOnOutgoingTrackAndContinuesSeamlesslyAcrossSwitch() = runTest {
+        val api = mockApi(StandardTestDispatcher(testScheduler))
+        val storage = FakeSettingsStorage(
+            PersistedSettings(
+                crossfade = true,
+                crossfadeSecs = 5,
+                mixTransitionAnimation = true,
+            ),
+        )
+        val player = FakeAudioPlayer()
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            audioPlayer = player,
+            settingsStorage = storage,
+        )
+        try {
+            val outColor = RgbColor(240, 80, 60)
+            val inColor = RgbColor(40, 140, 245)
+            val tracks = listOf(
+                Track(id = "t1", title = "One", artists = "A", durationMs = 180_000L, color = outColor),
+                Track(id = "t2", title = "Two", artists = "B", durationMs = 180_000L, color = inColor),
+            )
+
+            store.playQueue(tracks, 0)
+            runCurrent()
+            assertNull(store.state.value.activeMixVisual)
+
+            // Well before the transition (15s left before 175s mixOutSec): no visual yet
+            player.emitPosition(positionSec = 160f, durationSec = 180f)
+            runCurrent()
+            assertNull(store.state.value.activeMixVisual)
+
+            // Inside the 3.5s lead-in window on Track A (2.5s before 175s): lead-in starts smoothly
+            player.emitPosition(positionSec = 172.5f, durationSec = 180f)
+            runCurrent()
+            val leadIn = store.state.value.activeMixVisual
+            assertNotNull(leadIn)
+            assertTrue(leadIn.isLeadIn)
+            assertEquals("t1", store.state.value.player.currentTrack?.id)
+            assertEquals("t1", leadIn.outgoingTrackId)
+            assertEquals("t2", leadIn.incomingTrackId)
+            assertEquals(outColor, leadIn.outgoingColor)
+            assertEquals(inColor, leadIn.incomingColor)
+            assertTrue(leadIn.durationMs >= 7_000L)
+
+            // Crossing into the actual crossfade at 175.2s continues the SAME visual without restarting
+            player.emitPosition(positionSec = 175.2f, durationSec = 180f)
+            runCurrent()
+            val continued = store.state.value.activeMixVisual
+            assertNotNull(continued)
+            assertEquals("t2", store.state.value.player.currentTrack?.id)
+            assertFalse(continued.isLeadIn)
+            assertEquals(leadIn.id, continued.id)
+            assertEquals(leadIn.startedAtMs, continued.startedAtMs)
+            assertEquals(outColor, continued.outgoingColor)
+            assertEquals(inColor, continued.incomingColor)
+
+            // Auto-clears after the remaining 5s crossfade completes
+            advanceTimeBy(5_200L)
+            runCurrent()
+            assertNull(store.state.value.activeMixVisual)
+        } finally {
+            DjTelemetryBus.resetTrack()
+            store.release()
+            api.close()
+        }
+    }
 }
