@@ -71,6 +71,7 @@ import com.yawave.app.offline.reactions.OfflineReactionStorage
 import com.yawave.app.offline.reactions.OfflineReactions
 import com.yawave.app.offline.reactions.createOfflineReactionStorage
 import com.yawave.app.ui.components.isLikesTarget
+import com.yawave.app.ui.theme.CoverColorSampler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -89,6 +90,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -292,6 +296,27 @@ class AppStore(
         }
         if (initialAccount != null) {
             api.setHasPlus(initialAccount.plus?.hasPlus == true)
+        }
+        scope.launch {
+            _state
+                .map { it.player.currentTrack }
+                .distinctUntilChanged { a, b ->
+                    a?.id == b?.id && a?.color == b?.color && a?.cover == b?.cover
+                }
+                .collectLatest { t ->
+                    if (t == null || t.color != null || t.cover.isNullOrBlank()) return@collectLatest
+                    val url = t.coverUrl(50) ?: return@collectLatest
+                    val rgb = CoverColorSampler.sample(api.client, url) ?: return@collectLatest
+                    _state.update { s ->
+                        s.copy(
+                            player = s.player.copy(
+                                queue = s.player.queue.map { q ->
+                                    if (q.id == t.id && q.color == null) q.copy(color = rgb) else q
+                                },
+                            ),
+                        )
+                    }
+                }
         }
         if (audioPlayer != null) {
             val st = _state.value
