@@ -3312,8 +3312,11 @@ class AppStore(
                 stoppedForSwitch = true
             }
             val uncensoredUrls = if (_state.value.uncensoredTracks) {
-                runCatching { com.yawave.app.network.FckCensorService.ensureLoaded(api.client, force = true) }
-                    .onFailure { if (it is CancellationException) throw it }
+                runCatching {
+                    withTimeoutOrNull(2_500L) {
+                        com.yawave.app.network.FckCensorService.ensureLoaded(api.client, force = true)
+                    }
+                }.onFailure { if (it is CancellationException) throw it }
                 com.yawave.app.network.FckCensorService.localReplacementPath(
                     track.id,
                     allowWhenDisabled = true,
@@ -3808,11 +3811,11 @@ class AppStore(
                     expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
                     return
                 }
-                if (waveController.playbackUnavailable(_state.value.player.currentTrack)) return
                 if (currentStreamExpectsFlac && flacFallbackAttemptedForGen != gen) {
                     fallbackFromFlacToMp3(gen)
                     return
                 }
+                if (waveController.playbackUnavailable(_state.value.player.currentTrack)) return
                 if (trackEndedHandledForGen != gen) {
                     trackEndedHandledForGen = gen
                     _state.update { it.copy(player = it.player.copy(isPlaying = false)) }
@@ -3891,7 +3894,11 @@ class AppStore(
             if (generation != playbackGeneration || !_state.value.player.isPlaying ||
                 (instance != 0L && expectedAudioInstance != instance)) return@launch
             playbackWatchdog = null
-            waveController.playbackUnavailable(_state.value.player.currentTrack)
+            if (currentStreamExpectsFlac && flacFallbackAttemptedForGen != generation) {
+                fallbackFromFlacToMp3(generation)
+            } else {
+                waveController.playbackUnavailable(_state.value.player.currentTrack)
+            }
         }
     }
 

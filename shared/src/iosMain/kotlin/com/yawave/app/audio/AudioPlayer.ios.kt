@@ -16,6 +16,7 @@ import io.ktor.utils.io.readAvailable
 import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.cinterop.CPointer
@@ -28,6 +29,7 @@ import kotlinx.cinterop.alloc
 import kotlinx.cinterop.asStableRef
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.objcPtr
 import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.readValue
@@ -81,6 +83,7 @@ import platform.AVFoundation.AVPlayerItemStatusFailed
 import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
 import platform.AVFoundation.AVPlayerItemTrack
 import platform.AVFoundation.AVPlayerStatusFailed
+import platform.AVFoundation.AVPlayerTimeControlStatusPaused
 import platform.AVFoundation.AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
 import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.AVURLAssetHTTPUserAgentKey
@@ -125,6 +128,8 @@ import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSURL
+import platform.Foundation.NSURLErrorDomain
+import platform.Foundation.NSURLErrorNotConnectedToInternet
 import platform.Foundation.NSUUID
 import platform.Foundation.NSUserDomainMask
 import platform.MediaToolbox.MTAudioProcessingTapCallbacks
@@ -135,6 +140,7 @@ import platform.MediaToolbox.MTAudioProcessingTapRef
 import platform.MediaToolbox.MTAudioProcessingTapRefVar
 import platform.MediaToolbox.kMTAudioProcessingTapCallbacksVersion_0
 import platform.MediaToolbox.kMTAudioProcessingTapCreationFlag_PostEffects
+import platform.darwin.NSObject
 import platform.darwin.NSObjectProtocol
 import platform.posix.FILE
 import platform.posix.fclose
@@ -199,6 +205,9 @@ internal class IosAudioPlayer : AudioPlayer {
     private var audioTapAttemptedGen: Long = -1L
     private var tapDisabledForGen: Long = -1L
     private var tapFreeRetryAttemptedForGen: Long = -1L
+    private var stalledPlayRetryGen: Long = -1L
+    private var lastProbeSucceededForGen: Long = -1L
+    private var directStreamOfflineBypassUntil: TimeMark? = null
     private var activeTapState: IosBeatTapState? = null
     private var incomingTapState: IosBeatTapState? = null
     private var outgoingTapState: IosBeatTapState? = null
@@ -212,7 +221,13 @@ internal class IosAudioPlayer : AudioPlayer {
     private var preloadedUrl: String? = null
     private var preloadedItem: AVPlayerItem? = null
     private var preloadPlayer: AVPlayer? = null
+    private var preloadedDetectedFormat: DetectedAudioFormat? = null
     private var preloadJob: Job? = null
+
+    private data class ProbeResult(
+        val format: DetectedAudioFormat?,
+        val httpSucceeded: Boolean,
+    )
     private var desiredPlaying: Boolean = false
     private var wasPlayingBeforeInterruption: Boolean = false
     private var volume: Float = 0.8f
@@ -371,6 +386,8 @@ internal class IosAudioPlayer : AudioPlayer {
         cueInAppliedGen = -1L
         tapDisabledForGen = -1L
         tapFreeRetryAttemptedForGen = -1L
+        stalledPlayRetryGen = -1L
+        lastProbeSucceededForGen = -1L
         prepareJob?.cancel()
         prepareJob = null
         clearItemObservers()
@@ -389,12 +406,19 @@ internal class IosAudioPlayer : AudioPlayer {
         currentDetectedFormat = null
         fallbackDownloadAttempted = false
 
-        val readyPreloadedItem = if (preloadedUrl == url) preloadedItem else null
-        val readyPreloadedPlayer = if (readyPreloadedItem != null) preloadPlayer else null
-        if (readyPreloadedItem != null && readyPreloadedPlayer != null) {
+        val candidateItem = if (preloadedUrl == url) preloadedItem else null
+        val candidatePlayer = if (candidateItem != null) preloadPlayer else null
+        val canPromotePreload = candidateItem != null &&
+            candidatePlayer != null &&
+            candidateItem.status != AVPlayerItemStatusFailed
+        val readyPreloadedItem = if (canPromotePreload) candidateItem else null
+        val readyPreloadedPlayer = if (canPromotePreload) candidatePlayer else null
+        val readyPreloadedFormat = if (canPromotePreload) preloadedDetectedFormat else null
+        if (canPromotePreload) {
             preloadedUrl = null
             preloadedItem = null
             preloadPlayer = null
+            preloadedDetectedFormat = null
             preloadJob?.cancel()
             preloadJob = null
         } else {
@@ -430,6 +454,7 @@ internal class IosAudioPlayer : AudioPlayer {
         )
 
         if (readyPreloadedItem != null && readyPreloadedPlayer != null) {
+            currentDetectedFormat = readyPreloadedFormat
             readyPreloadedItem.preferredForwardBufferDuration = 15.0
             attachAndStartItem(
                 gen = gen,
@@ -444,6 +469,16 @@ internal class IosAudioPlayer : AudioPlayer {
         }
 
         val isRemote = !isLocalPath && (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
+        if (isRemote && !expectFlac && directStreamOfflineBypassUntil?.let { it.elapsedNow() < 5.minutes } == true) {
+            player?.pause()
+            if (!preserveOutgoing) {
+                player?.currentItem?.let(::evictPlayerItem)
+                player?.replaceCurrentItemWithPlayerItem(null)
+            }
+            if (tryFallbackDownload(gen, "Не удалось загрузить аудио")) {
+                return
+            }
+        }
         if (!isRemote || hasRecognizedAudioExtension(url)) {
             attachAndStartItem(
                 gen = gen,
@@ -459,15 +494,22 @@ internal class IosAudioPlayer : AudioPlayer {
         // served with Content-Type: application/octet-stream). Probe headers & magic bytes so
         // AVURLAsset receives an explicit audio MIME type instead of failing with "Cannot Open".
         player?.pause()
+        if (!preserveOutgoing) {
+            player?.currentItem?.let(::evictPlayerItem)
+            player?.replaceCurrentItemWithPlayerItem(null)
+        }
         prepareJob = scope.launch {
             val probed = probeRemoteFormat(url, userAgent, expectFlac)
             if (gen != loadGeneration) return@launch
-            currentDetectedFormat = probed
+            if (probed.httpSucceeded) {
+                lastProbeSucceededForGen = gen
+            }
+            currentDetectedFormat = probed.format
             attachAndStartItem(
                 gen = gen,
                 nsUrl = nsUrl,
                 userAgent = userAgent,
-                overrideMimeType = probed?.mimeType,
+                overrideMimeType = probed.format?.mimeType,
                 autoPlay = desiredPlaying,
             )
         }
@@ -545,7 +587,7 @@ internal class IosAudioPlayer : AudioPlayer {
             }
             avPlayer.pause()
             avPlayer.currentItem?.let { oldItem ->
-                if (oldItem !== item) {
+                if (!sameObjC(oldItem, item)) {
                     evictPlayerItem(oldItem)
                 }
             }
@@ -568,7 +610,7 @@ internal class IosAudioPlayer : AudioPlayer {
         url: String,
         userAgent: String,
         expectFlac: Boolean,
-    ): DetectedAudioFormat? = withContext(Dispatchers.Default) {
+    ): ProbeResult = withContext(Dispatchers.Default) {
         val fallback = if (expectFlac) {
             null
         } else {
@@ -581,10 +623,10 @@ internal class IosAudioPlayer : AudioPlayer {
                     header(HttpHeaders.UserAgent, userAgent)
                 }
             }.execute { resp ->
-                if (!resp.status.isSuccess()) return@execute null
+                if (!resp.status.isSuccess()) return@execute ProbeResult(format = null, httpSucceeded = false)
                 val ct = resp.headers[HttpHeaders.ContentType]
                 if (!isGenericBinaryContentType(ct)) {
-                    return@execute null
+                    return@execute ProbeResult(format = null, httpSucceeded = true)
                 }
                 val channel = resp.bodyAsChannel()
                 val buf = ByteArray(16)
@@ -600,14 +642,14 @@ internal class IosAudioPlayer : AudioPlayer {
                     total += n
                 }
                 channel.cancel(null)
-                if (total <= 0) return@execute null
+                if (total <= 0) return@execute ProbeResult(format = null, httpSucceeded = true)
                 val bytes = if (total == buf.size) buf else buf.copyOf(total)
-                detectAudioFormatFromMagic(bytes) ?: fallback
+                ProbeResult(format = detectAudioFormatFromMagic(bytes) ?: fallback, httpSucceeded = true)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
-            null
+            ProbeResult(format = null, httpSucceeded = false)
         }
     }
 
@@ -661,6 +703,7 @@ internal class IosAudioPlayer : AudioPlayer {
                     autoPlay = desiredPlaying,
                 )
             } else {
+                directStreamOfflineBypassUntil = null
                 reportError(originalError)
             }
         }
@@ -785,7 +828,7 @@ internal class IosAudioPlayer : AudioPlayer {
         val elapsedBeforeStart = fadeElapsedMs
         val startedAt = TimeSource.Monotonic.markNow()
         fadeJob = scope.launch {
-            while (isActive && player === incoming && outgoingPlayer === outgoing) {
+            while (isActive && sameObjC(player, incoming) && sameObjC(outgoingPlayer, outgoing)) {
                 fadeElapsedMs = elapsedBeforeStart + startedAt.elapsedNow().inWholeMilliseconds
                 val progress = (fadeElapsedMs.toFloat() / fadeDurationMs).coerceIn(0f, 1f)
                 applyCrossfadeProgress(progress)
@@ -899,13 +942,13 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     private fun startReadyPlayer(avPlayer: AVPlayer, item: AVPlayerItem, gen: Long) {
-        if (gen != loadGeneration || player !== avPlayer || avPlayer.currentItem !== item) return
+        if (gen != loadGeneration || !sameObjC(player, avPlayer) || !sameObjC(avPlayer.currentItem, item)) return
         if (playbackStartedGen == gen || pendingSeekGen == gen) return
         tryAttachOptionalAudioTap(item, gen)
         activeTapState?.isActive = desiredPlaying && BassMeterBus.captureEnabled
 
         fun finishStart() {
-            if (gen != loadGeneration || !desiredPlaying || player !== avPlayer || avPlayer.currentItem !== item) return
+            if (gen != loadGeneration || !desiredPlaying || !sameObjC(player, avPlayer) || !sameObjC(avPlayer.currentItem, item)) return
             if (playbackStartedGen == gen) return
             if (outgoingPlayer != null && fadeDjMode) {
                 applyCrossfadeProgress(currentCrossfadeProgress())
@@ -955,7 +998,7 @@ internal class IosAudioPlayer : AudioPlayer {
                         pendingSeekGen = -1L
                     }
                     if (finished && gen == loadGeneration && desiredPlaying &&
-                        player === avPlayer && avPlayer.currentItem === item
+                        sameObjC(player, avPlayer) && sameObjC(avPlayer.currentItem, item)
                     ) {
                         finishStart()
                     }
@@ -1005,19 +1048,18 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun play() {
-        val avPlayer = player
-        val item = avPlayer?.currentItem
-        if (avPlayer == null || item == null) {
-            if (prepareJob?.isActive == true) {
-                wasPlayingBeforeInterruption = false
-                desiredPlaying = true
-                OfflineDownloadBridge.isMusicPlaying = true
-                configureAudioSession()
-                outgoingPlayer?.play()
-                _state.update { it.copy(status = PlaybackStatus.Loading, error = null, buffering = true) }
-            }
+        if (prepareJob?.isActive == true) {
+            wasPlayingBeforeInterruption = false
+            desiredPlaying = true
+            OfflineDownloadBridge.isMusicPlaying = true
+            configureAudioSession()
+            outgoingPlayer?.play()
+            _state.update { it.copy(status = PlaybackStatus.Loading, error = null, buffering = true) }
             return
         }
+        val avPlayer = player
+        val item = avPlayer?.currentItem
+        if (avPlayer == null || item == null) return
         if (item.status == AVPlayerItemStatusFailed || avPlayer.status == AVPlayerStatusFailed) {
             logPlayerError("AVPlayerItem failed (play)", item.error ?: avPlayer.error)
             if (tryRetryWithoutAudioTap(item, loadGeneration)) return
@@ -1055,6 +1097,7 @@ internal class IosAudioPlayer : AudioPlayer {
         wasPlayingBeforeInterruption = false
         desiredPlaying = false
         playbackStartedGen = -1L
+        stalledPlayRetryGen = -1L
         OfflineDownloadBridge.isMusicPlaying = false
         player?.pause()
         fadeJob?.cancel()
@@ -1082,6 +1125,8 @@ internal class IosAudioPlayer : AudioPlayer {
         cueInAppliedGen = -1L
         tapDisabledForGen = -1L
         tapFreeRetryAttemptedForGen = -1L
+        stalledPlayRetryGen = -1L
+        lastProbeSucceededForGen = -1L
         prepareJob?.cancel()
         prepareJob = null
         wasPlayingBeforeInterruption = false
@@ -1156,6 +1201,7 @@ internal class IosAudioPlayer : AudioPlayer {
         val isRemote = !isLocalPath && (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
         preloadedUrl = url
         if (!isRemote || hasRecognizedAudioExtension(url)) {
+            preloadedDetectedFormat = null
             preparePreloadedItem(
                 createPlayerItem(
                     nsUrl = nsUrl,
@@ -1170,11 +1216,12 @@ internal class IosAudioPlayer : AudioPlayer {
         preloadJob = scope.launch {
             val probed = probeRemoteFormat(url, userAgent, expectFlac)
             if (!isActive || preloadedUrl != url) return@launch
+            preloadedDetectedFormat = probed.format
             preparePreloadedItem(
                 createPlayerItem(
                     nsUrl = nsUrl,
                     userAgent = userAgent,
-                    overrideMimeType = probed?.mimeType,
+                    overrideMimeType = probed.format?.mimeType,
                     forwardBufferDurationSec = 10.0,
                 ),
             )
@@ -1211,6 +1258,7 @@ internal class IosAudioPlayer : AudioPlayer {
         preloadPlayer = null
         preloadedUrl = null
         preloadedItem = null
+        preloadedDetectedFormat = null
     }
 
     override fun release() {
@@ -1222,6 +1270,8 @@ internal class IosAudioPlayer : AudioPlayer {
         cueInAppliedGen = -1L
         tapDisabledForGen = -1L
         tapFreeRetryAttemptedForGen = -1L
+        stalledPlayRetryGen = -1L
+        lastProbeSucceededForGen = -1L
         prepareJob?.cancel()
         prepareJob = null
         OfflineDownloadBridge.isMusicPlaying = false
@@ -1249,14 +1299,25 @@ internal class IosAudioPlayer : AudioPlayer {
         (item.asset as? AVURLAsset)?.cancelLoading()
     }
 
+    private fun sameObjC(a: NSObject?, b: NSObject?): Boolean = when {
+        a == null && b == null -> true
+        a == null || b == null -> false
+        else -> a.objcPtr() == b.objcPtr()
+    }
+
     private fun logPlayerError(context: String, nsError: NSError?) {
-        if (nsError == null) {
-            NSLog("[IosAudioPlayer] %@", "$context: unknown error")
+        val text = if (nsError == null) {
+            "[IosAudioPlayer] $context: unknown error"
         } else {
-            NSLog(
-                "[IosAudioPlayer] %@",
-                "$context: domain=${nsError.domain} code=${nsError.code} desc=${nsError.localizedDescription}",
-            )
+            "[IosAudioPlayer] $context: domain=${nsError.domain} code=${nsError.code} desc=${nsError.localizedDescription}"
+        }
+        NSLog(text.replace("%", "%%"))
+    }
+
+    private fun maybeActivateDirectStreamOfflineBypass(gen: Long, nsError: NSError?) {
+        if (nsError == null || lastProbeSucceededForGen != gen) return
+        if (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorNotConnectedToInternet) {
+            directStreamOfflineBypassUntil = TimeSource.Monotonic.markNow()
         }
     }
 
@@ -1425,6 +1486,7 @@ internal class IosAudioPlayer : AudioPlayer {
             logPlayerError("AVPlayerItem failed to play to end", nsError)
             val errMsg = nsError?.localizedDescription ?: "Ошибка воспроизведения аудио"
             if (tryRetryWithoutAudioTap(item, gen)) return@addObserverForName
+            maybeActivateDirectStreamOfflineBypass(gen, nsError)
             if (!tryFallbackDownload(gen, errMsg)) {
                 reportError(errMsg)
             }
@@ -1434,6 +1496,7 @@ internal class IosAudioPlayer : AudioPlayer {
     private fun startPolling(gen: Long) {
         positionJob?.cancel()
         positionJob = scope.launch {
+            var stalledSinceMark: TimeMark? = null
             while (isActive && gen == loadGeneration) {
                 delay(if (playbackStartedGen == gen) 250L else 50L)
                 if (gen != loadGeneration) break
@@ -1445,6 +1508,7 @@ internal class IosAudioPlayer : AudioPlayer {
                     logPlayerError("AVPlayerItem failed (polling)", nsError)
                     val errMsg = nsError?.localizedDescription ?: "Не удалось загрузить аудио"
                     if (tryRetryWithoutAudioTap(item, gen)) break
+                    maybeActivateDirectStreamOfflineBypass(gen, nsError)
                     if (!tryFallbackDownload(gen, errMsg)) {
                         reportError(errMsg)
                     }
@@ -1482,7 +1546,27 @@ internal class IosAudioPlayer : AudioPlayer {
                     if (!desiredPlaying) {
                         break
                     }
+                    if (playbackStartedGen == gen &&
+                        avPlayer.timeControlStatus == AVPlayerTimeControlStatusPaused &&
+                        avPlayer.rate == 0f
+                    ) {
+                        val mark = stalledSinceMark ?: TimeSource.Monotonic.markNow().also { stalledSinceMark = it }
+                        val stalledMs = mark.elapsedNow().inWholeMilliseconds
+                        if (stalledPlayRetryGen != gen) {
+                            if (stalledMs >= 1_000L) {
+                                stalledPlayRetryGen = gen
+                                stalledSinceMark = TimeSource.Monotonic.markNow()
+                                configureAudioSession()
+                                avPlayer.play()
+                            }
+                        } else if (stalledMs >= 1_500L && item.audioMix != null) {
+                            if (tryRetryWithoutAudioTap(item, gen)) break
+                        }
+                    } else {
+                        stalledSinceMark = null
+                    }
                 } else {
+                    stalledSinceMark = null
                     _state.update {
                         it.copy(positionSec = safePos, durationSec = safeDur, buffering = desiredPlaying, playbackInstanceId = gen)
                     }
@@ -1603,8 +1687,8 @@ internal class IosAudioPlayer : AudioPlayer {
         val mix = AVMutableAudioMix.audioMix()
         mix.setInputParameters(listOf(params))
         item.audioMix = mix
-        val isOutgoingTap = item === outgoingPlayer?.currentItem
-        val isIncomingTap = outgoingPlayer != null && item === player?.currentItem
+        val isOutgoingTap = sameObjC(item, outgoingPlayer?.currentItem)
+        val isIncomingTap = outgoingPlayer != null && sameObjC(item, player?.currentItem)
         if (isOutgoingTap) {
             outgoingTapState = tapState
             tapState.isActive = false
@@ -1655,6 +1739,7 @@ internal class IosAudioPlayer : AudioPlayer {
         tapDisabledForGen = gen
         playbackStartedGen = -1L
         pendingSeekGen = -1L
+        stalledPlayRetryGen = -1L
         item.audioMix = null
         activeTapState?.isActive = false
         activeTapState = null

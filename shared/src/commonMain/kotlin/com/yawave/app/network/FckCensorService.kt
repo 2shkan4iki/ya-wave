@@ -16,6 +16,7 @@ import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -276,7 +277,7 @@ object FckCensorService {
             val text = runCatching {
                 val resp = client.get(url)
                 if (resp.status.isSuccess()) resp.bodyAsText() else null
-            }.getOrNull()
+            }.onFailure { if (it is CancellationException) throw it }.getOrNull()
             if (!text.isNullOrBlank()) return url to text
         }
         return null
