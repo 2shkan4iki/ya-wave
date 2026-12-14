@@ -29,7 +29,7 @@ actual class PlatformMdnsDiscovery actual constructor() {
             withContext(Dispatchers.IO) {
                 unregisterLocked()
                 val lan = selectActiveLanInterface()?.second ?: return@withContext
-                val jmdns = JmDNS.create(lan, lan.hostName)
+                val jmdns = JmDNS.create(lan, lan.hostAddress)
                 val info = ServiceInfo.create(
                     SERVICE_TYPE,
                     serviceName,
@@ -38,7 +38,12 @@ actual class PlatformMdnsDiscovery actual constructor() {
                     0,
                     txtRecords,
                 )
-                jmdns.registerService(info)
+                try {
+                    jmdns.registerService(info)
+                } catch (t: Throwable) {
+                    runCatching { jmdns.close() }
+                    throw t
+                }
                 registeredJmdns = jmdns
                 registeredInfo = info
             }
@@ -74,7 +79,7 @@ actual class PlatformMdnsDiscovery actual constructor() {
             return@callbackFlow
         }
 
-        val jmdns = runCatching { JmDNS.create(lan, lan.hostName) }.getOrNull()
+        val jmdns = runCatching { JmDNS.create(lan, lan.hostAddress) }.getOrNull()
         if (jmdns == null) {
             trySend(emptyList())
             awaitClose { }

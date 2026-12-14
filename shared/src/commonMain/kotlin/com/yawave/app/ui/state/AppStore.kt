@@ -3461,7 +3461,7 @@ class AppStore(
     ) {
         val player = audioPlayer ?: return
         val shouldPlay = _state.value.player.isPlaying
-        val mirrorFile = if (syncRoomController.isActiveHost && crossfadeSec <= 0f) {
+        val mirrorFile = if (syncRoomController.isActiveHost) {
             localFilePath ?: OfflineMusicStore.localFilePath(track.id, _state.value.uid)
         } else {
             null

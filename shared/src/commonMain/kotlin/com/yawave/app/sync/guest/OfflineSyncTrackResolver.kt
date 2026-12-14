@@ -79,5 +79,6 @@ class OfflineSyncTrackResolver(
         for (path in paths) {
             OfflineMusicStore.releaseTrack(path)
         }
+        runCatching { trackFetcher.close() }
     }
 }

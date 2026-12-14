@@ -1,9 +1,9 @@
 package com.yawave.app.sync.host
 
-import kotlin.random.Random
+internal expect fun secureRandomBytes(count: Int): ByteArray
 
 /**
- * Generates high-entropy hex tokens and performs constant-time validation
+ * Generates cryptographically strong hex tokens and performs constant-time validation
  * for WebSocket room sessions and per-track HTTP transfer URLs.
  */
 object SessionTokenValidator {
@@ -11,7 +11,7 @@ object SessionTokenValidator {
 
     fun generateToken(byteCount: Int = 16): String {
         require(byteCount > 0) { "Token byteCount must be positive" }
-        val bytes = Random.nextBytes(byteCount)
+        val bytes = secureRandomBytes(byteCount)
         val out = CharArray(bytes.size * 2)
         for (i in bytes.indices) {
             val v = bytes[i].toInt() and 0xFF
