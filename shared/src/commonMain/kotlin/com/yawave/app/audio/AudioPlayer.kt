@@ -165,6 +165,18 @@ interface AudioPlayer {
 
     /** Release underlying system audio resources. */
     fun release()
+
+    /** Whether this player engine supports pitch-preserved playback rate adjustments for smooth drift control. */
+    val supportsPlaybackRateControl: Boolean get() = false
+
+    /** Adjusts playback speed (e.g. 0.98f..1.02f) for sync drift control, preserving pitch when requested. */
+    fun setPlaybackRate(rate: Float, preservePitch: Boolean = true) {}
+
+    /** Synchronous high-precision current playback position in milliseconds (bypassing 250ms StateFlow polling). */
+    fun exactPositionMs(): Long = (state.value.positionSec * 1000f).toLong()
+
+    /** Estimated hardware audio output latency in milliseconds, if reported by the OS. */
+    fun estimatedOutputLatencyMs(): Long = 0L
 }
 
 internal data class DetectedAudioFormat(

@@ -37,6 +37,7 @@ internal class AndroidAudioPlayer(
 ) : AudioPlayer {
     private val _state = MutableStateFlow(AudioPlaybackState())
     override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
+    override val supportsPlaybackRateControl: Boolean = true
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var positionJob: Job? = null
@@ -66,6 +67,8 @@ internal class AndroidAudioPlayer(
     private var lastOutgoingPreservePitch: Boolean = true
     private var lastOutgoingPlaybackParamsMs: Long = 0L
     private var needsPlaybackParamsReset: Boolean = false
+    private var syncPlaybackRate: Float = 1f
+    private var syncPreservePitch: Boolean = true
     private var incomingGain = 1f
     private var outgoingGain = 1f
     private var activeEqualizer: CachedEqualizer? = null
@@ -186,6 +189,8 @@ internal class AndroidAudioPlayer(
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
         pendingCueInSec = 0f
+        syncPlaybackRate = 1f
+        syncPreservePitch = true
         restorePlaybackParams(mediaPlayer)
         lastIncomingRate = 1f
         lastIncomingPreservePitch = true
@@ -504,6 +509,16 @@ internal class AndroidAudioPlayer(
                             isIncoming = true,
                             beforeStart = true,
                         )
+                    } else if (outgoingPlayer == null && (abs(syncPlaybackRate - 1f) >= 0.001f || !syncPreservePitch)) {
+                        applyPlaybackParams(
+                            mp = player,
+                            rate = syncPlaybackRate,
+                            preservePitch = syncPreservePitch,
+                            isIncoming = true,
+                            beforeStart = true,
+                            minDelta = 0.001f,
+                            minIntervalMs = 0L,
+                        )
                     }
                     player.start()
                     startCrossfade()
@@ -636,7 +651,17 @@ internal class AndroidAudioPlayer(
                         mp.seekTo(0)
                     }
                     mp.start()
-                    if (needsPlaybackParamsReset && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    if (outgoingPlayer == null && (abs(syncPlaybackRate - 1f) >= 0.001f || !syncPreservePitch)) {
+                        applyPlaybackParams(
+                            mp = mp,
+                            rate = syncPlaybackRate,
+                            preservePitch = syncPreservePitch,
+                            isIncoming = true,
+                            beforeStart = false,
+                            minDelta = 0.001f,
+                            minIntervalMs = 0L,
+                        )
+                    } else if (needsPlaybackParamsReset && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         runCatching {
                             mp.playbackParams = mp.playbackParams.setSpeed(1f).setPitch(1f)
                         }
@@ -703,6 +728,8 @@ internal class AndroidAudioPlayer(
         desiredPlaying = false
         resumeOnFocusGain = false
         pendingCueInSec = 0f
+        syncPlaybackRate = 1f
+        syncPreservePitch = true
         clearPreload()
         releasePlayerOnly()
         DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
@@ -749,6 +776,36 @@ internal class AndroidAudioPlayer(
         this.muted = muted
         mediaPlayer?.let(::applyVolume)
         outgoingPlayer?.let(::applyVolume)
+    }
+
+    override fun setPlaybackRate(rate: Float, preservePitch: Boolean) {
+        if (released) return
+        val clamped = if (rate.isFinite()) rate.coerceIn(0.5f, 2.0f) else 1f
+        syncPlaybackRate = clamped
+        syncPreservePitch = preservePitch
+        if (outgoingPlayer != null || fadeJob?.isActive == true) return
+        val mp = mediaPlayer ?: return
+        if (!prepared) return
+        val isPlaying = runCatching { mp.isPlaying }.getOrDefault(false)
+        if (!isPlaying) return
+        applyPlaybackParams(
+            mp = mp,
+            rate = clamped,
+            preservePitch = preservePitch,
+            isIncoming = true,
+            beforeStart = false,
+            minDelta = 0.001f,
+            minIntervalMs = 0L,
+        )
+    }
+
+    override fun exactPositionMs(): Long {
+        val mp = mediaPlayer
+        if (mp != null && prepared) {
+            val pos = runCatching { mp.currentPosition.toLong() }.getOrNull()
+            if (pos != null && pos >= 0L) return pos
+        }
+        return (state.value.positionSec * 1000f).toLong()
     }
 
     override fun release() {
@@ -1057,15 +1114,17 @@ internal class AndroidAudioPlayer(
         preservePitch: Boolean,
         isIncoming: Boolean,
         beforeStart: Boolean = false,
+        minDelta: Float = 0.015f,
+        minIntervalMs: Long = 100L,
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        val speed = rate.coerceIn(0.25f, 1.5f)
+        val speed = rate.coerceIn(0.25f, 2.0f)
         val prevRate = if (isIncoming) lastIncomingRate else lastOutgoingRate
         val prevPreserve = if (isIncoming) lastIncomingPreservePitch else lastOutgoingPreservePitch
-        if (abs(speed - prevRate) < 0.015f && preservePitch == prevPreserve) return
+        if (abs(speed - prevRate) < minDelta && preservePitch == prevPreserve) return
         val nowMs = SystemClock.elapsedRealtime()
         val prevMs = if (isIncoming) lastIncomingPlaybackParamsMs else lastOutgoingPlaybackParamsMs
-        if (!beforeStart && prevMs != 0L && nowMs - prevMs < 100L) return
+        if (!beforeStart && minIntervalMs > 0L && prevMs != 0L && nowMs - prevMs < minIntervalMs) return
         runCatching {
             if (!beforeStart && !mp.isPlaying) return
             val pitch = if (preservePitch) 1f else speed
@@ -1074,7 +1133,7 @@ internal class AndroidAudioPlayer(
                 lastIncomingRate = speed
                 lastIncomingPreservePitch = preservePitch
                 lastIncomingPlaybackParamsMs = nowMs
-                needsPlaybackParamsReset = abs(speed - 1f) >= 0.015f || abs(pitch - 1f) >= 0.015f
+                needsPlaybackParamsReset = abs(speed - 1f) >= 0.001f || abs(pitch - 1f) >= 0.001f
             } else {
                 lastOutgoingRate = speed
                 lastOutgoingPreservePitch = preservePitch
@@ -1125,13 +1184,28 @@ internal class AndroidAudioPlayer(
             keptIncoming?.release()
         }
         outgoing?.let(::releaseMediaPlayer)
-        restorePlaybackParams(mediaPlayer)
         lastIncomingRate = 1f
         lastIncomingPreservePitch = true
         lastIncomingPlaybackParamsMs = 0L
         lastOutgoingRate = 1f
         lastOutgoingPreservePitch = true
         lastOutgoingPlaybackParamsMs = 0L
+        val current = mediaPlayer
+        if (current != null && (abs(syncPlaybackRate - 1f) >= 0.001f || !syncPreservePitch)) {
+            if (prepared && runCatching { current.isPlaying }.getOrDefault(false)) {
+                applyPlaybackParams(
+                    mp = current,
+                    rate = syncPlaybackRate,
+                    preservePitch = syncPreservePitch,
+                    isIncoming = true,
+                    beforeStart = false,
+                    minDelta = 0.001f,
+                    minIntervalMs = 0L,
+                )
+            }
+        } else {
+            restorePlaybackParams(current)
+        }
         fadeIncomingBpm = null
         incomingGain = 1f
         outgoingGain = 1f

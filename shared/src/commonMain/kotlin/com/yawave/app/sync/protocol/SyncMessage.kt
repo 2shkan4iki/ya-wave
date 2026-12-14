@@ -1,0 +1,111 @@
+package com.yawave.app.sync.protocol
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class TrackReadySource {
+    LOCAL_CACHE,
+    DOWNLOADED_FROM_HOST,
+}
+
+@Serializable
+sealed interface SyncMessage {
+    val protocolVersion: Int
+    val seq: Long
+
+    @Serializable
+    @SerialName("PING")
+    data class Ping(
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+        override val seq: Long,
+        val clientSendMonoMs: Long,
+    ) : SyncMessage
+
+    @Serializable
+    @SerialName("PONG")
+    data class Pong(
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+        override val seq: Long,
+        val clientSendMonoMs: Long,
+        val hostRecvMonoMs: Long,
+        val hostSendMonoMs: Long,
+    ) : SyncMessage
+
+    @Serializable
+    @SerialName("LOAD_TRACK")
+    data class LoadTrack(
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+        override val seq: Long,
+        val commandId: String,
+        val trackId: String,
+        val title: String,
+        val artists: String,
+        val durationMs: Long,
+        val fileSizeBytes: Long,
+        val audioExtension: String,
+        val contentSha256Prefix: String? = null,
+        val transferPath: String? = null,
+        val startPositionMs: Long = 0L,
+    ) : SyncMessage
+
+    @Serializable
+    @SerialName("READY")
+    data class Ready(
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+        override val seq: Long,
+        val commandId: String,
+        val peerId: String,
+        val trackId: String,
+        val source: TrackReadySource,
+        val bufferedPositionMs: Long,
+    ) : SyncMessage
+
+    @Serializable
+    @SerialName("SCHEDULED_PLAY")
+    data class ScheduledPlay(
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+        override val seq: Long,
+        val commandId: String,
+        val trackId: String,
+        val targetHostMonoMs: Long,
+        val startPositionMs: Long,
+    ) : SyncMessage
+
+    @Serializable
+    @SerialName("PAUSE")
+    data class Pause(
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+        override val seq: Long,
+        val trackId: String,
+        val positionMs: Long,
+        val hostMonoMs: Long,
+    ) : SyncMessage
+
+    @Serializable
+    @SerialName("SEEK")
+    data class Seek(
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+        override val seq: Long,
+        val trackId: String,
+        val targetPositionMs: Long,
+        val targetHostMonoMs: Long,
+        val resumeAfterSeek: Boolean,
+    ) : SyncMessage
+
+    @Serializable
+    @SerialName("HEARTBEAT")
+    data class Heartbeat(
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+        override val seq: Long,
+        val hostMonoMs: Long,
+        val trackId: String,
+        val positionMs: Long,
+        val isPlaying: Boolean,
+        val playbackRate: Float = 1.0f,
+    ) : SyncMessage
+
+    companion object {
+        const val CURRENT_PROTOCOL_VERSION: Int = 1
+    }
+}

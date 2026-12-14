@@ -67,6 +67,7 @@ import platform.AVFAudio.AVAudioSessionRouteChangeReasonKey
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonOldDeviceUnavailable
 import platform.AVFAudio.AVAudioSessionRouteSharingPolicyLongFormAudio
 import platform.AVFAudio.AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+import platform.AVFAudio.outputLatency
 import platform.AVFAudio.setActive
 import platform.AVFoundation.AVAssetTrack
 import platform.AVFoundation.AVAudioTimePitchAlgorithmTimeDomain
@@ -152,6 +153,7 @@ actual fun createAudioPlayer(): AudioPlayer = IosAudioPlayer()
 internal class IosAudioPlayer : AudioPlayer {
     private val _state = MutableStateFlow(AudioPlaybackState())
     override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
+    override val supportsPlaybackRateControl: Boolean = true
 
     private companion object {
         private const val MAX_FALLBACK_DOWNLOAD_BYTES = 25L * 1024L * 1024L
@@ -189,6 +191,8 @@ internal class IosAudioPlayer : AudioPlayer {
     private var lastOutgoingRate: Float = 1f
     private var lastOutgoingPreservePitch: Boolean = true
     private var lastOutgoingRateUpdateMark: TimeMark? = null
+    private var syncPlaybackRate: Float = 1f
+    private var syncPreservePitch: Boolean = true
     private var incomingGain = 1f
     private var outgoingGain = 1f
     private var endObserver: NSObjectProtocol? = null
@@ -262,6 +266,8 @@ internal class IosAudioPlayer : AudioPlayer {
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
         pendingCueInSec = 0f
+        syncPlaybackRate = 1f
+        syncPreservePitch = true
         beginLoad(url, userAgent, autoPlay, expectFlac, preserveOutgoing = false)
     }
 
@@ -902,17 +908,20 @@ internal class IosAudioPlayer : AudioPlayer {
         rate: Float,
         preservePitch: Boolean,
         isIncoming: Boolean,
+        minDelta: Float = 0.015f,
+        minIntervalMs: Long = 100L,
+        forcePitchAlgorithm: Boolean = false,
     ) {
-        val targetRate = rate.coerceIn(0.2f, 1.5f)
+        val targetRate = rate.coerceIn(0.2f, 2.0f)
         val prevRate = if (isIncoming) lastIncomingRate else lastOutgoingRate
         val prevPreserve = if (isIncoming) lastIncomingPreservePitch else lastOutgoingPreservePitch
-        val rateDiffersFromCached = abs(targetRate - prevRate) >= 0.015f
-        val rateDiffersFromPlayer = avPlayer.rate > 0f && abs(targetRate - avPlayer.rate) >= 0.015f
-        if (!rateDiffersFromCached && !rateDiffersFromPlayer && preservePitch == prevPreserve) return
+        val rateDiffersFromCached = abs(targetRate - prevRate) >= minDelta
+        val rateDiffersFromPlayer = avPlayer.rate > 0f && abs(targetRate - avPlayer.rate) >= minDelta
+        if (!forcePitchAlgorithm && !rateDiffersFromCached && !rateDiffersFromPlayer && preservePitch == prevPreserve) return
 
         val pitchChanged = preservePitch != prevPreserve
         val item = avPlayer.currentItem
-        if (item != null && pitchChanged) {
+        if (item != null && (pitchChanged || forcePitchAlgorithm)) {
             item.audioTimePitchAlgorithm = if (preservePitch) {
                 AVAudioTimePitchAlgorithmTimeDomain
             } else {
@@ -926,7 +935,7 @@ internal class IosAudioPlayer : AudioPlayer {
         }
         if (avPlayer.rate > 0f && (rateDiffersFromCached || rateDiffersFromPlayer)) {
             val prevMark = if (isIncoming) lastIncomingRateUpdateMark else lastOutgoingRateUpdateMark
-            if (!pitchChanged && prevMark != null && prevMark.elapsedNow().inWholeMilliseconds < 100L) {
+            if (!pitchChanged && minIntervalMs > 0L && prevMark != null && prevMark.elapsedNow().inWholeMilliseconds < minIntervalMs) {
                 return
             }
             avPlayer.rate = targetRate
@@ -957,6 +966,16 @@ internal class IosAudioPlayer : AudioPlayer {
             playbackStartedGen = gen
             if (outgoingPlayer != null && fadeDjMode) {
                 applyCrossfadeProgress(currentCrossfadeProgress())
+            } else if (outgoingPlayer == null && (abs(syncPlaybackRate - 1f) >= 0.001f || !syncPreservePitch)) {
+                applyPlayerRateAndPitch(
+                    avPlayer = avPlayer,
+                    rate = syncPlaybackRate,
+                    preservePitch = syncPreservePitch,
+                    isIncoming = true,
+                    minDelta = 0.001f,
+                    minIntervalMs = 0L,
+                    forcePitchAlgorithm = true,
+                )
             }
             startCrossfade()
             _state.update {
@@ -1038,9 +1057,22 @@ internal class IosAudioPlayer : AudioPlayer {
         lastOutgoingRateUpdateMark = null
         fadeIncomingBpm = null
         player?.let { current ->
-            current.currentItem?.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
-            if (current.rate > 0f) {
-                current.rate = 1f
+            if (abs(syncPlaybackRate - 1f) >= 0.001f || !syncPreservePitch) {
+                current.currentItem?.audioTimePitchAlgorithm = if (syncPreservePitch) {
+                    AVAudioTimePitchAlgorithmTimeDomain
+                } else {
+                    AVAudioTimePitchAlgorithmVarispeed
+                }
+                if (current.rate > 0f) {
+                    current.rate = syncPlaybackRate
+                }
+                lastIncomingRate = syncPlaybackRate
+                lastIncomingPreservePitch = syncPreservePitch
+            } else {
+                current.currentItem?.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
+                if (current.rate > 0f) {
+                    current.rate = 1f
+                }
             }
             current.volume = loudness.gainFor(volume)
         }
@@ -1077,6 +1109,19 @@ internal class IosAudioPlayer : AudioPlayer {
         val itemReady = item.status == AVPlayerItemStatusReadyToPlay
         if (itemReady) {
             startReadyPlayer(avPlayer, item, loadGeneration)
+            if (playbackStartedGen == loadGeneration && outgoingPlayer == null &&
+                (abs(syncPlaybackRate - 1f) >= 0.001f || !syncPreservePitch)
+            ) {
+                applyPlayerRateAndPitch(
+                    avPlayer = avPlayer,
+                    rate = syncPlaybackRate,
+                    preservePitch = syncPreservePitch,
+                    isIncoming = true,
+                    minDelta = 0.001f,
+                    minIntervalMs = 0L,
+                    forcePitchAlgorithm = true,
+                )
+            }
         }
         val nextStatus = if (itemReady && playbackStartedGen == loadGeneration) {
             PlaybackStatus.Playing
@@ -1117,6 +1162,8 @@ internal class IosAudioPlayer : AudioPlayer {
 
     override fun stop() {
         pendingCueInSec = 0f
+        syncPlaybackRate = 1f
+        syncPreservePitch = true
         finishCrossfade()
         clearPreload()
         loadGeneration++
@@ -1185,6 +1232,40 @@ internal class IosAudioPlayer : AudioPlayer {
         this.muted = muted
         player?.muted = muted
         outgoingPlayer?.muted = muted
+    }
+
+    override fun setPlaybackRate(rate: Float, preservePitch: Boolean) {
+        val clamped = if (rate.isFinite()) rate.coerceIn(0.5f, 2.0f) else 1f
+        syncPlaybackRate = clamped
+        syncPreservePitch = preservePitch
+        if (outgoingPlayer != null || fadeJob?.isActive == true) return
+        val avPlayer = player ?: return
+        if (avPlayer.currentItem == null) return
+        applyPlayerRateAndPitch(
+            avPlayer = avPlayer,
+            rate = clamped,
+            preservePitch = preservePitch,
+            isIncoming = true,
+            minDelta = 0.001f,
+            minIntervalMs = 0L,
+            forcePitchAlgorithm = true,
+        )
+    }
+
+    override fun exactPositionMs(): Long {
+        val avPlayer = player
+        if (avPlayer != null && avPlayer.currentItem != null) {
+            val sec = CMTimeGetSeconds(avPlayer.currentTime())
+            if (sec.isFinite() && sec >= 0.0) {
+                return (sec * 1000.0).toLong()
+            }
+        }
+        return (state.value.positionSec * 1000f).toLong()
+    }
+
+    override fun estimatedOutputLatencyMs(): Long {
+        val latencySec = AVAudioSession.sharedInstance().outputLatency
+        return if (latencySec.isFinite() && latencySec > 0.0) (latencySec * 1000.0).toLong() else 0L
     }
 
     override fun preloadNext(url: String, userAgent: String, expectFlac: Boolean) {

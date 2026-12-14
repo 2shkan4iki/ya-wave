@@ -1,0 +1,181 @@
+package com.yawave.app.sync
+
+import com.yawave.app.sync.protocol.InviteTransportMode
+import com.yawave.app.sync.protocol.SyncInvitePayload
+import com.yawave.app.sync.protocol.SyncMessage
+import com.yawave.app.sync.protocol.SyncProtocolCodec
+import com.yawave.app.sync.protocol.TrackReadySource
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SyncProtocolTest {
+
+    @Test
+    fun allEightSyncMessagesRoundTripThroughCodec() {
+        val messages: List<Pair<String, SyncMessage>> = listOf(
+            "PING" to SyncMessage.Ping(seq = 1L, clientSendMonoMs = 1_234L),
+            "PONG" to SyncMessage.Pong(
+                seq = 2L,
+                clientSendMonoMs = 1_234L,
+                hostRecvMonoMs = 5_240L,
+                hostSendMonoMs = 5_242L,
+            ),
+            "LOAD_TRACK" to SyncMessage.LoadTrack(
+                seq = 3L,
+                commandId = "cmd-1",
+                trackId = "track-42",
+                title = "Night Drive",
+                artists = "Artist A, Artist B",
+                durationMs = 215_000L,
+                fileSizeBytes = 8_400_123L,
+                audioExtension = "flac",
+                contentSha256Prefix = "abcdef123456",
+                transferPath = "/sync/tracks/track-42",
+                startPositionMs = 12_500L,
+            ),
+            "READY" to SyncMessage.Ready(
+                seq = 4L,
+                commandId = "cmd-1",
+                peerId = "guest-1",
+                trackId = "track-42",
+                source = TrackReadySource.DOWNLOADED_FROM_HOST,
+                bufferedPositionMs = 12_500L,
+            ),
+            "SCHEDULED_PLAY" to SyncMessage.ScheduledPlay(
+                seq = 5L,
+                commandId = "play-1",
+                trackId = "track-42",
+                targetHostMonoMs = 9_000L,
+                startPositionMs = 12_500L,
+            ),
+            "PAUSE" to SyncMessage.Pause(
+                seq = 6L,
+                trackId = "track-42",
+                positionMs = 45_678L,
+                hostMonoMs = 42_000L,
+            ),
+            "SEEK" to SyncMessage.Seek(
+                seq = 7L,
+                trackId = "track-42",
+                targetPositionMs = 90_000L,
+                targetHostMonoMs = 45_000L,
+                resumeAfterSeek = true,
+            ),
+            "HEARTBEAT" to SyncMessage.Heartbeat(
+                seq = 8L,
+                hostMonoMs = 46_000L,
+                trackId = "track-42",
+                positionMs = 91_000L,
+                isPlaying = true,
+                playbackRate = 1.01f,
+            ),
+        )
+
+        for ((expectedDiscriminator, original) in messages) {
+            val encoded = SyncProtocolCodec.encode(original)
+            assertTrue(
+                encoded.contains("\"type\":\"$expectedDiscriminator\""),
+                "Expected discriminator $expectedDiscriminator in $encoded",
+            )
+            assertTrue(
+                encoded.contains("\"protocolVersion\":1"),
+                "Expected protocolVersion=1 in $encoded",
+            )
+            val decoded = SyncProtocolCodec.decode(encoded)
+            assertEquals(original, decoded)
+        }
+    }
+
+    @Test
+    fun codecIgnoresUnknownKeysForForwardCompatibility() {
+        val raw = """
+            {
+              "type": "HEARTBEAT",
+              "protocolVersion": 1,
+              "seq": 10,
+              "hostMonoMs": 5000,
+              "trackId": "t1",
+              "positionMs": 1200,
+              "isPlaying": true,
+              "playbackRate": 1.0,
+              "futureField": "ignored"
+            }
+        """.trimIndent()
+        val decoded = SyncProtocolCodec.decode(raw)
+        assertEquals(
+            SyncMessage.Heartbeat(
+                seq = 10L,
+                hostMonoMs = 5000L,
+                trackId = "t1",
+                positionMs = 1200L,
+                isPlaying = true,
+                playbackRate = 1.0f,
+            ),
+            decoded,
+        )
+    }
+
+    @Test
+    fun invitePayloadUriRoundTripsWithSpecialCharacters() {
+        val payload = SyncInvitePayload(
+            protocolVersion = 1,
+            roomId = "room-99&alpha",
+            hostPlatform = "Android 15",
+            transportMode = InviteTransportMode.LOCAL_HOTSPOT,
+            wifiSsid = "YaWave;Home:WiFi\\5G,Test\"1",
+            wifiPassphrase = "pass=word&with?specials;chars\\1",
+            hostIp = "192.168.49.1",
+            port = 48123,
+            sessionToken = "tok+123/abc==",
+            bleServiceUuid = "0000fe99-0000-1000-8000-00805f9b34fb",
+        )
+
+        val uri = payload.toUri()
+        assertTrue(uri.startsWith("yawave-sync://v1?"))
+
+        val decoded = SyncInvitePayload.fromUri(uri)
+        assertEquals(payload, decoded)
+    }
+
+    @Test
+    fun invitePayloadBuildsEscapedWifiQrAndHandlesMissingSsid() {
+        val withWifi = SyncInvitePayload(
+            roomId = "r1",
+            hostPlatform = "iOS 18",
+            transportMode = InviteTransportMode.LOCAL_HOTSPOT,
+            wifiSsid = "My;Home\\Net,Test:\"A\"",
+            wifiPassphrase = "p;a\\s,s:\"1\"",
+            sessionToken = "sec",
+        )
+        assertEquals(
+            "WIFI:T:WPA;S:My\\;Home\\\\Net\\,Test\\:\\\"A\\\";P:p\\;a\\\\s\\,s\\:\\\"1\\\";;",
+            withWifi.toWifiQrString(),
+        )
+
+        val bleOnly = SyncInvitePayload(
+            roomId = "r2",
+            hostPlatform = "Desktop",
+            transportMode = InviteTransportMode.BLE_ONLY,
+            sessionToken = "sec2",
+            bleServiceUuid = "1234",
+        )
+        assertNull(bleOnly.toWifiQrString())
+        assertEquals(bleOnly, SyncInvitePayload.fromUri(bleOnly.toUri()))
+    }
+
+    @Test
+    fun invitePayloadRejectsMalformedUris() {
+        assertFailsWith<IllegalArgumentException> {
+            SyncInvitePayload.fromUri("https://example.com?room=1")
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SyncInvitePayload.fromUri("yawave-sync://v2?room=1&platform=a&mode=BLE_ONLY&token=t")
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SyncInvitePayload.fromUri("yawave-sync://v1?room=1&platform=a&mode=BLE_ONLY&port=99999&token=t")
+        }
+    }
+}

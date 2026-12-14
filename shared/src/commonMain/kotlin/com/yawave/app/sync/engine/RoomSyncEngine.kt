@@ -1,0 +1,707 @@
+package com.yawave.app.sync.engine
+
+import com.yawave.app.audio.AudioPlayer
+import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.sync.clock.ClockSynchronizer
+import com.yawave.app.sync.clock.NtpClockSynchronizer
+import com.yawave.app.sync.clock.SyncClock
+import com.yawave.app.sync.clock.SystemMonotonicSyncClock
+import com.yawave.app.sync.protocol.SyncMessage
+import com.yawave.app.sync.transport.IncomingSyncEnvelope
+import com.yawave.app.sync.transport.RoomTransport
+import com.yawave.app.sync.transport.TransportConnectionState
+import com.yawave.app.sync.transport.TransportKind
+import kotlin.math.abs
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Coordinates synchronized offline/online multi-device playback for both [SyncRole.HOST] and [SyncRole.GUEST].
+ */
+class RoomSyncEngine(
+    private val transport: RoomTransport,
+    private val audioPlayer: AudioPlayer,
+    private val trackResolver: SyncTrackResolver,
+    private val clock: SyncClock = SystemMonotonicSyncClock,
+    private val clockSynchronizer: ClockSynchronizer = NtpClockSynchronizer(transport, clock),
+    private val driftController: DriftController = DriftController(),
+    private val localPeerId: String = "peer-${clock.nowNanos()}",
+    parentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val heartbeatIntervalMs: Long = DEFAULT_HEARTBEAT_INTERVAL_MS,
+    private val loadReadyTimeoutMs: Long = DEFAULT_LOAD_READY_TIMEOUT_MS,
+) {
+    private val engineScope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
+    private val _state = MutableStateFlow(RoomSyncState(transportKind = transport.kind))
+    val state: StateFlow<RoomSyncState> = _state.asStateFlow()
+
+    private var seqCounter = 1L
+    private var incomingJob: Job? = null
+    private var connectionStateJob: Job? = null
+    private var clockSyncJob: Job? = null
+    private var heartbeatJob: Job? = null
+    private var scheduledPlayJob: Job? = null
+    private var guestLoadJob: Job? = null
+
+    private var activeLoadCommandId: String? = null
+    private var activeLoadTrackId: String? = null
+    private var activeLoadExpectedPeers: Int = 0
+    private var activeLoadReadyDeferred: CompletableDeferred<Unit>? = null
+    private var pendingStartPositionMs: Long? = null
+
+    suspend fun start(role: SyncRole) {
+        stopInternal(stopTransport = false)
+        driftController.reset()
+        _state.value = RoomSyncState(
+            role = role,
+            phase = SyncSessionPhase.CONNECTING,
+            transportKind = transport.kind,
+            transportState = transport.connectionState.value,
+            bluetoothLatencyOffsetMs = _state.value.bluetoothLatencyOffsetMs,
+        )
+
+        incomingJob = engineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            transport.incoming.collect { envelope ->
+                handleIncoming(role, envelope)
+            }
+        }
+
+        clockSyncJob = engineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            clockSynchronizer.snapshot.collect { snap ->
+                _state.update { it.copy(clockSync = snap) }
+            }
+        }
+
+        var hadConnectedBefore = false
+        connectionStateJob = engineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            transport.connectionState.collect { connState ->
+                _state.update { it.copy(transportState = connState) }
+                if (connState is TransportConnectionState.Connected) {
+                    if (role == SyncRole.GUEST && !hadConnectedBefore && !clockSynchronizer.snapshot.value.isSynced) {
+                        hadConnectedBefore = true
+                        runGuestClockSync()
+                    } else if (_state.value.phase == SyncSessionPhase.CONNECTING) {
+                        _state.update { it.copy(phase = SyncSessionPhase.IDLE) }
+                    }
+                } else {
+                    hadConnectedBefore = false
+                }
+            }
+        }
+
+        transport.start()
+
+        if (role == SyncRole.GUEST &&
+            transport.connectionState.value is TransportConnectionState.Connected &&
+            !clockSynchronizer.snapshot.value.isSynced
+        ) {
+            runGuestClockSync()
+        } else if (transport.connectionState.value is TransportConnectionState.Connected &&
+            _state.value.phase == SyncSessionPhase.CONNECTING
+        ) {
+            _state.update { it.copy(phase = SyncSessionPhase.IDLE) }
+        }
+    }
+
+    suspend fun stop() {
+        stopInternal(stopTransport = true)
+    }
+
+    fun release() {
+        incomingJob?.cancel()
+        connectionStateJob?.cancel()
+        clockSyncJob?.cancel()
+        heartbeatJob?.cancel()
+        scheduledPlayJob?.cancel()
+        guestLoadJob?.cancel()
+        engineScope.cancel()
+    }
+
+    fun setBluetoothLatencyOffsetMs(offsetMs: Long) {
+        _state.update { it.copy(bluetoothLatencyOffsetMs = offsetMs.coerceAtLeast(0L)) }
+    }
+
+    suspend fun resyncClock() {
+        if (_state.value.role != SyncRole.GUEST) return
+        runGuestClockSync()
+    }
+
+    suspend fun hostLoadTrack(
+        track: SyncTrackMetadata,
+        startPositionMs: Long = 0L,
+        readyTimeoutMs: Long = 10_000L,
+    ) {
+        require(_state.value.role == SyncRole.HOST) { "hostLoadTrack can only be called in HOST role" }
+        scheduledPlayJob?.cancel()
+        scheduledPlayJob = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+        driftController.reset()
+
+        val clampedStartMs = startPositionMs.coerceAtLeast(0L)
+        pendingStartPositionMs = clampedStartMs
+
+        _state.update {
+            it.copy(
+                phase = SyncSessionPhase.LOADING_TRACK,
+                currentTrack = track,
+                readyPeerIds = emptySet(),
+                errorMessage = null,
+            )
+        }
+
+        val resolved = trackResolver.resolveTrack(track, SyncRole.HOST)
+        val expectFlac = resolved.expectFlac || track.audioExtension.equals("flac", ignoreCase = true)
+        audioPlayer.load(
+            url = resolved.localUrlOrPath,
+            autoPlay = false,
+            expectFlac = expectFlac,
+        )
+        if (!awaitPlayerReady()) {
+            _state.update {
+                it.copy(
+                    phase = SyncSessionPhase.ERROR,
+                    errorMessage = audioPlayer.state.value.error ?: "Host failed to load track",
+                )
+            }
+            return
+        }
+        if (clampedStartMs > 0L) {
+            audioPlayer.seekTo(clampedStartMs / 1000f)
+        }
+
+        val commandId = "load-${nextSeq()}"
+        val expectedPeers = (transport.connectionState.value as? TransportConnectionState.Connected)?.peerCount ?: 0
+        val readyDeferred = CompletableDeferred<Unit>()
+        activeLoadCommandId = commandId
+        activeLoadTrackId = track.trackId
+        activeLoadExpectedPeers = expectedPeers
+        activeLoadReadyDeferred = readyDeferred
+
+        transport.send(
+            SyncMessage.LoadTrack(
+                seq = nextSeq(),
+                commandId = commandId,
+                trackId = track.trackId,
+                title = track.title,
+                artists = track.artists,
+                durationMs = track.durationMs,
+                fileSizeBytes = track.fileSizeBytes,
+                audioExtension = track.audioExtension,
+                contentSha256Prefix = track.contentSha256Prefix,
+                transferPath = track.transferPath,
+                startPositionMs = clampedStartMs,
+            ),
+        )
+
+        if (expectedPeers > 0) {
+            withTimeoutOrNull(readyTimeoutMs) {
+                readyDeferred.await()
+            }
+        }
+        activeLoadCommandId = null
+        activeLoadTrackId = null
+        activeLoadReadyDeferred = null
+
+        _state.update { it.copy(phase = SyncSessionPhase.READY) }
+    }
+
+    suspend fun hostPlay(leadTimeMs: Long = DEFAULT_PLAY_LEAD_TIME_MS) {
+        require(_state.value.role == SyncRole.HOST) { "hostPlay can only be called in HOST role" }
+        val track = _state.value.currentTrack ?: return
+        scheduledPlayJob?.cancel()
+        heartbeatJob?.cancel()
+
+        val startPosMs = pendingStartPositionMs ?: audioPlayer.exactPositionMs()
+        pendingStartPositionMs = null
+        val targetHostMonoMs = clock.nowMs() + leadTimeMs.coerceAtLeast(0L)
+        val commandId = "play-${nextSeq()}"
+
+        transport.send(
+            SyncMessage.ScheduledPlay(
+                seq = nextSeq(),
+                commandId = commandId,
+                trackId = track.trackId,
+                targetHostMonoMs = targetHostMonoMs,
+                startPositionMs = startPosMs,
+            ),
+        )
+
+        val job = engineScope.launch {
+            val remainingMs = targetHostMonoMs - clock.nowMs()
+            if (remainingMs > 0L) {
+                delay(remainingMs)
+            }
+            audioPlayer.play()
+            _state.update { it.copy(phase = SyncSessionPhase.PLAYING) }
+            startHeartbeatLoop(track.trackId)
+        }
+        scheduledPlayJob = job
+        job.join()
+    }
+
+    suspend fun hostPause() {
+        require(_state.value.role == SyncRole.HOST) { "hostPause can only be called in HOST role" }
+        val track = _state.value.currentTrack ?: return
+        scheduledPlayJob?.cancel()
+        scheduledPlayJob = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+
+        audioPlayer.pause()
+        val positionMs = audioPlayer.exactPositionMs()
+        pendingStartPositionMs = positionMs
+        _state.update { it.copy(phase = SyncSessionPhase.PAUSED) }
+
+        transport.send(
+            SyncMessage.Pause(
+                seq = nextSeq(),
+                trackId = track.trackId,
+                positionMs = positionMs,
+                hostMonoMs = clock.nowMs(),
+            ),
+        )
+    }
+
+    suspend fun hostSeek(
+        targetPositionMs: Long,
+        leadTimeMs: Long = DEFAULT_SEEK_LEAD_TIME_MS,
+        resumeAfterSeek: Boolean? = null,
+    ) {
+        require(_state.value.role == SyncRole.HOST) { "hostSeek can only be called in HOST role" }
+        val track = _state.value.currentTrack ?: return
+        val clampedTargetMs = targetPositionMs.coerceAtLeast(0L)
+        val resume = resumeAfterSeek ?: (_state.value.phase == SyncSessionPhase.PLAYING ||
+            audioPlayer.state.value.status == PlaybackStatus.Playing)
+
+        scheduledPlayJob?.cancel()
+        scheduledPlayJob = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+
+        val targetHostMonoMs = clock.nowMs() + leadTimeMs.coerceAtLeast(0L)
+        transport.send(
+            SyncMessage.Seek(
+                seq = nextSeq(),
+                trackId = track.trackId,
+                targetPositionMs = clampedTargetMs,
+                targetHostMonoMs = targetHostMonoMs,
+                resumeAfterSeek = resume,
+            ),
+        )
+
+        audioPlayer.seekTo(clampedTargetMs / 1000f)
+        if (resume) {
+            pendingStartPositionMs = null
+            val job = engineScope.launch {
+                val remainingMs = targetHostMonoMs - clock.nowMs()
+                if (remainingMs > 0L) {
+                    delay(remainingMs)
+                }
+                audioPlayer.play()
+                _state.update { it.copy(phase = SyncSessionPhase.PLAYING) }
+                startHeartbeatLoop(track.trackId)
+            }
+            scheduledPlayJob = job
+            job.join()
+        } else {
+            pendingStartPositionMs = clampedTargetMs
+            audioPlayer.pause()
+            _state.update { it.copy(phase = SyncSessionPhase.PAUSED) }
+        }
+    }
+
+    private suspend fun stopInternal(stopTransport: Boolean) {
+        scheduledPlayJob?.cancel()
+        scheduledPlayJob = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+        guestLoadJob?.cancel()
+        guestLoadJob = null
+        incomingJob?.cancel()
+        incomingJob = null
+        connectionStateJob?.cancel()
+        connectionStateJob = null
+        clockSyncJob?.cancel()
+        clockSyncJob = null
+        activeLoadReadyDeferred?.cancel()
+        activeLoadReadyDeferred = null
+        activeLoadCommandId = null
+        activeLoadTrackId = null
+        pendingStartPositionMs = null
+        driftController.reset()
+        if (stopTransport) {
+            transport.stop()
+            _state.update {
+                it.copy(
+                    phase = SyncSessionPhase.IDLE,
+                    transportState = transport.connectionState.value,
+                    currentPlaybackRate = 1.0f,
+                    lastDriftMs = 0L,
+                    lastCorrectionAction = DriftCorrectionAction.None,
+                )
+            }
+        }
+    }
+
+    private suspend fun runGuestClockSync() {
+        val prevPhase = _state.value.phase
+        if (prevPhase == SyncSessionPhase.IDLE || prevPhase == SyncSessionPhase.CONNECTING) {
+            _state.update { it.copy(phase = SyncSessionPhase.SYNCING_CLOCK) }
+        }
+        val burstCount = NtpClockSynchronizer.recommendedBurstCount(transport.kind)
+        val snap = clockSynchronizer.runBurstSync(burstCount)
+        _state.update {
+            it.copy(
+                clockSync = snap,
+                phase = if (it.phase == SyncSessionPhase.SYNCING_CLOCK) SyncSessionPhase.IDLE else it.phase,
+            )
+        }
+    }
+
+    private suspend fun handleIncoming(role: SyncRole, envelope: IncomingSyncEnvelope) {
+        when (role) {
+            SyncRole.HOST -> handleHostIncoming(envelope)
+            SyncRole.GUEST -> handleGuestIncoming(envelope)
+        }
+    }
+
+    private suspend fun handleHostIncoming(envelope: IncomingSyncEnvelope) {
+        when (val msg = envelope.message) {
+            is SyncMessage.Ping -> {
+                transport.send(
+                    SyncMessage.Pong(
+                        seq = msg.seq,
+                        clientSendMonoMs = msg.clientSendMonoMs,
+                        hostRecvMonoMs = envelope.receivedLocalMonoMs,
+                        hostSendMonoMs = clock.nowMs(),
+                    ),
+                    targetPeerId = envelope.senderPeerId,
+                )
+            }
+            is SyncMessage.Ready -> {
+                if (msg.commandId == activeLoadCommandId && msg.trackId == activeLoadTrackId) {
+                    val updated = _state.value.readyPeerIds + msg.peerId
+                    _state.update { it.copy(readyPeerIds = updated) }
+                    if (activeLoadExpectedPeers > 0 && updated.size >= activeLoadExpectedPeers) {
+                        activeLoadReadyDeferred?.complete(Unit)
+                    }
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun handleGuestIncoming(envelope: IncomingSyncEnvelope) {
+        when (val msg = envelope.message) {
+            is SyncMessage.LoadTrack -> {
+                scheduledPlayJob?.cancel()
+                scheduledPlayJob = null
+                guestLoadJob?.cancel()
+                guestLoadJob = engineScope.launch {
+                    handleGuestLoadTrack(msg)
+                }
+            }
+            is SyncMessage.ScheduledPlay -> {
+                scheduledPlayJob?.cancel()
+                scheduledPlayJob = engineScope.launch {
+                    guestLoadJob?.join()
+                    handleGuestScheduledPlay(msg)
+                }
+            }
+            is SyncMessage.Pause -> {
+                scheduledPlayJob?.cancel()
+                scheduledPlayJob = null
+                engineScope.launch {
+                    guestLoadJob?.join()
+                    handleGuestPause(msg)
+                }
+            }
+            is SyncMessage.Seek -> {
+                scheduledPlayJob?.cancel()
+                scheduledPlayJob = null
+                engineScope.launch {
+                    guestLoadJob?.join()
+                    handleGuestSeek(msg)
+                }
+            }
+            is SyncMessage.Heartbeat -> {
+                handleGuestHeartbeat(envelope, msg)
+            }
+            is SyncMessage.Ping,
+            is SyncMessage.Pong,
+            is SyncMessage.Ready -> Unit
+        }
+    }
+
+    private suspend fun handleGuestLoadTrack(msg: SyncMessage.LoadTrack) {
+        driftController.reset()
+        if (audioPlayer.supportsPlaybackRateControl) {
+            audioPlayer.setPlaybackRate(1.0f, preservePitch = true)
+        }
+        val track = SyncTrackMetadata(
+            trackId = msg.trackId,
+            title = msg.title,
+            artists = msg.artists,
+            durationMs = msg.durationMs,
+            fileSizeBytes = msg.fileSizeBytes,
+            audioExtension = msg.audioExtension,
+            contentSha256Prefix = msg.contentSha256Prefix,
+            transferPath = msg.transferPath,
+        )
+        _state.update {
+            it.copy(
+                phase = SyncSessionPhase.LOADING_TRACK,
+                currentTrack = track,
+                currentPlaybackRate = 1.0f,
+                lastDriftMs = 0L,
+                lastCorrectionAction = DriftCorrectionAction.None,
+                errorMessage = null,
+            )
+        }
+
+        val resolved = trackResolver.resolveTrack(track, SyncRole.GUEST)
+        val expectFlac = resolved.expectFlac || track.audioExtension.equals("flac", ignoreCase = true)
+        audioPlayer.load(
+            url = resolved.localUrlOrPath,
+            autoPlay = false,
+            expectFlac = expectFlac,
+        )
+        if (!awaitPlayerReady()) {
+            _state.update {
+                it.copy(
+                    phase = SyncSessionPhase.ERROR,
+                    errorMessage = audioPlayer.state.value.error ?: "Guest failed to load track",
+                )
+            }
+            return
+        }
+
+        if (msg.startPositionMs > 0L) {
+            audioPlayer.seekTo(msg.startPositionMs / 1000f)
+        }
+        val bufferedPosMs = if (msg.startPositionMs > 0L) msg.startPositionMs else audioPlayer.exactPositionMs()
+
+        _state.update { it.copy(phase = SyncSessionPhase.READY) }
+        transport.send(
+            SyncMessage.Ready(
+                seq = nextSeq(),
+                commandId = msg.commandId,
+                peerId = localPeerId,
+                trackId = msg.trackId,
+                source = resolved.source,
+                bufferedPositionMs = bufferedPosMs,
+            ),
+        )
+    }
+
+    private suspend fun handleGuestScheduledPlay(msg: SyncMessage.ScheduledPlay) {
+        val currentTrack = _state.value.currentTrack ?: return
+        if (msg.trackId != currentTrack.trackId) return
+
+        if (abs(audioPlayer.exactPositionMs() - msg.startPositionMs) > POSITION_RESEEK_TOLERANCE_MS) {
+            audioPlayer.seekTo(msg.startPositionMs / 1000f)
+        }
+
+        val targetLocalMonoMs = clockSynchronizer.hostToLocalMs(msg.targetHostMonoMs) -
+            _state.value.bluetoothLatencyOffsetMs -
+            audioPlayer.estimatedOutputLatencyMs()
+        val remainingMs = targetLocalMonoMs - clock.nowMs()
+        if (remainingMs > 0L) {
+            delay(remainingMs)
+        }
+
+        audioPlayer.play()
+        _state.update { it.copy(phase = SyncSessionPhase.PLAYING) }
+    }
+
+    private fun handleGuestPause(msg: SyncMessage.Pause) {
+        val currentTrack = _state.value.currentTrack ?: return
+        if (msg.trackId != currentTrack.trackId) return
+
+        audioPlayer.pause()
+        if (audioPlayer.supportsPlaybackRateControl && driftController.activeRate != 1.0f) {
+            audioPlayer.setPlaybackRate(1.0f, preservePitch = true)
+        }
+        driftController.reset()
+        if (abs(audioPlayer.exactPositionMs() - msg.positionMs) > PAUSE_ALIGN_THRESHOLD_MS) {
+            audioPlayer.seekTo(msg.positionMs / 1000f)
+        }
+        _state.update {
+            it.copy(
+                phase = SyncSessionPhase.PAUSED,
+                currentPlaybackRate = 1.0f,
+                lastDriftMs = 0L,
+                lastCorrectionAction = DriftCorrectionAction.None,
+            )
+        }
+    }
+
+    private fun handleGuestSeek(msg: SyncMessage.Seek) {
+        val currentTrack = _state.value.currentTrack ?: return
+        if (msg.trackId != currentTrack.trackId) return
+
+        driftController.reset()
+        if (audioPlayer.supportsPlaybackRateControl) {
+            audioPlayer.setPlaybackRate(1.0f, preservePitch = true)
+        }
+        audioPlayer.seekTo(msg.targetPositionMs / 1000f)
+
+        if (msg.resumeAfterSeek) {
+            val targetLocalMonoMs = clockSynchronizer.hostToLocalMs(msg.targetHostMonoMs) -
+                _state.value.bluetoothLatencyOffsetMs -
+                audioPlayer.estimatedOutputLatencyMs()
+            scheduledPlayJob = engineScope.launch {
+                val remainingMs = targetLocalMonoMs - clock.nowMs()
+                if (remainingMs > 0L) {
+                    delay(remainingMs)
+                }
+                audioPlayer.play()
+                _state.update {
+                    it.copy(
+                        phase = SyncSessionPhase.PLAYING,
+                        currentPlaybackRate = 1.0f,
+                        lastDriftMs = 0L,
+                        lastCorrectionAction = DriftCorrectionAction.None,
+                    )
+                }
+            }
+        } else {
+            audioPlayer.pause()
+            _state.update {
+                it.copy(
+                    phase = SyncSessionPhase.PAUSED,
+                    currentPlaybackRate = 1.0f,
+                    lastDriftMs = 0L,
+                    lastCorrectionAction = DriftCorrectionAction.None,
+                )
+            }
+        }
+    }
+
+    private fun handleGuestHeartbeat(envelope: IncomingSyncEnvelope, msg: SyncMessage.Heartbeat) {
+        val currentTrack = _state.value.currentTrack ?: return
+        if (msg.trackId != currentTrack.trackId) return
+
+        if (!msg.isPlaying) {
+            if (_state.value.phase == SyncSessionPhase.PLAYING ||
+                audioPlayer.state.value.status == PlaybackStatus.Playing
+            ) {
+                scheduledPlayJob?.cancel()
+                scheduledPlayJob = null
+                audioPlayer.pause()
+                if (audioPlayer.supportsPlaybackRateControl && driftController.activeRate != 1.0f) {
+                    audioPlayer.setPlaybackRate(1.0f, preservePitch = true)
+                }
+                driftController.reset()
+                if (abs(audioPlayer.exactPositionMs() - msg.positionMs) > PAUSE_ALIGN_THRESHOLD_MS) {
+                    audioPlayer.seekTo(msg.positionMs / 1000f)
+                }
+                _state.update {
+                    it.copy(
+                        phase = SyncSessionPhase.PAUSED,
+                        currentPlaybackRate = 1.0f,
+                        lastDriftMs = 0L,
+                        lastCorrectionAction = DriftCorrectionAction.None,
+                    )
+                }
+            }
+            return
+        }
+
+        if (_state.value.phase != SyncSessionPhase.PLAYING) return
+
+        val hostNowAtReceiveMs = clockSynchronizer.localToHostMs(envelope.receivedLocalMonoMs)
+        val elapsedHostMs = (hostNowAtReceiveMs - msg.hostMonoMs).coerceAtLeast(0L)
+        val expectedPositionMs = msg.positionMs +
+            (elapsedHostMs * msg.playbackRate).toLong() +
+            _state.value.bluetoothLatencyOffsetMs +
+            audioPlayer.estimatedOutputLatencyMs()
+        val actualPositionMs = audioPlayer.exactPositionMs()
+        val driftMs = expectedPositionMs - actualPositionMs
+
+        val previousRate = driftController.activeRate
+        val action = driftController.evaluate(
+            expectedPositionMs = expectedPositionMs,
+            actualPositionMs = actualPositionMs,
+            supportsPlaybackRateControl = audioPlayer.supportsPlaybackRateControl,
+            isBleTransport = transport.kind == TransportKind.LOCAL_BLE,
+            nowMonoMs = envelope.receivedLocalMonoMs,
+        )
+
+        when (action) {
+            DriftCorrectionAction.None -> Unit
+            is DriftCorrectionAction.AdjustRate -> {
+                audioPlayer.setPlaybackRate(action.rate, preservePitch = true)
+            }
+            is DriftCorrectionAction.HardSeek -> {
+                if (audioPlayer.supportsPlaybackRateControl && previousRate != 1.0f) {
+                    audioPlayer.setPlaybackRate(1.0f, preservePitch = true)
+                }
+                audioPlayer.seekTo(action.targetPositionMs / 1000f)
+            }
+        }
+
+        _state.update {
+            it.copy(
+                lastDriftMs = driftMs,
+                currentPlaybackRate = driftController.activeRate,
+                lastCorrectionAction = action,
+            )
+        }
+    }
+
+    private fun startHeartbeatLoop(trackId: String) {
+        heartbeatJob?.cancel()
+        heartbeatJob = engineScope.launch {
+            while (isActive && _state.value.phase == SyncSessionPhase.PLAYING) {
+                delay(heartbeatIntervalMs)
+                if (!isActive || _state.value.phase != SyncSessionPhase.PLAYING) break
+                transport.send(
+                    SyncMessage.Heartbeat(
+                        seq = nextSeq(),
+                        hostMonoMs = clock.nowMs(),
+                        trackId = trackId,
+                        positionMs = audioPlayer.exactPositionMs(),
+                        isPlaying = audioPlayer.state.value.status == PlaybackStatus.Playing,
+                        playbackRate = 1.0f,
+                    ),
+                )
+            }
+        }
+    }
+
+    private suspend fun awaitPlayerReady(): Boolean {
+        val readyState = withTimeoutOrNull(loadReadyTimeoutMs) {
+            audioPlayer.state.first { s ->
+                s.status == PlaybackStatus.Error ||
+                    (s.status != PlaybackStatus.Loading && s.status != PlaybackStatus.Idle && !s.buffering)
+            }
+        } ?: return false
+        return readyState.status != PlaybackStatus.Error
+    }
+
+    private fun nextSeq(): Long = seqCounter++
+
+    companion object {
+        const val DEFAULT_PLAY_LEAD_TIME_MS: Long = 400L
+        const val DEFAULT_SEEK_LEAD_TIME_MS: Long = 150L
+        const val DEFAULT_HEARTBEAT_INTERVAL_MS: Long = 1_000L
+        const val DEFAULT_LOAD_READY_TIMEOUT_MS: Long = 30_000L
+        private const val POSITION_RESEEK_TOLERANCE_MS: Long = 20L
+        private const val PAUSE_ALIGN_THRESHOLD_MS: Long = 40L
+    }
+}
