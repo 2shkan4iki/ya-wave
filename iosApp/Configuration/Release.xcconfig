@@ -1,0 +1,3 @@
+#include "Config.xcconfig"
+CODE_SIGN_ENTITLEMENTS = iosApp/iosApp.Release.entitlements
+YAWAVE_HOTSPOT_CAPABILITY_ENABLED = YES
