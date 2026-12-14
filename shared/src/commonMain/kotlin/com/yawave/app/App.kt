@@ -39,6 +39,7 @@ import com.yawave.app.auth.createTokenStorage
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.pic
+import com.yawave.app.sync.ui.SyncRoomScreen
 import com.yawave.app.ui.LoginScreen
 import com.yawave.app.ui.assets.AssetStore
 import com.yawave.app.ui.assets.LocalSpriteSheet
@@ -648,5 +649,6 @@ private fun RenderRoute(
         is AppRoute.ArtistFamiliar -> MobileArtistFamiliarScreen(uiState, appStore)
         is AppRoute.Landing -> LandingPage(route.skeletonId, route.title.ifEmpty { strings.navSectionFallback }, uiState, appStore, narrow)
         is AppRoute.Offline -> MobileOfflineScreen(route.section, uiState, appStore, narrow = narrow)
+        AppRoute.SyncRoom -> SyncRoomScreen(store = appStore, onBack = appStore::back)
     }
 }

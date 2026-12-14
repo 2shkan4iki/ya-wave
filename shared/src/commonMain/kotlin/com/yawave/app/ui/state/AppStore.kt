@@ -82,6 +82,7 @@ import com.yawave.app.offline.OfflineReserveRuntime
 import com.yawave.app.offline.reactions.OfflineReactionStorage
 import com.yawave.app.offline.reactions.OfflineReactions
 import com.yawave.app.offline.reactions.createOfflineReactionStorage
+import com.yawave.app.sync.ui.SyncRoomController
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.theme.CoverColorSampler
 import kotlin.concurrent.Volatile
@@ -287,6 +288,13 @@ class AppStore(
     private val waveController = WaveController(this)
     private val libraryController = LibraryController(this)
     private val pagesController = PagesController(this)
+    val syncRoomController = SyncRoomController(
+        audioPlayer = audioPlayer,
+        parentScope = this.scope,
+        accountUidProvider = { _state.value.uid },
+        offlineMusicStore = OfflineMusicStore,
+        isPlayingProvider = { _state.value.player.isPlaying },
+    )
 
     private var tickerJob: Job? = null
     private var audioObserverJob: Job? = null
@@ -529,6 +537,7 @@ class AppStore(
         audioPlayer?.stop()
         DjTelemetryBus.resetTrack()
         releasePlaybackFiles()
+        syncRoomController.release()
         scope.cancel()
     }
 
@@ -1268,7 +1277,7 @@ class AppStore(
             AppRoute.History -> loadHistory()
             is AppRoute.Landing -> loadLanding(route.skeletonId)
             is AppRoute.Offline -> refreshOfflineDownloads()
-            AppRoute.Settings, is AppRoute.SettingsDetail, is AppRoute.Grid -> Unit
+            AppRoute.Settings, is AppRoute.SettingsDetail, is AppRoute.Grid, AppRoute.SyncRoom -> Unit
         }
     }
 
@@ -1857,6 +1866,9 @@ class AppStore(
             updateListenedTime(false)
             clearMixVisual()
             _state.update { it.copy(player = it.player.copy(isPlaying = false)) }
+            if (syncRoomController.isActiveHost) {
+                syncRoomController.onHostPause()
+            }
             if (audioPlayer != null) {
                 audioPlayer.pause()
             } else {
@@ -1889,7 +1901,11 @@ class AppStore(
                     atEnd -> restartCurrentTrack()
                     else -> {
                         _state.update { it.copy(player = it.player.copy(isPlaying = true)) }
-                        audioPlayer.play()
+                        if (syncRoomController.isActiveHost && syncRoomController.hasLoadedHostTrack(current.id)) {
+                            syncRoomController.onHostPlay()
+                        } else {
+                            audioPlayer.play()
+                        }
                         armPlaybackWatchdog()
                     }
                 }
@@ -2166,7 +2182,11 @@ class AppStore(
         if (audioPlayer != null) {
             if (activeAudioGen == playbackGeneration) {
                 trackEndedHandledForGen = -1L
-                audioPlayer.seekTo(clamped)
+                if (syncRoomController.isActiveHost && syncRoomController.hasLoadedHostTrack(p.currentTrack?.id)) {
+                    syncRoomController.onHostSeek((clamped * 1000f).toLong())
+                } else {
+                    audioPlayer.seekTo(clamped)
+                }
             } else {
                 pendingSeekSec = clamped
             }
@@ -3189,32 +3209,21 @@ class AppStore(
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(formatLabel = "LOCAL")) }
                 }
-                if (audioPlayer != null) {
-                    activeAudioGen = gen
-                    val shouldPlay = _state.value.player.isPlaying
-                    if (crossfadeSec > 0f && shouldPlay) {
-                        crossfadeToPlayer(
-                            player = audioPlayer,
-                            url = localReplacementPath,
-                            expectFlac = false,
-                            crossfadeSec = crossfadeSec,
-                            djMode = djMode,
-                            djSettings = djSettings,
-                            seekToSec = seekToSec,
-                            outgoingBpm = outgoingBpm,
-                            incomingBpm = incomingBpm,
-                            incomingGainTrim = incomingGainTrim,
-                        )
-                    } else {
-                        audioPlayer.load(
-                            url = localReplacementPath,
-                            userAgent = api.userAgent(),
-                            autoPlay = shouldPlay,
-                            expectFlac = false,
-                        )
-                    }
-                    expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
-                }
+                loadOrMirrorHostTrack(
+                    track = track,
+                    url = localReplacementPath,
+                    localFilePath = localReplacementPath,
+                    extension = localReplacementPath.substringAfterLast('.', "mp3"),
+                    expectFlac = false,
+                    crossfadeSec = crossfadeSec,
+                    djMode = djMode,
+                    djSettings = djSettings,
+                    seekToSec = seekToSec,
+                    outgoingBpm = outgoingBpm,
+                    incomingBpm = incomingBpm,
+                    incomingGainTrim = incomingGainTrim,
+                    gen = gen,
+                )
                 return@launch
             }
             val stForOffline = _state.value
@@ -3231,27 +3240,26 @@ class AppStore(
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(formatLabel = "OFFLINE")) }
                 }
-                if (audioPlayer != null) {
-                    activeAudioGen = gen
-                    val shouldPlay = _state.value.player.isPlaying
-                    if (crossfadeSec > 0f && shouldPlay) {
-                        crossfadeToPlayer(
-                            player = audioPlayer,
-                            url = offlinePath,
-                            expectFlac = false,
-                            crossfadeSec = crossfadeSec,
-                            djMode = djMode,
-                            djSettings = djSettings,
-                            seekToSec = seekToSec,
-                            outgoingBpm = outgoingBpm,
-                            incomingBpm = incomingBpm,
-                            incomingGainTrim = incomingGainTrim,
-                        )
-                    } else {
-                        audioPlayer.load(offlinePath, api.userAgent(), shouldPlay, expectFlac = false)
-                    }
-                    expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
-                }
+                val offlineExt = OfflineMusicStore.trackMeta(track.id, stForOffline.uid)
+                    ?.fileName
+                    ?.substringAfterLast('.', "")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: offlinePath.substringAfterLast('.', "mp3")
+                loadOrMirrorHostTrack(
+                    track = track,
+                    url = offlinePath,
+                    localFilePath = offlinePath,
+                    extension = offlineExt,
+                    expectFlac = false,
+                    crossfadeSec = crossfadeSec,
+                    djMode = djMode,
+                    djSettings = djSettings,
+                    seekToSec = seekToSec,
+                    outgoingBpm = outgoingBpm,
+                    incomingBpm = incomingBpm,
+                    incomingGainTrim = incomingGainTrim,
+                    gen = gen,
+                )
                 return@launch
             }
             offlinePath?.let(OfflineMusicStore::releaseTrack)
@@ -3279,32 +3287,21 @@ class AppStore(
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(formatLabel = preloadHit.formatLabel)) }
                 }
-                if (audioPlayer != null) {
-                    activeAudioGen = gen
-                    val shouldPlay = _state.value.player.isPlaying
-                    if (crossfadeSec > 0f && shouldPlay) {
-                        crossfadeToPlayer(
-                            player = audioPlayer,
-                            url = preloadHit.url,
-                            expectFlac = preloadHit.expectFlac,
-                            crossfadeSec = crossfadeSec,
-                            djMode = djMode,
-                            djSettings = djSettings,
-                            seekToSec = seekToSec,
-                            outgoingBpm = outgoingBpm,
-                            incomingBpm = incomingBpm,
-                            incomingGainTrim = incomingGainTrim,
-                        )
-                    } else {
-                        audioPlayer.load(
-                            url = preloadHit.url,
-                            userAgent = api.userAgent(),
-                            autoPlay = shouldPlay,
-                            expectFlac = preloadHit.expectFlac,
-                        )
-                    }
-                    expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
-                }
+                loadOrMirrorHostTrack(
+                    track = track,
+                    url = preloadHit.url,
+                    localFilePath = null,
+                    extension = if (preloadHit.expectFlac) "flac" else "mp3",
+                    expectFlac = preloadHit.expectFlac,
+                    crossfadeSec = crossfadeSec,
+                    djMode = djMode,
+                    djSettings = djSettings,
+                    seekToSec = seekToSec,
+                    outgoingBpm = outgoingBpm,
+                    incomingBpm = incomingBpm,
+                    incomingGainTrim = incomingGainTrim,
+                    gen = gen,
+                )
                 return@launch
             }
             if (!stoppedForSwitch) {
@@ -3348,32 +3345,21 @@ class AppStore(
                     val label = if (isHttp) "UNCENSORED" else "LOCAL"
                     _state.update { it.copy(player = it.player.copy(formatLabel = label)) }
                 }
-                if (audioPlayer != null) {
-                    activeAudioGen = gen
-                    val shouldPlay = _state.value.player.isPlaying
-                    if (crossfadeSec > 0f && shouldPlay) {
-                        crossfadeToPlayer(
-                            player = audioPlayer,
-                            url = primaryUrl,
-                            expectFlac = false,
-                            crossfadeSec = crossfadeSec,
-                            djMode = djMode,
-                            djSettings = djSettings,
-                            seekToSec = seekToSec,
-                            outgoingBpm = outgoingBpm,
-                            incomingBpm = incomingBpm,
-                            incomingGainTrim = incomingGainTrim,
-                        )
-                    } else {
-                        audioPlayer.load(
-                            url = primaryUrl,
-                            userAgent = api.userAgent(),
-                            autoPlay = shouldPlay,
-                            expectFlac = false,
-                        )
-                    }
-                    expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
-                }
+                loadOrMirrorHostTrack(
+                    track = track,
+                    url = primaryUrl,
+                    localFilePath = if (isHttp) null else primaryUrl,
+                    extension = if (isHttp) "mp3" else primaryUrl.substringAfterLast('.', "mp3"),
+                    expectFlac = false,
+                    crossfadeSec = crossfadeSec,
+                    djMode = djMode,
+                    djSettings = djSettings,
+                    seekToSec = seekToSec,
+                    outgoingBpm = outgoingBpm,
+                    incomingBpm = incomingBpm,
+                    incomingGainTrim = incomingGainTrim,
+                    gen = gen,
+                )
                 return@launch
             }
 
@@ -3388,32 +3374,21 @@ class AppStore(
                 if (_state.value.player.currentTrack?.id == track.id) {
                     _state.update { it.copy(player = it.player.copy(formatLabel = stream.format)) }
                 }
-                if (audioPlayer != null) {
-                    activeAudioGen = gen
-                    val shouldPlay = _state.value.player.isPlaying
-                    if (crossfadeSec > 0f && shouldPlay) {
-                        crossfadeToPlayer(
-                            player = audioPlayer,
-                            url = stream.url,
-                            expectFlac = expectsFlac,
-                            crossfadeSec = crossfadeSec,
-                            djMode = djMode,
-                            djSettings = djSettings,
-                            seekToSec = seekToSec,
-                            outgoingBpm = outgoingBpm,
-                            incomingBpm = incomingBpm,
-                            incomingGainTrim = incomingGainTrim,
-                        )
-                    } else {
-                        audioPlayer.load(
-                            url = stream.url,
-                            userAgent = api.userAgent(),
-                            autoPlay = shouldPlay,
-                            expectFlac = expectsFlac,
-                        )
-                    }
-                    expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
-                }
+                loadOrMirrorHostTrack(
+                    track = track,
+                    url = stream.url,
+                    localFilePath = null,
+                    extension = if (expectsFlac) "flac" else "mp3",
+                    expectFlac = expectsFlac,
+                    crossfadeSec = crossfadeSec,
+                    djMode = djMode,
+                    djSettings = djSettings,
+                    seekToSec = seekToSec,
+                    outgoingBpm = outgoingBpm,
+                    incomingBpm = incomingBpm,
+                    incomingGainTrim = incomingGainTrim,
+                    gen = gen,
+                )
             }.onFailure { err ->
                 if (gen != playbackGeneration) return@onFailure
                 if (!_state.value.player.isPlaying) return@onFailure
@@ -3439,32 +3414,26 @@ class AppStore(
                     if (_state.value.player.currentTrack?.id == track.id) {
                         _state.update { it.copy(player = it.player.copy(formatLabel = "OFFLINE")) }
                     }
-                    if (audioPlayer != null) {
-                        activeAudioGen = gen
-                        val shouldPlay = _state.value.player.isPlaying
-                        if (crossfadeSec > 0f && shouldPlay) {
-                            crossfadeToPlayer(
-                                player = audioPlayer,
-                                url = offlinePath,
-                                expectFlac = false,
-                                crossfadeSec = crossfadeSec,
-                                djMode = djMode,
-                                djSettings = djSettings,
-                                seekToSec = seekToSec,
-                                outgoingBpm = outgoingBpm,
-                                incomingBpm = incomingBpm,
-                                incomingGainTrim = incomingGainTrim,
-                            )
-                        } else {
-                            audioPlayer.load(
-                                url = offlinePath,
-                                userAgent = api.userAgent(),
-                                autoPlay = shouldPlay,
-                                expectFlac = false,
-                            )
-                        }
-                        expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
-                    }
+                    val offlineExt = OfflineMusicStore.trackMeta(track.id, stOnFailure.uid)
+                        ?.fileName
+                        ?.substringAfterLast('.', "")
+                        ?.takeIf { it.isNotBlank() }
+                        ?: offlinePath.substringAfterLast('.', "mp3")
+                    loadOrMirrorHostTrack(
+                        track = track,
+                        url = offlinePath,
+                        localFilePath = offlinePath,
+                        extension = offlineExt,
+                        expectFlac = false,
+                        crossfadeSec = crossfadeSec,
+                        djMode = djMode,
+                        djSettings = djSettings,
+                        seekToSec = seekToSec,
+                        outgoingBpm = outgoingBpm,
+                        incomingBpm = incomingBpm,
+                        incomingGainTrim = incomingGainTrim,
+                        gen = gen,
+                    )
                     return@onFailure
                 }
                 if (audioPlayer != null) {
@@ -3472,6 +3441,80 @@ class AppStore(
                     showToast(err.message ?: strings.audioLoadFailed)
                 }
             }
+        }
+    }
+
+    private fun loadOrMirrorHostTrack(
+        track: Track,
+        url: String,
+        localFilePath: String?,
+        extension: String,
+        expectFlac: Boolean,
+        crossfadeSec: Float,
+        djMode: Boolean,
+        djSettings: DjMixSettings,
+        seekToSec: Float,
+        outgoingBpm: Float?,
+        incomingBpm: Float?,
+        incomingGainTrim: Float?,
+        gen: Long,
+    ) {
+        val player = audioPlayer ?: return
+        val shouldPlay = _state.value.player.isPlaying
+        val mirrorFile = if (syncRoomController.isActiveHost && crossfadeSec <= 0f) {
+            localFilePath ?: OfflineMusicStore.localFilePath(track.id, _state.value.uid)
+        } else {
+            null
+        }
+        if (syncRoomController.isActiveHost && mirrorFile != null) {
+            activeAudioGen = gen
+            expectedAudioInstance = 0L
+            playbackWatchdog?.cancel()
+            val startMs = ((pendingSeekSec ?: 0f) * 1000f).toLong().coerceAtLeast(0L)
+            pendingSeekSec = null
+            syncRoomController.onHostTrackPrepared(
+                track = track,
+                localFilePath = mirrorFile,
+                extension = extension.ifBlank { mirrorFile.substringAfterLast('.', "mp3") },
+                startPositionMs = startMs,
+                autoPlay = shouldPlay,
+                onHostPlayerLoaded = {
+                    if (gen == playbackGeneration) {
+                        expectedAudioInstance = player.state.value.playbackInstanceId
+                    }
+                },
+            )
+            return
+        }
+        activeAudioGen = gen
+        if (crossfadeSec > 0f && shouldPlay) {
+            crossfadeToPlayer(
+                player = player,
+                url = url,
+                expectFlac = expectFlac,
+                crossfadeSec = crossfadeSec,
+                djMode = djMode,
+                djSettings = djSettings,
+                seekToSec = seekToSec,
+                outgoingBpm = outgoingBpm,
+                incomingBpm = incomingBpm,
+                incomingGainTrim = incomingGainTrim,
+            )
+        } else {
+            player.load(
+                url = url,
+                userAgent = api.userAgent(),
+                autoPlay = shouldPlay,
+                expectFlac = expectFlac,
+            )
+        }
+        expectedAudioInstance = player.state.value.playbackInstanceId
+        if (syncRoomController.isActiveHost) {
+            syncRoomController.onHostTrackPrepared(
+                track = track,
+                localFilePath = null,
+                extension = extension,
+            )
         }
     }
 
@@ -3507,6 +3550,7 @@ class AppStore(
     }
 
     private fun onAudioStateChanged(audio: AudioPlaybackState) {
+        if (syncRoomController.isActiveGuest) return
         if (activeAudioGen != playbackGeneration) return
         if (expectedAudioInstance != 0L && audio.playbackInstanceId != expectedAudioInstance) return
         val gen = playbackGeneration
@@ -3543,10 +3587,15 @@ class AppStore(
                 _state.update { cur ->
                     val nextPos = if (audio.positionSec >= 0f) audio.positionSec else cur.player.positionSec
                     val posUnchanged = kotlin.math.abs(cur.player.positionSec - nextPos) < 0.20f
-                    if (cur.player.isPlaying == isAudioPlaying && posUnchanged) {
+                    val effectivePlaying = if (!isAudioPlaying && syncRoomController.isHostTransitioning) {
+                        cur.player.isPlaying
+                    } else {
+                        isAudioPlaying
+                    }
+                    if (cur.player.isPlaying == effectivePlaying && posUnchanged) {
                         cur
                     } else {
-                        cur.copy(player = cur.player.copy(isPlaying = isAudioPlaying, positionSec = nextPos))
+                        cur.copy(player = cur.player.copy(isPlaying = effectivePlaying, positionSec = nextPos))
                     }
                 }
                 if (audio.positionSec >= 0f && isAudioPlaying) {

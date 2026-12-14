@@ -106,6 +106,7 @@ private fun defaultMobileRouteTitle(
         OfflineSection.Albums -> strings.offlineAlbumsTitle
         OfflineSection.Artists -> strings.offlineArtistsTitle
     }
+    AppRoute.SyncRoom -> "Офлайн-комната"
 }
 
 @Composable
