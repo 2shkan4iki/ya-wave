@@ -377,6 +377,114 @@ class LinuxDesktopIntegrationTest {
         }
     }
 
+    @Test
+    fun nonReparentingAwtWorkaroundDetectsTilingWmsAndRespectsOverrides() {
+        // Socket env vars
+        assertTrue(
+            shouldEnableLinuxNonReparentingAwt(
+                osName = "Linux",
+                env = mapOf("HYPRLAND_INSTANCE_SIGNATURE" to "abc123"),
+            ),
+        )
+        assertTrue(
+            shouldEnableLinuxNonReparentingAwt(
+                osName = "Linux",
+                env = mapOf("SWAYSOCK" to "/run/user/1000/sway-ipc.sock"),
+            ),
+        )
+        assertTrue(
+            shouldEnableLinuxNonReparentingAwt(
+                osName = "Linux",
+                env = mapOf("NIRI_SOCKET" to "/run/user/1000/niri.sock"),
+            ),
+        )
+        assertFalse(
+            shouldEnableLinuxNonReparentingAwt(
+                osName = "Linux",
+                env = mapOf("HYPRLAND_INSTANCE_SIGNATURE" to "   "),
+            ),
+        )
+
+        // Desktop session tokens
+        assertTrue(
+            shouldEnableLinuxNonReparentingAwt(
+                osName = "Linux",
+                env = mapOf("XDG_CURRENT_DESKTOP" to "Hyprland"),
+            ),
+        )
+        assertTrue(
+            shouldEnableLinuxNonReparentingAwt(
+                osName = "Linux",
+                env = mapOf("XDG_CURRENT_DESKTOP" to "wlroots:sway"),
+            ),
+        )
+        assertTrue(
+            shouldEnableLinuxNonReparentingAwt(
+                osName = "Linux",
+                env = mapOf("XDG_CURRENT_DESKTOP" to "bspwm"),
+            ),
+        )
+        assertTrue(
+            shouldEnableLinuxNonReparentingAwt(
+                osName = "Linux",
+                env = mapOf("XDG_SESSION_DESKTOP" to "niri"),
+            ),
+        )
+        assertTrue(
+            shouldEnableLinuxNonReparentingAwt(
+                osName = "Linux",
+                env = mapOf("DESKTOP_SESSION" to "dwm, custom"),
+            ),
+        )
+
+        // Reparenting WMs / DEs must remain false
+        for (desktop in listOf("KDE", "XFCE", "GNOME", "i3", "Cinnamon", "Openbox")) {
+            assertFalse(
+                shouldEnableLinuxNonReparentingAwt(
+                    osName = "Linux",
+                    env = mapOf("XDG_CURRENT_DESKTOP" to desktop),
+                ),
+                "Expected false for reparenting desktop $desktop",
+            )
+        }
+        assertFalse(shouldEnableLinuxNonReparentingAwt(osName = "Linux", env = emptyMap()))
+
+        // Explicit _JAVA_AWT_WM_NONREPARENTING always wins (even "0" or empty)
+        assertFalse(
+            shouldEnableLinuxNonReparentingAwt(
+                osName = "Linux",
+                env = mapOf(
+                    "_JAVA_AWT_WM_NONREPARENTING" to "0",
+                    "HYPRLAND_INSTANCE_SIGNATURE" to "abc123",
+                    "XDG_CURRENT_DESKTOP" to "Hyprland",
+                ),
+            ),
+        )
+        assertFalse(
+            shouldEnableLinuxNonReparentingAwt(
+                osName = "Linux",
+                env = mapOf(
+                    "_JAVA_AWT_WM_NONREPARENTING" to "",
+                    "XDG_CURRENT_DESKTOP" to "sway",
+                ),
+            ),
+        )
+
+        // Non-Linux OS must remain false
+        assertFalse(
+            shouldEnableLinuxNonReparentingAwt(
+                osName = "Windows 11",
+                env = mapOf("XDG_CURRENT_DESKTOP" to "Hyprland"),
+            ),
+        )
+        assertFalse(
+            shouldEnableLinuxNonReparentingAwt(
+                osName = "Mac OS X",
+                env = mapOf("HYPRLAND_INSTANCE_SIGNATURE" to "abc123"),
+            ),
+        )
+    }
+
     private data class DecodedNotify(
         val appName: String,
         val replacesId: Int,

@@ -18,6 +18,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.yawave.app.ui.shell.DesktopWindowController
 import com.yawave.app.ui.shell.WindowsTitleBar
+import com.yawave.app.ui.shell.initLinuxAwtNonReparentingWorkaround
 import com.yawave.app.ui.shell.initWindowsAppUserModelId
 import com.yawave.app.ui.shell.tryForwardToExistingLinuxInstance
 import com.yawave.app.ui.shell.tryForwardToExistingWindowsInstance
@@ -36,6 +37,7 @@ import kotlin.system.exitProcess
 @OptIn(ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
     initWindowsAppUserModelId()
+    initLinuxAwtNonReparentingWorkaround()
     if (tryForwardToExistingWindowsInstance(args) || tryForwardToExistingLinuxInstance(args)) {
         exitProcess(0)
     }
