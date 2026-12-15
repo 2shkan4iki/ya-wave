@@ -1,19 +1,8 @@
-import ActivityKit
 import AVFoundation
 import BackgroundTasks
 import Foundation
 import Shared
 import UIKit
-
-private struct LiveActivityUpdateSnapshot: Sendable {
-    let activeCount: Int
-    let completedCount: Int
-    let totalCount: Int
-    let overallProgress: Double
-    let currentTrackTitle: String
-    let currentTrackArtist: String
-    let isActive: Bool
-}
 
 final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandler {
     static let shared = DownloadLiveActivityManager()
@@ -24,11 +13,7 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
     private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
     private var silentKeepAlivePlayer: AVAudioPlayer?
     private var keepAliveFailedForBatch: Bool = false
-    private var activityRequestFailedForBatch: Bool = false
     private var isDownloadActive: Bool = false
-    private var currentActivityStorage: Any?
-    private var latestLiveActivitySnapshot: LiveActivityUpdateSnapshot?
-    private var isDrainingLiveActivity: Bool = false
     private var bgTaskRegistered: Bool = false
 
     private override init() {
@@ -64,12 +49,6 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
         }
     }
 
-    @available(iOS 16.1, *)
-    private var currentActivity: Activity<DownloadActivityAttributes>? {
-        get { currentActivityStorage as? Activity<DownloadActivityAttributes> }
-        set { currentActivityStorage = newValue }
-    }
-
     func updateProgress(
         activeCount: Int32,
         completedCount: Int32,
@@ -96,12 +75,8 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
 
         let isNewBatch = isActive && !isDownloadActive
         isDownloadActive = isActive
-        let clampedProgress = min(max(overallProgress, 0.0), 1.0)
-        let normalizedCompleted = Int(completedCount)
-        let normalizedTotal = max(Int(totalCount), normalizedCompleted)
 
         if isNewBatch {
-            activityRequestFailedForBatch = false
             audioKeepAliveQueue.async { [weak self] in
                 self?.keepAliveFailedForBatch = false
             }
@@ -113,73 +88,16 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
                 startSilentAudioKeepAliveIfNeeded()
             }
         } else {
-            activityRequestFailedForBatch = false
             stopSilentAudioKeepAlive(deactivateSession: true, resetFailure: true)
             endBackgroundTaskIfNeeded()
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.backgroundTaskIdentifier)
         }
-
-        if #available(iOS 16.1, *) {
-            enqueueLiveActivityUpdate(
-                LiveActivityUpdateSnapshot(
-                    activeCount: Int(activeCount),
-                    completedCount: normalizedCompleted,
-                    totalCount: normalizedTotal,
-                    overallProgress: clampedProgress,
-                    currentTrackTitle: currentTrackTitle,
-                    currentTrackArtist: currentTrackArtist,
-                    isActive: isActive
-                )
-            )
-        }
-    }
-
-    func cleanupOrphanedActivitiesOnLaunch() {
-        guard #available(iOS 16.1, *) else { return }
-        Task.detached(priority: .utility) { [weak self] in
-            let isStillActive = await MainActor.run { [weak self] in
-                self?.isDownloadActive ?? false
-            }
-            guard !isStillActive else { return }
-
-            let activities = Activity<DownloadActivityAttributes>.activities
-            for activity in activities where activity.activityState != .dismissed {
-                let canEnd = await MainActor.run { [weak self] in
-                    !(self?.isDownloadActive ?? false)
-                }
-                guard canEnd else { return }
-
-                if #available(iOS 16.2, *) {
-                    await activity.end(nil, dismissalPolicy: .immediate)
-                } else {
-                    await activity.end(dismissalPolicy: .immediate)
-                }
-            }
-        }
     }
 
     func endAllActivitiesSynchronously() {
-        guard #available(iOS 16.1, *) else { return }
         isDownloadActive = false
-        latestLiveActivitySnapshot = nil
-        currentActivity = nil
         stopSilentAudioKeepAlive(deactivateSession: true, resetFailure: true)
-
-        let activities = Activity<DownloadActivityAttributes>.activities
-        guard !activities.isEmpty else { return }
-
-        let semaphore = DispatchSemaphore(value: 0)
-        Task.detached(priority: .high) {
-            for activity in activities {
-                if #available(iOS 16.2, *) {
-                    await activity.end(nil, dismissalPolicy: .immediate)
-                } else {
-                    await activity.end(dismissalPolicy: .immediate)
-                }
-            }
-            semaphore.signal()
-        }
-        _ = semaphore.wait(timeout: .now() + 1.5)
+        endBackgroundTaskIfNeeded()
     }
 
     @objc private func handleDidEnterBackground() {
@@ -345,195 +263,5 @@ final class DownloadLiveActivityManager: NSObject, IosDownloadLiveActivityHandle
         data.append(Data(bytes: &leDataSize, count: 4))
         data.append(Data(count: Int(dataSize)))
         return data
-    }
-
-    @available(iOS 16.1, *)
-    private static func isUpdatableActivityState(_ state: ActivityState) -> Bool {
-        if #available(iOS 16.2, *) {
-            return state == .active || state == .stale
-        } else {
-            return state == .active
-        }
-    }
-
-    @available(iOS 16.1, *)
-    private func enqueueLiveActivityUpdate(_ snapshot: LiveActivityUpdateSnapshot) {
-        latestLiveActivitySnapshot = snapshot
-        guard !isDrainingLiveActivity else { return }
-        isDrainingLiveActivity = true
-        Task.detached(priority: .utility) { [weak self] in
-            await self?.drainLiveActivityUpdates()
-        }
-    }
-
-    @available(iOS 16.1, *)
-    private func drainLiveActivityUpdates() async {
-        while true {
-            let nextSnapshot: LiveActivityUpdateSnapshot? = await MainActor.run { [weak self] in
-                guard let self = self else { return nil }
-                if let snapshot = self.latestLiveActivitySnapshot {
-                    self.latestLiveActivitySnapshot = nil
-                    return snapshot
-                } else {
-                    self.isDrainingLiveActivity = false
-                    return nil
-                }
-            }
-            guard let snapshot = nextSnapshot else { return }
-            await processLiveActivitySnapshot(snapshot)
-        }
-    }
-
-    @available(iOS 16.1, *)
-    private func processLiveActivitySnapshot(_ snapshot: LiveActivityUpdateSnapshot) async {
-        let clampedProgress = min(max(snapshot.overallProgress, 0.0), 1.0)
-        let normalizedTotal = max(snapshot.totalCount, snapshot.completedCount)
-
-        let (cachedActivity, canRequestActivity): (Activity<DownloadActivityAttributes>?, Bool) = await MainActor.run { [weak self] in
-            guard let self = self else { return (nil, false) }
-            return (self.currentActivity, !self.activityRequestFailedForBatch)
-        }
-
-        if snapshot.isActive {
-            guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-                await MainActor.run { [weak self] in
-                    self?.currentActivity = nil
-                }
-                return
-            }
-
-            var targetActivity = cachedActivity
-            if let existing = targetActivity, !Self.isUpdatableActivityState(existing.activityState) {
-                targetActivity = nil
-            }
-            if targetActivity == nil {
-                targetActivity = Activity<DownloadActivityAttributes>.activities.first(where: {
-                    Self.isUpdatableActivityState($0.activityState)
-                })
-            }
-
-            let state = DownloadActivityAttributes.ContentState(
-                completedCount: snapshot.completedCount,
-                totalCount: normalizedTotal,
-                activeCount: snapshot.activeCount,
-                progress: clampedProgress,
-                trackTitle: snapshot.currentTrackTitle,
-                trackArtist: snapshot.currentTrackArtist,
-                isFinished: false
-            )
-
-            if let existing = targetActivity {
-                if cachedActivity?.id != existing.id {
-                    await MainActor.run { [weak self] in
-                        self?.currentActivity = existing
-                    }
-                }
-                if #available(iOS 16.2, *) {
-                    let content = ActivityContent(
-                        state: state,
-                        staleDate: Date().addingTimeInterval(60)
-                    )
-                    await existing.update(content)
-                } else {
-                    await existing.update(using: state)
-                }
-            } else {
-                await MainActor.run { [weak self] in
-                    self?.currentActivity = nil
-                }
-                guard canRequestActivity else { return }
-
-                let stillActive = await MainActor.run { [weak self] in
-                    self?.isDownloadActive ?? false
-                }
-                guard stillActive else { return }
-
-                let attributes = DownloadActivityAttributes(sessionId: UUID().uuidString)
-                do {
-                    let activity: Activity<DownloadActivityAttributes>
-                    if #available(iOS 16.2, *) {
-                        let content = ActivityContent(
-                            state: state,
-                            staleDate: Date().addingTimeInterval(60)
-                        )
-                        activity = try Activity.request(
-                            attributes: attributes,
-                            content: content,
-                            pushType: nil
-                        )
-                    } else {
-                        activity = try Activity.request(
-                            attributes: attributes,
-                            contentState: state,
-                            pushType: nil
-                        )
-                    }
-                    let stillActiveAfterRequest: Bool = await MainActor.run { [weak self] in
-                        guard let self = self, self.isDownloadActive else { return false }
-                        self.currentActivity = activity
-                        return true
-                    }
-                    if !stillActiveAfterRequest {
-                        if #available(iOS 16.2, *) {
-                            await activity.end(nil, dismissalPolicy: .immediate)
-                        } else {
-                            await activity.end(dismissalPolicy: .immediate)
-                        }
-                    }
-                } catch {
-                    // ActivityKit may reject requests if system limits or permissions prevent starting.
-                    await MainActor.run { [weak self] in
-                        self?.activityRequestFailedForBatch = true
-                    }
-                }
-            }
-        } else {
-            var allActivities = Activity<DownloadActivityAttributes>.activities
-            if let current = cachedActivity, !allActivities.contains(where: { $0.id == current.id }) {
-                allActivities.append(current)
-            }
-            await MainActor.run { [weak self] in
-                self?.currentActivity = nil
-            }
-            let activeToEnd = allActivities.filter { $0.activityState != .dismissed }
-            guard !activeToEnd.isEmpty else {
-                return
-            }
-
-            for activity in activeToEnd {
-                if snapshot.completedCount > 0 {
-                    let finalState = DownloadActivityAttributes.ContentState(
-                        completedCount: snapshot.completedCount,
-                        totalCount: normalizedTotal,
-                        activeCount: 0,
-                        progress: 1.0,
-                        trackTitle: snapshot.currentTrackTitle,
-                        trackArtist: snapshot.currentTrackArtist,
-                        isFinished: true
-                    )
-                    if #available(iOS 16.2, *) {
-                        let content = ActivityContent(
-                            state: finalState,
-                            staleDate: Date().addingTimeInterval(60)
-                        )
-                        await activity.end(
-                            content,
-                            dismissalPolicy: .after(.now + 4)
-                        )
-                    } else {
-                        await activity.end(
-                            using: finalState,
-                            dismissalPolicy: .after(.now + 4)
-                        )
-                    }
-                } else {
-                    if #available(iOS 16.2, *) {
-                        await activity.end(nil, dismissalPolicy: .immediate)
-                    } else {
-                        await activity.end(dismissalPolicy: .immediate)
-                    }
-                }
-            }
-        }
     }
 }
