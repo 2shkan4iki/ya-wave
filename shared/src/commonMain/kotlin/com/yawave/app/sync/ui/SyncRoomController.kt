@@ -1,8 +1,11 @@
 package com.yawave.app.sync.ui
 
 import com.yawave.app.audio.AudioPlayer
+import com.yawave.app.audio.PlaybackStatus
 import com.yawave.app.getPlatform
 import com.yawave.app.network.OfflineMusicStore
+import com.yawave.app.network.localTrackCoverPath
+import com.yawave.app.network.localTrackCoverUri
 import com.yawave.app.network.model.Track
 import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.clock.SystemMonotonicSyncClock
@@ -15,12 +18,14 @@ import com.yawave.app.sync.discovery.PlatformMdnsDiscovery
 import com.yawave.app.sync.discovery.SYNC_BLE_SERVICE_UUID
 import com.yawave.app.sync.discovery.SyncDiscoveryCoordinator
 import com.yawave.app.sync.engine.ResolvedSyncTrack
+import com.yawave.app.sync.engine.RoomQueueState
 import com.yawave.app.sync.engine.RoomSyncEngine
 import com.yawave.app.sync.engine.RoomSyncState
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
 import com.yawave.app.sync.engine.SyncTrackMetadata
 import com.yawave.app.sync.engine.SyncTrackResolver
+import com.yawave.app.sync.engine.SyncTransitionMode
 import com.yawave.app.sync.guest.OfflineSyncTrackResolver
 import com.yawave.app.sync.guest.SyncTempCache
 import com.yawave.app.sync.host.HostServerEndpoint
@@ -37,7 +42,9 @@ import com.yawave.app.sync.transport.BleRoomTransport
 import com.yawave.app.sync.transport.LocalWebSocketRoomTransport
 import com.yawave.app.sync.transport.RoomTransport
 import com.yawave.app.sync.transport.TransportConnectionState
+import io.ktor.http.encodeURLPathPart
 import kotlin.concurrent.Volatile
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,6 +97,8 @@ class SyncRoomController(
         ),
     )
     val state: StateFlow<SyncRoomUiState> = _state.asStateFlow()
+    private val _queueState = MutableStateFlow(RoomQueueState())
+    val queueState: StateFlow<RoomQueueState> = _queueState.asStateFlow()
 
     private var activeEngine: RoomSyncEngine? = null
     private var activeHostServer: LocalSyncHostServer? = null
@@ -101,8 +110,11 @@ class SyncRoomController(
 
     private var discoveryJob: Job? = null
     private var stateCollectorJob: Job? = null
+    private var queueStateCollectorJob: Job? = null
+    private var audioStateCollectorJob: Job? = null
     private var roomActionJob: Job? = null
     private var hostPlaybackJob: Job? = null
+    private var hostQueueJob: Job? = null
 
     @Volatile
     private var hostTransitioning: Boolean = false
@@ -138,7 +150,10 @@ class SyncRoomController(
             lifecycleMutex.withLock {
                 leaveRoomLocked(clearStatus = true)
                 val roomId = generateRoomId()
-                val hostServer = LocalSyncHostServer(clock = clock)
+                val hostServer = LocalSyncHostServer(
+                    clock = clock,
+                    coverFileResolver = { trackId -> localCoverPath(trackId) },
+                )
 
                 _state.update {
                     it.copy(
@@ -433,6 +448,15 @@ class SyncRoomController(
                     contentType = contentType,
                 )
                 hostLocalFiles[track.id] = resolvedPath
+                val localCover = localCoverPath(track.id)
+                if (localCover != null) {
+                    activeHostServer?.registerCoverForTransfer(track.id, localCover)
+                }
+                val coverPath = if (localCover != null) {
+                    "/covers/${track.id.encodeURLPathPart()}"
+                } else {
+                    track.coverUrl(200)
+                }
 
                 val metadata = SyncTrackMetadata(
                     trackId = track.id,
@@ -442,6 +466,7 @@ class SyncRoomController(
                     fileSizeBytes = fileSizeBytes,
                     audioExtension = cleanExt,
                     transferPath = transferPath,
+                    coverUrlOrLocalPath = coverPath,
                 )
                 engine.hostLoadTrack(track = metadata, startPositionMs = startPositionMs.coerceAtLeast(0L))
                 activeHostLoadedTrackId = track.id
@@ -511,16 +536,44 @@ class SyncRoomController(
         }
     }
 
+    fun onHostQueueChanged(
+        currentTrack: Track?,
+        upcomingTracks: List<Track>,
+        transitionMode: SyncTransitionMode,
+        crossfadeDurationMs: Long,
+    ) {
+        if (!isActiveHost || released) return
+        val engine = activeEngine ?: return
+        hostQueueJob?.cancel()
+        hostQueueJob = controllerScope.launch {
+            val mappedCurrent = currentTrack?.let { mapHostTrackToSyncMetadata(it) }
+            val mappedUpcoming = upcomingTracks.map { mapHostTrackToSyncMetadata(it) }
+            val queue = RoomQueueState(
+                currentTrack = mappedCurrent,
+                upcomingTracks = mappedUpcoming,
+                transitionMode = transitionMode,
+                crossfadeDurationMs = crossfadeDurationMs.coerceAtLeast(0L),
+            )
+            runCatching { engine.hostUpdateQueueState(queue) }
+        }
+    }
+
     fun release() {
         if (released) return
         released = true
         stopNearbyDiscovery()
         hostPlaybackJob?.cancel()
         hostPlaybackJob = null
+        hostQueueJob?.cancel()
+        hostQueueJob = null
         roomActionJob?.cancel()
         roomActionJob = null
         stateCollectorJob?.cancel()
         stateCollectorJob = null
+        queueStateCollectorJob?.cancel()
+        queueStateCollectorJob = null
+        audioStateCollectorJob?.cancel()
+        audioStateCollectorJob = null
 
         PlatformSyncSessionKeeper.setLifecycleListener(null)
         PlatformSyncSessionKeeper.releaseSession()
@@ -678,16 +731,59 @@ class SyncRoomController(
                 applyEngineState(rs)
             }
         }
+        queueStateCollectorJob?.cancel()
+        queueStateCollectorJob = controllerScope.launch {
+            engine.queueState.collect { qs ->
+                applyQueueState(qs)
+            }
+        }
+        audioStateCollectorJob?.cancel()
+        audioStateCollectorJob = audioPlayer?.let { player ->
+            controllerScope.launch {
+                player.state.collect { audio ->
+                    val posMs = if (audio.positionSec.isFinite() && audio.positionSec >= 0f) {
+                        (audio.positionSec * 1000f).roundToLong()
+                    } else {
+                        0L
+                    }
+                    val durMs = if (audio.durationSec.isFinite() && audio.durationSec > 0f) {
+                        (audio.durationSec * 1000f).roundToLong()
+                    } else {
+                        0L
+                    }
+                    val playing = audio.status == PlaybackStatus.Playing
+                    _state.update { cur ->
+                        if (!cur.isActive) return@update cur
+                        val effectiveDurMs = if (durMs > 0L) durMs else (cur.currentTrack?.durationMs ?: 0L)
+                        if (cur.playbackPositionMs == posMs &&
+                            cur.playbackDurationMs == effectiveDurMs &&
+                            cur.isPlaying == playing
+                        ) {
+                            cur
+                        } else {
+                            cur.copy(
+                                playbackPositionMs = posMs,
+                                playbackDurationMs = effectiveDurMs,
+                                isPlaying = playing,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun applyEngineState(rs: RoomSyncState) {
         val peers = (rs.transportState as? TransportConnectionState.Connected)?.peerCount ?: 0
         val transportError = (rs.transportState as? TransportConnectionState.Failed)?.message
-        val trackTitle = rs.currentTrack?.let { track ->
-            if (track.artists.isNotBlank()) "${track.artists} — ${track.title}" else track.title
-        }
+        val resolvedEngineTrack = rs.currentTrack?.let { resolveTrackCoverForUi(it, rs.role) }
         _state.update { cur ->
             if (!cur.isActive && rs.role == null) return@update cur
+            val mergedTrack = mergeCurrentTrack(
+                primary = resolvedEngineTrack,
+                fallback = cur.currentTrack,
+            )
+            val trackTitle = mergedTrack?.let(::formatTrackTitle)
             cur.copy(
                 role = rs.role ?: cur.role,
                 phase = rs.phase,
@@ -697,7 +793,13 @@ class SyncRoomController(
                 rttMs = rs.clockSync.rttMs,
                 driftMs = rs.lastDriftMs,
                 playbackRate = rs.currentPlaybackRate,
+                currentTrack = mergedTrack,
                 currentTrackTitle = trackTitle,
+                playbackDurationMs = if (cur.playbackDurationMs > 0L) {
+                    cur.playbackDurationMs
+                } else {
+                    mergedTrack?.durationMs ?: 0L
+                },
                 trackTransferProgress = if (rs.phase == SyncSessionPhase.LOADING_TRACK) {
                     cur.trackTransferProgress
                 } else {
@@ -708,12 +810,121 @@ class SyncRoomController(
         }
     }
 
+    private fun applyQueueState(rawQueue: RoomQueueState) {
+        val role = _state.value.role
+        val resolvedQueue = RoomQueueState(
+            currentTrack = rawQueue.currentTrack?.let { resolveTrackCoverForUi(it, role) },
+            upcomingTracks = rawQueue.upcomingTracks.map { resolveTrackCoverForUi(it, role) },
+            transitionMode = rawQueue.transitionMode,
+            crossfadeDurationMs = rawQueue.crossfadeDurationMs,
+        )
+        _queueState.value = resolvedQueue
+        _state.update { cur ->
+            if (!cur.isActive) return@update cur
+            val mergedTrack = mergeCurrentTrack(
+                primary = resolvedQueue.currentTrack,
+                fallback = cur.currentTrack,
+            )
+            val trackTitle = mergedTrack?.let(::formatTrackTitle) ?: cur.currentTrackTitle
+            cur.copy(
+                currentTrack = mergedTrack,
+                currentTrackTitle = trackTitle,
+                upcomingTracks = resolvedQueue.upcomingTracks,
+                transitionMode = resolvedQueue.transitionMode,
+                crossfadeDurationMs = resolvedQueue.crossfadeDurationMs,
+                playbackDurationMs = if (cur.playbackDurationMs > 0L) {
+                    cur.playbackDurationMs
+                } else {
+                    mergedTrack?.durationMs ?: 0L
+                },
+            )
+        }
+    }
+
+    private fun mergeCurrentTrack(
+        primary: SyncTrackMetadata?,
+        fallback: SyncTrackMetadata?,
+    ): SyncTrackMetadata? {
+        if (primary == null) return fallback
+        if (fallback == null || fallback.trackId != primary.trackId) return primary
+        return primary.copy(
+            coverUrlOrLocalPath = primary.coverUrlOrLocalPath ?: fallback.coverUrlOrLocalPath,
+            transferPath = primary.transferPath ?: fallback.transferPath,
+            fileSizeBytes = if (primary.fileSizeBytes > 0L) primary.fileSizeBytes else fallback.fileSizeBytes,
+        )
+    }
+
+    private fun resolveTrackCoverForUi(
+        track: SyncTrackMetadata,
+        role: SyncRole?,
+    ): SyncTrackMetadata {
+        val rawCover = track.coverUrlOrLocalPath ?: return track
+        if (!rawCover.startsWith("/covers/")) return track
+        val resolvedCover = when (role) {
+            SyncRole.GUEST -> {
+                val ep = activeGuestEndpoint
+                if (ep != null) {
+                    val sep = if (rawCover.contains('?')) '&' else '?'
+                    "http://${ep.hostIp}:${ep.port}$rawCover${sep}token=${ep.sessionToken}"
+                } else {
+                    offlineMusicStore.localTrackCoverUri(track.trackId)
+                }
+            }
+            SyncRole.HOST -> {
+                offlineMusicStore.localTrackCoverUri(track.trackId) ?: run {
+                    val ep = activeHostServer?.endpoint
+                    if (ep != null) {
+                        val sep = if (rawCover.contains('?')) '&' else '?'
+                        "http://127.0.0.1:${ep.port}$rawCover${sep}token=${ep.sessionToken}"
+                    } else {
+                        null
+                    }
+                }
+            }
+            null -> null
+        }
+        return track.copy(coverUrlOrLocalPath = resolvedCover)
+    }
+
+    private suspend fun mapHostTrackToSyncMetadata(track: Track): SyncTrackMetadata {
+        val localCover = localCoverPath(track.id)
+        if (localCover != null) {
+            activeHostServer?.registerCoverForTransfer(track.id, localCover)
+        }
+        val cover = if (localCover != null) {
+            "/covers/${track.id.encodeURLPathPart()}"
+        } else {
+            track.coverUrl(200)
+        }
+        return SyncTrackMetadata(
+            trackId = track.id,
+            title = track.title,
+            artists = track.artists,
+            durationMs = track.durationMs,
+            fileSizeBytes = 0L,
+            audioExtension = "mp3",
+            coverUrlOrLocalPath = cover,
+        )
+    }
+
+    private fun localCoverPath(trackId: String): String? =
+        offlineMusicStore.localTrackCoverPath(trackId)
+
+    private fun formatTrackTitle(track: SyncTrackMetadata): String =
+        if (track.artists.isNotBlank()) "${track.artists} — ${track.title}" else track.title
+
     private suspend fun leaveRoomLocked(clearStatus: Boolean) {
         hostPlaybackJob?.cancel()
         hostPlaybackJob = null
+        hostQueueJob?.cancel()
+        hostQueueJob = null
         hostTransitioning = false
         stateCollectorJob?.cancel()
         stateCollectorJob = null
+        queueStateCollectorJob?.cancel()
+        queueStateCollectorJob = null
+        audioStateCollectorJob?.cancel()
+        audioStateCollectorJob = null
 
         PlatformSyncSessionKeeper.setLifecycleListener(null)
         PlatformSyncSessionKeeper.releaseSession()
@@ -740,6 +951,7 @@ class SyncRoomController(
             runCatching { server.stop() }
         }
         activeHostServer = null
+        _queueState.value = RoomQueueState()
 
         _state.update { cur ->
             cur.copy(
@@ -755,6 +967,13 @@ class SyncRoomController(
                 playbackRate = 1.0f,
                 trackTransferProgress = null,
                 currentTrackTitle = null,
+                currentTrack = null,
+                upcomingTracks = emptyList(),
+                transitionMode = SyncTransitionMode.NONE,
+                crossfadeDurationMs = 0L,
+                playbackPositionMs = 0L,
+                playbackDurationMs = 0L,
+                isPlaying = false,
                 inviteUri = null,
                 wifiQrPayload = null,
                 hostEndpointLabel = null,

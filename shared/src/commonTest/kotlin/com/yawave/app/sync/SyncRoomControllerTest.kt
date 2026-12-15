@@ -3,6 +3,7 @@ package com.yawave.app.sync
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.fileUriToLocalPath
 import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.discovery.BleDiscoveredPeer
 import com.yawave.app.sync.discovery.BleLinkAdapter
@@ -151,5 +152,23 @@ class SyncRoomControllerTest {
         store.back()
         assertEquals(AppRoute.Wave, store.state.value.route)
         store.release()
+    }
+
+    @Test
+    fun fileUriToLocalPathHandlesUnixWindowsAndPercentEncodedPaths() {
+        assertEquals(
+            "/Users/Test User/covers/track 1.img",
+            fileUriToLocalPath("file:///Users/Test%20User/covers/track%201.img"),
+        )
+        assertEquals(
+            "C:/Users/Test User/track.img",
+            fileUriToLocalPath("file:///C:/Users/Test%20User/track.img"),
+        )
+        assertEquals(
+            "/data/user/0/com.yawave/files/cover.img",
+            fileUriToLocalPath("file:/data/user/0/com.yawave/files/cover.img"),
+        )
+        assertNull(fileUriToLocalPath("https://example.com/cover.jpg"))
+        assertNull(fileUriToLocalPath("   "))
     }
 }

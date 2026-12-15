@@ -1,5 +1,6 @@
 package com.yawave.app.sync.protocol
 
+import com.yawave.app.sync.engine.RoomQueueState
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -47,6 +48,7 @@ sealed interface SyncMessage {
         val contentSha256Prefix: String? = null,
         val transferPath: String? = null,
         val startPositionMs: Long = 0L,
+        val coverPath: String? = null,
     ) : SyncMessage
 
     @Serializable
@@ -103,6 +105,14 @@ sealed interface SyncMessage {
         val positionMs: Long,
         val isPlaying: Boolean,
         val playbackRate: Float = 1.0f,
+    ) : SyncMessage
+
+    @Serializable
+    @SerialName("QUEUE_SYNC")
+    data class QueueSync(
+        override val seq: Long,
+        val queueState: RoomQueueState,
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
     ) : SyncMessage
 
     companion object {

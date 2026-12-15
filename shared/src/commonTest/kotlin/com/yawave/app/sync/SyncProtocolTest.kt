@@ -1,5 +1,8 @@
 package com.yawave.app.sync
 
+import com.yawave.app.sync.engine.RoomQueueState
+import com.yawave.app.sync.engine.SyncTrackMetadata
+import com.yawave.app.sync.engine.SyncTransitionMode
 import com.yawave.app.sync.protocol.InviteTransportMode
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.protocol.SyncMessage
@@ -35,6 +38,7 @@ class SyncProtocolTest {
                 contentSha256Prefix = "abcdef123456",
                 transferPath = "/sync/tracks/track-42",
                 startPositionMs = 12_500L,
+                coverPath = "/covers/track-42",
             ),
             "READY" to SyncMessage.Ready(
                 seq = 4L,
@@ -71,6 +75,36 @@ class SyncProtocolTest {
                 positionMs = 91_000L,
                 isPlaying = true,
                 playbackRate = 1.01f,
+            ),
+            "QUEUE_SYNC" to SyncMessage.QueueSync(
+                seq = 9L,
+                queueState = RoomQueueState(
+                    currentTrack = SyncTrackMetadata(
+                        trackId = "track-42",
+                        title = "Night Drive",
+                        artists = "Artist A",
+                        durationMs = 215_000L,
+                        fileSizeBytes = 8_400_123L,
+                        audioExtension = "flac",
+                        coverUrlOrLocalPath = "/covers/track-42",
+                        bpm = 124.5f,
+                        introSkipMs = 4_000L,
+                        outroCrossfadeMs = 8_000L,
+                    ),
+                    upcomingTracks = listOf(
+                        SyncTrackMetadata(
+                            trackId = "track-43",
+                            title = "Sunrise",
+                            artists = "Artist B",
+                            durationMs = 180_000L,
+                            fileSizeBytes = 0L,
+                            audioExtension = "mp3",
+                            coverUrlOrLocalPath = "https://avatars.yandex.net/get-music-content/1/cover/200x200",
+                        ),
+                    ),
+                    transitionMode = SyncTransitionMode.DJ_MIX,
+                    crossfadeDurationMs = 8_000L,
+                ),
             ),
         )
 

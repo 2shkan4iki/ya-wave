@@ -82,6 +82,8 @@ import com.yawave.app.offline.OfflineReserveRuntime
 import com.yawave.app.offline.reactions.OfflineReactionStorage
 import com.yawave.app.offline.reactions.OfflineReactions
 import com.yawave.app.offline.reactions.createOfflineReactionStorage
+import com.yawave.app.sync.engine.SyncRole
+import com.yawave.app.sync.engine.SyncTransitionMode
 import com.yawave.app.sync.ui.SyncRoomController
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.theme.CoverColorSampler
@@ -459,6 +461,16 @@ class AppStore(
         if (initialRestoredQueue.isNotEmpty()) {
             recomputeActiveDjPlan()
             scheduleNextTrackAnalysisIfNeeded()
+        }
+        scope.launch {
+            syncRoomController.state
+                .map { it.isActive && it.role == SyncRole.HOST && it.transportKind != null }
+                .distinctUntilChanged()
+                .collect { hostReady ->
+                    if (hostReady) {
+                        syncHostQueueToRoom()
+                    }
+                }
         }
     }
 
@@ -1704,6 +1716,7 @@ class AppStore(
             )
         }
         startTrackPlayback(current)
+        syncHostQueueToRoom()
         loadTrackMetadata(current)
     }
 
@@ -1731,6 +1744,7 @@ class AppStore(
         }
         recomputeActiveDjPlan()
         scheduleNextTrackAnalysisIfNeeded()
+        syncHostQueueToRoom()
         showToast(strings.trackAddedNext)
     }
 
@@ -1754,6 +1768,7 @@ class AppStore(
         }
         recomputeActiveDjPlan()
         scheduleNextTrackAnalysisIfNeeded()
+        syncHostQueueToRoom()
         showToast(strings.trackAddedToEnd)
     }
 
@@ -1782,6 +1797,7 @@ class AppStore(
         }
         recomputeActiveDjPlan()
         scheduleNextTrackAnalysisIfNeeded()
+        syncHostQueueToRoom()
         showToast(strings.tracksAddedNext)
     }
 
@@ -1806,6 +1822,7 @@ class AppStore(
         }
         recomputeActiveDjPlan()
         scheduleNextTrackAnalysisIfNeeded()
+        syncHostQueueToRoom()
         showToast(strings.tracksAddedToEnd)
     }
 
@@ -2102,6 +2119,7 @@ class AppStore(
             outgoingTrackId = outgoingTrackId,
         )
         loadTrackMetadata(track)
+        syncHostQueueToRoom()
         if (p.isWaveQueue) {
             maybeFetchMoreWaveTracks()
         }
@@ -2230,6 +2248,7 @@ class AppStore(
         }
         recomputeActiveDjPlan()
         scheduleNextTrackAnalysisIfNeeded()
+        syncHostQueueToRoom()
         persistSettingsNow()
     }
 
@@ -2707,11 +2726,47 @@ class AppStore(
         }
     }
 
+    internal fun syncHostQueueToRoom() {
+        if (!syncRoomController.isActiveHost) return
+        val st = _state.value
+        val p = st.player
+        val currentTrack = p.currentTrack
+        val upcomingTracks = if (p.queue.isEmpty() || p.index !in p.queue.indices) {
+            emptyList()
+        } else if (p.shuffle && shuffleOrder.size == p.queue.size) {
+            val pos = shuffleOrder.indexOf(p.index)
+            if (pos >= 0) {
+                shuffleOrder.drop(pos + 1).take(30).mapNotNull { p.queue.getOrNull(it) }
+            } else {
+                emptyList()
+            }
+        } else {
+            p.queue.drop(p.index + 1).take(30)
+        }
+        val transitionMode = when {
+            st.djMix -> SyncTransitionMode.DJ_MIX
+            st.crossfade -> SyncTransitionMode.CROSSFADE
+            else -> SyncTransitionMode.NONE
+        }
+        val crossfadeDurationMs = when (transitionMode) {
+            SyncTransitionMode.DJ_MIX -> (st.djSettings.sanitized().durationSec * 1000f).toLong().coerceAtLeast(0L)
+            SyncTransitionMode.CROSSFADE -> (st.crossfadeSecs * 1000L).coerceAtLeast(0L)
+            SyncTransitionMode.NONE -> 0L
+        }
+        syncRoomController.onHostQueueChanged(
+            currentTrack = currentTrack,
+            upcomingTracks = upcomingTracks,
+            transitionMode = transitionMode,
+            crossfadeDurationMs = crossfadeDurationMs,
+        )
+    }
+
     internal fun onDjSettingsChanged() {
         val st = _state.value
         if (!st.djMix || st.djSettings.engineVersion != DjEngineVersion.V2) {
             cancelTrackAnalysisJobs()
             _state.update { it.copy(activeDjPlan = null, djAnalysisInProgress = false) }
+            syncHostQueueToRoom()
             return
         }
         if (st.djSettings.requiresFullTrackAnalysis()) {
@@ -2721,6 +2776,7 @@ class AppStore(
             cancelTrackAnalysisJobs()
         }
         recomputeActiveDjPlan()
+        syncHostQueueToRoom()
     }
 
     private fun scheduleCurrentTrackAnalysisIfNeeded() {
@@ -3484,6 +3540,7 @@ class AppStore(
                     }
                 },
             )
+            syncHostQueueToRoom()
             return
         }
         activeAudioGen = gen
@@ -3515,6 +3572,7 @@ class AppStore(
                 localFilePath = null,
                 extension = extension,
             )
+            syncHostQueueToRoom()
         }
     }
 

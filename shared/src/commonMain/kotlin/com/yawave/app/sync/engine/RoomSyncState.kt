@@ -4,6 +4,14 @@ import com.yawave.app.sync.clock.ClockSyncSnapshot
 import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.transport.TransportConnectionState
 import com.yawave.app.sync.transport.TransportKind
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class SyncTransitionMode {
+    NONE,
+    CROSSFADE,
+    DJ_MIX,
+}
 
 enum class SyncRole {
     HOST,
@@ -28,6 +36,7 @@ sealed interface DriftCorrectionAction {
     data class HardSeek(val targetPositionMs: Long) : DriftCorrectionAction
 }
 
+@Serializable
 data class SyncTrackMetadata(
     val trackId: String,
     val title: String,
@@ -37,6 +46,18 @@ data class SyncTrackMetadata(
     val audioExtension: String,
     val contentSha256Prefix: String? = null,
     val transferPath: String? = null,
+    val coverUrlOrLocalPath: String? = null,
+    val bpm: Float? = null,
+    val introSkipMs: Long? = null,
+    val outroCrossfadeMs: Long? = null,
+)
+
+@Serializable
+data class RoomQueueState(
+    val currentTrack: SyncTrackMetadata? = null,
+    val upcomingTracks: List<SyncTrackMetadata> = emptyList(),
+    val transitionMode: SyncTransitionMode = SyncTransitionMode.NONE,
+    val crossfadeDurationMs: Long = 0L,
 )
 
 data class ResolvedSyncTrack(

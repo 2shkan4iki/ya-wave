@@ -7,11 +7,13 @@ import com.yawave.app.sync.clock.NtpClockSynchronizer
 import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.engine.DriftCorrectionAction
 import com.yawave.app.sync.engine.ResolvedSyncTrack
+import com.yawave.app.sync.engine.RoomQueueState
 import com.yawave.app.sync.engine.RoomSyncEngine
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
 import com.yawave.app.sync.engine.SyncTrackMetadata
 import com.yawave.app.sync.engine.SyncTrackResolver
+import com.yawave.app.sync.engine.SyncTransitionMode
 import com.yawave.app.sync.protocol.SyncMessage
 import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.transport.IncomingSyncEnvelope
@@ -320,6 +322,106 @@ class RoomSyncEngineTest {
         assertTrue(guestPlayer.seeksMs.contains(45_000L))
         assertEquals(2, hostPlayer.playCalls)
         assertEquals(2, guestPlayer.playCalls)
+
+        hostEngine.stop()
+        guestEngine.stop()
+    }
+
+    @Test
+    fun hostQueueSyncDeliversUpdatesAndRebroadcastsOnNewPeerConnect() = runTest {
+        val hostClock = SchedulerSyncClock(testScheduler, offsetMs = 1_000L)
+        val guestClock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+        val bus = InMemoryRoomBus(hostClock = hostClock, guestClock = guestClock)
+
+        val hostPlayer = SyncTestAudioPlayer(supportsPlaybackRateControl = true, clock = hostClock)
+        val guestPlayer = SyncTestAudioPlayer(supportsPlaybackRateControl = true, clock = guestClock)
+        val resolver = object : SyncTrackResolver {
+            override suspend fun resolveTrack(track: SyncTrackMetadata, role: SyncRole): ResolvedSyncTrack =
+                ResolvedSyncTrack("file:///cache/${track.trackId}.mp3", TrackReadySource.LOCAL_CACHE)
+        }
+
+        val hostEngine = RoomSyncEngine(
+            transport = bus.hostTransport,
+            audioPlayer = hostPlayer,
+            trackResolver = resolver,
+            clock = hostClock,
+            localPeerId = "host",
+            parentScope = backgroundScope,
+        )
+        val guestEngine = RoomSyncEngine(
+            transport = bus.guestTransport,
+            audioPlayer = guestPlayer,
+            trackResolver = resolver,
+            clock = guestClock,
+            clockSynchronizer = NtpClockSynchronizer(
+                transport = bus.guestTransport,
+                clock = guestClock,
+                interPingDelayMs = 0L,
+            ),
+            localPeerId = "guest-1",
+            parentScope = backgroundScope,
+        )
+
+        hostEngine.start(SyncRole.HOST)
+        guestEngine.start(SyncRole.GUEST)
+        runCurrent()
+
+        val initialQueue = RoomQueueState(
+            currentTrack = SyncTrackMetadata(
+                trackId = "t-1",
+                title = "Current Song",
+                artists = "Artist One",
+                durationMs = 210_000L,
+                fileSizeBytes = 3_000_000L,
+                audioExtension = "mp3",
+                coverUrlOrLocalPath = "/covers/t-1",
+            ),
+            upcomingTracks = listOf(
+                SyncTrackMetadata(
+                    trackId = "t-2",
+                    title = "Next Song",
+                    artists = "Artist Two",
+                    durationMs = 185_000L,
+                    fileSizeBytes = 0L,
+                    audioExtension = "mp3",
+                    coverUrlOrLocalPath = "/covers/t-2",
+                ),
+            ),
+            transitionMode = SyncTransitionMode.CROSSFADE,
+            crossfadeDurationMs = 5_000L,
+        )
+
+        hostEngine.hostUpdateQueueState(initialQueue)
+        runCurrent()
+
+        assertEquals(initialQueue, hostEngine.queueState.value)
+        assertEquals(initialQueue, guestEngine.queueState.value)
+
+        val sentBeforeJoin = bus.sentToGuest.count { it is SyncMessage.QueueSync }
+        assertEquals(1, sentBeforeJoin)
+
+        // Simulate a second peer connecting (peerCount increases 1 -> 2)
+        bus.hostState.value = TransportConnectionState.Connected(
+            peerCount = 2,
+            transportKind = TransportKind.LOCAL_WIFI_WEBSOCKET,
+        )
+        runCurrent()
+
+        val sentAfterPeerCountIncrease = bus.sentToGuest.count { it is SyncMessage.QueueSync }
+        assertEquals(2, sentAfterPeerCountIncrease)
+
+        // Simulate a peer ("guest-2") sending a Ping before receiving the snapshot
+        bus.guestTransport.send(SyncMessage.Ping(seq = 99L, clientSendMonoMs = 500L))
+        // Note: bus.guestTransport uses senderPeerId = "guest-1" which hasn't acked version 1 via Ping yet,
+        // so Ping also ensures delivery to peers that haven't received the snapshot via Ping.
+        runCurrent()
+        val sentAfterPing = bus.sentToGuest.count { it is SyncMessage.QueueSync }
+        assertEquals(3, sentAfterPing)
+
+        // Repeated Ping from the same peer does not spam QueueSync again for the same snapshot version
+        bus.guestTransport.send(SyncMessage.Ping(seq = 100L, clientSendMonoMs = 510L))
+        runCurrent()
+        assertEquals(3, bus.sentToGuest.count { it is SyncMessage.QueueSync })
 
         hostEngine.stop()
         guestEngine.stop()

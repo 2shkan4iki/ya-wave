@@ -15,8 +15,10 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -242,6 +244,64 @@ class LocalSyncHostServerTest {
             SyncTempCache.clearSession(sessionId)
             server.stop()
             Files.deleteIfExists(tempFile)
+        }
+    }
+
+    @Test
+    fun coverEndpointValidatesTokenAndServesPngAndJpegWithCacheHeaders() = runBlocking {
+        val pngFile = Files.createTempFile("sync-cover-png-", ".img")
+        val jpgFile = Files.createTempFile("sync-cover-jpg-", ".img")
+        val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02)
+        val jpgBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x11, 0x22)
+        Files.write(pngFile, pngBytes)
+        Files.write(jpgFile, jpgBytes)
+
+        val resolverMap = mapOf("resolved-jpg" to jpgFile.toAbsolutePath().toString())
+        val server = LocalSyncHostServer(
+            clock = FixedClock(1_000L),
+            coverFileResolver = { trackId -> resolverMap[trackId] },
+        )
+        val httpClient = HttpClient()
+
+        try {
+            val endpoint = server.start(port = 0, hostIp = "127.0.0.1")
+            server.registerCoverForTransfer("registered-png", pngFile.toAbsolutePath().toString())
+
+            // Missing or wrong token -> 401
+            val missingTokenResp = httpClient.get("http://127.0.0.1:${endpoint.port}/covers/registered-png")
+            assertEquals(HttpStatusCode.Unauthorized, missingTokenResp.status)
+
+            val wrongTokenResp = httpClient.get("http://127.0.0.1:${endpoint.port}/covers/registered-png?token=wrong")
+            assertEquals(HttpStatusCode.Unauthorized, wrongTokenResp.status)
+
+            // Unknown trackId with valid token -> 404
+            val notFoundResp = httpClient.get(
+                "http://127.0.0.1:${endpoint.port}/covers/does-not-exist?token=${endpoint.sessionToken}",
+            )
+            assertEquals(HttpStatusCode.NotFound, notFoundResp.status)
+
+            // Registered PNG via ?token=
+            val pngResp = httpClient.get(
+                "http://127.0.0.1:${endpoint.port}/covers/registered-png?token=${endpoint.sessionToken}",
+            )
+            assertEquals(HttpStatusCode.OK, pngResp.status)
+            assertEquals(ContentType.Image.PNG, pngResp.contentType()?.withoutParameters())
+            assertEquals("private, max-age=3600", pngResp.headers[HttpHeaders.CacheControl])
+            assertContentEquals(pngBytes, pngResp.bodyAsBytes())
+
+            // Resolver JPEG via X-Sync-Token header
+            val jpgResp = httpClient.get("http://127.0.0.1:${endpoint.port}/covers/resolved-jpg") {
+                header("X-Sync-Token", endpoint.sessionToken)
+            }
+            assertEquals(HttpStatusCode.OK, jpgResp.status)
+            assertEquals(ContentType.Image.JPEG, jpgResp.contentType()?.withoutParameters())
+            assertEquals("private, max-age=3600", jpgResp.headers[HttpHeaders.CacheControl])
+            assertContentEquals(jpgBytes, jpgResp.bodyAsBytes())
+        } finally {
+            httpClient.close()
+            server.stop()
+            Files.deleteIfExists(pngFile)
+            Files.deleteIfExists(jpgFile)
         }
     }
 }

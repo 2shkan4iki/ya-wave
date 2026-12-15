@@ -5,6 +5,8 @@ import com.yawave.app.sync.discovery.HotspotFallbackReason
 import com.yawave.app.sync.discovery.MdnsServiceInfo
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
+import com.yawave.app.sync.engine.SyncTrackMetadata
+import com.yawave.app.sync.engine.SyncTransitionMode
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.transport.TransportKind
 
@@ -32,6 +34,13 @@ data class SyncRoomUiState(
     val bluetoothLatencyOffsetMs: Long = 0L,
     val trackTransferProgress: Float? = null,
     val currentTrackTitle: String? = null,
+    val currentTrack: SyncTrackMetadata? = null,
+    val upcomingTracks: List<SyncTrackMetadata> = emptyList(),
+    val transitionMode: SyncTransitionMode = SyncTransitionMode.NONE,
+    val crossfadeDurationMs: Long = 0L,
+    val playbackPositionMs: Long = 0L,
+    val playbackDurationMs: Long = 0L,
+    val isPlaying: Boolean = false,
     val inviteUri: String? = null,
     val wifiQrPayload: String? = null,
     val hostEndpointLabel: String? = null,

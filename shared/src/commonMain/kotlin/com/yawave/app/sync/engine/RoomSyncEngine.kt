@@ -47,8 +47,12 @@ class RoomSyncEngine(
     private val engineScope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
     private val _state = MutableStateFlow(RoomSyncState(transportKind = transport.kind))
     val state: StateFlow<RoomSyncState> = _state.asStateFlow()
+    private val _queueState = MutableStateFlow(RoomQueueState())
+    val queueState: StateFlow<RoomQueueState> = _queueState.asStateFlow()
 
     private var seqCounter = 1L
+    private var queueSnapshotVersion = 0L
+    private val peerSyncedQueueVersion = HashMap<String, Long>()
     private var incomingJob: Job? = null
     private var connectionStateJob: Job? = null
     private var clockSyncJob: Job? = null
@@ -65,6 +69,9 @@ class RoomSyncEngine(
     suspend fun start(role: SyncRole) {
         stopInternal(stopTransport = false)
         driftController.reset()
+        _queueState.value = RoomQueueState()
+        queueSnapshotVersion = 0L
+        peerSyncedQueueVersion.clear()
         _state.value = RoomSyncState(
             role = role,
             phase = SyncSessionPhase.CONNECTING,
@@ -86,10 +93,24 @@ class RoomSyncEngine(
         }
 
         var hadConnectedBefore = false
+        var lastConnectedPeerCount = 0
         connectionStateJob = engineScope.launch(start = CoroutineStart.UNDISPATCHED) {
             transport.connectionState.collect { connState ->
                 _state.update { it.copy(transportState = connState) }
                 if (connState is TransportConnectionState.Connected) {
+                    val prevPeerCount = lastConnectedPeerCount
+                    lastConnectedPeerCount = connState.peerCount
+                    if (role == SyncRole.HOST && connState.peerCount > prevPeerCount) {
+                        val snapshot = _queueState.value
+                        if (hasQueueContent(snapshot)) {
+                            transport.send(
+                                SyncMessage.QueueSync(
+                                    seq = nextSeq(),
+                                    queueState = snapshot,
+                                ),
+                            )
+                        }
+                    }
                     if (role == SyncRole.GUEST && !hadConnectedBefore && !clockSynchronizer.snapshot.value.isSynced) {
                         hadConnectedBefore = true
                         runGuestClockSync()
@@ -98,6 +119,7 @@ class RoomSyncEngine(
                     }
                 } else {
                     hadConnectedBefore = false
+                    lastConnectedPeerCount = 0
                 }
             }
         }
@@ -204,6 +226,7 @@ class RoomSyncEngine(
                 contentSha256Prefix = track.contentSha256Prefix,
                 transferPath = track.transferPath,
                 startPositionMs = clampedStartMs,
+                coverPath = track.coverUrlOrLocalPath,
             ),
         )
 
@@ -217,6 +240,19 @@ class RoomSyncEngine(
         activeLoadReadyDeferred = null
 
         _state.update { it.copy(phase = SyncSessionPhase.READY) }
+    }
+
+    suspend fun hostUpdateQueueState(queueState: RoomQueueState) {
+        require(_state.value.role == SyncRole.HOST) { "hostUpdateQueueState can only be called in HOST role" }
+        _queueState.value = queueState
+        queueSnapshotVersion++
+        peerSyncedQueueVersion.clear()
+        transport.send(
+            SyncMessage.QueueSync(
+                seq = nextSeq(),
+                queueState = queueState,
+            ),
+        )
     }
 
     suspend fun hostPlay(leadTimeMs: Long = DEFAULT_PLAY_LEAD_TIME_MS) {
@@ -345,6 +381,9 @@ class RoomSyncEngine(
         driftController.reset()
         if (stopTransport) {
             transport.stop()
+            _queueState.value = RoomQueueState()
+            queueSnapshotVersion = 0L
+            peerSyncedQueueVersion.clear()
             _state.update {
                 it.copy(
                     phase = SyncSessionPhase.IDLE,
@@ -391,6 +430,17 @@ class RoomSyncEngine(
                     ),
                     targetPeerId = envelope.senderPeerId,
                 )
+                val snapshot = _queueState.value
+                if (hasQueueContent(snapshot) && peerSyncedQueueVersion[envelope.senderPeerId] != queueSnapshotVersion) {
+                    peerSyncedQueueVersion[envelope.senderPeerId] = queueSnapshotVersion
+                    transport.send(
+                        SyncMessage.QueueSync(
+                            seq = nextSeq(),
+                            queueState = snapshot,
+                        ),
+                        targetPeerId = envelope.senderPeerId,
+                    )
+                }
             }
             is SyncMessage.Ready -> {
                 if (msg.commandId == activeLoadCommandId && msg.trackId == activeLoadTrackId) {
@@ -441,6 +491,9 @@ class RoomSyncEngine(
             is SyncMessage.Heartbeat -> {
                 handleGuestHeartbeat(envelope, msg)
             }
+            is SyncMessage.QueueSync -> {
+                _queueState.value = msg.queueState
+            }
             is SyncMessage.Ping,
             is SyncMessage.Pong,
             is SyncMessage.Ready -> Unit
@@ -461,6 +514,7 @@ class RoomSyncEngine(
             audioExtension = msg.audioExtension,
             contentSha256Prefix = msg.contentSha256Prefix,
             transferPath = msg.transferPath,
+            coverUrlOrLocalPath = msg.coverPath,
         )
         _state.update {
             it.copy(
@@ -693,6 +747,9 @@ class RoomSyncEngine(
         } ?: return false
         return readyState.status != PlaybackStatus.Error
     }
+
+    private fun hasQueueContent(queueState: RoomQueueState): Boolean =
+        queueState.currentTrack != null || queueState.upcomingTracks.isNotEmpty()
 
     private fun nextSeq(): Long = seqCounter++
 

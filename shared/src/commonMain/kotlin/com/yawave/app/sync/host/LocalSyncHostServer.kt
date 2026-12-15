@@ -22,6 +22,7 @@ import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.partialcontent.PartialContent
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
@@ -31,6 +32,7 @@ import io.ktor.server.websocket.pingPeriod
 import io.ktor.server.websocket.timeout
 import io.ktor.server.websocket.webSocket
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
@@ -57,6 +59,7 @@ data class HostServerEndpoint(
 @OptIn(ExperimentalAtomicApi::class)
 class LocalSyncHostServer(
     private val clock: SyncClock = SystemMonotonicSyncClock,
+    private val coverFileResolver: ((trackId: String) -> String?)? = null,
 ) {
     private data class RegisteredTrack(
         val source: LocalAudioFileSource,
@@ -83,10 +86,12 @@ class LocalSyncHostServer(
 
     private val lifecycleMutex = Mutex()
     private val tracksMutex = Mutex()
+    private val coversMutex = Mutex()
     private val peersMutex = Mutex()
     private val peerIdCounter = AtomicLong(1L)
 
     private val registeredTracks = LinkedHashMap<String, RegisteredTrack>()
+    private val registeredCovers = LinkedHashMap<String, String>()
     private val peers = LinkedHashMap<String, DefaultWebSocketServerSession>()
 
     private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
@@ -154,6 +159,55 @@ class LocalSyncHostServer(
                         return@get
                     }
                     call.respond(RangeAwareFileContent(registered.source))
+                }
+
+                get("/covers/{trackId}") {
+                    val token = call.request.queryParameters["token"]
+                        ?: call.request.headers["X-Sync-Token"]
+                    val expectedToken = activeEndpoint?.sessionToken ?: sessionToken
+                    if (!SessionTokenValidator.constantTimeEquals(expectedToken, token)) {
+                        call.respond(HttpStatusCode.Unauthorized, "Invalid or missing token")
+                        return@get
+                    }
+                    val trackId = call.parameters["trackId"]
+                    if (trackId.isNullOrBlank()) {
+                        call.respond(HttpStatusCode.NotFound, "Missing trackId")
+                        return@get
+                    }
+                    val filePath = coversMutex.withLock { registeredCovers[trackId] }
+                        ?: coverFileResolver?.invoke(trackId)
+                    if (filePath.isNullOrBlank()) {
+                        call.respond(HttpStatusCode.NotFound, "Cover not found")
+                        return@get
+                    }
+                    val source = runCatching {
+                        openLocalAudioFileSource(filePath = filePath, contentType = "application/octet-stream")
+                    }.getOrNull()
+                    if (source == null || source.fileSizeBytes <= 0L) {
+                        source?.close()
+                        call.respond(HttpStatusCode.NotFound, "Cover not found")
+                        return@get
+                    }
+                    val bytes = try {
+                        readCoverBytes(source)
+                    } catch (_: Throwable) {
+                        call.respond(HttpStatusCode.NotFound, "Cover unreadable")
+                        return@get
+                    } finally {
+                        runCatching { source.close() }
+                    }
+                    if (bytes.isEmpty()) {
+                        call.respond(HttpStatusCode.NotFound, "Cover empty")
+                        return@get
+                    }
+                    val isPng = bytes.size >= 4 &&
+                        bytes[0] == 0x89.toByte() &&
+                        bytes[1] == 0x50.toByte() &&
+                        bytes[2] == 0x4E.toByte() &&
+                        bytes[3] == 0x47.toByte()
+                    val contentType = if (isPng) ContentType.Image.PNG else ContentType.Image.JPEG
+                    call.response.headers.append(HttpHeaders.CacheControl, "private, max-age=3600")
+                    call.respondBytes(bytes = bytes, contentType = contentType, status = HttpStatusCode.OK)
                 }
 
                 webSocket("/sync/ws") {
@@ -238,6 +292,9 @@ class LocalSyncHostServer(
         val activeTracks = tracksMutex.withLock {
             registeredTracks.values.toList().also { registeredTracks.clear() }
         }
+        coversMutex.withLock {
+            registeredCovers.clear()
+        }
         for (track in activeTracks) {
             runCatching { track.source.close() }
         }
@@ -270,6 +327,31 @@ class LocalSyncHostServer(
         if (removed != null) {
             runCatching { removed.source.close() }
         }
+    }
+
+    suspend fun registerCoverForTransfer(trackId: String, filePath: String) {
+        if (trackId.isBlank() || filePath.isBlank()) return
+        coversMutex.withLock {
+            registeredCovers[trackId] = filePath
+        }
+    }
+
+    private suspend fun readCoverBytes(source: LocalAudioFileSource): ByteArray {
+        val size = source.fileSizeBytes
+        require(size in 1L..MAX_COVER_SIZE_BYTES) { "Unsupported cover size: $size" }
+        val out = ByteArray(size.toInt())
+        val channel = source.openChannel(0L, size - 1L)
+        var offset = 0
+        while (offset < out.size) {
+            val read = channel.readAvailable(out, offset, out.size - offset)
+            if (read <= 0) break
+            offset += read
+        }
+        return if (offset == out.size) out else out.copyOf(offset)
+    }
+
+    private companion object {
+        private const val MAX_COVER_SIZE_BYTES = 16L * 1024L * 1024L
     }
 
     suspend fun sendToPeers(message: SyncMessage, targetPeerId: String? = null) {
