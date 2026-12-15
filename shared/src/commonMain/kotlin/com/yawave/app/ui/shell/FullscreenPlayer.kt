@@ -291,8 +291,21 @@ fun FullscreenPlayer(
     )
 
     var dragProgress by remember(track?.id) { mutableStateOf<Float?>(null) }
-    val displayProgress = dragProgress ?: player.progress
-    val displayPositionSec = if (dragProgress != null) dragProgress!! * player.durationSec else player.positionSec
+    val smoothProgress = rememberSmoothPlaybackProgress(
+        trackId = track?.id,
+        positionSec = player.positionSec,
+        durationSec = player.durationSec,
+        isPlaying = player.isPlaying,
+        isDragging = dragProgress != null,
+    )
+    val displayProgress = dragProgress ?: smoothProgress
+    val displayPositionSec = if (dragProgress != null) {
+        dragProgress!! * player.durationSec
+    } else if (player.durationSec > 0f) {
+        smoothProgress * player.durationSec
+    } else {
+        player.positionSec
+    }
 
     var lyricsUpperVisible by remember { mutableStateOf(false) }
     var mouseMoveEpoch by remember { mutableIntStateOf(0) }

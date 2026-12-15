@@ -58,6 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,6 +114,142 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+internal const val SMOOTH_PROGRESS_SEEK_SNAP_THRESHOLD_SEC = 0.5f
+internal const val SMOOTH_PROGRESS_MAX_EXTRAPOLATION_SEC = 0.40f
+
+private class SmoothPlaybackProgressTracker(
+    var trackId: String?,
+    var wasDragging: Boolean,
+    var lastFrameNanos: Long,
+)
+
+internal fun computeTargetPlaybackProgress(
+    positionSec: Float,
+    durationSec: Float,
+): Float = if (durationSec.isFinite() && durationSec > 0f && positionSec.isFinite()) {
+    (positionSec / durationSec).coerceIn(0f, 1f)
+} else {
+    0f
+}
+
+internal fun shouldSnapSmoothPlaybackProgress(
+    trackChanged: Boolean,
+    isPlaying: Boolean,
+    isDragging: Boolean,
+    justFinishedDragging: Boolean,
+    positionSec: Float,
+    displayedProgress: Float,
+    durationSec: Float,
+): Boolean {
+    if (trackChanged || !isPlaying || isDragging || justFinishedDragging || !durationSec.isFinite() || durationSec <= 0f || !positionSec.isFinite()) {
+        return true
+    }
+    val displayedPosSec = displayedProgress.coerceIn(0f, 1f) * durationSec
+    return abs(positionSec - displayedPosSec) > SMOOTH_PROGRESS_SEEK_SNAP_THRESHOLD_SEC
+}
+
+internal fun advanceSmoothPlaybackProgress(
+    displayedProgress: Float,
+    positionSec: Float,
+    durationSec: Float,
+    dtSec: Float,
+): Float {
+    if (!durationSec.isFinite() || durationSec <= 0f || !positionSec.isFinite()) return 0f
+    if (dtSec <= 0f || !dtSec.isFinite()) return displayedProgress.coerceIn(0f, 1f)
+    val clampedDt = dtSec.coerceIn(0f, 0.1f)
+    val currentPosSec = displayedProgress.coerceIn(0f, 1f) * durationSec
+    val maxPosSec = min(
+        durationSec,
+        positionSec.coerceAtLeast(0f) + SMOOTH_PROGRESS_MAX_EXTRAPOLATION_SEC,
+    )
+    // Hold steady instead of stepping backward when a throttled tick arrives slightly behind the extrapolated clock.
+    val nextPosSec = if (currentPosSec >= maxPosSec) {
+        currentPosSec
+    } else {
+        min(currentPosSec + clampedDt, maxPosSec)
+    }
+    return (nextPosSec / durationSec).coerceIn(0f, 1f)
+}
+
+/**
+ * Interpolates playback progress smoothly at display frame rate between throttled state ticks.
+ */
+@Composable
+internal fun rememberSmoothPlaybackProgress(
+    trackId: String?,
+    positionSec: Float,
+    durationSec: Float,
+    isPlaying: Boolean,
+    isDragging: Boolean,
+): Float {
+    val targetProgress = computeTargetPlaybackProgress(positionSec, durationSec)
+    val progressState = remember { mutableFloatStateOf(targetProgress) }
+    val tracker = remember {
+        SmoothPlaybackProgressTracker(
+            trackId = trackId,
+            wasDragging = isDragging,
+            lastFrameNanos = 0L,
+        )
+    }
+
+    val trackChanged = tracker.trackId != trackId
+    val justFinishedDragging = tracker.wasDragging && !isDragging
+    val snapNow = shouldSnapSmoothPlaybackProgress(
+        trackChanged = trackChanged,
+        isPlaying = isPlaying,
+        isDragging = isDragging,
+        justFinishedDragging = justFinishedDragging,
+        positionSec = positionSec,
+        displayedProgress = progressState.floatValue,
+        durationSec = durationSec,
+    )
+
+    LaunchedEffect(trackId, positionSec, durationSec, isPlaying, isDragging) {
+        val effectTrackChanged = tracker.trackId != trackId
+        val effectJustFinishedDragging = tracker.wasDragging && !isDragging
+        tracker.trackId = trackId
+        tracker.wasDragging = isDragging
+
+        val shouldSnap = shouldSnapSmoothPlaybackProgress(
+            trackChanged = effectTrackChanged,
+            isPlaying = isPlaying,
+            isDragging = isDragging,
+            justFinishedDragging = effectJustFinishedDragging,
+            positionSec = positionSec,
+            displayedProgress = progressState.floatValue,
+            durationSec = durationSec,
+        )
+        if (shouldSnap) {
+            progressState.floatValue = targetProgress
+            tracker.lastFrameNanos = 0L
+        }
+
+        if (!isPlaying || isDragging || !durationSec.isFinite() || durationSec <= 0f) {
+            progressState.floatValue = targetProgress
+            tracker.lastFrameNanos = 0L
+            return@LaunchedEffect
+        }
+
+        while (true) {
+            withFrameNanos { frameNanos ->
+                val prevNanos = tracker.lastFrameNanos
+                tracker.lastFrameNanos = frameNanos
+                if (prevNanos != 0L) {
+                    val dtSec = ((frameNanos - prevNanos) / 1_000_000_000.0).toFloat()
+                    progressState.floatValue = advanceSmoothPlaybackProgress(
+                        displayedProgress = progressState.floatValue,
+                        positionSec = positionSec,
+                        durationSec = durationSec,
+                        dtSec = dtSec,
+                    )
+                }
+            }
+        }
+    }
+
+    return if (snapNow) targetProgress else progressState.floatValue
+}
 
 @Composable
 fun DesktopPlayerBar(
@@ -187,10 +324,19 @@ fun DesktopPlayerBar(
     var dragProgress by remember(track?.id) { mutableStateOf<Float?>(null) }
     var hoverProgress by remember(track?.id) { mutableStateOf<Float?>(null) }
     var seekTooltipWidthPx by remember { mutableStateOf(0) }
-    val displayProgress = dragProgress ?: player.progress
-    val tooltipProgress = dragProgress ?: hoverProgress ?: player.progress
+    val smoothProgress = rememberSmoothPlaybackProgress(
+        trackId = track?.id,
+        positionSec = player.positionSec,
+        durationSec = player.durationSec,
+        isPlaying = player.isPlaying,
+        isDragging = dragProgress != null,
+    )
+    val displayProgress = dragProgress ?: smoothProgress
+    val tooltipProgress = dragProgress ?: hoverProgress ?: smoothProgress
     val tooltipPositionSec = if (dragProgress != null || hoverProgress != null) {
         tooltipProgress * player.durationSec
+    } else if (player.durationSec > 0f) {
+        smoothProgress * player.durationSec
     } else {
         player.positionSec
     }
@@ -996,8 +1142,15 @@ fun MiniPlayer(
     val velThresholdPx = with(density) { TRACK_SWIPE_MIN_VELOCITY_DP_PER_SEC.dp.toPx() }
     val maxVisualPx = with(density) { 56.dp.toPx() }
 
+    val smoothProgress = rememberSmoothPlaybackProgress(
+        trackId = track?.id,
+        positionSec = player.positionSec,
+        durationSec = player.durationSec,
+        isPlaying = player.isPlaying,
+        isDragging = scrubActive,
+    )
     val shownProgress = (if (scrubActive) scrubProgress else null)?.coerceIn(0f, 1f)
-        ?: player.progress.coerceIn(0f, 1f)
+        ?: smoothProgress
     val topBarHeight by animateDpAsState(
         targetValue = if (scrubActive) 4.dp else 2.dp,
         animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
