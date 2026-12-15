@@ -441,4 +441,200 @@ class AudioTransitionCracklingFixTest {
             player.release()
         }
     }
+
+    @Test
+    fun ffmpegStreamPrimerStreamsOutgoingWithoutGapWhileIncomingBlocks() {
+        val bytesPerFrame = 4
+        val chunkSize = 512
+        val outgoingSource = ByteArray(chunkSize * 12) { i -> ((i % 200) + 1).toByte() }
+        val incomingSource = ByteArray(chunkSize * 4) { i -> ((i * 7 + 33) and 0xFF).toByte() }
+
+        val outgoingReader = FfmpegPcmStreamReader(ByteArrayInputStream(outgoingSource), bytesPerFrame)
+        val incomingStarted = CountDownLatch(1)
+        val releaseIncoming = CountDownLatch(1)
+        val incomingClosed = AtomicBoolean(false)
+
+        val blockingIncoming = object : InputStream() {
+            private var offset = 0
+            override fun read(): Int = -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (offset == 0) {
+                    incomingStarted.countDown()
+                    releaseIncoming.await(3, TimeUnit.SECONDS)
+                }
+                if (offset >= incomingSource.size) return -1
+                val count = minOf(len, chunkSize, incomingSource.size - offset)
+                System.arraycopy(incomingSource, offset, b, off, count)
+                offset += count
+                return count
+            }
+        }
+
+        val primer = FfmpegStreamPrimer(
+            chunkSize = chunkSize,
+            threadName = "test-ffmpeg-prime",
+            isCancelled = { false },
+            openStream = { "handle-1" to FfmpegPcmStreamReader(blockingIncoming, bytesPerFrame) },
+            closeStream = { incomingClosed.set(true) },
+        )
+        primer.start()
+        assertTrue(incomingStarted.await(2, TimeUnit.SECONDS), "Incoming primer thread should start reading")
+
+        val outgoingBuffer = ByteArray(chunkSize)
+        val outgoingChunksDuringPrime = mutableListOf<ByteArray>()
+        for (i in 0 until 6) {
+            assertFalse(primer.isReady, "Primer must still be blocked on incoming startup")
+            assertTrue(outgoingReader.readOutgoingExactOrPad(outgoingBuffer, chunkSize))
+            outgoingChunksDuringPrime += outgoingBuffer.copyOf()
+        }
+        assertEquals(6, outgoingChunksDuringPrime.size, "Outgoing audio must stream continuously while incoming blocks")
+
+        releaseIncoming.countDown()
+        assertTrue(primer.await(2_000L), "Primer should complete once incoming stream unblocks")
+        assertTrue(primer.isReady)
+
+        val res = primer.consumeResult()
+        assertTrue(res is FfmpegStreamPrimer.Result.Ready, "Expected Ready result, got $res")
+        assertEquals("handle-1", res.handle)
+        assertEquals(chunkSize, res.firstChunkBytes)
+        assertTrue(
+            incomingSource.copyOfRange(0, chunkSize).contentEquals(res.firstChunk.copyOf(res.firstChunkBytes)),
+            "First primed chunk must match incoming PCM bytes exactly",
+        )
+
+        // Calling cancel() after consumeResult() must NOT close the handed-off handle.
+        primer.cancel()
+        assertFalse(incomingClosed.get(), "Consumed handle must not be closed by primer.cancel()")
+
+        // Verify remaining incoming bytes read seamlessly after the primed first chunk.
+        val collectedIncoming = ByteArrayOutputStream()
+        collectedIncoming.write(res.firstChunk, 0, res.firstChunkBytes)
+        val nextBuf = ByteArray(chunkSize)
+        while (true) {
+            val n = res.reader.readActiveAligned(nextBuf) { false }
+            if (n < 0) break
+            if (n > 0) collectedIncoming.write(nextBuf, 0, n)
+        }
+        assertTrue(
+            incomingSource.contentEquals(collectedIncoming.toByteArray()),
+            "Primed first chunk + subsequent reads must preserve exact incoming PCM stream",
+        )
+    }
+
+    @Test
+    fun ffmpegStreamPrimerCancelClosesOpenedHandleOnAbort() {
+        val opened = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val blockRead = CountDownLatch(1)
+
+        val blockedStream = object : InputStream() {
+            override fun read(): Int = -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                opened.countDown()
+                try {
+                    blockRead.await(3, TimeUnit.SECONDS)
+                } catch (_: InterruptedException) {
+                    return -1
+                }
+                return -1
+            }
+        }
+
+        val primer = FfmpegStreamPrimer(
+            chunkSize = 512,
+            threadName = "test-ffmpeg-prime-cancel",
+            isCancelled = { false },
+            openStream = { "handle-abort" to FfmpegPcmStreamReader(blockedStream, bytesPerFrame = 4) },
+            closeStream = {
+                blockRead.countDown()
+                closed.countDown()
+            },
+        )
+        primer.start()
+        assertTrue(opened.await(2, TimeUnit.SECONDS))
+        primer.cancel()
+        assertTrue(closed.await(2, TimeUnit.SECONDS), "Cancelling an active primer must close its opened handle")
+        assertTrue(primer.await(2_000L))
+        assertTrue(primer.consumeResult() is FfmpegStreamPrimer.Result.Cancelled)
+    }
+
+    @Test
+    fun mpvFadeOutWaitsForIncomingReadyLatchBeforeFading() {
+        val player = MpvAudioPlayer()
+        val alive = AtomicBoolean(true)
+        val fakeOutProc = object : Process() {
+            override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+            override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+            override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+            override fun waitFor(): Int = 0
+            override fun exitValue(): Int = if (alive.get()) throw IllegalThreadStateException() else 0
+            override fun destroy() { alive.set(false) }
+            override fun destroyForcibly(): Process { alive.set(false); return this }
+            override fun isAlive(): Boolean = alive.get()
+        }
+        val outCommands = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val outWriter = BufferedWriter(object : Writer() {
+            private val buf = StringBuilder()
+            override fun write(cbuf: CharArray, off: Int, len: Int) {
+                synchronized(outCommands) { buf.appendRange(cbuf, off, off + len) }
+            }
+            override fun flush() {
+                synchronized(outCommands) {
+                    var idx = buf.indexOf('\n')
+                    while (idx >= 0) {
+                        val line = buf.substring(0, idx).trim()
+                        if (line.isNotEmpty()) outCommands.add(line)
+                        buf.delete(0, idx + 1)
+                        idx = buf.indexOf('\n')
+                    }
+                }
+            }
+            override fun close() = flush()
+        })
+
+        val readyLatchField = MpvAudioPlayer::class.java.getDeclaredField("incomingReadyLatch").apply { isAccessible = true }
+        val loadSeqField = MpvAudioPlayer::class.java.getDeclaredField("loadSeq").apply { isAccessible = true }
+        val outgoingFadeField = MpvAudioPlayer::class.java.getDeclaredField("outgoingFade").apply { isAccessible = true }
+        val spawnMethod = MpvAudioPlayer::class.java.getDeclaredMethod(
+            "spawnMpvFadeOut",
+            Process::class.java,
+            BufferedWriter::class.java,
+            java.nio.channels.SocketChannel::class.java,
+            Path::class.java,
+            Float::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+
+        try {
+            val gate = CountDownLatch(1)
+            readyLatchField.set(player, gate)
+            val seq = (loadSeqField.get(player) as java.util.concurrent.atomic.AtomicLong).get()
+            spawnMethod.invoke(player, fakeOutProc, outWriter, null, null, 0.5f, false, seq, false)
+
+            // Hold incoming ready latch briefly: outgoing must NOT start fading yet.
+            Thread.sleep(150L)
+            val beforeReady = synchronized(outCommands) { outCommands.toList() }
+            assertTrue(
+                beforeReady.none { it.contains("volume-gain") },
+                "Outgoing fade must wait for incoming ready signal before attenuating volume: $beforeReady",
+            )
+
+            // Release latch and verify fade proceeds and completes cleanly.
+            gate.countDown()
+            val deadline = System.currentTimeMillis() + 3_000L
+            while (System.currentTimeMillis() < deadline && outgoingFadeField.get(player) != null) {
+                Thread.sleep(25L)
+            }
+            val afterReady = synchronized(outCommands) { outCommands.toList() }
+            assertTrue(
+                afterReady.any { it.contains("volume-gain") },
+                "Outgoing fade should execute once incoming ready signal fires: $afterReady",
+            )
+            assertTrue(outgoingFadeField.get(player) == null, "Outgoing fade should finish cleanly")
+        } finally {
+            player.release()
+        }
+    }
 }

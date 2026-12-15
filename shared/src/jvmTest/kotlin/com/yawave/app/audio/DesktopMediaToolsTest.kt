@@ -62,7 +62,7 @@ class DesktopMediaToolsTest {
         assertEquals(file, command[command.indexOf("-i") + 1])
         assertEquals("3.0", command[command.indexOf("-ss") + 1])
         assertFalse("-user_agent" in command)
-        assertTrue(command.any { it.contains("dynaudnorm") })
+        assertTrue(command.any { it.contains("dynaudnorm=f=50:g=5:p=0.9") })
         assertFalse(command.any { it.contains("soxr") })
     }
 

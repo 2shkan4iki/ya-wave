@@ -14,6 +14,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -105,6 +106,9 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
 
     @Volatile
     private var fadeInPaused: Boolean = false
+
+    @Volatile
+    private var incomingReadyLatch: CountDownLatch? = null
 
     private class OutgoingFadeSession(
         val process: Process,
@@ -239,6 +243,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         val myLoadSeq = loadSeq.incrementAndGet()
         finishOutgoingCrossfade()
         cancelFadeIn()
+        incomingReadyLatch?.countDown()
+        incomingReadyLatch = null
         pausedForCache = false
         desiredPlaying = autoPlay
         awaitingFileLoaded = true
@@ -390,6 +396,9 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         beatResetPending.set(true)
         beatTimeline.reset()
         BassMeterBus.reset()
+        val readyLatch = CountDownLatch(1)
+        incomingReadyLatch?.countDown()
+        incomingReadyLatch = readyLatch
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
             positionSec = cleanStartSec,
@@ -400,7 +409,10 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         )
 
         commandExecutor.execute {
-            if (released.get() || loadSeq.get() != myLoadSeq) return@execute
+            if (released.get() || loadSeq.get() != myLoadSeq) {
+                readyLatch.countDown()
+                return@execute
+            }
             // Cancel any previous outgoing fade BEFORE detaching the new outgoing process,
             // so rapid double-crossfades never stack.
             finishOutgoingCrossfade()
@@ -462,6 +474,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             }
 
             if (!ensureStarted()) {
+                readyLatch.countDown()
                 if (released.get() || loadSeq.get() != myLoadSeq) return@execute
                 _state.value = AudioPlaybackState(
                     status = PlaybackStatus.Error,
@@ -470,7 +483,10 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 )
                 return@execute
             }
-            if (released.get() || loadSeq.get() != myLoadSeq) return@execute
+            if (released.get() || loadSeq.get() != myLoadSeq) {
+                readyLatch.countDown()
+                return@execute
+            }
             if (userAgent.isNotEmpty()) {
                 sendCommand("set_property", "user-agent", userAgent)
             }
@@ -511,6 +527,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 val initFilterMode = initPair.incoming.filterMode
                 val thread = Thread({
                     try {
+                        awaitIncomingReady(readyLatch) { fadeInGen != myFadeGen }
+                        if (released.get() || fadeInGen != myFadeGen) return@Thread
                         val steps = (fadeSec * 20f).toInt().coerceIn(10, 700)
                         val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
                         var lastFilterMode = initFilterMode
@@ -658,6 +676,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
 
                 val thread = Thread({
                     try {
+                        awaitIncomingReady(readyLatch) { fadeInGen != myFadeGen }
+                        if (released.get() || fadeInGen != myFadeGen) return@Thread
                         val steps = (fadeSec * 20f).toInt().coerceIn(10, 700)
                         val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
                         var lastFilterUpdateMs = 0L
@@ -828,6 +848,28 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         }.toString()
     }
 
+    private fun signalIncomingReady() {
+        incomingReadyLatch?.countDown()
+    }
+
+    private fun awaitIncomingReady(
+        latch: CountDownLatch?,
+        timeoutMs: Long = 2_500L,
+        isCancelled: () -> Boolean,
+    ) {
+        if (latch == null || latch.count == 0L) return
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (latch.count > 0L && !isCancelled() && !released.get()) {
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0L) break
+            try {
+                if (latch.await(minOf(40L, remaining), TimeUnit.MILLISECONDS)) return
+            } catch (_: InterruptedException) {
+                return
+            }
+        }
+    }
+
     private fun spawnMpvFadeOut(
         oldProc: Process,
         oldWriter: BufferedWriter,
@@ -838,6 +880,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         myLoadSeq: Long,
         initialPaused: Boolean,
     ) {
+        val readyLatch = incomingReadyLatch
         val session = OutgoingFadeSession(
             process = oldProc,
             writer = oldWriter,
@@ -861,6 +904,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         }
         val thread = Thread({
             try {
+                awaitIncomingReady(readyLatch) { session.cancelled || !oldProc.isAlive }
+                if (session.cancelled || released.get() || !oldProc.isAlive) return@Thread
                 val steps = (fadeSec * 20f).toInt().coerceIn(10, 700)
                 val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
                 val filterSession = if (djMode) {
@@ -950,6 +995,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         myLoadSeq: Long,
         initialPaused: Boolean,
     ) {
+        val readyLatch = incomingReadyLatch
         val session = OutgoingFadeSession(
             process = oldProc,
             writer = oldWriter,
@@ -973,6 +1019,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         }
         val thread = Thread({
             try {
+                awaitIncomingReady(readyLatch) { session.cancelled || !oldProc.isAlive }
+                if (session.cancelled || released.get() || !oldProc.isAlive) return@Thread
                 val steps = (fadeSec * 20f).toInt().coerceIn(10, 700)
                 val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
                 val initPair = DjMixEvaluator.evaluate(
@@ -1139,6 +1187,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         val myLoadSeq = loadSeq.incrementAndGet()
         finishOutgoingCrossfade()
         cancelFadeIn()
+        incomingReadyLatch?.countDown()
+        incomingReadyLatch = null
         fadeInGainFactor = 1f
         desiredPlaying = false
         awaitingFileLoaded = true
@@ -1347,6 +1397,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         clearPreload()
         finishOutgoingCrossfade()
         cancelFadeIn()
+        incomingReadyLatch?.countDown()
+        incomingReadyLatch = null
         beatTimeline.reset()
         BassMeterBus.reset()
         wakeBeatPacer()
@@ -1547,6 +1599,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 if (_state.value.status == PlaybackStatus.Idle) return
                 awaitingFileLoaded = false
                 if (!expectFlacForCurrent || flacVerified) {
+                    signalIncomingReady()
                     val nextStatus = if (desiredPlaying && !mpvPaused) PlaybackStatus.Playing else if (desiredPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused
                     _state.update { it.copy(status = nextStatus, error = null, buffering = desiredPlaying && pausedForCache) }
                 }
@@ -1584,6 +1637,9 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                         if (expectFlacForCurrent && !flacVerified) {
                             if (codec.equals("flac", ignoreCase = true)) {
                                 flacVerified = true
+                                if (!awaitingFileLoaded) {
+                                    signalIncomingReady()
+                                }
                                 val wantPlay = desiredPlaying
                                 _state.update {
                                     it.copy(
@@ -1602,6 +1658,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                             } else {
                                 awaitingFileLoaded = false
                                 expectFlacForCurrent = false
+                                signalIncomingReady()
                                 commandExecutor.execute {
                                     if (!released.get() && writer != null && sessionId == ipcSessionId.get()) {
                                         sendCommand("stop")
@@ -1702,11 +1759,17 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 when (reason) {
                     "error" -> {
                         awaitingFileLoaded = false
+                        signalIncomingReady()
                         val fileError = obj["file_error"]?.jsonPrimitive?.content ?: "Ошибка воспроизведения"
                         _state.update { it.copy(status = PlaybackStatus.Error, error = fileError, buffering = false) }
                     }
+                    "stop" -> {
+                        signalIncomingReady()
+                    }
                     "eof" -> {
-                        if (!awaitingFileLoaded) {
+                        if (awaitingFileLoaded) {
+                            signalIncomingReady()
+                        } else {
                             _state.update { cur ->
                                 if (cur.status == PlaybackStatus.Idle) {
                                     cur
@@ -1834,6 +1897,13 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
     private var djEnabled: Boolean = false
 
     private val deckLock = Any()
+    private val lineLock = Any()
+
+    @Volatile
+    private var activeLineOwnerGen: Long = 0L
+
+    @Volatile
+    private var activePrimer: FfmpegStreamPrimer<ActiveFfmpegStream>? = null
 
     private class ActiveFfmpegStream(
         val process: Process,
@@ -1976,6 +2046,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         }
 
         val gen = generation.incrementAndGet()
+        val prevWorker = workerThread
         val detachedDeck = synchronized(deckLock) {
             closeOutgoingDeckLocked()
             val prev = activeStream
@@ -1987,7 +2058,16 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                 null
             }
         }
-        teardownActive(keepOutgoingDeck = detachedDeck != null)
+        val reusedLine = synchronized(lineLock) {
+            if (detachedDeck != null) {
+                activeLine?.takeIf { it.isOpen }?.also {
+                    activeLineOwnerGen = gen
+                }
+            } else {
+                null
+            }
+        }
+        teardownActive(keepOutgoingDeck = detachedDeck != null, keepLine = reusedLine != null)
         paused = false
         if (isV2) {
             DjTelemetryBus.onTransitionState(active = true, progress = 0f, style = cleanDj.transitionStyle)
@@ -2017,6 +2097,8 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                 outgoingBpm = outBpm,
                 incomingBpm = preIncomingBpm,
                 initialOutgoingDeck = detachedDeck,
+                reusedLine = reusedLine,
+                previousWorker = if (reusedLine != null) prevWorker else null,
             )
         }, "yawave-ffmpeg-$gen").apply {
             isDaemon = true
@@ -2135,6 +2217,8 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         outgoingBpm: Float? = null,
         incomingBpm: Float? = null,
         initialOutgoingDeck: OutgoingFfmpegDeck? = null,
+        reusedLine: SourceDataLine? = null,
+        previousWorker: Thread? = null,
     ) {
         val sampleRate = 48_000f
         val channels = 2
@@ -2142,30 +2226,60 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         val format = AudioFormat(sampleRate, 16, channels, true, false)
 
         var streamHandle: ActiveFfmpegStream? = null
+        var primer: FfmpegStreamPrimer<ActiveFfmpegStream>? = null
         var line: SourceDataLine? = null
         var activeOutgoing = initialOutgoingDeck
         val fadeInFrames = (fadeInSec * sampleRate).toLong().coerceAtLeast(0L)
         try {
-            val cmd = ffmpegAudioCommand(executable, url, userAgent, startSec, normalizeVolume)
-            val proc = ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-            val input = proc.inputStream
-            streamHandle = ActiveFfmpegStream(proc, input)
-            synchronized(deckLock) {
-                if (generation.get() != gen || released.get()) {
-                    runCatching { input.close() }
-                    runCatching { proc.destroyForcibly() }
-                    return
-                }
-                activeStream = streamHandle
+            if (previousWorker != null && previousWorker !== Thread.currentThread()) {
+                runCatching { previousWorker.join(150L) }
             }
+            if (generation.get() != gen || released.get()) return
 
-            val info = DataLine.Info(SourceDataLine::class.java, format)
-            line = (AudioSystem.getLine(info) as SourceDataLine).apply {
-                open(format, 65_536)
-                if (!paused) start()
+            val canReuseLine = reusedLine != null &&
+                (previousWorker == null || !previousWorker.isAlive) &&
+                reusedLine.isOpen &&
+                reusedLine.format.matches(format)
+            if (canReuseLine) {
+                line = reusedLine
+                synchronized(lineLock) {
+                    if (generation.get() != gen || released.get()) return
+                    activeLine = line
+                    activeLineOwnerGen = gen
+                }
+                if (!paused && !line.isRunning) {
+                    line.start()
+                }
+            } else {
+                if (reusedLine != null) {
+                    val closeOld = synchronized(lineLock) {
+                        if (activeLine === reusedLine && activeLineOwnerGen == gen) {
+                            activeLine = null
+                            activeLineOwnerGen = 0L
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (closeOld) {
+                        runCatching { reusedLine.stop() }
+                        runCatching { reusedLine.flush() }
+                        runCatching { reusedLine.close() }
+                    }
+                }
+                val info = DataLine.Info(SourceDataLine::class.java, format)
+                val opened = (AudioSystem.getLine(info) as SourceDataLine).apply {
+                    open(format, 65_536)
+                    if (!paused) start()
+                }
+                line = opened
+                synchronized(lineLock) {
+                    if (generation.get() != gen || released.get()) return
+                    activeLine = opened
+                    activeLineOwnerGen = gen
+                }
+                labelWindowsAudioSession()
             }
-            activeLine = line
-            labelWindowsAudioSession()
 
             val buffer = ByteArray(4096)
             val eqProcessor = AudioEqProcessor(sampleRate = sampleRate, channels = channels)
@@ -2190,9 +2304,118 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             val preIncomingBpm = incomingBpm?.takeIf { it.isFinite() && it > 20f }
             var currentIncomingGainTrim = incomingGainTrim
             var incomingTrimLatched = incomingTrimPreLatched
+            var pendingFirstChunk: ByteArray? = null
+            var pendingFirstChunkLen = 0
+            var primedEof = false
+
+            val cmd = ffmpegAudioCommand(executable, url, userAgent, startSec, normalizeVolume)
+            val outgoingForPriming = activeOutgoing
+            if (outgoingForPriming != null && fadeInFrames > 0L) {
+                val p = FfmpegStreamPrimer(
+                    chunkSize = buffer.size,
+                    threadName = "yawave-ffmpeg-prime-$gen",
+                    isCancelled = { generation.get() != gen || released.get() },
+                    openStream = {
+                        val proc = ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+                        val handle = ActiveFfmpegStream(proc, proc.inputStream)
+                        handle to handle.pcmReader
+                    },
+                    closeStream = { handle ->
+                        runCatching { handle.stream.close() }
+                        runCatching { handle.process.destroyForcibly() }
+                    },
+                )
+                val shouldStartPrimer = synchronized(deckLock) {
+                    if (generation.get() != gen || released.get()) {
+                        false
+                    } else {
+                        primer = p
+                        activePrimer = p
+                        true
+                    }
+                }
+                if (!shouldStartPrimer) return
+                p.start()
+
+                val primeDeadlineMs = System.currentTimeMillis() + 12_000L
+                while (generation.get() == gen && !released.get() && !p.isReady && !outgoingEof) {
+                    pauseLock.withLock {
+                        while (paused && generation.get() == gen && !released.get()) {
+                            pauseCondition.await(200L, TimeUnit.MILLISECONDS)
+                        }
+                    }
+                    if (generation.get() != gen || released.get() || p.isReady) break
+                    if (System.currentTimeMillis() >= primeDeadlineMs) break
+
+                    if (!outgoingForPriming.pcmReader.readOutgoingExactOrPad(buffer, buffer.size)) {
+                        outgoingEof = true
+                    }
+                    val curEq = eqSettings
+                    eqProcessor.update(curEq)
+                    val gain = if (muted) 0f else loudness.gainFor(volume)
+                    bassMeter.processPcm16Le(buffer, buffer.size)
+                    if (curEq.enabled || gain < 0.999f) {
+                        processPcm16Le(
+                            buf = buffer,
+                            length = buffer.size,
+                            eq = eqProcessor,
+                            eqEnabled = curEq.enabled,
+                            gain = gain,
+                        )
+                    }
+                    line.write(buffer, 0, buffer.size)
+                }
+
+                while (generation.get() == gen && !released.get() && !p.isReady) {
+                    val remaining = primeDeadlineMs - System.currentTimeMillis()
+                    if (remaining <= 0L) break
+                    p.await(minOf(100L, remaining))
+                }
+                if (generation.get() != gen || released.get()) return
+
+                val primed = p.consumeResult()
+                    ?: throw IllegalStateException("Превышено время ожидания запуска аудиопотока")
+                if (activePrimer === p) activePrimer = null
+                when (primed) {
+                    is FfmpegStreamPrimer.Result.Ready -> {
+                        streamHandle = primed.handle
+                        synchronized(deckLock) {
+                            if (generation.get() != gen || released.get()) return
+                            activeStream = primed.handle
+                        }
+                        pendingFirstChunk = primed.firstChunk
+                        pendingFirstChunkLen = primed.firstChunkBytes
+                    }
+                    is FfmpegStreamPrimer.Result.Eof -> {
+                        streamHandle = primed.handle
+                        synchronized(deckLock) {
+                            if (generation.get() != gen || released.get()) return
+                            activeStream = primed.handle
+                        }
+                        primedEof = true
+                    }
+                    is FfmpegStreamPrimer.Result.Failed -> {
+                        throw (primed.error as? Exception ?: RuntimeException(primed.error))
+                    }
+                    FfmpegStreamPrimer.Result.Cancelled -> return
+                }
+            } else {
+                val proc = ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+                val input = proc.inputStream
+                val handle = ActiveFfmpegStream(proc, input)
+                streamHandle = handle
+                synchronized(deckLock) {
+                    if (generation.get() != gen || released.get()) {
+                        runCatching { input.close() }
+                        runCatching { proc.destroyForcibly() }
+                        return
+                    }
+                    activeStream = handle
+                }
+            }
 
             val pcmReader = streamHandle.pcmReader
-            while (generation.get() == gen && !released.get()) {
+            while (!primedEof && generation.get() == gen && !released.get()) {
                 pauseLock.withLock {
                     while (paused && generation.get() == gen && !released.get()) {
                         pauseCondition.await(200L, TimeUnit.MILLISECONDS)
@@ -2200,8 +2423,16 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                 }
                 if (generation.get() != gen || released.get()) break
 
-                val aligned = pcmReader.readActiveAligned(buffer) {
-                    generation.get() != gen || released.get()
+                val aligned = if (pendingFirstChunk != null) {
+                    val len = pendingFirstChunkLen
+                    System.arraycopy(pendingFirstChunk, 0, buffer, 0, len)
+                    pendingFirstChunk = null
+                    pendingFirstChunkLen = 0
+                    len
+                } else {
+                    pcmReader.readActiveAligned(buffer) {
+                        generation.get() != gen || released.get()
+                    }
                 }
                 if (aligned < 0) break
                 if (generation.get() != gen || released.get()) break
@@ -2383,7 +2614,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             if (generation.get() == gen && !released.get()) {
                 line.drain()
                 BassMeterBus.reset()
-                val exitCode = runCatching { proc.waitFor() }.getOrDefault(0)
+                val exitCode = runCatching { streamHandle.process.waitFor() }.getOrDefault(0)
                 if (totalBytesWritten == 0L && exitCode != 0) {
                     _state.update { if (it.playbackInstanceId != gen) it else it.copy(status = PlaybackStatus.Error, error = "Ошибка декодирования аудио", buffering = false) }
                 } else {
@@ -2396,6 +2627,10 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                 _state.update { if (it.playbackInstanceId != gen) it else it.copy(status = PlaybackStatus.Error, error = e.message ?: "Ошибка аудиоплеера", buffering = false) }
             }
         } finally {
+            primer?.cancel()
+            synchronized(deckLock) {
+                if (activePrimer === primer) activePrimer = null
+            }
             activeOutgoing?.let { deckToClose ->
                 synchronized(deckLock) {
                     if (outgoingDeck === deckToClose) outgoingDeck = null
@@ -2405,13 +2640,22 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             if (fadeInFrames > 0L && generation.get() == gen) {
                 DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
             }
-            runCatching { line?.stop() }
-            runCatching { line?.close() }
+            val shouldCloseLine = synchronized(lineLock) {
+                val owned = activeLineOwnerGen == gen
+                if (owned) {
+                    if (activeLine === line) activeLine = null
+                    activeLineOwnerGen = 0L
+                }
+                owned || (line != null && activeLine !== line)
+            }
+            if (shouldCloseLine) {
+                runCatching { line?.stop() }
+                runCatching { line?.close() }
+            }
             if (streamHandle != null && !streamHandle.pcmReader.detached.get()) {
                 runCatching { streamHandle.stream.close() }
                 runCatching { streamHandle.process.destroyForcibly() }
             }
-            if (activeLine === line) activeLine = null
             synchronized(deckLock) {
                 if (activeStream === streamHandle) activeStream = null
             }
@@ -2491,21 +2735,34 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         deck.closeAndDestroy()
     }
 
-    private fun teardownActive(keepOutgoingDeck: Boolean = false) {
-        BassMeterBus.reset()
+    private fun teardownActive(keepOutgoingDeck: Boolean = false, keepLine: Boolean = false) {
         if (!keepOutgoingDeck) {
+            BassMeterBus.reset()
             DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
             synchronized(deckLock) {
                 closeOutgoingDeckLocked()
             }
         }
+        val primerToCancel = synchronized(deckLock) {
+            val cur = activePrimer
+            activePrimer = null
+            cur
+        }
+        primerToCancel?.cancel()
         pauseLock.withLock {
             pauseCondition.signalAll()
         }
-        runCatching { activeLine?.stop() }
-        runCatching { activeLine?.flush() }
-        runCatching { activeLine?.close() }
-        activeLine = null
+        if (!keepLine) {
+            val lineToClose = synchronized(lineLock) {
+                val cur = activeLine
+                activeLine = null
+                activeLineOwnerGen = 0L
+                cur
+            }
+            runCatching { lineToClose?.stop() }
+            runCatching { lineToClose?.flush() }
+            runCatching { lineToClose?.close() }
+        }
         val streamHandle = synchronized(deckLock) {
             val cur = activeStream
             activeStream = null
@@ -2515,7 +2772,9 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             runCatching { streamHandle.stream.close() }
             runCatching { streamHandle.process.destroyForcibly() }
         }
-        workerThread?.interrupt()
+        if (!keepLine) {
+            workerThread?.interrupt()
+        }
         workerThread = null
     }
 }
@@ -2857,6 +3116,152 @@ internal class FfmpegPcmStreamReader(
                 offset += n
             }
             return true
+        }
+    }
+}
+
+/**
+ * Background primer for incoming `ffmpeg` streams during `FfmpegAudioPlayer` crossfades.
+ * Opens the incoming stream and reads its first frame-aligned PCM chunk off the playback thread
+ * so the outgoing deck can continue feeding the open `SourceDataLine` without any silence gap.
+ */
+internal class FfmpegStreamPrimer<T>(
+    private val chunkSize: Int,
+    private val threadName: String,
+    private val isCancelled: () -> Boolean,
+    private val openStream: () -> Pair<T, FfmpegPcmStreamReader>,
+    private val closeStream: (T) -> Unit,
+) {
+    sealed interface Result<out T> {
+        data class Ready<T>(
+            val handle: T,
+            val reader: FfmpegPcmStreamReader,
+            val firstChunk: ByteArray,
+            val firstChunkBytes: Int,
+        ) : Result<T>
+
+        data class Eof<T>(
+            val handle: T,
+            val reader: FfmpegPcmStreamReader,
+        ) : Result<T>
+
+        data class Failed(val error: Throwable) : Result<Nothing>
+
+        data object Cancelled : Result<Nothing>
+    }
+
+    private val doneLatch = CountDownLatch(1)
+    private val aborted = AtomicBoolean(false)
+    private val handleLock = Any()
+
+    @Volatile
+    private var openedHandle: T? = null
+
+    @Volatile
+    private var result: Result<T>? = null
+
+    @Volatile
+    private var worker: Thread? = null
+
+    val isReady: Boolean
+        get() = doneLatch.count == 0L
+
+    fun start() {
+        val thread = Thread({
+            var handle: T? = null
+            try {
+                if (aborted.get() || isCancelled()) {
+                    result = Result.Cancelled
+                    return@Thread
+                }
+                val (opened, reader) = openStream()
+                handle = opened
+                synchronized(handleLock) {
+                    if (aborted.get() || isCancelled()) {
+                        runCatching { closeStream(opened) }
+                        result = Result.Cancelled
+                        return@Thread
+                    }
+                    openedHandle = opened
+                }
+                val buf = ByteArray(chunkSize)
+                while (true) {
+                    if (aborted.get() || isCancelled()) {
+                        closeOpenedHandle(opened)
+                        result = Result.Cancelled
+                        return@Thread
+                    }
+                    val aligned = reader.readActiveAligned(buf) { aborted.get() || isCancelled() }
+                    if (aligned < 0) {
+                        if (aborted.get() || isCancelled()) {
+                            closeOpenedHandle(opened)
+                            result = Result.Cancelled
+                        } else {
+                            result = Result.Eof(opened, reader)
+                        }
+                        return@Thread
+                    }
+                    if (aligned > 0) {
+                        if (aborted.get() || isCancelled()) {
+                            closeOpenedHandle(opened)
+                            result = Result.Cancelled
+                        } else {
+                            result = Result.Ready(opened, reader, buf, aligned)
+                        }
+                        return@Thread
+                    }
+                }
+            } catch (e: Throwable) {
+                handle?.let { closeOpenedHandle(it) }
+                result = if (aborted.get() || isCancelled()) {
+                    Result.Cancelled
+                } else {
+                    Result.Failed(e)
+                }
+            } finally {
+                doneLatch.countDown()
+            }
+        }, threadName).apply {
+            isDaemon = true
+        }
+        worker = thread
+        thread.start()
+    }
+
+    fun await(timeoutMs: Long): Boolean =
+        runCatching { doneLatch.await(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+
+    fun consumeResult(): Result<T>? {
+        if (doneLatch.count > 0L) return null
+        val res = result
+        synchronized(handleLock) {
+            if (res is Result.Ready || res is Result.Eof) {
+                openedHandle = null
+            }
+        }
+        return res
+    }
+
+    fun cancel() {
+        aborted.set(true)
+        val toClose = synchronized(handleLock) {
+            openedHandle.also { openedHandle = null }
+        }
+        toClose?.let { runCatching { closeStream(it) } }
+        worker?.interrupt()
+    }
+
+    private fun closeOpenedHandle(expected: T) {
+        val shouldClose = synchronized(handleLock) {
+            if (openedHandle === expected) {
+                openedHandle = null
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldClose) {
+            runCatching { closeStream(expected) }
         }
     }
 }

@@ -57,6 +57,6 @@ internal fun ffmpegAudioCommand(
     if (startSec > 0.05f) addAll(listOf("-ss", startSec.toString()))
     // The bundled Windows build includes FFmpeg's native resampler, without libsoxr.
     val resampler = if (windows) "aresample=resampler=swr" else "aresample=resampler=soxr:precision=28"
-    val filters = if (normalizeVolume) "dynaudnorm=f=150:g=15:p=0.9,$resampler" else resampler
+    val filters = if (normalizeVolume) "dynaudnorm=f=50:g=5:p=0.9,$resampler" else resampler
     addAll(listOf("-i", url, "-af", filters, "-f", "s16le", "-acodec", "pcm_s16le", "-ar", "48000", "-ac", "2", "pipe:1"))
 }
