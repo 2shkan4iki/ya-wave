@@ -14,6 +14,7 @@ import com.yawave.app.sync.transport.RoomTransport
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
 
 data class HostSessionInfo(
     val invite: SyncInvitePayload,
@@ -53,6 +54,10 @@ class SyncDiscoveryCoordinator(
     private val clock: SyncClock = SystemMonotonicSyncClock,
 ) {
     private val stateMutex = Mutex()
+    private val previewJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
     private var activeHostServer: LocalSyncHostServer? = null
     private var startedHotspot: Boolean = false
     private var registeredMdns: Boolean = false
@@ -65,6 +70,7 @@ class SyncDiscoveryCoordinator(
         preferBleOnly: Boolean,
         preferHotspot: Boolean,
         hostServer: LocalSyncHostServer,
+        hostDisplayName: String = "Хост YaWave",
     ): Result<HostSessionInfo> = stateMutex.withLock {
         stopAllLocked()
 
@@ -78,9 +84,24 @@ class SyncDiscoveryCoordinator(
                 bleServiceUuid = SYNC_BLE_SERVICE_UUID,
             )
             val inviteUri = invite.toUri()
-            val advertiseResult = bleLink.startAdvertising(
+            val beacon = buildProximityBeacon(
+                roomId = roomId,
+                hostPlatform = hostPlatform,
+                needsWifi = false,
+            )
+            val previewBytes = encodePreviewPayload(
+                roomCode = roomId,
+                hostName = hostDisplayName,
+                currentTrackTitle = null,
+                currentTrackArtist = null,
+                inviteUri = inviteUri,
+                needsWifi = false,
+            )
+            val advertiseResult = bleLink.startAdvertisingWithBeacon(
                 serviceUuid = SYNC_BLE_SERVICE_UUID,
                 handshakePayload = inviteUri.encodeToByteArray(),
+                beacon = beacon,
+                roomPreviewJson = previewBytes,
             )
             val err = advertiseResult.exceptionOrNull()
             if (err != null) {
@@ -169,9 +190,24 @@ class SyncDiscoveryCoordinator(
         val inviteUri = invite.toUri()
 
         if (bleLink.isSupported) {
-            val bleResult = bleLink.startAdvertising(
+            val beacon = buildProximityBeacon(
+                roomId = roomId,
+                hostPlatform = hostPlatform,
+                needsWifi = true,
+            )
+            val previewBytes = encodePreviewPayload(
+                roomCode = roomId,
+                hostName = hostDisplayName,
+                currentTrackTitle = null,
+                currentTrackArtist = null,
+                inviteUri = inviteUri,
+                needsWifi = true,
+            )
+            val bleResult = bleLink.startAdvertisingWithBeacon(
                 serviceUuid = SYNC_BLE_SERVICE_UUID,
                 handshakePayload = inviteUri.encodeToByteArray(),
+                beacon = beacon,
+                roomPreviewJson = previewBytes,
             )
             if (bleResult.isSuccess) {
                 startedBleAdvertising = true
@@ -246,8 +282,66 @@ class SyncDiscoveryCoordinator(
 
     fun observeNearbyHosts(): Flow<List<MdnsServiceInfo>> = mdnsDiscovery.discoverServices()
 
+    fun updateHostBlePreview(
+        roomCode: String,
+        hostName: String,
+        currentTrackTitle: String?,
+        currentTrackArtist: String?,
+        inviteUri: String?,
+        needsWifi: Boolean,
+    ) {
+        if (!bleLink.isSupported) return
+        val bytes = encodePreviewPayload(
+            roomCode = roomCode,
+            hostName = hostName,
+            currentTrackTitle = currentTrackTitle,
+            currentTrackArtist = currentTrackArtist,
+            inviteUri = inviteUri,
+            needsWifi = needsWifi,
+        )
+        bleLink.updateRoomPreviewPayload(bytes)
+    }
+
     suspend fun stopAll() = stateMutex.withLock {
         stopAllLocked()
+    }
+
+    private fun buildProximityBeacon(
+        roomId: String,
+        hostPlatform: String,
+        needsWifi: Boolean,
+    ): BleProximityBeacon {
+        var flags = when {
+            hostPlatform.equals("android", ignoreCase = true) -> BleBeaconFlags.HOST_ANDROID
+            hostPlatform.equals("ios", ignoreCase = true) -> BleBeaconFlags.HOST_IOS
+            else -> 0
+        }
+        if (needsWifi) {
+            flags = flags or BleBeaconFlags.NEEDS_WIFI
+        }
+        return BleProximityBeacon(
+            roomCode = BleProximityBeacon.extractRoomCode(roomId),
+            flags = flags,
+        )
+    }
+
+    private fun encodePreviewPayload(
+        roomCode: String,
+        hostName: String,
+        currentTrackTitle: String?,
+        currentTrackArtist: String?,
+        inviteUri: String?,
+        needsWifi: Boolean,
+    ): ByteArray {
+        val info = BleRoomPreviewInfo(
+            roomCode = BleProximityBeacon.extractRoomCode(roomCode),
+            hostName = hostName.ifBlank { "Хост YaWave" },
+            currentTrackTitle = currentTrackTitle?.takeIf { it.isNotBlank() },
+            currentTrackArtist = currentTrackArtist?.takeIf { it.isNotBlank() },
+            inviteUri = inviteUri?.takeIf { it.isNotBlank() },
+            needsWifi = needsWifi,
+        )
+        return previewJson.encodeToString(BleRoomPreviewInfo.serializer(), info).encodeToByteArray()
     }
 
     private fun buildWebSocketJoinOutcome(

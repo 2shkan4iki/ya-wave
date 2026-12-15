@@ -10,11 +10,13 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.clock.SystemMonotonicSyncClock
 import com.yawave.app.sync.discovery.BleLinkAdapter
+import com.yawave.app.sync.discovery.BleProximityScanner
 import com.yawave.app.sync.discovery.GuestJoinOutcome
 import com.yawave.app.sync.discovery.MdnsServiceInfo
 import com.yawave.app.sync.discovery.PlatformBleLink
 import com.yawave.app.sync.discovery.PlatformHotspotController
 import com.yawave.app.sync.discovery.PlatformMdnsDiscovery
+import com.yawave.app.sync.discovery.ProximityRoomCandidate
 import com.yawave.app.sync.discovery.SYNC_BLE_SERVICE_UUID
 import com.yawave.app.sync.discovery.SyncDiscoveryCoordinator
 import com.yawave.app.sync.engine.ResolvedSyncTrack
@@ -45,6 +47,7 @@ import com.yawave.app.sync.transport.BleRoomTransport
 import com.yawave.app.sync.transport.LocalWebSocketRoomTransport
 import com.yawave.app.sync.transport.RoomTransport
 import com.yawave.app.sync.transport.TransportConnectionState
+import com.yawave.app.sync.transport.TransportKind
 import io.ktor.http.encodeURLPathPart
 import kotlin.concurrent.Volatile
 import kotlin.math.roundToLong
@@ -81,6 +84,7 @@ class SyncRoomController(
     private val bleLink: BleLinkAdapter = PlatformBleLink(),
     private val hotspotController: PlatformHotspotController = PlatformHotspotController(),
     private val mdnsDiscovery: PlatformMdnsDiscovery = PlatformMdnsDiscovery(),
+    private val hostDisplayNameProvider: () -> String = { "Хост YaWave" },
 ) {
     private val controllerScope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]),
@@ -91,6 +95,7 @@ class SyncRoomController(
         mdnsDiscovery = mdnsDiscovery,
         clock = clock,
     )
+    private val proximityScanner = BleProximityScanner(bleLink = bleLink, clock = clock)
     private val lifecycleMutex = Mutex()
 
     private val _state = MutableStateFlow(
@@ -100,6 +105,7 @@ class SyncRoomController(
         ),
     )
     val state: StateFlow<SyncRoomUiState> = _state.asStateFlow()
+    val proximityCandidate: StateFlow<ProximityRoomCandidate?> = proximityScanner.candidate
     private val _queueState = MutableStateFlow(RoomQueueState())
     val queueState: StateFlow<RoomQueueState> = _queueState.asStateFlow()
 
@@ -128,6 +134,11 @@ class SyncRoomController(
     @Volatile
     private var released: Boolean = false
 
+    @Volatile
+    private var isAppForeground: Boolean = false
+
+    private var lastHostBlePreviewKey: String? = null
+
     internal val isActiveHost: Boolean
         get() = _state.value.let { it.isActive && it.role == SyncRole.HOST }
 
@@ -143,12 +154,47 @@ class SyncRoomController(
     internal fun hasLoadedHostTrack(trackId: String?): Boolean =
         trackId != null && activeHostLoadedTrackId == trackId
 
+    fun setAppForeground(isForeground: Boolean) {
+        if (released) return
+        isAppForeground = isForeground
+        if (isForeground && !_state.value.isActive && bleLink.isSupported) {
+            proximityScanner.start(controllerScope)
+        } else {
+            proximityScanner.stop()
+        }
+    }
+
+    fun acceptProximityCandidate() {
+        val candidate = proximityScanner.candidate.value ?: return
+        proximityScanner.stop()
+        val uri = candidate.inviteUri?.takeIf { it.isNotBlank() }
+        if (uri != null) {
+            joinByInviteUri(uri)
+        } else {
+            val fallbackInvite = SyncInvitePayload(
+                roomId = candidate.roomCode,
+                hostPlatform = "unknown",
+                transportMode = InviteTransportMode.BLE_ONLY,
+                sessionToken = "",
+                bleServiceUuid = SYNC_BLE_SERVICE_UUID,
+            )
+            launchGuestJoin(roomIdHint = candidate.roomCode) {
+                discoveryCoordinator.joinFromInvite(invite = fallbackInvite, clock = clock)
+            }
+        }
+    }
+
+    fun dismissProximityCandidate() {
+        proximityScanner.dismissCurrent()
+    }
+
     fun startHostRoom(
         preferBleOnly: Boolean = false,
         preferHotspot: Boolean = false,
         hostPlatform: String = currentSyncPlatformName(),
     ) {
         if (released) return
+        proximityScanner.stop()
         val player = audioPlayer ?: run {
             _state.update { it.copy(errorMessage = "Аудиоплеер недоступен") }
             return
@@ -182,6 +228,7 @@ class SyncRoomController(
                     preferBleOnly = preferBleOnly,
                     preferHotspot = preferHotspot,
                     hostServer = hostServer,
+                    hostDisplayName = hostDisplayNameProvider(),
                 )
 
                 val session = sessionResult.getOrElse { err ->
@@ -259,6 +306,7 @@ class SyncRoomController(
                             errorMessage = null,
                         )
                     }
+                    syncHostBlePreviewIfNeeded(_state.value)
                 } catch (err: Throwable) {
                     if (err is CancellationException) throw err
                     leaveRoomLocked(clearStatus = true)
@@ -398,6 +446,9 @@ class SyncRoomController(
         roomActionJob = controllerScope.launch {
             lifecycleMutex.withLock {
                 leaveRoomLocked(clearStatus = true)
+            }
+            if (isAppForeground && bleLink.isSupported && !released) {
+                proximityScanner.start(controllerScope)
             }
         }
     }
@@ -698,6 +749,7 @@ class SyncRoomController(
     fun release() {
         if (released) return
         released = true
+        proximityScanner.stop()
         stopNearbyDiscovery()
         hostPlaybackJob?.cancel()
         hostPlaybackJob = null
@@ -739,6 +791,7 @@ class SyncRoomController(
         activeHostServer = null
         activeGuestEndpoint = null
         activeHostLoadedTrackId = null
+        lastHostBlePreviewKey = null
         hostLocalFiles.clear()
 
         CoroutineScope(Dispatchers.Default).launch {
@@ -753,6 +806,7 @@ class SyncRoomController(
         outcomeProvider: suspend () -> GuestJoinOutcome,
     ) {
         if (released) return
+        proximityScanner.stop()
         val player = audioPlayer ?: run {
             _state.update { it.copy(errorMessage = "Аудиоплеер недоступен") }
             return
@@ -959,6 +1013,7 @@ class SyncRoomController(
                 errorMessage = rs.errorMessage ?: transportError ?: cur.errorMessage,
             )
         }
+        syncHostBlePreviewIfNeeded(_state.value)
     }
 
     private fun applyQueueState(rawQueue: RoomQueueState) {
@@ -990,6 +1045,31 @@ class SyncRoomController(
                 },
             )
         }
+        syncHostBlePreviewIfNeeded(_state.value)
+    }
+
+    private fun syncHostBlePreviewIfNeeded(state: SyncRoomUiState) {
+        if (!state.isActive || state.role != SyncRole.HOST) {
+            lastHostBlePreviewKey = null
+            return
+        }
+        val roomId = state.roomId ?: return
+        val inviteUri = state.inviteUri ?: return
+        val needsWifi = state.transportKind != TransportKind.LOCAL_BLE
+        val title = state.currentTrack?.title?.takeIf { it.isNotBlank() }
+        val artist = state.currentTrack?.artists?.takeIf { it.isNotBlank() }
+        val hostName = hostDisplayNameProvider().ifBlank { "Хост YaWave" }
+        val key = "$roomId|$hostName|$title|$artist|$inviteUri|$needsWifi"
+        if (key == lastHostBlePreviewKey) return
+        lastHostBlePreviewKey = key
+        discoveryCoordinator.updateHostBlePreview(
+            roomCode = roomId,
+            hostName = hostName,
+            currentTrackTitle = title,
+            currentTrackArtist = artist,
+            inviteUri = inviteUri,
+            needsWifi = needsWifi,
+        )
     }
 
     private fun mergeCurrentTrack(
@@ -1101,6 +1181,7 @@ class SyncRoomController(
         activeRoomId = null
         activeGuestEndpoint = null
         activeHostLoadedTrackId = null
+        lastHostBlePreviewKey = null
         hostLocalFiles.clear()
 
         runCatching { discoveryCoordinator.stopAll() }

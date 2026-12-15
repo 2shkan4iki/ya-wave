@@ -70,7 +70,11 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     @Volatile
     private var serverHandshakeUuid: UUID = UUID.fromString(SYNC_BLE_HANDSHAKE_CHAR_UUID)
     @Volatile
+    private var serverRoomInfoUuid: UUID = UUID.fromString(SYNC_BLE_ROOM_INFO_CHAR_UUID)
+    @Volatile
     private var handshakeBytes: ByteArray = ByteArray(0)
+    @Volatile
+    private var roomPreviewBytes: ByteArray = ByteArray(0)
     @Volatile
     private var advertiser: BluetoothLeAdvertiser? = null
     @Volatile
@@ -106,6 +110,19 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     actual override suspend fun startAdvertising(
         serviceUuid: String,
         handshakePayload: ByteArray,
+    ): Result<Unit> = startAdvertisingWithBeacon(
+        serviceUuid = serviceUuid,
+        handshakePayload = handshakePayload,
+        beacon = null,
+        roomPreviewJson = null,
+    )
+
+    @SuppressLint("MissingPermission")
+    actual override suspend fun startAdvertisingWithBeacon(
+        serviceUuid: String,
+        handshakePayload: ByteArray,
+        beacon: BleProximityBeacon?,
+        roomPreviewJson: ByteArray?,
     ): Result<Unit> = lifecycleMutex.withLock {
         val ctx = PlatformAssetStorage.contextOrNull()
             ?: return@withLock Result.failure(IllegalStateException("Android Context is not initialized"))
@@ -128,6 +145,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
 
         stopAdvertisingLocked()
         handshakeBytes = handshakePayload.copyOf()
+        roomPreviewBytes = roomPreviewJson?.copyOf() ?: ByteArray(0)
 
         val parsedServiceUuid = runCatching { UUID.fromString(serviceUuid) }.getOrElse {
             return@withLock Result.failure(it)
@@ -135,8 +153,10 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         val txUuid = UUID.fromString(SYNC_BLE_TX_CHAR_UUID)
         val rxUuid = UUID.fromString(SYNC_BLE_RX_CHAR_UUID)
         val hsUuid = UUID.fromString(SYNC_BLE_HANDSHAKE_CHAR_UUID)
+        val roomInfoUuid = UUID.fromString(SYNC_BLE_ROOM_INFO_CHAR_UUID)
         serverRxUuid = rxUuid
         serverHandshakeUuid = hsUuid
+        serverRoomInfoUuid = roomInfoUuid
 
         val serviceAddedDeferred = CompletableDeferred<Boolean>()
         val serverCallback = object : BluetoothGattServerCallback() {
@@ -171,8 +191,12 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
                 characteristic: BluetoothGattCharacteristic,
             ) {
                 val server = gattServer ?: return
-                if (characteristic.uuid == serverHandshakeUuid) {
-                    val payload = handshakeBytes
+                val payload = when (characteristic.uuid) {
+                    serverHandshakeUuid -> handshakeBytes
+                    serverRoomInfoUuid -> roomPreviewBytes
+                    else -> null
+                }
+                if (payload != null) {
                     if (offset < 0 || offset > payload.size) {
                         runCatching { server.sendResponse(device, requestId, BluetoothGatt.GATT_INVALID_OFFSET, offset, null) }
                     } else {
@@ -253,10 +277,16 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             BluetoothGattCharacteristic.PROPERTY_READ,
             BluetoothGattCharacteristic.PERMISSION_READ,
         )
+        val roomInfoChar = BluetoothGattCharacteristic(
+            roomInfoUuid,
+            BluetoothGattCharacteristic.PROPERTY_READ,
+            BluetoothGattCharacteristic.PERMISSION_READ,
+        )
         val service = BluetoothGattService(parsedServiceUuid, BluetoothGattService.SERVICE_TYPE_PRIMARY).apply {
             addCharacteristic(txChar)
             addCharacteristic(rxChar)
             addCharacteristic(hsChar)
+            addCharacteristic(roomInfoChar)
         }
 
         gattServer = server
@@ -301,11 +331,24 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             .setIncludeTxPowerLevel(false)
             .addServiceUuid(ParcelUuid(parsedServiceUuid))
             .build()
+        val scanResponse = beacon?.let {
+            AdvertiseData.Builder()
+                .setIncludeDeviceName(false)
+                .setIncludeTxPowerLevel(false)
+                .addManufacturerData(SYNC_BLE_MANUFACTURER_ID, it.encodeToBytes())
+                .build()
+        }
 
         advertiser = leAdvertiser
         activeAdvertiseCallback = advCallback
 
-        runCatching { leAdvertiser.startAdvertising(settings, data, advCallback) }.onFailure { err ->
+        runCatching {
+            if (scanResponse != null) {
+                leAdvertiser.startAdvertising(settings, data, scanResponse, advCallback)
+            } else {
+                leAdvertiser.startAdvertising(settings, data, advCallback)
+            }
+        }.onFailure { err ->
             stopAdvertisingLocked()
             return@withLock Result.failure(err)
         }
@@ -316,6 +359,99 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             stopAdvertisingLocked()
         }
         result
+    }
+
+    actual override fun updateRoomPreviewPayload(roomPreviewJson: ByteArray) {
+        roomPreviewBytes = roomPreviewJson.copyOf()
+    }
+
+    @SuppressLint("MissingPermission")
+    actual override suspend fun readRoomPreviewInfo(peerId: String, serviceUuid: String): ByteArray? {
+        val ctx = PlatformAssetStorage.contextOrNull() ?: return null
+        if (!hasConnectPermission(ctx)) return null
+        val manager = ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return null
+        val adapter = manager.adapter?.takeIf { it.isEnabled } ?: return null
+        val parsedServiceUuid = runCatching { UUID.fromString(serviceUuid) }.getOrNull() ?: return null
+        val roomInfoUuid = UUID.fromString(SYNC_BLE_ROOM_INFO_CHAR_UUID)
+        val device = runCatching { adapter.getRemoteDevice(peerId) }.getOrNull() ?: return null
+
+        val readDeferred = CompletableDeferred<ByteArray?>()
+        val gattCallback = object : BluetoothGattCallback() {
+            override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+                if (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    if (!readDeferred.isCompleted) readDeferred.complete(null)
+                    return
+                }
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    val mtuOk = runCatching { gatt.requestMtu(REQUESTED_MTU) }.getOrDefault(false)
+                    if (!mtuOk) {
+                        val discOk = runCatching { gatt.discoverServices() }.getOrDefault(false)
+                        if (!discOk && !readDeferred.isCompleted) readDeferred.complete(null)
+                    }
+                }
+            }
+
+            override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+                val discOk = runCatching { gatt.discoverServices() }.getOrDefault(false)
+                if (!discOk && !readDeferred.isCompleted) readDeferred.complete(null)
+            }
+
+            override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    if (!readDeferred.isCompleted) readDeferred.complete(null)
+                    return
+                }
+                val char = gatt.getService(parsedServiceUuid)?.getCharacteristic(roomInfoUuid)
+                if (char == null) {
+                    if (!readDeferred.isCompleted) readDeferred.complete(null)
+                    return
+                }
+                val started = runCatching { gatt.readCharacteristic(char) }.getOrDefault(false)
+                if (!started && !readDeferred.isCompleted) readDeferred.complete(null)
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onCharacteristicRead(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                status: Int,
+            ) {
+                @Suppress("DEPRECATION")
+                val bytes = characteristic.value
+                if (!readDeferred.isCompleted) {
+                    readDeferred.complete(if (status == BluetoothGatt.GATT_SUCCESS) bytes else null)
+                }
+            }
+
+            override fun onCharacteristicRead(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                value: ByteArray,
+                status: Int,
+            ) {
+                if (!readDeferred.isCompleted) {
+                    readDeferred.complete(if (status == BluetoothGatt.GATT_SUCCESS) value else null)
+                }
+            }
+        }
+
+        var gatt: BluetoothGatt? = null
+        return try {
+            gatt = try {
+                device.connectGatt(ctx, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            } catch (_: SecurityException) {
+                return null
+            } catch (_: Throwable) {
+                return null
+            }
+            if (gatt == null) return null
+            withTimeoutOrNull(PREVIEW_READ_TIMEOUT_MS) { readDeferred.await() }
+        } finally {
+            if (gatt != null) {
+                runCatching { gatt.disconnect() }
+                runCatching { gatt.close() }
+            }
+        }
     }
 
     actual override suspend fun stopAdvertising() {
@@ -345,11 +481,17 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
                 val device = result.device ?: return
                 val address = device.address ?: return
                 val name = runCatching { result.scanRecord?.deviceName ?: device.name }.getOrNull()
+                val beaconData = runCatching {
+                    result.scanRecord?.getManufacturerSpecificData(SYNC_BLE_MANUFACTURER_ID)
+                        ?: result.scanRecord?.getServiceData(ParcelUuid(parsedUuid))
+                }.getOrNull()
                 trySend(
                     BleDiscoveredPeer(
                         peerId = address,
                         name = name,
                         handshakePayload = null,
+                        rssiDbm = result.rssi,
+                        serviceData = beaconData,
                     ),
                 )
             }
@@ -801,6 +943,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         private const val GATT_OP_TIMEOUT_MS = 10_000L
         private const val SCAN_CONNECT_TIMEOUT_MS = 15_000L
         private const val GATT_WRITE_ACK_TIMEOUT_MS = 2_000L
+        private const val PREVIEW_READ_TIMEOUT_MS = 4_000L
         private val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     }
 }

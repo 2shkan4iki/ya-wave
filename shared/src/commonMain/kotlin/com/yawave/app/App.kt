@@ -39,6 +39,7 @@ import com.yawave.app.auth.createTokenStorage
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.pic
+import com.yawave.app.sync.ui.ProximityJoinSheet
 import com.yawave.app.sync.ui.SyncRoomScreen
 import com.yawave.app.ui.LoginScreen
 import com.yawave.app.ui.assets.AssetStore
@@ -501,15 +502,26 @@ fun App(
                     val lifecycleOwner = LocalLifecycleOwner.current
                     DisposableEffect(appStore, lifecycleOwner) {
                         val observer = LifecycleEventObserver { _, event ->
-                            if (event == Lifecycle.Event.ON_RESUME) {
-                                appStore.refreshOfflineDownloads()
-                                com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
+                            when (event) {
+                                Lifecycle.Event.ON_RESUME -> {
+                                    appStore.refreshOfflineDownloads()
+                                    com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
+                                    appStore.syncRoomController.setAppForeground(true)
+                                }
+                                Lifecycle.Event.ON_PAUSE -> {
+                                    appStore.syncRoomController.setAppForeground(false)
+                                }
+                                else -> Unit
                             }
                         }
                         lifecycleOwner.lifecycle.addObserver(observer)
-                        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                        onDispose {
+                            lifecycleOwner.lifecycle.removeObserver(observer)
+                            appStore.syncRoomController.setAppForeground(false)
+                        }
                     }
                     val uiState by appStore.state.collectAsState()
+                    val proximityCandidate by appStore.syncRoomController.proximityCandidate.collectAsState()
                     LaunchedEffect(assetStore, uiState.offlineMode) {
                         if (!uiState.offlineMode) {
                             launch { assetStore.loadSprite() }
@@ -605,6 +617,19 @@ fun App(
                                 OnboardingOverlay(
                                     state = uiState,
                                     store = appStore,
+                                )
+                            }
+                            val activeProximityCandidate = proximityCandidate
+                            if (!uiState.showOnboarding && activeProximityCandidate != null) {
+                                ProximityJoinSheet(
+                                    candidate = activeProximityCandidate,
+                                    onAccept = {
+                                        appStore.syncRoomController.acceptProximityCandidate()
+                                        appStore.navigate(AppRoute.SyncRoom)
+                                    },
+                                    onDismiss = {
+                                        appStore.syncRoomController.dismissProximityCandidate()
+                                    },
                                 )
                             }
                         }

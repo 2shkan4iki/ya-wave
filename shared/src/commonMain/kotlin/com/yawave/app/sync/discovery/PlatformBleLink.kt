@@ -29,23 +29,33 @@ data class BleDiscoveredPeer(
     val peerId: String,
     val name: String?,
     val handshakePayload: ByteArray?,
+    val rssiDbm: Int? = null,
+    val serviceData: ByteArray? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is BleDiscoveredPeer) return false
         if (peerId != other.peerId) return false
         if (name != other.name) return false
+        if (rssiDbm != other.rssiDbm) return false
         val a = handshakePayload
         val b = other.handshakePayload
-        if (a == null && b == null) return true
-        if (a == null || b == null) return false
-        return a.contentEquals(b)
+        if (a != null || b != null) {
+            if (a == null || b == null || !a.contentEquals(b)) return false
+        }
+        val sdA = serviceData
+        val sdB = other.serviceData
+        if (sdA == null && sdB == null) return true
+        if (sdA == null || sdB == null) return false
+        return sdA.contentEquals(sdB)
     }
 
     override fun hashCode(): Int {
         var result = peerId.hashCode()
         result = 31 * result + (name?.hashCode() ?: 0)
         result = 31 * result + (handshakePayload?.contentHashCode() ?: 0)
+        result = 31 * result + (rssiDbm ?: 0)
+        result = 31 * result + (serviceData?.contentHashCode() ?: 0)
         return result
     }
 }
@@ -62,6 +72,20 @@ interface BleLinkAdapter {
         serviceUuid: String = SYNC_BLE_SERVICE_UUID,
         handshakePayload: ByteArray,
     ): Result<Unit>
+
+    suspend fun startAdvertisingWithBeacon(
+        serviceUuid: String = SYNC_BLE_SERVICE_UUID,
+        handshakePayload: ByteArray,
+        beacon: BleProximityBeacon?,
+        roomPreviewJson: ByteArray? = null,
+    ): Result<Unit> = startAdvertising(serviceUuid, handshakePayload)
+
+    fun updateRoomPreviewPayload(roomPreviewJson: ByteArray) {}
+
+    suspend fun readRoomPreviewInfo(
+        peerId: String,
+        serviceUuid: String = SYNC_BLE_SERVICE_UUID,
+    ): ByteArray? = null
 
     suspend fun stopAdvertising()
 
@@ -80,6 +104,14 @@ expect class PlatformBleLink() : BleLinkAdapter {
     override val connectedPeerCount: StateFlow<Int>
 
     override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit>
+    override suspend fun startAdvertisingWithBeacon(
+        serviceUuid: String,
+        handshakePayload: ByteArray,
+        beacon: BleProximityBeacon?,
+        roomPreviewJson: ByteArray?,
+    ): Result<Unit>
+    override fun updateRoomPreviewPayload(roomPreviewJson: ByteArray)
+    override suspend fun readRoomPreviewInfo(peerId: String, serviceUuid: String): ByteArray?
     override suspend fun stopAdvertising()
     override fun scanPeers(serviceUuid: String): Flow<BleDiscoveredPeer>
     override suspend fun connectAsCentral(serviceUuid: String): Result<ByteArray?>

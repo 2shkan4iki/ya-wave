@@ -22,6 +22,17 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         handshakePayload: ByteArray,
     ): Result<Unit> = Result.failure(UnsupportedOperationException("BLE is not supported on Desktop"))
 
+    actual override suspend fun startAdvertisingWithBeacon(
+        serviceUuid: String,
+        handshakePayload: ByteArray,
+        beacon: BleProximityBeacon?,
+        roomPreviewJson: ByteArray?,
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("BLE is not supported on Desktop"))
+
+    actual override fun updateRoomPreviewPayload(roomPreviewJson: ByteArray) = Unit
+
+    actual override suspend fun readRoomPreviewInfo(peerId: String, serviceUuid: String): ByteArray? = null
+
     actual override suspend fun stopAdvertising() = Unit
 
     actual override fun scanPeers(serviceUuid: String): Flow<BleDiscoveredPeer> = emptyFlow()

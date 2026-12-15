@@ -23,12 +23,15 @@ import platform.CoreBluetooth.CBATTErrorInvalidOffset
 import platform.CoreBluetooth.CBATTErrorRequestNotSupported
 import platform.CoreBluetooth.CBATTErrorSuccess
 import platform.CoreBluetooth.CBATTRequest
+import platform.CoreBluetooth.CBAdvertisementDataLocalNameKey
+import platform.CoreBluetooth.CBAdvertisementDataManufacturerDataKey
 import platform.CoreBluetooth.CBAdvertisementDataServiceUUIDsKey
 import platform.CoreBluetooth.CBAttributePermissionsReadable
 import platform.CoreBluetooth.CBAttributePermissionsWriteable
 import platform.CoreBluetooth.CBCentral
 import platform.CoreBluetooth.CBCentralManager
 import platform.CoreBluetooth.CBCentralManagerDelegateProtocol
+import platform.CoreBluetooth.CBCentralManagerScanOptionAllowDuplicatesKey
 import platform.CoreBluetooth.CBCentralManagerStatePoweredOn
 import platform.CoreBluetooth.CBCentralManagerStateUnauthorized
 import platform.CoreBluetooth.CBCentralManagerStateUnsupported
@@ -53,6 +56,7 @@ import platform.CoreBluetooth.CBUUID
 import platform.Foundation.NSData
 import platform.Foundation.NSError
 import platform.Foundation.NSNumber
+import platform.Foundation.NSUUID
 import platform.Foundation.create
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
@@ -95,8 +99,12 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     private var serverTxChar: CBMutableCharacteristic? = null
     @Volatile
     private var handshakeBytes: ByteArray = ByteArray(0)
+    @Volatile
+    private var roomPreviewBytes: ByteArray = ByteArray(0)
 
     // Guest (Central) state
+    private val previewReadMutex = Mutex()
+    private val discoveredPeripherals = LinkedHashMap<String, CBPeripheral>()
     @Volatile
     private var centralManager: CBCentralManager? = null
     @Volatile
@@ -115,6 +123,12 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     private var pendingConnectDeferred: CompletableDeferred<HandshakeResult>? = null
     @Volatile
     private var pendingWriteDeferred: CompletableDeferred<Boolean>? = null
+    @Volatile
+    private var previewPeripheral: CBPeripheral? = null
+    @Volatile
+    private var previewServiceUuid: String = SYNC_BLE_SERVICE_UUID
+    @Volatile
+    private var previewReadDeferred: CompletableDeferred<ByteArray?>? = null
 
     private val peripheralManagerDelegate = object : NSObject(), CBPeripheralManagerDelegateProtocol {
         override fun peripheralManagerDidUpdateState(peripheral: CBPeripheralManager) {
@@ -167,12 +181,16 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         }
 
         override fun peripheralManager(peripheral: CBPeripheralManager, didReceiveReadRequest: CBATTRequest) {
-            if (!didReceiveReadRequest.characteristic.UUID.UUIDString.equals(SYNC_BLE_HANDSHAKE_CHAR_UUID, ignoreCase = true)) {
-                peripheral.respondToRequest(didReceiveReadRequest, withResult = CBATTErrorRequestNotSupported)
-                return
+            val reqUuid = didReceiveReadRequest.characteristic.UUID.UUIDString
+            val payload = when {
+                reqUuid.equals(SYNC_BLE_HANDSHAKE_CHAR_UUID, ignoreCase = true) -> handshakeBytes
+                reqUuid.equals(SYNC_BLE_ROOM_INFO_CHAR_UUID, ignoreCase = true) -> roomPreviewBytes
+                else -> {
+                    peripheral.respondToRequest(didReceiveReadRequest, withResult = CBATTErrorRequestNotSupported)
+                    return
+                }
             }
             val offset = didReceiveReadRequest.offset.toInt()
-            val payload = handshakeBytes
             if (offset < 0 || offset > payload.size) {
                 peripheral.respondToRequest(didReceiveReadRequest, withResult = CBATTErrorInvalidOffset)
                 return
@@ -309,6 +327,60 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         }
     }
 
+    private val previewPeripheralDelegate = object : NSObject(), CBPeripheralDelegateProtocol {
+        override fun peripheral(peripheral: CBPeripheral, didDiscoverServices: NSError?) {
+            if (didDiscoverServices != null) {
+                previewReadDeferred?.complete(null)
+                return
+            }
+            val matchingService = peripheral.services
+                ?.mapNotNull { it as? CBService }
+                ?.firstOrNull { it.UUID.UUIDString.equals(previewServiceUuid, ignoreCase = true) }
+            if (matchingService == null) {
+                previewReadDeferred?.complete(null)
+                return
+            }
+            peripheral.discoverCharacteristics(
+                listOf(CBUUID.UUIDWithString(SYNC_BLE_ROOM_INFO_CHAR_UUID)),
+                forService = matchingService,
+            )
+        }
+
+        override fun peripheral(
+            peripheral: CBPeripheral,
+            didDiscoverCharacteristicsForService: CBService,
+            error: NSError?,
+        ) {
+            if (error != null) {
+                previewReadDeferred?.complete(null)
+                return
+            }
+            val chars = didDiscoverCharacteristicsForService.characteristics?.mapNotNull { it as? CBCharacteristic }.orEmpty()
+            val infoChar = chars.firstOrNull { it.UUID.UUIDString.equals(SYNC_BLE_ROOM_INFO_CHAR_UUID, ignoreCase = true) }
+            if (infoChar == null) {
+                previewReadDeferred?.complete(null)
+                return
+            }
+            peripheral.readValueForCharacteristic(infoChar)
+        }
+
+        @ObjCSignatureOverride
+        override fun peripheral(
+            peripheral: CBPeripheral,
+            didUpdateValueForCharacteristic: CBCharacteristic,
+            error: NSError?,
+        ) {
+            if (!didUpdateValueForCharacteristic.UUID.UUIDString.equals(SYNC_BLE_ROOM_INFO_CHAR_UUID, ignoreCase = true)) {
+                return
+            }
+            if (error != null) {
+                previewReadDeferred?.complete(null)
+            } else {
+                previewReadDeferred?.complete(didUpdateValueForCharacteristic.value?.toByteArray())
+            }
+        }
+    }
+
     private val centralManagerDelegate = object : NSObject(), CBCentralManagerDelegateProtocol {
         override fun centralManagerDidUpdateState(central: CBCentralManager) {
             val state = central.state
@@ -324,15 +396,35 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             advertisementData: Map<Any?, *>,
             RSSI: NSNumber,
         ) {
+            val peerId = didDiscoverPeripheral.identifier.UUIDString
+            discoveredPeripherals[peerId] = didDiscoverPeripheral
+            val rssiDbm = RSSI.intValue.takeIf { it != 127 && it < 0 }
+            val advName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
+                ?: didDiscoverPeripheral.name
+            val mfgBytes = (advertisementData[CBAdvertisementDataManufacturerDataKey] as? NSData)?.toByteArray()
+            val serviceData = if (mfgBytes != null && mfgBytes.size >= 2 &&
+                mfgBytes[0] == 0x57.toByte() && mfgBytes[1] == 0x79.toByte()
+            ) {
+                mfgBytes.copyOfRange(2, mfgBytes.size)
+            } else {
+                null
+            }
             val peer = BleDiscoveredPeer(
-                peerId = didDiscoverPeripheral.identifier.UUIDString,
-                name = didDiscoverPeripheral.name,
+                peerId = peerId,
+                name = advName,
                 handshakePayload = null,
+                rssiDbm = rssiDbm,
+                serviceData = serviceData,
             )
             scanListener?.invoke(peer, didDiscoverPeripheral)
         }
 
         override fun centralManager(central: CBCentralManager, didConnectPeripheral: CBPeripheral) {
+            if (didConnectPeripheral === previewPeripheral) {
+                didConnectPeripheral.delegate = previewPeripheralDelegate
+                didConnectPeripheral.discoverServices(listOf(CBUUID.UUIDWithString(previewServiceUuid)))
+                return
+            }
             didConnectPeripheral.delegate = peripheralClientDelegate
             didConnectPeripheral.discoverServices(listOf(CBUUID.UUIDWithString(targetServiceUuid)))
         }
@@ -343,6 +435,10 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             didFailToConnectPeripheral: CBPeripheral,
             error: NSError?,
         ) {
+            if (didFailToConnectPeripheral === previewPeripheral) {
+                previewReadDeferred?.complete(null)
+                return
+            }
             _connectedPeerCount.value = 0
             pendingConnectDeferred?.completeExceptionally(
                 IllegalStateException(error?.localizedDescription ?: "Failed to connect to BLE peripheral"),
@@ -355,6 +451,10 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             didDisconnectPeripheral: CBPeripheral,
             error: NSError?,
         ) {
+            if (didDisconnectPeripheral === previewPeripheral) {
+                previewReadDeferred?.complete(null)
+                return
+            }
             framer.clearPeer(HOST_PEER_ID)
             if (connectedPeripheral === didDisconnectPeripheral) {
                 connectedPeripheral = null
@@ -371,6 +471,18 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     actual override suspend fun startAdvertising(
         serviceUuid: String,
         handshakePayload: ByteArray,
+    ): Result<Unit> = startAdvertisingWithBeacon(
+        serviceUuid = serviceUuid,
+        handshakePayload = handshakePayload,
+        beacon = null,
+        roomPreviewJson = null,
+    )
+
+    actual override suspend fun startAdvertisingWithBeacon(
+        serviceUuid: String,
+        handshakePayload: ByteArray,
+        beacon: BleProximityBeacon?,
+        roomPreviewJson: ByteArray?,
     ): Result<Unit> = lifecycleMutex.withLock {
         val pm = ensurePeripheralManager()
         val state = awaitPeripheralManagerPoweredOn(pm)
@@ -380,6 +492,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
 
         stopAdvertisingLocked()
         handshakeBytes = handshakePayload.copyOf()
+        roomPreviewBytes = roomPreviewJson?.copyOf() ?: ByteArray(0)
 
         val txChar = CBMutableCharacteristic(
             type = CBUUID.UUIDWithString(SYNC_BLE_TX_CHAR_UUID),
@@ -399,8 +512,14 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             value = null,
             permissions = CBAttributePermissionsReadable,
         )
+        val roomInfoChar = CBMutableCharacteristic(
+            type = CBUUID.UUIDWithString(SYNC_BLE_ROOM_INFO_CHAR_UUID),
+            properties = CBCharacteristicPropertyRead,
+            value = null,
+            permissions = CBAttributePermissionsReadable,
+        )
         val service = CBMutableService(type = CBUUID.UUIDWithString(serviceUuid), primary = true).apply {
-            setCharacteristics(listOf(txChar, rxChar, hsChar))
+            setCharacteristics(listOf(txChar, rxChar, hsChar, roomInfoChar))
         }
         serverTxChar = txChar
 
@@ -419,10 +538,14 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
 
         val advDeferred = CompletableDeferred<Result<Unit>>()
         startAdvertisingDeferred = advDeferred
+        val advData = buildMap<Any?, Any?> {
+            put(CBAdvertisementDataServiceUUIDsKey, listOf(CBUUID.UUIDWithString(serviceUuid)))
+            if (beacon != null) {
+                put(CBAdvertisementDataLocalNameKey, beacon.encodeCompactLocalName())
+            }
+        }
         dispatch_async(bleQueue) {
-            pm.startAdvertising(
-                mapOf(CBAdvertisementDataServiceUUIDsKey to listOf(CBUUID.UUIDWithString(serviceUuid))),
-            )
+            pm.startAdvertising(advData)
         }
         val advResult = withTimeoutOrNull(BLE_OP_TIMEOUT_MS) { advDeferred.await() }
             ?: Result.failure(IllegalStateException("Timed out starting BLE advertising"))
@@ -432,6 +555,40 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         }
         advResult
     }
+
+    actual override fun updateRoomPreviewPayload(roomPreviewJson: ByteArray) {
+        roomPreviewBytes = roomPreviewJson.copyOf()
+    }
+
+    actual override suspend fun readRoomPreviewInfo(peerId: String, serviceUuid: String): ByteArray? =
+        previewReadMutex.withLock {
+            val cm = ensureCentralManager()
+            val state = awaitCentralManagerPoweredOn(cm)
+            if (state != CBManagerStatePoweredOn) return@withLock null
+
+            val peripheral = discoveredPeripherals[peerId] ?: runCatching {
+                val uuid = NSUUID(uUIDString = peerId)
+                cm.retrievePeripheralsWithIdentifiers(listOf(uuid)).firstOrNull() as? CBPeripheral
+            }.getOrNull() ?: return@withLock null
+
+            val deferred = CompletableDeferred<ByteArray?>()
+            previewPeripheral = peripheral
+            previewServiceUuid = serviceUuid
+            previewReadDeferred = deferred
+
+            return@withLock try {
+                dispatch_async(bleQueue) {
+                    cm.connectPeripheral(peripheral, options = null)
+                }
+                withTimeoutOrNull(BLE_PREVIEW_READ_TIMEOUT_MS) { deferred.await() }
+            } finally {
+                previewReadDeferred = null
+                previewPeripheral = null
+                dispatch_async(bleQueue) {
+                    cm.cancelPeripheralConnection(peripheral)
+                }
+            }
+        }
 
     actual override suspend fun stopAdvertising() {
         lifecycleMutex.withLock {
@@ -453,7 +610,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         dispatch_async(bleQueue) {
             cm.scanForPeripheralsWithServices(
                 serviceUUIDs = listOf(CBUUID.UUIDWithString(serviceUuid)),
-                options = null,
+                options = mapOf<Any?, Any?>(CBCentralManagerScanOptionAllowDuplicatesKey to true),
             )
         }
 
@@ -708,6 +865,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         private const val BLE_OP_TIMEOUT_MS = 10_000L
         private const val BLE_CONNECT_TIMEOUT_MS = 15_000L
         private const val BLE_WRITE_TIMEOUT_MS = 2_000L
+        private const val BLE_PREVIEW_READ_TIMEOUT_MS = 4_000L
         private const val MAX_NOTIFY_RETRIES = 4
     }
 }

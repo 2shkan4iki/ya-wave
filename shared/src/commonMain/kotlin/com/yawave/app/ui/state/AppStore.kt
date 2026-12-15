@@ -302,6 +302,9 @@ class AppStore(
         accountUidProvider = { _state.value.uid },
         offlineMusicStore = OfflineMusicStore,
         isPlayingProvider = { _state.value.player.isPlaying },
+        hostDisplayNameProvider = {
+            _state.value.accountName.ifBlank { _state.value.accountLogin }.ifBlank { "Хост YaWave" }
+        },
     )
 
     private var tickerJob: Job? = null
