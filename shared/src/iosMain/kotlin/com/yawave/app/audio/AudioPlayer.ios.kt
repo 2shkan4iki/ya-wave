@@ -154,6 +154,7 @@ internal class IosAudioPlayer : AudioPlayer {
     private val _state = MutableStateFlow(AudioPlaybackState())
     override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
     override val supportsPlaybackRateControl: Boolean = true
+    override val supportsSyncDualDeck: Boolean = true
 
     private companion object {
         private const val MAX_FALLBACK_DOWNLOAD_BYTES = 25L * 1024L * 1024L
@@ -215,6 +216,18 @@ internal class IosAudioPlayer : AudioPlayer {
     private var activeTapState: IosBeatTapState? = null
     private var incomingTapState: IosBeatTapState? = null
     private var outgoingTapState: IosBeatTapState? = null
+    private var syncDeckBPlayer: AVPlayer? = null
+    private var syncDeckBItem: AVPlayerItem? = null
+    private var syncDeckBTapState: IosBeatTapState? = null
+    private var syncDeckBGen: Long = 0L
+    private var syncDeckBPrepared: Boolean = false
+    private var syncDeckBPendingStart: Boolean = false
+    private var syncDeckBPrepareJob: Job? = null
+    private var syncDeckBPollJob: Job? = null
+    private var syncDeckBCueInSec: Float = 0f
+    private var syncDeckBUrl: String? = null
+    private var syncDeckBDetectedFormat: DetectedAudioFormat? = null
+    private var syncTransitionActive: Boolean = false
     private var currentLoadUrl: String? = null
     private var currentUserAgent: String = ""
     private var currentExpectFlac: Boolean = false
@@ -334,6 +347,8 @@ internal class IosAudioPlayer : AudioPlayer {
             return
         }
         finishCrossfade()
+        releaseSyncDeckBOnly()
+        syncTransitionActive = false
         DjTelemetryBus.snapshotOutgoingTelemetry()
         val cleanSettings = djSettings.sanitized()
         fadeDjSettings = cleanSettings
@@ -385,7 +400,11 @@ internal class IosAudioPlayer : AudioPlayer {
         expectFlac: Boolean,
         preserveOutgoing: Boolean,
     ) {
-        if (!preserveOutgoing) finishCrossfade()
+        if (!preserveOutgoing) {
+            finishCrossfade()
+            releaseSyncDeckBOnly()
+            syncTransitionActive = false
+        }
         val gen = ++loadGeneration
         playbackStartedGen = -1L
         pendingSeekGen = -1L
@@ -1103,6 +1122,9 @@ internal class IosAudioPlayer : AudioPlayer {
         OfflineDownloadBridge.isMusicPlaying = true
         configureAudioSession()
         outgoingPlayer?.play()
+        if (syncTransitionActive && syncDeckBPrepared) {
+            syncDeckBPlayer?.play()
+        }
         if (_state.value.status == PlaybackStatus.Ended) {
             avPlayer.seekToTime(CMTimeMakeWithSeconds(0.0, 1000))
         }
@@ -1148,6 +1170,9 @@ internal class IosAudioPlayer : AudioPlayer {
         fadeJob?.cancel()
         fadeJob = null
         outgoingPlayer?.pause()
+        if (syncTransitionActive && syncDeckBPrepared) {
+            syncDeckBPlayer?.pause()
+        }
         lastIncomingRate = 1f
         lastIncomingRateUpdateMark = null
         lastOutgoingRate = 1f
@@ -1165,6 +1190,8 @@ internal class IosAudioPlayer : AudioPlayer {
         syncPlaybackRate = 1f
         syncPreservePitch = true
         finishCrossfade()
+        releaseSyncDeckBOnly()
+        syncTransitionActive = false
         clearPreload()
         loadGeneration++
         playbackStartedGen = -1L
@@ -1212,6 +1239,7 @@ internal class IosAudioPlayer : AudioPlayer {
 
     override fun setVolume(volume: Float) {
         this.volume = volume.coerceIn(0f, 1f)
+        if (syncTransitionActive) return
         if (outgoingPlayer != null) {
             applyCrossfadeProgress(currentCrossfadeProgress())
         } else {
@@ -1221,6 +1249,7 @@ internal class IosAudioPlayer : AudioPlayer {
 
     override fun setLoudness(loudness: AudioLoudness) {
         this.loudness = loudness
+        if (syncTransitionActive) return
         if (outgoingPlayer != null) {
             applyCrossfadeProgress(currentCrossfadeProgress())
         } else {
@@ -1232,6 +1261,7 @@ internal class IosAudioPlayer : AudioPlayer {
         this.muted = muted
         player?.muted = muted
         outgoingPlayer?.muted = muted
+        syncDeckBPlayer?.muted = muted
     }
 
     override fun setPlaybackRate(rate: Float, preservePitch: Boolean) {
@@ -1344,6 +1374,8 @@ internal class IosAudioPlayer : AudioPlayer {
 
     override fun release() {
         finishCrossfade()
+        releaseSyncDeckBOnly()
+        syncTransitionActive = false
         clearPreload()
         loadGeneration++
         playbackStartedGen = -1L
@@ -1668,7 +1700,354 @@ internal class IosAudioPlayer : AudioPlayer {
         audioTapAttemptedGen = -1L
     }
 
+    override fun prepareSyncDeckB(url: String, cueInSec: Float, expectFlac: Boolean) {
+        if (url.isBlank()) return
+        releaseSyncDeckBOnly()
+        syncTransitionActive = false
+        val gen = ++syncDeckBGen
+        syncDeckBUrl = url
+        syncDeckBCueInSec = if (cueInSec.isFinite() && cueInSec > 0f) cueInSec else 0f
+        lastIncomingRate = 1f
+        lastIncomingPreservePitch = true
+        lastIncomingRateUpdateMark = null
+        lastOutgoingRate = 1f
+        lastOutgoingPreservePitch = true
+        lastOutgoingRateUpdateMark = null
+
+        if (activeTapState == null) {
+            player?.currentItem?.let { deckAItem ->
+                if (audioTapAttemptedGen == loadGeneration) {
+                    audioTapAttemptedGen = -1L
+                }
+                tryAttachOptionalAudioTap(deckAItem, loadGeneration)
+            }
+        }
+
+        val isLocalPath = url.startsWith("/") || url.startsWith("file://", ignoreCase = true)
+        val nsUrl = if (url.startsWith("/")) {
+            NSURL.fileURLWithPath(url)
+        } else {
+            NSURL.URLWithString(url)
+        } ?: return
+
+        val isRemote = !isLocalPath && (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
+        if (!isRemote || hasRecognizedAudioExtension(url)) {
+            setupSyncDeckBItem(gen, nsUrl, userAgent = "", overrideMimeType = null)
+            return
+        }
+
+        syncDeckBPrepareJob = scope.launch {
+            val probed = probeRemoteFormat(url, "", expectFlac)
+            if (gen != syncDeckBGen) return@launch
+            syncDeckBDetectedFormat = probed.format
+            setupSyncDeckBItem(gen, nsUrl, userAgent = "", overrideMimeType = probed.format?.mimeType)
+        }
+    }
+
+    private fun setupSyncDeckBItem(
+        gen: Long,
+        nsUrl: NSURL,
+        userAgent: String,
+        overrideMimeType: String?,
+    ) {
+        if (gen != syncDeckBGen) return
+        val item = createPlayerItem(
+            nsUrl = nsUrl,
+            userAgent = userAgent,
+            overrideMimeType = overrideMimeType,
+            forwardBufferDurationSec = 15.0,
+        )
+        val deckB = AVPlayer().apply {
+            allowsExternalPlayback = true
+            volume = 0f
+            muted = this@IosAudioPlayer.muted
+            pause()
+        }
+        deckB.replaceCurrentItemWithPlayerItem(item)
+        deckB.pause()
+        syncDeckBPlayer = deckB
+        syncDeckBItem = item
+        syncDeckBTapState = createAndAttachAudioTap(item, initiallyActive = false)
+
+        syncDeckBPollJob?.cancel()
+        syncDeckBPollJob = scope.launch {
+            while (isActive && gen == syncDeckBGen && sameObjC(syncDeckBPlayer, deckB)) {
+                val curItem = deckB.currentItem ?: break
+                if (curItem.status == AVPlayerItemStatusFailed || deckB.status == AVPlayerStatusFailed) {
+                    logPlayerError("Sync Deck B AVPlayerItem failed", curItem.error ?: deckB.error)
+                    break
+                }
+                if (curItem.status == AVPlayerItemStatusReadyToPlay) {
+                    if (syncDeckBTapState == null) {
+                        syncDeckBTapState = createAndAttachAudioTap(curItem, initiallyActive = false)
+                    }
+                    val cue = syncDeckBCueInSec
+                    if (cue > 0.05f) {
+                        val durSec = CMTimeGetSeconds(curItem.duration)
+                        val clamped = if (durSec.isFinite() && durSec > 0.0) {
+                            cue.toDouble().coerceIn(0.0, (durSec - 1.0).coerceAtLeast(0.0))
+                        } else {
+                            cue.coerceIn(0f, 360f).toDouble()
+                        }
+                        if (clamped > 0.05) {
+                            deckB.seekToTime(
+                                CMTimeMakeWithSeconds(clamped, 1000),
+                                toleranceBefore = kCMTimeZero.readValue(),
+                                toleranceAfter = kCMTimeZero.readValue(),
+                                completionHandler = {
+                                    scope.launch {
+                                        if (gen != syncDeckBGen || !sameObjC(syncDeckBPlayer, deckB)) return@launch
+                                        syncDeckBPrepared = true
+                                        if (syncDeckBPendingStart) {
+                                            startSyncDeckBNow(deckB, gen)
+                                        }
+                                    }
+                                },
+                            )
+                            break
+                        }
+                    }
+                    syncDeckBPrepared = true
+                    if (syncDeckBPendingStart) {
+                        startSyncDeckBNow(deckB, gen)
+                    }
+                    break
+                }
+                delay(25L)
+            }
+        }
+    }
+
+    override fun startSyncDeckB() {
+        val deckB = syncDeckBPlayer ?: return
+        syncDeckBPendingStart = true
+        syncTransitionActive = true
+        if (syncDeckBPrepared) {
+            startSyncDeckBNow(deckB, syncDeckBGen)
+        }
+    }
+
+    private fun startSyncDeckBNow(deckB: AVPlayer, gen: Long) {
+        if (gen != syncDeckBGen || !sameObjC(syncDeckBPlayer, deckB) || !syncDeckBPrepared) return
+        syncDeckBPendingStart = false
+        syncTransitionActive = true
+        configureAudioSession()
+        deckB.volume = 0f
+        deckB.muted = muted
+        deckB.play()
+    }
+
+    override fun applySyncTransitionFrame(
+        outgoing: DjDeckDspFrame,
+        incoming: DjDeckDspFrame,
+        outgoingRateMultiplier: Float,
+        incomingRateMultiplier: Float,
+        incomingGainTrim: Float,
+    ) {
+        syncTransitionActive = true
+        val safeTrim = if (incomingGainTrim.isFinite()) incomingGainTrim.coerceIn(0.5f, 2.0f) else 1f
+        val baseVolume = if (muted) 0f else loudness.gainFor(volume)
+
+        activeTapState?.setDjFrame(outgoing)
+        syncDeckBTapState?.setDjFrame(incoming)
+
+        val outTapActive = activeTapState?.canProcessDjBands == true
+        val inTapActive = syncDeckBTapState?.canProcessDjBands == true
+        val outPlayerGain = if (outTapActive) 1f else outgoing.weightedScalarGain()
+        val inPlayerGain = (if (inTapActive) 1f else incoming.weightedScalarGain()) * safeTrim
+        val effectiveOutGain = if (outTapActive) outgoing.volume else outPlayerGain
+        val effectiveInGain = if (inTapActive) incoming.volume * safeTrim else inPlayerGain
+        val headroom = crossfadePairHeadroom(effectiveOutGain, effectiveInGain)
+
+        val deckA = player
+        if (deckA != null) {
+            deckA.volume = (baseVolume * outPlayerGain * headroom).coerceIn(0f, 1f)
+            val outMult = if (outgoingRateMultiplier.isFinite()) outgoingRateMultiplier else 1f
+            applyPlayerRateAndPitch(
+                avPlayer = deckA,
+                rate = (outgoing.playbackRate * outMult).coerceIn(0.5f, 2.0f),
+                preservePitch = outgoing.preservePitch,
+                isIncoming = false,
+            )
+        }
+
+        val deckB = syncDeckBPlayer
+        if (deckB != null && syncDeckBPrepared) {
+            deckB.volume = (baseVolume * inPlayerGain * headroom).coerceIn(0f, 1f)
+            val inMult = if (incomingRateMultiplier.isFinite()) incomingRateMultiplier else 1f
+            applyPlayerRateAndPitch(
+                avPlayer = deckB,
+                rate = (incoming.playbackRate * inMult).coerceIn(0.5f, 2.0f),
+                preservePitch = incoming.preservePitch,
+                isIncoming = true,
+            )
+        }
+    }
+
+    override fun completeSyncTransition() {
+        syncTransitionActive = false
+        syncDeckBPendingStart = false
+        syncDeckBPrepareJob?.cancel()
+        syncDeckBPrepareJob = null
+        syncDeckBPollJob?.cancel()
+        syncDeckBPollJob = null
+        val newDeck = syncDeckBPlayer
+        val newItem = syncDeckBItem
+        val newTap = syncDeckBTapState
+        val newUrl = syncDeckBUrl
+        val newFmt = syncDeckBDetectedFormat
+        val newPrepared = syncDeckBPrepared
+        syncDeckBGen++
+        syncDeckBPlayer = null
+        syncDeckBItem = null
+        syncDeckBTapState = null
+        syncDeckBPrepared = false
+        syncDeckBUrl = null
+        syncDeckBDetectedFormat = null
+
+        if (newDeck == null || newItem == null) {
+            restoreDeckAAfterSyncCancel()
+            return
+        }
+
+        clearItemObservers()
+        prepareJob?.cancel()
+        prepareJob = null
+        activeTapState?.clearDjFrame(smooth = false)
+        activeTapState?.isActive = false
+        activeTapState = null
+        player?.pause()
+        player?.currentItem?.let(::evictPlayerItem)
+        player?.replaceCurrentItemWithPlayerItem(null)
+        deleteTempFile(lastTempFilePath)
+        lastTempFilePath = null
+
+        val gen = ++loadGeneration
+        player = newDeck
+        activeTapState = newTap
+        newTap?.clearDjFrame(smooth = true)
+        newTap?.isActive = desiredPlaying && BassMeterBus.captureEnabled
+        currentLoadUrl = newUrl
+        currentUserAgent = ""
+        currentDetectedFormat = newFmt
+        playbackStartedGen = if (newPrepared) gen else -1L
+        pendingSeekGen = -1L
+        cueInAppliedGen = gen
+        audioTapAttachedGen = if (newTap != null) gen else -1L
+        audioTapAttemptedGen = if (newTap != null) gen else -1L
+        syncPlaybackRate = 1f
+        syncPreservePitch = true
+        lastIncomingRate = 1f
+        lastIncomingPreservePitch = true
+        lastIncomingRateUpdateMark = null
+        lastOutgoingRate = 1f
+        lastOutgoingPreservePitch = true
+        lastOutgoingRateUpdateMark = null
+
+        newItem.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
+        if (newDeck.rate > 0f) {
+            newDeck.rate = 1f
+        }
+        newDeck.volume = loudness.gainFor(volume)
+        newDeck.muted = muted
+        if (desiredPlaying && newPrepared && newDeck.rate == 0f) {
+            newDeck.play()
+        }
+
+        observePlayerItem(newItem, gen)
+        val pos = CMTimeGetSeconds(newDeck.currentTime())
+        val dur = CMTimeGetSeconds(newItem.duration)
+        _state.value = AudioPlaybackState(
+            status = when {
+                !desiredPlaying -> PlaybackStatus.Paused
+                newPrepared -> PlaybackStatus.Playing
+                else -> PlaybackStatus.Loading
+            },
+            positionSec = if (pos.isFinite() && pos >= 0.0) pos.toFloat() else 0f,
+            durationSec = if (dur.isFinite() && dur > 0.0) dur.toFloat() else 0f,
+            buffering = desiredPlaying && !newPrepared,
+            playbackInstanceId = gen,
+        )
+        startPolling(gen)
+    }
+
+    override fun cancelSyncTransition(keepIncoming: Boolean) {
+        if (keepIncoming) {
+            completeSyncTransition()
+            return
+        }
+        syncTransitionActive = false
+        releaseSyncDeckBOnly()
+        restoreDeckAAfterSyncCancel()
+    }
+
+    private fun restoreDeckAAfterSyncCancel() {
+        activeTapState?.clearDjFrame(smooth = false)
+        syncPlaybackRate = 1f
+        syncPreservePitch = true
+        lastIncomingRate = 1f
+        lastIncomingPreservePitch = true
+        lastIncomingRateUpdateMark = null
+        lastOutgoingRate = 1f
+        lastOutgoingPreservePitch = true
+        lastOutgoingRateUpdateMark = null
+        player?.let { p ->
+            p.currentItem?.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
+            if (p.rate > 0f) {
+                p.rate = 1f
+            }
+            p.volume = loudness.gainFor(volume)
+            p.muted = muted
+        }
+    }
+
+    private fun releaseSyncDeckBOnly() {
+        syncDeckBGen++
+        syncDeckBPrepared = false
+        syncDeckBPendingStart = false
+        syncDeckBPrepareJob?.cancel()
+        syncDeckBPrepareJob = null
+        syncDeckBPollJob?.cancel()
+        syncDeckBPollJob = null
+        syncDeckBTapState?.clearDjFrame(smooth = false)
+        syncDeckBTapState?.isActive = false
+        syncDeckBTapState = null
+        val oldDeckB = syncDeckBPlayer
+        syncDeckBPlayer = null
+        syncDeckBItem = null
+        syncDeckBUrl = null
+        syncDeckBDetectedFormat = null
+        oldDeckB?.pause()
+        oldDeckB?.currentItem?.let(::evictPlayerItem)
+        oldDeckB?.replaceCurrentItemWithPlayerItem(null)
+    }
+
     private fun attachBeatAudioTap(item: AVPlayerItem): Boolean {
+        val tapState = createAndAttachAudioTap(
+            item = item,
+            initiallyActive = BassMeterBus.captureEnabled && desiredPlaying,
+        ) ?: return false
+        val isOutgoingTap = sameObjC(item, outgoingPlayer?.currentItem)
+        val isIncomingTap = outgoingPlayer != null && sameObjC(item, player?.currentItem)
+        if (isOutgoingTap) {
+            outgoingTapState = tapState
+            tapState.isActive = false
+        } else {
+            activeTapState?.isActive = false
+            activeTapState = tapState
+            if (isIncomingTap) incomingTapState = tapState
+        }
+        if (isIncomingTap || isOutgoingTap) {
+            if (fadeDjMode) {
+                applyCrossfadeProgress(currentCrossfadeProgress())
+            } else {
+                tapState.clearDjFrame()
+            }
+        }
+        return true
+    }
+
+    private fun createAndAttachAudioTap(item: AVPlayerItem, initiallyActive: Boolean): IosBeatTapState? {
         val assetTrack = item.asset.tracksWithMediaType(AVMediaTypeAudio).firstOrNull() as? AVAssetTrack
         val itemTrack = if (assetTrack == null) {
             item.tracks
@@ -1677,9 +2056,9 @@ internal class IosAudioPlayer : AudioPlayer {
         } else {
             null
         }
-        val audioTrack = assetTrack ?: itemTrack ?: return false
+        val audioTrack = assetTrack ?: itemTrack ?: return null
         val tapState = IosBeatTapState().apply {
-            isActive = BassMeterBus.captureEnabled && desiredPlaying
+            isActive = initiallyActive
         }
         val tapStateRef = StableRef.create(tapState)
         var tapRef: MTAudioProcessingTapRef? = null
@@ -1760,7 +2139,7 @@ internal class IosAudioPlayer : AudioPlayer {
         }
         if (!created || tapRef == null) {
             tapStateRef.dispose()
-            return false
+            return null
         }
         val params = AVMutableAudioMixInputParameters.audioMixInputParametersWithTrack(audioTrack)
         params.setAudioTapProcessor(tapRef)
@@ -1768,24 +2147,7 @@ internal class IosAudioPlayer : AudioPlayer {
         val mix = AVMutableAudioMix.audioMix()
         mix.setInputParameters(listOf(params))
         item.audioMix = mix
-        val isOutgoingTap = sameObjC(item, outgoingPlayer?.currentItem)
-        val isIncomingTap = outgoingPlayer != null && sameObjC(item, player?.currentItem)
-        if (isOutgoingTap) {
-            outgoingTapState = tapState
-            tapState.isActive = false
-        } else {
-            activeTapState?.isActive = false
-            activeTapState = tapState
-            if (isIncomingTap) incomingTapState = tapState
-        }
-        if (isIncomingTap || isOutgoingTap) {
-            if (fadeDjMode) {
-                applyCrossfadeProgress(currentCrossfadeProgress())
-            } else {
-                tapState.clearDjFrame()
-            }
-        }
-        return true
+        return tapState
     }
 
     private fun tryRetryWithoutAudioTap(item: AVPlayerItem, gen: Long): Boolean {
@@ -1846,7 +2208,8 @@ internal class IosAudioPlayer : AudioPlayer {
 
     private fun tryAttachOptionalAudioTap(item: AVPlayerItem, gen: Long) {
         if (tapDisabledForGen == gen) return
-        val needsTap = BassMeterBus.captureEnabled || djMixEnabled || (fadeDjMode && outgoingPlayer != null)
+        val needsTap = BassMeterBus.captureEnabled || djMixEnabled ||
+            (fadeDjMode && outgoingPlayer != null) || syncDeckBPlayer != null || syncTransitionActive
         if (!needsTap || audioTapAttemptedGen == gen) return
         audioTapAttemptedGen = gen
         if (attachBeatAudioTap(item)) audioTapAttachedGen = gen

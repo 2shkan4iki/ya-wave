@@ -2,6 +2,7 @@ package com.yawave.app.sync
 
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
+import com.yawave.app.audio.DjDeckDspFrame
 import com.yawave.app.audio.PlaybackStatus
 import com.yawave.app.sync.clock.NtpClockSynchronizer
 import com.yawave.app.sync.clock.SyncClock
@@ -14,7 +15,10 @@ import com.yawave.app.sync.engine.SyncSessionPhase
 import com.yawave.app.sync.engine.SyncTrackMetadata
 import com.yawave.app.sync.engine.SyncTrackResolver
 import com.yawave.app.sync.engine.SyncTransitionMode
+import com.yawave.app.sync.engine.SyncTransitionParams
+import com.yawave.app.sync.protocol.SyncEqPresetType
 import com.yawave.app.sync.protocol.SyncMessage
+import com.yawave.app.sync.protocol.SyncTransitionCurve
 import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.transport.IncomingSyncEnvelope
 import com.yawave.app.sync.transport.RoomTransport
@@ -22,6 +26,7 @@ import com.yawave.app.sync.transport.TransportConnectionState
 import com.yawave.app.sync.transport.TransportKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -114,6 +119,7 @@ class RoomSyncEngineTest {
 
     private class SyncTestAudioPlayer(
         override val supportsPlaybackRateControl: Boolean = true,
+        override val supportsSyncDualDeck: Boolean = true,
         private val clock: SyncClock,
     ) : AudioPlayer {
         private val _state = MutableStateFlow(AudioPlaybackState())
@@ -125,6 +131,11 @@ class RoomSyncEngineTest {
         val seeksMs = mutableListOf<Long>()
         val rateChanges = mutableListOf<Float>()
         var currentPlaybackRate = 1.0f
+        val preparedDeckBUrls = mutableListOf<Pair<String, Float>>()
+        var startDeckBCalls = 0
+        val transitionFrames = mutableListOf<Pair<DjDeckDspFrame, DjDeckDspFrame>>()
+        var completeTransitionCalls = 0
+        var cancelTransitionCalls = 0
 
         private var basePositionMs: Long = 0L
         private var driftOffsetMs: Long = 0L
@@ -195,6 +206,32 @@ class RoomSyncEngineTest {
         }
 
         override fun estimatedOutputLatencyMs(): Long = 0L
+
+        override fun prepareSyncDeckB(url: String, cueInSec: Float, expectFlac: Boolean) {
+            preparedDeckBUrls += url to cueInSec
+        }
+
+        override fun startSyncDeckB() {
+            startDeckBCalls++
+        }
+
+        override fun applySyncTransitionFrame(
+            outgoing: DjDeckDspFrame,
+            incoming: DjDeckDspFrame,
+            outgoingRateMultiplier: Float,
+            incomingRateMultiplier: Float,
+            incomingGainTrim: Float,
+        ) {
+            transitionFrames += outgoing to incoming
+        }
+
+        override fun completeSyncTransition() {
+            completeTransitionCalls++
+        }
+
+        override fun cancelSyncTransition(keepIncoming: Boolean) {
+            cancelTransitionCalls++
+        }
 
         fun injectDriftMs(deltaMs: Long) {
             driftOffsetMs += deltaMs
@@ -422,6 +459,223 @@ class RoomSyncEngineTest {
         bus.guestTransport.send(SyncMessage.Ping(seq = 100L, clientSendMonoMs = 510L))
         runCurrent()
         assertEquals(3, bus.sentToGuest.count { it is SyncMessage.QueueSync })
+
+        hostEngine.stop()
+        guestEngine.stop()
+    }
+
+    @Test
+    fun lookaheadPreloadScheduledTransitionCompletionAndHeartbeatFreeze() = runTest {
+        val hostClock = SchedulerSyncClock(testScheduler, offsetMs = 5_000L)
+        val guestClock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+        val bus = InMemoryRoomBus(hostClock = hostClock, guestClock = guestClock)
+
+        val hostPlayer = SyncTestAudioPlayer(supportsPlaybackRateControl = true, supportsSyncDualDeck = true, clock = hostClock)
+        val guestPlayer = SyncTestAudioPlayer(supportsPlaybackRateControl = true, supportsSyncDualDeck = true, clock = guestClock)
+        val resolver = object : SyncTrackResolver {
+            override suspend fun resolveTrack(track: SyncTrackMetadata, role: SyncRole): ResolvedSyncTrack =
+                ResolvedSyncTrack(
+                    localUrlOrPath = "file:///cache/${track.trackId}.${track.audioExtension}",
+                    source = if (role == SyncRole.HOST) TrackReadySource.LOCAL_CACHE else TrackReadySource.DOWNLOADED_FROM_HOST,
+                )
+        }
+
+        val hostEngine = RoomSyncEngine(
+            transport = bus.hostTransport,
+            audioPlayer = hostPlayer,
+            trackResolver = resolver,
+            clock = hostClock,
+            localPeerId = "host",
+            parentScope = backgroundScope,
+        )
+        val guestEngine = RoomSyncEngine(
+            transport = bus.guestTransport,
+            audioPlayer = guestPlayer,
+            trackResolver = resolver,
+            clock = guestClock,
+            clockSynchronizer = NtpClockSynchronizer(
+                transport = bus.guestTransport,
+                clock = guestClock,
+                interPingDelayMs = 0L,
+            ),
+            localPeerId = "guest-1",
+            parentScope = backgroundScope,
+        )
+
+        hostEngine.start(SyncRole.HOST)
+        guestEngine.start(SyncRole.GUEST)
+        runCurrent()
+
+        val trackA = SyncTrackMetadata(
+            trackId = "t-a",
+            title = "Track A",
+            artists = "Artist A",
+            durationMs = 120_000L,
+            fileSizeBytes = 1_000_000L,
+            audioExtension = "mp3",
+            transferPath = "/sync/t-a.mp3",
+        )
+        val trackB = SyncTrackMetadata(
+            trackId = "t-b",
+            title = "Track B",
+            artists = "Artist B",
+            durationMs = 150_000L,
+            fileSizeBytes = 1_200_000L,
+            audioExtension = "mp3",
+            transferPath = "/sync/t-b.mp3",
+        )
+
+        hostEngine.hostLoadTrack(trackA)
+        runCurrent()
+        hostEngine.hostPlay(leadTimeMs = 100L)
+        runCurrent()
+
+        // 1. Lookahead preload
+        hostEngine.hostPreloadNextTrack(
+            nextTrack = trackB,
+            transitionMode = SyncTransitionMode.DJ_MIX,
+            crossfadeDurationMs = 1_000L,
+            cueInMs = 2_000L,
+        )
+        runCurrent()
+
+        assertEquals("t-b", hostEngine.state.value.preloadedNextTrackId)
+        assertEquals("t-b", guestEngine.state.value.preloadedNextTrackId)
+        assertEquals(setOf("guest-1"), hostEngine.state.value.nextTrackReadyPeers)
+        assertEquals(listOf("file:///cache/t-b.mp3" to 2.0f), hostPlayer.preparedDeckBUrls)
+        assertEquals(listOf("file:///cache/t-b.mp3" to 2.0f), guestPlayer.preparedDeckBUrls)
+
+        // 2. Schedule transition 200ms in the future for 1000ms
+        val startHostMonoMs = hostClock.nowMs() + 200L
+        hostEngine.hostScheduleTransition(
+            SyncTransitionParams(
+                fromTrackId = "t-a",
+                toTrackId = "t-b",
+                transitionStartHostMonoMs = startHostMonoMs,
+                durationMs = 1_000L,
+                deckBCueInMs = 2_000L,
+                deckBStartRate = 0.95f,
+                deckBEndRate = 1.0f,
+                curveType = SyncTransitionCurve.EQUAL_POWER,
+                eqPresetType = SyncEqPresetType.BASS_SWAP,
+            ),
+        )
+        runCurrent()
+        assertTrue(hostEngine.state.value.isTransitionActive)
+        assertTrue(guestEngine.state.value.isTransitionActive)
+
+        // Advance past start into middle of transition; inject large drift on guest to verify heartbeat freeze
+        guestPlayer.injectDriftMs(-500L)
+        val rateChangesBefore = guestPlayer.rateChanges.size
+        val seeksBefore = guestPlayer.seeksMs.size
+        advanceTimeBy(700L)
+        runCurrent()
+
+        assertEquals(1, hostPlayer.startDeckBCalls)
+        assertEquals(1, guestPlayer.startDeckBCalls)
+        assertTrue(hostPlayer.transitionFrames.isNotEmpty())
+        assertTrue(guestPlayer.transitionFrames.isNotEmpty())
+        // Heartbeat drift-correction on outgoing Deck A must be frozen while transition is active
+        assertEquals(rateChangesBefore, guestPlayer.rateChanges.size)
+        assertEquals(seeksBefore, guestPlayer.seeksMs.size)
+
+        // Advance past completion (total 1200ms + margin)
+        advanceTimeBy(600L)
+        runCurrent()
+
+        assertFalse(hostEngine.state.value.isTransitionActive)
+        assertFalse(guestEngine.state.value.isTransitionActive)
+        assertEquals(1, hostPlayer.completeTransitionCalls)
+        assertEquals(1, guestPlayer.completeTransitionCalls)
+        assertEquals("t-b", hostEngine.state.value.currentTrack?.trackId)
+        assertEquals("t-b", guestEngine.state.value.currentTrack?.trackId)
+
+        // Subsequent heartbeats carry new trackId "t-b"
+        val heartbeatsForB = bus.sentToGuest.filterIsInstance<SyncMessage.Heartbeat>().filter { it.trackId == "t-b" }
+        advanceTimeBy(1_000L)
+        runCurrent()
+        val heartbeatsAfter = bus.sentToGuest.filterIsInstance<SyncMessage.Heartbeat>().filter { it.trackId == "t-b" }
+        assertTrue(heartbeatsAfter.size > heartbeatsForB.size)
+
+        hostEngine.stop()
+        guestEngine.stop()
+    }
+
+    @Test
+    fun cancelTransitionAbortsMidFadeOnHostAndGuest() = runTest {
+        val hostClock = SchedulerSyncClock(testScheduler, offsetMs = 2_000L)
+        val guestClock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+        val bus = InMemoryRoomBus(hostClock = hostClock, guestClock = guestClock)
+
+        val hostPlayer = SyncTestAudioPlayer(supportsPlaybackRateControl = true, supportsSyncDualDeck = true, clock = hostClock)
+        val guestPlayer = SyncTestAudioPlayer(supportsPlaybackRateControl = true, supportsSyncDualDeck = true, clock = guestClock)
+        val resolver = object : SyncTrackResolver {
+            override suspend fun resolveTrack(track: SyncTrackMetadata, role: SyncRole): ResolvedSyncTrack =
+                ResolvedSyncTrack("file:///cache/${track.trackId}.mp3", TrackReadySource.LOCAL_CACHE)
+        }
+
+        val hostEngine = RoomSyncEngine(
+            transport = bus.hostTransport,
+            audioPlayer = hostPlayer,
+            trackResolver = resolver,
+            clock = hostClock,
+            localPeerId = "host",
+            parentScope = backgroundScope,
+        )
+        val guestEngine = RoomSyncEngine(
+            transport = bus.guestTransport,
+            audioPlayer = guestPlayer,
+            trackResolver = resolver,
+            clock = guestClock,
+            clockSynchronizer = NtpClockSynchronizer(
+                transport = bus.guestTransport,
+                clock = guestClock,
+                interPingDelayMs = 0L,
+            ),
+            localPeerId = "guest-1",
+            parentScope = backgroundScope,
+        )
+
+        hostEngine.start(SyncRole.HOST)
+        guestEngine.start(SyncRole.GUEST)
+        runCurrent()
+
+        val trackA = SyncTrackMetadata("t-a", "A", "Art", 120_000L, 100L, "mp3")
+        val trackB = SyncTrackMetadata("t-b", "B", "Art", 120_000L, 100L, "mp3")
+
+        hostEngine.hostLoadTrack(trackA)
+        runCurrent()
+        hostEngine.hostPlay(leadTimeMs = 50L)
+        runCurrent()
+
+        hostEngine.hostPreloadNextTrack(trackB, SyncTransitionMode.CROSSFADE, 4_000L)
+        runCurrent()
+
+        hostEngine.hostScheduleTransition(
+            SyncTransitionParams(
+                fromTrackId = "t-a",
+                toTrackId = "t-b",
+                transitionStartHostMonoMs = hostClock.nowMs() + 100L,
+                durationMs = 4_000L,
+            ),
+        )
+        advanceTimeBy(500L)
+        runCurrent()
+
+        assertTrue(hostEngine.state.value.isTransitionActive)
+        assertTrue(guestEngine.state.value.isTransitionActive)
+
+        hostEngine.hostCancelTransition(reason = "manual")
+        runCurrent()
+
+        assertFalse(hostEngine.state.value.isTransitionActive)
+        assertFalse(guestEngine.state.value.isTransitionActive)
+        assertEquals(1, hostPlayer.cancelTransitionCalls)
+        assertEquals(1, guestPlayer.cancelTransitionCalls)
+        assertEquals(0, hostPlayer.completeTransitionCalls)
+        assertEquals(0, guestPlayer.completeTransitionCalls)
+        assertEquals("t-a", hostEngine.state.value.currentTrack?.trackId)
+        assertEquals("t-a", guestEngine.state.value.currentTrack?.trackId)
 
         hostEngine.stop()
         guestEngine.stop()

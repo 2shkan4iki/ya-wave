@@ -85,5 +85,8 @@ data class RoomSyncState(
     val currentPlaybackRate: Float = 1.0f,
     val lastCorrectionAction: DriftCorrectionAction = DriftCorrectionAction.None,
     val bluetoothLatencyOffsetMs: Long = 0L,
+    val isTransitionActive: Boolean = false,
+    val preloadedNextTrackId: String? = null,
+    val nextTrackReadyPeers: Set<String> = emptySet(),
     val errorMessage: String? = null,
 )

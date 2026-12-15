@@ -26,6 +26,7 @@ import com.yawave.app.sync.engine.SyncSessionPhase
 import com.yawave.app.sync.engine.SyncTrackMetadata
 import com.yawave.app.sync.engine.SyncTrackResolver
 import com.yawave.app.sync.engine.SyncTransitionMode
+import com.yawave.app.sync.engine.SyncTransitionParams
 import com.yawave.app.sync.guest.OfflineSyncTrackResolver
 import com.yawave.app.sync.guest.SyncTempCache
 import com.yawave.app.sync.host.HostServerEndpoint
@@ -35,7 +36,9 @@ import com.yawave.app.sync.host.openLocalAudioFileSource
 import com.yawave.app.sync.lifecycle.PlatformSyncSessionKeeper
 import com.yawave.app.sync.lifecycle.SyncLifecycleEvent
 import com.yawave.app.sync.protocol.InviteTransportMode
+import com.yawave.app.sync.protocol.SyncEqPresetType
 import com.yawave.app.sync.protocol.SyncInvitePayload
+import com.yawave.app.sync.protocol.SyncTransitionCurve
 import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.transport.BleRole
 import com.yawave.app.sync.transport.BleRoomTransport
@@ -114,6 +117,9 @@ class SyncRoomController(
     private var audioStateCollectorJob: Job? = null
     private var roomActionJob: Job? = null
     private var hostPlaybackJob: Job? = null
+    private var hostPreloadJob: Job? = null
+    private var hostTransitionJob: Job? = null
+    private var hostCancelJob: Job? = null
     private var hostQueueJob: Job? = null
 
     @Volatile
@@ -127,6 +133,9 @@ class SyncRoomController(
 
     internal val isActiveGuest: Boolean
         get() = _state.value.let { it.isActive && it.role == SyncRole.GUEST }
+
+    val isTransitionActive: Boolean
+        get() = activeEngine?.state?.value?.isTransitionActive == true
 
     internal val isHostTransitioning: Boolean
         get() = hostTransitioning
@@ -433,6 +442,7 @@ class SyncRoomController(
         hostPlaybackJob = controllerScope.launch {
             hostTransitioning = true
             try {
+                hostCancelJob?.join()
                 val fileSizeBytes = runCatching {
                     val source = openLocalAudioFileSource(filePath = resolvedPath, contentType = contentType)
                     try {
@@ -526,6 +536,7 @@ class SyncRoomController(
         hostPlaybackJob = controllerScope.launch {
             hostTransitioning = true
             try {
+                hostCancelJob?.join()
                 engine.hostSeek(targetPositionMs = positionMs.coerceAtLeast(0L))
             } catch (err: Throwable) {
                 if (err is CancellationException) throw err
@@ -558,12 +569,144 @@ class SyncRoomController(
         }
     }
 
+    fun onHostPreloadNextTrack(
+        nextTrack: Track,
+        localFilePath: String,
+        extension: String,
+        transitionMode: SyncTransitionMode,
+        crossfadeDurationMs: Long,
+        cueInMs: Long = 0L,
+    ) {
+        if (!isActiveHost || released) return
+        val engine = activeEngine ?: return
+        val cleanExt = extension.trim().removePrefix(".").ifBlank { "mp3" }
+        val contentType = audioContentTypeForExtension(cleanExt)
+        hostPreloadJob?.cancel()
+        hostPreloadJob = controllerScope.launch {
+            try {
+                val fileSizeBytes = runCatching {
+                    val source = openLocalAudioFileSource(filePath = localFilePath, contentType = contentType)
+                    try {
+                        source.fileSizeBytes
+                    } finally {
+                        source.close()
+                    }
+                }.getOrDefault(0L)
+
+                val transferPath = activeHostServer?.registerTrackForTransfer(
+                    trackId = nextTrack.id,
+                    filePath = localFilePath,
+                    contentType = contentType,
+                )
+                hostLocalFiles[nextTrack.id] = localFilePath
+                val localCover = localCoverPath(nextTrack.id)
+                if (localCover != null) {
+                    activeHostServer?.registerCoverForTransfer(nextTrack.id, localCover)
+                }
+                val coverPath = if (localCover != null) {
+                    "/covers/${nextTrack.id.encodeURLPathPart()}"
+                } else {
+                    nextTrack.coverUrl(200)
+                }
+
+                val metadata = SyncTrackMetadata(
+                    trackId = nextTrack.id,
+                    title = nextTrack.title,
+                    artists = nextTrack.artists,
+                    durationMs = nextTrack.durationMs,
+                    fileSizeBytes = fileSizeBytes,
+                    audioExtension = cleanExt,
+                    transferPath = transferPath,
+                    coverUrlOrLocalPath = coverPath,
+                )
+                engine.hostPreloadNextTrack(
+                    nextTrack = metadata,
+                    transitionMode = transitionMode,
+                    crossfadeDurationMs = crossfadeDurationMs,
+                    cueInMs = cueInMs,
+                )
+            } catch (err: Throwable) {
+                if (err is CancellationException) throw err
+                _state.update {
+                    it.copy(errorMessage = err.message ?: "Не удалось предзагрузить следующий трек")
+                }
+            }
+        }
+    }
+
+    fun onHostScheduleTransition(
+        fromTrackId: String,
+        toTrackId: String,
+        delayUntilStartMs: Long,
+        durationMs: Long,
+        deckACueOutMs: Long = 0L,
+        deckBCueInMs: Long = 0L,
+        deckAStartRate: Float = 1.0f,
+        deckAEndRate: Float = 1.0f,
+        deckBStartRate: Float = 1.0f,
+        deckBEndRate: Float = 1.0f,
+        incomingGainTrim: Float = 1.0f,
+        curveType: SyncTransitionCurve = SyncTransitionCurve.EQUAL_POWER,
+        eqPresetType: SyncEqPresetType = SyncEqPresetType.NONE,
+        syncTempoBpm: Float? = null,
+    ) {
+        if (!isActiveHost || released) return
+        val engine = activeEngine ?: return
+        val startHostMonoMs = clock.nowMs() + delayUntilStartMs.coerceAtLeast(0L)
+        val params = SyncTransitionParams(
+            fromTrackId = fromTrackId,
+            toTrackId = toTrackId,
+            transitionStartHostMonoMs = startHostMonoMs,
+            durationMs = durationMs.coerceAtLeast(0L),
+            deckACueOutMs = deckACueOutMs.coerceAtLeast(0L),
+            deckBCueInMs = deckBCueInMs.coerceAtLeast(0L),
+            deckAStartRate = deckAStartRate,
+            deckAEndRate = deckAEndRate,
+            deckBStartRate = deckBStartRate,
+            deckBEndRate = deckBEndRate,
+            incomingGainTrim = incomingGainTrim,
+            curveType = curveType,
+            eqPresetType = eqPresetType,
+            syncTempoBpm = syncTempoBpm,
+        )
+        hostTransitionJob?.cancel()
+        hostTransitionJob = controllerScope.launch {
+            try {
+                hostCancelJob?.join()
+                hostPreloadJob?.join()
+                engine.hostScheduleTransition(params)
+            } catch (err: Throwable) {
+                if (err is CancellationException) throw err
+                _state.update {
+                    it.copy(errorMessage = err.message ?: "Не удалось запустить синхронный переход")
+                }
+            }
+        }
+    }
+
+    fun onHostCancelTransition(reason: String = "manual") {
+        if (!isActiveHost || released) return
+        val engine = activeEngine ?: return
+        hostTransitionJob?.cancel()
+        hostTransitionJob = null
+        hostCancelJob?.cancel()
+        hostCancelJob = controllerScope.launch {
+            runCatching { engine.hostCancelTransition(reason) }
+        }
+    }
+
     fun release() {
         if (released) return
         released = true
         stopNearbyDiscovery()
         hostPlaybackJob?.cancel()
         hostPlaybackJob = null
+        hostPreloadJob?.cancel()
+        hostPreloadJob = null
+        hostTransitionJob?.cancel()
+        hostTransitionJob = null
+        hostCancelJob?.cancel()
+        hostCancelJob = null
         hostQueueJob?.cancel()
         hostQueueJob = null
         roomActionJob?.cancel()
@@ -774,6 +917,13 @@ class SyncRoomController(
     }
 
     private fun applyEngineState(rs: RoomSyncState) {
+        if (rs.role == SyncRole.HOST &&
+            !rs.isTransitionActive &&
+            rs.phase == SyncSessionPhase.PLAYING &&
+            rs.currentTrack != null
+        ) {
+            activeHostLoadedTrackId = rs.currentTrack.trackId
+        }
         val peers = (rs.transportState as? TransportConnectionState.Connected)?.peerCount ?: 0
         val transportError = (rs.transportState as? TransportConnectionState.Failed)?.message
         val resolvedEngineTrack = rs.currentTrack?.let { resolveTrackCoverForUi(it, rs.role) }
@@ -793,6 +943,7 @@ class SyncRoomController(
                 rttMs = rs.clockSync.rttMs,
                 driftMs = rs.lastDriftMs,
                 playbackRate = rs.currentPlaybackRate,
+                isTransitionActive = rs.isTransitionActive,
                 currentTrack = mergedTrack,
                 currentTrackTitle = trackTitle,
                 playbackDurationMs = if (cur.playbackDurationMs > 0L) {
@@ -916,6 +1067,12 @@ class SyncRoomController(
     private suspend fun leaveRoomLocked(clearStatus: Boolean) {
         hostPlaybackJob?.cancel()
         hostPlaybackJob = null
+        hostPreloadJob?.cancel()
+        hostPreloadJob = null
+        hostTransitionJob?.cancel()
+        hostTransitionJob = null
+        hostCancelJob?.cancel()
+        hostCancelJob = null
         hostQueueJob?.cancel()
         hostQueueJob = null
         hostTransitioning = false
@@ -974,6 +1131,7 @@ class SyncRoomController(
                 playbackPositionMs = 0L,
                 playbackDurationMs = 0L,
                 isPlaying = false,
+                isTransitionActive = false,
                 inviteUri = null,
                 wifiQrPayload = null,
                 hostEndpointLabel = null,

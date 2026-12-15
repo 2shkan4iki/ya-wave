@@ -4,9 +4,11 @@ import com.yawave.app.sync.engine.RoomQueueState
 import com.yawave.app.sync.engine.SyncTrackMetadata
 import com.yawave.app.sync.engine.SyncTransitionMode
 import com.yawave.app.sync.protocol.InviteTransportMode
+import com.yawave.app.sync.protocol.SyncEqPresetType
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.protocol.SyncMessage
 import com.yawave.app.sync.protocol.SyncProtocolCodec
+import com.yawave.app.sync.protocol.SyncTransitionCurve
 import com.yawave.app.sync.protocol.TrackReadySource
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -105,6 +107,52 @@ class SyncProtocolTest {
                     transitionMode = SyncTransitionMode.DJ_MIX,
                     crossfadeDurationMs = 8_000L,
                 ),
+            ),
+            "PRELOAD_NEXT_TRACK" to SyncMessage.PreloadNextTrack(
+                seq = 10L,
+                commandId = "preload-1",
+                nextTrack = SyncTrackMetadata(
+                    trackId = "track-43",
+                    title = "Sunrise",
+                    artists = "Artist B",
+                    durationMs = 180_000L,
+                    fileSizeBytes = 5_000_000L,
+                    audioExtension = "mp3",
+                    transferPath = "/sync/tracks/track-43",
+                ),
+                transitionMode = SyncTransitionMode.DJ_MIX,
+                crossfadeDurationMs = 8_000L,
+                cueInMs = 2_500L,
+            ),
+            "NEXT_TRACK_READY" to SyncMessage.NextTrackReady(
+                seq = 11L,
+                commandId = "preload-1",
+                peerId = "guest-1",
+                trackId = "track-43",
+                source = TrackReadySource.DOWNLOADED_FROM_HOST,
+            ),
+            "SCHEDULE_TRANSITION" to SyncMessage.ScheduleTransition(
+                seq = 12L,
+                commandId = "trans-1",
+                fromTrackId = "track-42",
+                toTrackId = "track-43",
+                transitionStartHostMonoMs = 95_000L,
+                durationMs = 8_000L,
+                deckACueOutMs = 200_000L,
+                deckBCueInMs = 2_500L,
+                deckAStartRate = 1.0f,
+                deckAEndRate = 1.0f,
+                deckBStartRate = 0.96f,
+                deckBEndRate = 1.0f,
+                incomingGainTrim = 0.92f,
+                curveType = SyncTransitionCurve.S_CURVE,
+                eqPresetType = SyncEqPresetType.HYBRID_CLUB,
+                syncTempoBpm = 124.5f,
+            ),
+            "CANCEL_TRANSITION" to SyncMessage.CancelTransition(
+                seq = 13L,
+                commandId = "trans-1",
+                reason = "manual",
             ),
         )
 

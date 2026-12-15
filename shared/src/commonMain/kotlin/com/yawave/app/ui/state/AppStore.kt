@@ -9,7 +9,10 @@ import com.yawave.app.audio.DjMixOutMode
 import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjTelemetryBus
+import com.yawave.app.audio.DjTempoSyncMode
+import com.yawave.app.audio.DjTransitionStyle
 import com.yawave.app.audio.DjV2Mode
+import com.yawave.app.audio.DjVolumeCurve
 import com.yawave.app.audio.PlatformTrackAnalyzer
 import com.yawave.app.audio.PlaybackStatus
 import com.yawave.app.audio.TrackAudioProfile
@@ -84,6 +87,8 @@ import com.yawave.app.offline.reactions.OfflineReactions
 import com.yawave.app.offline.reactions.createOfflineReactionStorage
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncTransitionMode
+import com.yawave.app.sync.protocol.SyncEqPresetType
+import com.yawave.app.sync.protocol.SyncTransitionCurve
 import com.yawave.app.sync.ui.SyncRoomController
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.theme.CoverColorSampler
@@ -111,6 +116,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -328,6 +334,9 @@ class AppStore(
     private var trackEndedHandledForGen: Long = -1L
     private var crossfadeTriggeredForGen: Long = -1L
     private var crossfadeActiveUntilMs: Long = 0L
+    private var syncPreloadedPair: Pair<Long, Pair<String, String>>? = null
+    private var syncTransitionScheduledForGen: Long = -1L
+    private var syncTransitionAdvanceJob: Job? = null
     private var mixVisualGen: Long = 0L
     private var mixVisualClearJob: Job? = null
     private var mixVisualNextColorJob: Job? = null
@@ -542,6 +551,8 @@ class AppStore(
         notifyOfflineDownloadBridge(isActive = false, force = true)
         persistSettingsNow()
         clearPreloadedNext()
+        syncTransitionAdvanceJob?.cancel()
+        syncTransitionAdvanceJob = null
         crossfadeActiveUntilMs = 0L
         clearMixVisual()
         remainingUncensoredUrls.clear()
@@ -1943,6 +1954,11 @@ class AppStore(
     fun nextTrack() {
         val p = _state.value.player
         if (p.queue.isEmpty()) return
+        if (syncRoomController.isActiveHost && syncRoomController.isTransitionActive) {
+            syncTransitionAdvanceJob?.cancel()
+            syncTransitionAdvanceJob = null
+            syncRoomController.onHostCancelTransition("manual")
+        }
         if (p.repeatMode == RepeatMode.One) {
             restartCurrentTrack()
             return
@@ -1962,6 +1978,11 @@ class AppStore(
     fun prevTrack() {
         val p = _state.value.player
         if (p.queue.isEmpty()) return
+        if (syncRoomController.isActiveHost && syncRoomController.isTransitionActive) {
+            syncTransitionAdvanceJob?.cancel()
+            syncTransitionAdvanceJob = null
+            syncRoomController.onHostCancelTransition("manual")
+        }
         if (p.positionSec > 3f) {
             seekTo(0f)
             return
@@ -2175,6 +2196,13 @@ class AppStore(
 
     fun seekToPosition(sec: Float) {
         if (!sec.isFinite()) return
+        if (syncRoomController.isActiveHost && syncRoomController.isTransitionActive) {
+            syncTransitionAdvanceJob?.cancel()
+            syncTransitionAdvanceJob = null
+            syncTransitionScheduledForGen = -1L
+            crossfadeTriggeredForGen = -1L
+            syncRoomController.onHostCancelTransition("manual")
+        }
         updateListenedTime(false)
         playbackWatchdog?.cancel()
         val st = _state.value
@@ -3152,6 +3180,10 @@ class AppStore(
         trackEndedHandledForGen = -1L
         crossfadeTriggeredForGen = -1L
         djMixOutBypassedForGen = -1L
+        syncPreloadedPair = null
+        syncTransitionScheduledForGen = -1L
+        syncTransitionAdvanceJob?.cancel()
+        syncTransitionAdvanceJob = null
         trailerLimitHandledForGen = -1L
         preloadedTriggeredForGen = -1L
         if (currentTrackResolvedUrl?.first != track.id) {
@@ -3679,6 +3711,9 @@ class AppStore(
                         p.repeatMode != RepeatMode.One &&
                         crossfadeTriggeredForGen != gen
                     ) {
+                        if (maybeHandleSyncHostTransitionTick(audio, st, p, gen)) {
+                            return
+                        }
                         val dur = p.durationSec
                         if (st.djMix && st.djSettings.engineVersion == DjEngineVersion.V2) {
                             val dj = st.djSettings.sanitized()
@@ -3932,6 +3967,238 @@ class AppStore(
 
             PlaybackStatus.Idle, PlaybackStatus.Loading -> Unit
         }
+    }
+
+    private fun maybeHandleSyncHostTransitionTick(
+        audio: AudioPlaybackState,
+        st: AppUiState,
+        p: PlayerUiState,
+        gen: Long,
+    ): Boolean {
+        if (!syncRoomController.isActiveHost) return false
+        if (syncTransitionScheduledForGen == gen || crossfadeTriggeredForGen == gen) return true
+        val currentTrack = p.currentTrack ?: return false
+        val nextIdx = computeNextIndex(p, reshuffleOnWrap = false) ?: return false
+        val nextTrack = p.queue.getOrNull(nextIdx) ?: return false
+        if (nextTrack.id == currentTrack.id) return false
+        val localNextPath = OfflineMusicStore.localFilePath(nextTrack.id, st.uid) ?: return false
+
+        val dur = p.durationSec.takeIf { it.isFinite() && it > 0f }
+            ?: (currentTrack.durationMs / 1000f)
+        if (!dur.isFinite() || dur <= 0f) return false
+
+        val dj = st.djSettings.sanitized()
+        val cachedCur = if (st.djMix) getCachedTrackProfile(currentTrack.id) else null
+        val cachedNext = if (st.djMix) getCachedTrackProfile(nextTrack.id) else null
+
+        val mixOutSec: Float
+        val cueInSec: Float
+        val fadeDurationSec: Float
+        val deckBStartRate: Float
+        val deckBEndRate: Float
+        val eqPresetType: SyncEqPresetType
+        val curveType: SyncTransitionCurve
+        val incomingGainTrim: Float
+        val syncTempoBpm: Float?
+
+        if (st.djMix && cachedCur != null && cachedNext != null) {
+            val plan = st.activeDjPlan?.takeIf {
+                it.currentTrackId == currentTrack.id && it.nextTrackId == nextTrack.id
+            } ?: AutoDjPlanner.plan(cachedCur, cachedNext, dj)
+            fadeDurationSec = plan.durationSec
+            mixOutSec = plan.mixOutSec
+            cueInSec = computeSafeCueInSec(plan.mixInSec, nextTrack, fadeDurationSec)
+            incomingGainTrim = plan.incomingGainTrim
+            eqPresetType = mapDjStyleToSyncEqPreset(plan.resolvedSettings.transitionStyle)
+            curveType = mapDjCurveToSyncCurve(plan.resolvedSettings.volumeCurve)
+            val rates = computeSyncTempoRampRates(
+                tempoSyncMode = plan.resolvedSettings.tempoSyncMode,
+                maxPitchShiftPct = plan.resolvedSettings.maxPitchShiftPct,
+                outgoingBpm = plan.outgoingBpm,
+                incomingBpm = plan.incomingBpm,
+            )
+            deckBStartRate = rates.first
+            deckBEndRate = rates.second
+            syncTempoBpm = plan.outgoingBpm
+        } else {
+            fadeDurationSec = if (st.djMix) {
+                if (dj.engineVersion == DjEngineVersion.V2) dj.durationSec else com.yawave.app.audio.DjCrossover.DJ_DURATION_SECS
+            } else {
+                st.crossfadeSecs.toFloat().coerceAtLeast(1f)
+            }
+            mixOutSec = (dur - fadeDurationSec).coerceAtLeast(0f)
+            cueInSec = if (st.djMix && dj.engineVersion == DjEngineVersion.V2) {
+                computeSafeCueInSec(dj.cueInSkipSec, nextTrack, fadeDurationSec)
+            } else {
+                0f
+            }
+            deckBStartRate = 1.0f
+            deckBEndRate = 1.0f
+            eqPresetType = if (st.djMix) SyncEqPresetType.BASS_SWAP else SyncEqPresetType.NONE
+            curveType = SyncTransitionCurve.EQUAL_POWER
+            incomingGainTrim = 1.0f
+            syncTempoBpm = null
+        }
+
+        if (dur <= fadeDurationSec + 2f || mixOutSec <= 0f) return false
+
+        val remainingToMixOutMs = ((mixOutSec - audio.positionSec) * 1000f).toLong()
+        val pairKey = currentTrack.id to nextTrack.id
+        val isPreloadedForPair = syncPreloadedPair?.let { it.first == gen && it.second == pairKey } == true
+
+        if (remainingToMixOutMs <= 15_000L && !isPreloadedForPair) {
+            syncPreloadedPair = gen to pairKey
+            val ext = OfflineMusicStore.trackMeta(nextTrack.id, st.uid)
+                ?.fileName?.substringAfterLast('.', "")?.takeIf { it.isNotBlank() }
+                ?: localNextPath.substringAfterLast('.', "mp3")
+            val transitionMode = if (st.djMix) SyncTransitionMode.DJ_MIX else SyncTransitionMode.CROSSFADE
+            syncRoomController.onHostPreloadNextTrack(
+                nextTrack = nextTrack,
+                localFilePath = localNextPath,
+                extension = ext,
+                transitionMode = transitionMode,
+                crossfadeDurationMs = (fadeDurationSec * 1000f).toLong().coerceAtLeast(1_000L),
+                cueInMs = (cueInSec * 1000f).toLong().coerceAtLeast(0L),
+            )
+        }
+
+        if (remainingToMixOutMs in 150L..1_800L &&
+            syncPreloadedPair?.let { it.first == gen && it.second == pairKey } == true
+        ) {
+            val targetIdx = computeNextIndex(p, reshuffleOnWrap = true) ?: nextIdx
+            val targetNext = p.queue.getOrNull(targetIdx) ?: nextTrack
+            if (targetNext.id != nextTrack.id) return true
+
+            syncTransitionScheduledForGen = gen
+            crossfadeTriggeredForGen = gen
+            autoDownloadFinishedTrack()
+            if (p.isWaveQueue) {
+                recordWaveFeedback("trackFinished", currentTrack, audio.positionSec)
+            }
+            val durationMs = (fadeDurationSec * 1000f).toLong().coerceAtLeast(1_000L)
+            syncRoomController.onHostScheduleTransition(
+                fromTrackId = currentTrack.id,
+                toTrackId = nextTrack.id,
+                delayUntilStartMs = remainingToMixOutMs,
+                durationMs = durationMs,
+                deckACueOutMs = (mixOutSec * 1000f).toLong().coerceAtLeast(0L),
+                deckBCueInMs = (cueInSec * 1000f).toLong().coerceAtLeast(0L),
+                deckAStartRate = 1.0f,
+                deckAEndRate = 1.0f,
+                deckBStartRate = deckBStartRate,
+                deckBEndRate = deckBEndRate,
+                incomingGainTrim = incomingGainTrim,
+                curveType = curveType,
+                eqPresetType = eqPresetType,
+                syncTempoBpm = syncTempoBpm,
+            )
+            startMixVisual(
+                outgoingColor = currentTrack.color,
+                incomingColor = nextTrack.color,
+                crossfadeSec = fadeDurationSec,
+                isDjMix = st.djMix,
+                outgoingTrackId = currentTrack.id,
+                incomingTrackId = nextTrack.id,
+            )
+            syncTransitionAdvanceJob?.cancel()
+            syncTransitionAdvanceJob = scope.launch {
+                syncRoomController.state.first { rs ->
+                    !rs.isActive || (rs.currentTrack?.trackId == nextTrack.id && !rs.isTransitionActive)
+                }
+                val latestRoom = syncRoomController.state.value
+                if (released || !latestRoom.isActive || latestRoom.currentTrack?.trackId != nextTrack.id) {
+                    return@launch
+                }
+                if (playbackGeneration != gen) return@launch
+                val latestP = _state.value.player
+                if (latestP.queue.getOrNull(nextIdx)?.id != nextTrack.id) return@launch
+
+                val newGen = ++playbackGeneration
+                activeAudioGen = newGen
+                expectedAudioInstance = audioPlayer?.state?.value?.playbackInstanceId ?: 0L
+                trackEndedHandledForGen = -1L
+                crossfadeTriggeredForGen = -1L
+                djMixOutBypassedForGen = -1L
+                trailerLimitHandledForGen = -1L
+                preloadedTriggeredForGen = newGen
+                syncPreloadedPair = null
+                syncTransitionScheduledForGen = -1L
+                startedFeedbackGeneration = newGen
+                terminalFeedbackGeneration = -1L
+                currentTrackResolvedUrl = nextTrack.id to localNextPath
+                _state.update { state ->
+                    state.copy(
+                        player = state.player.copy(
+                            index = nextIdx,
+                            isPlaying = true,
+                            positionSec = cueInSec.coerceAtLeast(0f),
+                            formatLabel = "OFFLINE",
+                            lyrics = null,
+                            lyricsLoading = false,
+                            similarTracks = emptyList(),
+                        ),
+                    )
+                }
+                loadTrackMetadata(nextTrack)
+                syncHostQueueToRoom()
+                recomputeActiveDjPlan()
+                scheduleNextTrackPreload()
+                scheduleNextTrackAnalysisIfNeeded()
+                if (latestP.isWaveQueue) {
+                    maybeFetchMoreWaveTracks()
+                }
+            }
+            return true
+        }
+
+        maybeStartMixVisualLeadIn(
+            outgoingTrack = currentTrack,
+            incomingTrack = nextTrack,
+            timeUntilMixSec = remainingToMixOutMs / 1000f,
+            crossfadeSec = fadeDurationSec,
+            isDjMix = st.djMix,
+        )
+        return true
+    }
+
+    private fun mapDjStyleToSyncEqPreset(style: DjTransitionStyle): SyncEqPresetType = when (style) {
+        DjTransitionStyle.BassSwap,
+        DjTransitionStyle.DropSlam,
+        DjTransitionStyle.VocalDuck -> SyncEqPresetType.BASS_SWAP
+        DjTransitionStyle.FilterSweep -> SyncEqPresetType.FILTER_SWEEP
+        DjTransitionStyle.HybridClub,
+        DjTransitionStyle.EchoWash,
+        DjTransitionStyle.VinylBrake -> SyncEqPresetType.HYBRID_CLUB
+    }
+
+    private fun mapDjCurveToSyncCurve(curve: DjVolumeCurve): SyncTransitionCurve = when (curve) {
+        DjVolumeCurve.Linear -> SyncTransitionCurve.LINEAR
+        DjVolumeCurve.SCurve -> SyncTransitionCurve.S_CURVE
+        DjVolumeCurve.EqualPower,
+        DjVolumeCurve.Exponential,
+        DjVolumeCurve.ClubLog -> SyncTransitionCurve.EQUAL_POWER
+    }
+
+    private fun computeSyncTempoRampRates(
+        tempoSyncMode: DjTempoSyncMode,
+        maxPitchShiftPct: Float,
+        outgoingBpm: Float?,
+        incomingBpm: Float?,
+    ): Pair<Float, Float> {
+        if (tempoSyncMode == DjTempoSyncMode.Off ||
+            outgoingBpm == null || incomingBpm == null ||
+            !outgoingBpm.isFinite() || !incomingBpm.isFinite() ||
+            outgoingBpm <= 20f || incomingBpm <= 20f
+        ) {
+            return 1.0f to 1.0f
+        }
+        var targetBpm = outgoingBpm
+        while (targetBpm < incomingBpm * 0.7071f) targetBpm *= 2f
+        while (targetBpm > incomingBpm * 1.4142f) targetBpm *= 0.5f
+        val maxShift = (maxPitchShiftPct / 100f).coerceIn(0.02f, 0.12f)
+        val matchedRate = (targetBpm / incomingBpm).coerceIn(1f - maxShift, 1f + maxShift)
+        val endRate = if (tempoSyncMode == DjTempoSyncMode.LockRange) matchedRate else 1.0f
+        return matchedRate to endRate
     }
 
     private fun updateListenedTime(playing: Boolean) {

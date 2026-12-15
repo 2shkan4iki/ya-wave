@@ -41,6 +41,7 @@ data class SyncRoomUiState(
     val playbackPositionMs: Long = 0L,
     val playbackDurationMs: Long = 0L,
     val isPlaying: Boolean = false,
+    val isTransitionActive: Boolean = false,
     val inviteUri: String? = null,
     val wifiQrPayload: String? = null,
     val hostEndpointLabel: String? = null,
