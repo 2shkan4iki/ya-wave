@@ -110,6 +110,8 @@ fun FrameWindowScope.WindowsTitleBar(
                 onToggleMaximize = ::toggleMaximize,
                 onClose = onClose,
                 darkBackground = darkBackground,
+                maxButtonExternalHovered = nativeActive && nativeChrome.maxButtonHovered,
+                maxButtonExternalPressed = nativeActive && nativeChrome.maxButtonPressed,
             )
         }
     }
@@ -136,6 +138,8 @@ internal fun WindowsCaptionButtons(
     onToggleMaximize: () -> Unit,
     onClose: () -> Unit,
     darkBackground: Boolean = YaWaveTheme.isDark,
+    maxButtonExternalHovered: Boolean = false,
+    maxButtonExternalPressed: Boolean = false,
 ) {
     val strings = LocalStrings.current
     val english = strings.langCode == "en"
@@ -146,16 +150,32 @@ internal fun WindowsCaptionButtons(
             maximized -> if (english) "Restore" else "Восстановить"
             else -> if (english) "Maximize" else "Развернуть"
         }
-        CaptionButton(if (maximized) CaptionIcon.Restore else CaptionIcon.Maximize, placementLabel, ink, onToggleMaximize)
+        CaptionButton(
+            icon = if (maximized) CaptionIcon.Restore else CaptionIcon.Maximize,
+            label = placementLabel,
+            ink = ink,
+            onClick = onToggleMaximize,
+            externalHovered = maxButtonExternalHovered,
+            externalPressed = maxButtonExternalPressed,
+        )
         CaptionButton(CaptionIcon.Close, strings.close, ink, onClose)
     }
 }
 
 @Composable
-private fun CaptionButton(icon: CaptionIcon, label: String, ink: Color, onClick: () -> Unit) {
+private fun CaptionButton(
+    icon: CaptionIcon,
+    label: String,
+    ink: Color,
+    onClick: () -> Unit,
+    externalHovered: Boolean = false,
+    externalPressed: Boolean = false,
+) {
     val source = remember { MutableInteractionSource() }
-    val hovered by source.collectIsHoveredAsState()
-    val pressed by source.collectIsPressedAsState()
+    val interactionHovered by source.collectIsHoveredAsState()
+    val interactionPressed by source.collectIsPressedAsState()
+    val hovered = interactionHovered || externalHovered
+    val pressed = interactionPressed || externalPressed
     val focused by source.collectIsFocusedAsState()
     val active = LocalWindowInfo.current.isWindowFocused
     val showFocus = active && focused && LocalInputModeManager.current.inputMode == InputMode.Keyboard

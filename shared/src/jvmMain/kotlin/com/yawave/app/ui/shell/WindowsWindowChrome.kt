@@ -10,12 +10,15 @@ import com.sun.jna.WString
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.win32.StdCallLibrary
 import java.awt.Window
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import javax.swing.SwingUtilities
 import kotlin.math.roundToInt
 
 internal const val HTNOWHERE = 0
 internal const val HTCLIENT = 1
 internal const val HTCAPTION = 2
+internal const val HTMAXBUTTON = 9
 internal const val HTLEFT = 10
 internal const val HTRIGHT = 11
 internal const val HTTOP = 12
@@ -89,11 +92,19 @@ internal fun classifyWindowHitTest(
 
     val titleBarHeightPx = (titleBarHeightDp * scale).roundToInt().coerceAtLeast(1)
     val captionButtonsWidthPx = (captionButtonsWidthDp * scale).roundToInt().coerceAtLeast(0)
+    val buttonWidthPx = ((captionButtonsWidthDp / 3f) * scale).roundToInt().coerceAtLeast(0)
     val dragStartPx = (dragStartDp.coerceAtLeast(0f) * scale).roundToInt()
     val dragEndPx = (width - captionButtonsWidthPx).coerceAtLeast(dragStartPx)
 
-    if (y in 0 until titleBarHeightPx && x in dragStartPx until dragEndPx) {
-        return HTCAPTION
+    if (y in 0 until titleBarHeightPx) {
+        if (x in dragStartPx until dragEndPx) {
+            return HTCAPTION
+        }
+        val maxBtnStart = (width - 2 * buttonWidthPx).coerceAtLeast(dragEndPx)
+        val maxBtnEnd = (width - buttonWidthPx).coerceAtLeast(maxBtnStart)
+        if (x in maxBtnStart until maxBtnEnd) {
+            return HTMAXBUTTON
+        }
     }
 
     return HTCLIENT
@@ -136,6 +147,15 @@ internal fun unpackSignedScreenCoords(lParam: Pointer?): Pair<Int, Int> {
 private interface ChromeUser32 : StdCallLibrary {
     fun GetWindowLongPtrW(hWnd: Pointer, nIndex: Int): Pointer?
     fun SetWindowLongPtrW(hWnd: Pointer, nIndex: Int, dwNewLong: Pointer?): Pointer?
+    fun SetWindowLongPtrW(hWnd: Pointer, nIndex: Int, dwNewLong: WndProc): Pointer?
+    fun CallWindowProcW(
+        lpPrevWndFunc: Pointer,
+        hWnd: Pointer,
+        uMsg: Int,
+        wParam: Pointer?,
+        lParam: Pointer?,
+    ): Pointer?
+    fun DefWindowProcW(hWnd: Pointer?, uMsg: Int, wParam: Pointer?, lParam: Pointer?): Pointer?
     fun SetWindowPos(
         hWnd: Pointer,
         hWndInsertAfter: Pointer?,
@@ -154,26 +174,8 @@ private interface ChromeUser32 : StdCallLibrary {
     fun RegisterWindowMessageW(lpString: WString): Int
     fun SetPropW(hWnd: Pointer, lpString: WString, hData: Pointer?): Boolean
     fun RemovePropW(hWnd: Pointer, lpString: WString): Pointer?
-}
-
-private interface ChromeComctl32 : StdCallLibrary {
-    fun SetWindowSubclass(
-        hWnd: Pointer,
-        pfnSubclass: SubclassProc,
-        uIdSubclass: Pointer?,
-        dwRefData: Pointer?,
-    ): Boolean
-    fun RemoveWindowSubclass(
-        hWnd: Pointer,
-        pfnSubclass: SubclassProc,
-        uIdSubclass: Pointer?,
-    ): Boolean
-    fun DefSubclassProc(
-        hWnd: Pointer?,
-        uMsg: Int,
-        wParam: Pointer?,
-        lParam: Pointer?,
-    ): Pointer?
+    fun TrackMouseEvent(lpEventTrack: TrackMouseEventStruct): Boolean
+    fun PostMessageW(hWnd: Pointer, msg: Int, wParam: Pointer?, lParam: Pointer?): Boolean
 }
 
 private interface ChromeDwmapi : StdCallLibrary {
@@ -185,19 +187,32 @@ private interface ChromeShell32 : StdCallLibrary {
     fun SHAppBarMessage(dwMessage: Int, pData: AppBarData): Pointer?
 }
 
-private interface SubclassProc : StdCallLibrary.StdCallCallback {
+private interface WndProc : StdCallLibrary.StdCallCallback {
     fun invoke(
         hWnd: Pointer?,
         uMsg: Int,
         wParam: Pointer?,
         lParam: Pointer?,
-        uIdSubclass: Pointer?,
-        dwRefData: Pointer?,
     ): Pointer?
 }
 
+private class WndProcHook(
+    val hwnd: Pointer,
+    val proc: WndProc,
+    val prevRef: AtomicReference<Pointer?>,
+)
+
 private interface EnumChildWindowsProc : StdCallLibrary.StdCallCallback {
     fun invoke(hWnd: Pointer?, lParam: Pointer?): Boolean
+}
+
+internal class TrackMouseEventStruct : Structure() {
+    @JvmField var cbSize: Int = 0
+    @JvmField var dwFlags: Int = 0
+    @JvmField var hwndTrack: Pointer? = null
+    @JvmField var dwHoverTime: Int = 0
+
+    override fun getFieldOrder(): List<String> = listOf("cbSize", "dwFlags", "hwndTrack", "dwHoverTime")
 }
 
 internal class WinPoint : Structure() {
@@ -281,18 +296,38 @@ internal class AppBarData : Structure() {
 class WindowsWindowChromeController {
     var isActive by mutableStateOf(false)
         private set
+    var maxButtonHovered by mutableStateOf(false)
+        private set
+    var maxButtonPressed by mutableStateOf(false)
+        private set
 
     @Volatile
     private var dragStartDp: Float = 0f
 
+    @Volatile
+    private var rawIsActive: Boolean = false
+
+    @Volatile
+    private var rawMaxButtonHovered: Boolean = false
+
+    @Volatile
+    private var rawMaxButtonPressed: Boolean = false
+
+    @Volatile
+    private var trackingNcMouseLeave: Boolean = false
+
+    private val hookLock = Any()
+
     private var user32: ChromeUser32? = null
-    private var comctl32: ChromeComctl32? = null
     private var dwmapi: ChromeDwmapi? = null
     private var shell32: ChromeShell32? = null
 
+    @Volatile
     private var frameHwnd: Pointer? = null
-    private var frameSubclassProc: SubclassProc? = null
-    private val childSubclasses = HashMap<Long, Pair<Pointer, SubclassProc>>()
+
+    @Volatile
+    private var frameHook: WndProcHook? = null
+    private val childHooks = ConcurrentHashMap<Long, WndProcHook>()
     private var taskbarButtonCreatedMsg: Int = 0
     private var singleInstanceTagged: Boolean = false
 
@@ -317,44 +352,182 @@ class WindowsWindowChromeController {
         if (!usesIntegratedTitleBar()) return false
         dispose()
 
-        this.onTaskbarButtonCreated = onTaskbarButtonCreated
-        this.onCommand = onCommand
-        this.onCopyData = onCopyData
-        this.onNcDestroy = onNcDestroy
+        synchronized(hookLock) {
+            this.onTaskbarButtonCreated = onTaskbarButtonCreated
+            this.onCommand = onCommand
+            this.onCopyData = onCopyData
+            this.onNcDestroy = onNcDestroy
+        }
 
-        val installed = runCatching {
+        val installed = try {
             val u32 = Native.load("user32", ChromeUser32::class.java)
-            val cc32 = Native.load("comctl32", ChromeComctl32::class.java)
             val dwm = runCatching { Native.load("dwmapi", ChromeDwmapi::class.java) }.getOrNull()
             val sh32 = runCatching { Native.load("shell32", ChromeShell32::class.java) }.getOrNull()
 
-            val hwnd = Native.getWindowPointer(window) ?: return@runCatching false
-            user32 = u32
-            comctl32 = cc32
-            dwmapi = dwm
-            shell32 = sh32
-            frameHwnd = hwnd
-            taskbarButtonCreatedMsg = runCatching {
-                u32.RegisterWindowMessageW(WString("TaskbarButtonCreated"))
-            }.getOrDefault(0)
+            val hwnd = Native.getWindowPointer(window)
+            if (hwnd == null) {
+                System.err.println("[WindowsWindowChrome] install failed: window HWND is null")
+                false
+            } else {
+                val msgId = runCatching {
+                    u32.RegisterWindowMessageW(WString("TaskbarButtonCreated"))
+                }.getOrDefault(0)
 
-            val proc = createFrameSubclassProc(u32, cc32)
-            if (!cc32.SetWindowSubclass(hwnd, proc, SUBCLASS_ID, null)) {
-                return@runCatching false
+                val hookInstalled = synchronized(hookLock) {
+                    user32 = u32
+                    dwmapi = dwm
+                    shell32 = sh32
+                    frameHwnd = hwnd
+                    taskbarButtonCreatedMsg = msgId
+
+                    val hook = installWndProcHook(u32, hwnd) { prevRef ->
+                        createFrameWndProc(u32, prevRef)
+                    }
+                    if (hook == null) {
+                        false
+                    } else {
+                        frameHook = hook
+                        true
+                    }
+                }
+
+                if (!hookInstalled) {
+                    System.err.println("[WindowsWindowChrome] install failed: SetWindowLongPtrW(GWLP_WNDPROC) failed for frame HWND")
+                    false
+                } else {
+                    // Subclass child HardwareLayer (SunAwtCanvas) windows before/after frame style change.
+                    syncChildSubclasses()
+
+                    ensureFrameStyle(u32, hwnd, forceFrameChanged = true)
+
+                    dwm?.let {
+                        runCatching { it.DwmExtendFrameIntoClientArea(hwnd, DwmMargins(0, 0, 0, 1)) }
+                        runCatching {
+                            val cornerPref = IntByReference(DWMWCP_ROUND)
+                            it.DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, cornerPref.pointer, 4)
+                        }
+                    }
+
+                    val tagged = runCatching {
+                        u32.SetPropW(hwnd, WString(WINDOWS_SINGLE_INSTANCE_PROP), Pointer(1L))
+                    }.getOrDefault(false)
+                    synchronized(hookLock) {
+                        if (frameHwnd === hwnd) {
+                            singleInstanceTagged = tagged
+                        }
+                    }
+
+                    // Re-scan child HWNDs once Skiko finishes attaching its canvas.
+                    SwingUtilities.invokeLater {
+                        if (frameHwnd === hwnd) syncChildSubclasses()
+                    }
+                    true
+                }
             }
-            frameSubclassProc = proc
+        } catch (t: Throwable) {
+            System.err.println("[WindowsWindowChrome] install failed: ${t.message ?: t::class.simpleName}")
+            false
+        }
 
-            // Subclass child HardwareLayer (SunAwtCanvas) windows before/after frame style change.
-            syncChildSubclasses()
+        if (!installed) {
+            dispose()
+            return false
+        }
 
-            val oldStylePtr = u32.GetWindowLongPtrW(hwnd, GWL_STYLE)
-            val oldStyle = oldStylePtr?.let { Pointer.nativeValue(it).toInt() } ?: 0
-            val newStyle = (oldStyle and WS_POPUP.inv()) or
-                WS_CAPTION or
-                WS_THICKFRAME or
-                WS_MAXIMIZEBOX or
-                WS_MINIMIZEBOX or
-                WS_SYSMENU
+        setActiveState(true)
+        return true
+    }
+
+    fun dispose() {
+        setActiveState(false)
+        trackingNcMouseLeave = false
+        updateMaxButtonState(hovered = false, pressed = false)
+
+        var hwndToUntag: Pointer? = null
+        var u32ToUntag: ChromeUser32? = null
+
+        synchronized(hookLock) {
+            val hwnd = frameHwnd
+            val u32 = user32
+
+            if (hwnd != null && u32 != null && singleInstanceTagged) {
+                hwndToUntag = hwnd
+                u32ToUntag = u32
+            }
+            singleInstanceTagged = false
+
+            if (u32 != null) {
+                for (key in childHooks.keys.toList()) {
+                    childHooks.remove(key)?.let { unhookWndProc(u32, it) }
+                }
+                val currentFrameHook = frameHook
+                frameHook = null
+                if (currentFrameHook != null) {
+                    unhookWndProc(u32, currentFrameHook)
+                }
+            } else {
+                childHooks.clear()
+                frameHook = null
+            }
+
+            frameHwnd = null
+            user32 = null
+            dwmapi = null
+            shell32 = null
+            taskbarButtonCreatedMsg = 0
+            onTaskbarButtonCreated = null
+            onCommand = null
+            onCopyData = null
+            onNcDestroy = null
+        }
+
+        val hwnd = hwndToUntag
+        val u32 = u32ToUntag
+        if (hwnd != null && u32 != null) {
+            runCatching { u32.RemovePropW(hwnd, WString(WINDOWS_SINGLE_INSTANCE_PROP)) }
+        }
+    }
+
+    private fun setActiveState(active: Boolean) {
+        rawIsActive = active
+        if (SwingUtilities.isEventDispatchThread()) {
+            isActive = rawIsActive
+        } else {
+            SwingUtilities.invokeLater {
+                isActive = rawIsActive
+            }
+        }
+    }
+
+    private fun updateMaxButtonState(hovered: Boolean, pressed: Boolean) {
+        if (rawMaxButtonHovered == hovered && rawMaxButtonPressed == pressed) return
+        rawMaxButtonHovered = hovered
+        rawMaxButtonPressed = pressed
+        if (SwingUtilities.isEventDispatchThread()) {
+            maxButtonHovered = rawMaxButtonHovered
+            maxButtonPressed = rawMaxButtonPressed
+        } else {
+            SwingUtilities.invokeLater {
+                maxButtonHovered = rawMaxButtonHovered
+                maxButtonPressed = rawMaxButtonPressed
+            }
+        }
+    }
+
+    private fun ensureFrameStyle(
+        u32: ChromeUser32,
+        hwnd: Pointer,
+        forceFrameChanged: Boolean = false,
+    ) {
+        val oldStylePtr = u32.GetWindowLongPtrW(hwnd, GWL_STYLE)
+        val oldStyle = oldStylePtr?.let { Pointer.nativeValue(it).toInt() } ?: 0
+        val newStyle = (oldStyle and WS_POPUP.inv()) or
+            WS_CAPTION or
+            WS_THICKFRAME or
+            WS_MAXIMIZEBOX or
+            WS_MINIMIZEBOX or
+            WS_SYSMENU
+        if (forceFrameChanged || newStyle != oldStyle) {
             u32.SetWindowLongPtrW(hwnd, GWL_STYLE, Pointer(newStyle.toLong() and 0xFFFFFFFFL))
             u32.SetWindowPos(
                 hwnd,
@@ -365,79 +538,52 @@ class WindowsWindowChromeController {
                 0,
                 SWP_FRAMECHANGED or SWP_NOMOVE or SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE,
             )
-
-            dwm?.let {
-                runCatching { it.DwmExtendFrameIntoClientArea(hwnd, DwmMargins(0, 0, 0, 1)) }
-                runCatching {
-                    val cornerPref = IntByReference(DWMWCP_ROUND)
-                    it.DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, cornerPref.pointer, 4)
-                }
-            }
-
-            singleInstanceTagged = runCatching {
-                u32.SetPropW(hwnd, WString(WINDOWS_SINGLE_INSTANCE_PROP), Pointer(1L))
-            }.getOrDefault(false)
-
-            // Re-scan child HWNDs once Skiko finishes attaching its canvas.
-            SwingUtilities.invokeLater {
-                if (frameHwnd === hwnd) syncChildSubclasses()
-            }
-            true
-        }.getOrDefault(false)
-
-        if (!installed) {
-            dispose()
-            return false
         }
-
-        isActive = true
-        return true
     }
 
-    fun dispose() {
-        isActive = false
-        val hwnd = frameHwnd
-        val u32 = user32
-        val cc32 = comctl32
+    private fun installWndProcHook(
+        u32: ChromeUser32,
+        hwnd: Pointer,
+        procFactory: (AtomicReference<Pointer?>) -> WndProc,
+    ): WndProcHook? {
+        val initialPrev = u32.GetWindowLongPtrW(hwnd, GWLP_WNDPROC) ?: return null
+        val prevRef = AtomicReference<Pointer?>(initialPrev)
+        val proc = procFactory(prevRef)
+        val returnedPrev = u32.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc) ?: return null
+        prevRef.set(returnedPrev)
+        return WndProcHook(hwnd = hwnd, proc = proc, prevRef = prevRef)
+    }
 
-        if (hwnd != null && u32 != null && singleInstanceTagged) {
-            runCatching { u32.RemovePropW(hwnd, WString(WINDOWS_SINGLE_INSTANCE_PROP)) }
-        }
-        singleInstanceTagged = false
+    private fun unhookWndProc(u32: ChromeUser32, hook: WndProcHook) {
+        val prev = hook.prevRef.get() ?: return
+        runCatching { u32.SetWindowLongPtrW(hook.hwnd, GWLP_WNDPROC, prev) }
+    }
 
-        if (cc32 != null) {
-            for ((_, pair) in childSubclasses) {
-                runCatching { cc32.RemoveWindowSubclass(pair.first, pair.second, SUBCLASS_ID) }
-            }
-            val frameProc = frameSubclassProc
-            if (hwnd != null && frameProc != null) {
-                runCatching { cc32.RemoveWindowSubclass(hwnd, frameProc, SUBCLASS_ID) }
-            }
-        }
-
-        childSubclasses.clear()
-        frameSubclassProc = null
-        frameHwnd = null
-        user32 = null
-        comctl32 = null
-        dwmapi = null
-        shell32 = null
-        taskbarButtonCreatedMsg = 0
-        onTaskbarButtonCreated = null
-        onCommand = null
-        onCopyData = null
-        onNcDestroy = null
+    private fun callPrev(
+        u32: ChromeUser32,
+        prev: Pointer?,
+        hWnd: Pointer?,
+        uMsg: Int,
+        wParam: Pointer?,
+        lParam: Pointer?,
+    ): Pointer? = if (prev != null && hWnd != null) {
+        u32.CallWindowProcW(prev, hWnd, uMsg, wParam, lParam)
+    } else {
+        u32.DefWindowProcW(hWnd, uMsg, wParam, lParam)
     }
 
     private fun syncChildSubclasses() {
-        val hwnd = frameHwnd ?: return
-        val u32 = user32 ?: return
-        val cc32 = comctl32 ?: return
+        val hwnd: Pointer
+        val u32: ChromeUser32
+        synchronized(hookLock) {
+            hwnd = frameHwnd ?: return
+            u32 = user32 ?: return
+        }
 
         val discovered = ArrayList<Pointer>(4)
         val enumProc = object : EnumChildWindowsProc {
-            override fun invoke(childHwnd: Pointer?, lParam: Pointer?): Boolean {
-                if (childHwnd != null) discovered.add(childHwnd)
+            override fun invoke(hWnd: Pointer?, lParam: Pointer?): Boolean {
+                if (hWnd != null) discovered.add(hWnd)
                 return true
             }
         }
@@ -445,26 +591,30 @@ class WindowsWindowChromeController {
 
         for (child in discovered) {
             val key = Pointer.nativeValue(child)
-            if (key == 0L || childSubclasses.containsKey(key)) continue
-            val childProc = createChildSubclassProc(u32, cc32, key)
-            if (cc32.SetWindowSubclass(child, childProc, SUBCLASS_ID, null)) {
-                childSubclasses[key] = child to childProc
+            if (key == 0L) continue
+            synchronized(hookLock) {
+                if (frameHwnd === hwnd && !childHooks.containsKey(key)) {
+                    val hook = installWndProcHook(u32, child) { prevRef ->
+                        createChildWndProc(u32, key, prevRef)
+                    }
+                    if (hook != null) {
+                        childHooks[key] = hook
+                    }
+                }
             }
         }
     }
 
-    private fun createChildSubclassProc(
+    private fun createChildWndProc(
         u32: ChromeUser32,
-        cc32: ChromeComctl32,
         childKey: Long,
-    ): SubclassProc = object : SubclassProc {
+        prevRef: AtomicReference<Pointer?>,
+    ): WndProc = object : WndProc {
         override fun invoke(
             hWnd: Pointer?,
             uMsg: Int,
             wParam: Pointer?,
             lParam: Pointer?,
-            uIdSubclass: Pointer?,
-            dwRefData: Pointer?,
         ): Pointer? {
             when (uMsg) {
                 WM_NCHITTEST -> {
@@ -477,34 +627,50 @@ class WindowsWindowChromeController {
                         }
                     }
                 }
+                WM_MOUSEMOVE -> {
+                    if (rawMaxButtonHovered || rawMaxButtonPressed) {
+                        updateMaxButtonState(hovered = false, pressed = false)
+                    }
+                }
                 WM_NCDESTROY -> {
-                    val removed = childSubclasses.remove(childKey)
-                    if (removed != null) {
-                        runCatching { cc32.RemoveWindowSubclass(removed.first, removed.second, SUBCLASS_ID) }
+                    synchronized(hookLock) {
+                        childHooks.remove(childKey)?.let { unhookWndProc(u32, it) }
                     }
                 }
             }
-            return cc32.DefSubclassProc(hWnd, uMsg, wParam, lParam)
+            return callPrev(u32, prevRef.get(), hWnd, uMsg, wParam, lParam)
         }
     }
 
-    private fun createFrameSubclassProc(
+    private fun ensureTrackNcMouseLeave(u32: ChromeUser32, hWnd: Pointer) {
+        if (trackingNcMouseLeave) return
+        val tme = TrackMouseEventStruct().apply {
+            cbSize = size()
+            dwFlags = TME_NONCLIENT or TME_LEAVE
+            hwndTrack = hWnd
+            dwHoverTime = 0
+        }
+        if (runCatching { u32.TrackMouseEvent(tme) }.getOrDefault(false)) {
+            trackingNcMouseLeave = true
+        }
+    }
+
+    private fun createFrameWndProc(
         u32: ChromeUser32,
-        cc32: ChromeComctl32,
-    ): SubclassProc = object : SubclassProc {
+        prevRef: AtomicReference<Pointer?>,
+    ): WndProc = object : WndProc {
         override fun invoke(
             hWnd: Pointer?,
             uMsg: Int,
             wParam: Pointer?,
             lParam: Pointer?,
-            uIdSubclass: Pointer?,
-            dwRefData: Pointer?,
         ): Pointer? {
-            if (hWnd == null) return cc32.DefSubclassProc(hWnd, uMsg, wParam, lParam)
+            val prev = prevRef.get()
+            if (hWnd == null) return callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
 
             if (taskbarButtonCreatedMsg != 0 && uMsg == taskbarButtonCreatedMsg) {
                 runCatching { onTaskbarButtonCreated?.invoke() }
-                return cc32.DefSubclassProc(hWnd, uMsg, wParam, lParam)
+                return callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
             }
 
             return when (uMsg) {
@@ -513,48 +679,125 @@ class WindowsWindowChromeController {
                         // Return 0 without trimming rgrc[0] so AWT insets stay 0.
                         Pointer(0L)
                     } else {
-                        cc32.DefSubclassProc(hWnd, uMsg, wParam, lParam)
+                        callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
                     }
                 }
                 WM_GETMINMAXINFO -> {
-                    val res = cc32.DefSubclassProc(hWnd, uMsg, wParam, lParam)
+                    val res = callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
                     if (lParam != null) {
                         applyMinMaxInfo(u32, hWnd, lParam)
                     }
                     res
                 }
                 WM_NCHITTEST -> {
-                    syncChildSubclasses()
+                    if (childHooks.isEmpty()) {
+                        syncChildSubclasses()
+                    }
                     val (screenX, screenY) = unpackSignedScreenCoords(lParam)
                     Pointer(computeHitTestForWindow(u32, hWnd, screenX, screenY).toLong())
                 }
+                WM_NCMOUSEMOVE -> {
+                    val hitTest = wParam?.let { Pointer.nativeValue(it).toInt() } ?: 0
+                    if (hitTest == HTMAXBUTTON) {
+                        updateMaxButtonState(hovered = true, pressed = rawMaxButtonPressed)
+                        ensureTrackNcMouseLeave(u32, hWnd)
+                    } else {
+                        updateMaxButtonState(hovered = false, pressed = false)
+                    }
+                    callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
+                }
+                WM_NCMOUSELEAVE -> {
+                    trackingNcMouseLeave = false
+                    updateMaxButtonState(hovered = false, pressed = false)
+                    callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
+                }
+                WM_NCLBUTTONDOWN -> {
+                    val hitTest = wParam?.let { Pointer.nativeValue(it).toInt() } ?: 0
+                    if (hitTest == HTMAXBUTTON) {
+                        updateMaxButtonState(hovered = true, pressed = true)
+                        ensureTrackNcMouseLeave(u32, hWnd)
+                        Pointer(0L)
+                    } else {
+                        callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
+                    }
+                }
+                WM_NCLBUTTONDBLCLK -> {
+                    val hitTest = wParam?.let { Pointer.nativeValue(it).toInt() } ?: 0
+                    if (hitTest == HTMAXBUTTON) {
+                        Pointer(0L)
+                    } else {
+                        callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
+                    }
+                }
+                WM_NCLBUTTONUP -> {
+                    val hitTest = wParam?.let { Pointer.nativeValue(it).toInt() } ?: 0
+                    if (hitTest == HTMAXBUTTON) {
+                        val wasPressed = rawMaxButtonPressed
+                        updateMaxButtonState(hovered = rawMaxButtonHovered, pressed = false)
+                        if (wasPressed) {
+                            val sysCmd = if (u32.IsZoomed(hWnd)) SC_RESTORE else SC_MAXIMIZE
+                            u32.PostMessageW(hWnd, WM_SYSCOMMAND, Pointer(sysCmd.toLong()), null)
+                        }
+                        Pointer(0L)
+                    } else {
+                        if (rawMaxButtonPressed) {
+                            updateMaxButtonState(hovered = rawMaxButtonHovered, pressed = false)
+                        }
+                        callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
+                    }
+                }
+                WM_ACTIVATE -> {
+                    val activeFlag = wParam?.let { Pointer.nativeValue(it).toInt() and 0xFFFF } ?: 0
+                    if (activeFlag == 0 && (rawMaxButtonHovered || rawMaxButtonPressed)) {
+                        trackingNcMouseLeave = false
+                        updateMaxButtonState(hovered = false, pressed = false)
+                    }
+                    callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
+                }
+                WM_MOUSEMOVE, WM_CAPTURECHANGED, WM_CANCELMODE -> {
+                    if (rawMaxButtonHovered || rawMaxButtonPressed) {
+                        updateMaxButtonState(hovered = false, pressed = false)
+                    }
+                    callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
+                }
                 WM_PARENTNOTIFY -> {
-                    val event = Pointer.nativeValue(wParam).toInt() and 0xFFFF
+                    val event = wParam?.let { Pointer.nativeValue(it).toInt() and 0xFFFF } ?: 0
                     if (event == WM_CREATE) {
                         syncChildSubclasses()
                     }
-                    cc32.DefSubclassProc(hWnd, uMsg, wParam, lParam)
+                    callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
                 }
-                WM_SHOWWINDOW, WM_SIZE -> {
+                WM_SHOWWINDOW -> {
+                    if (wParam != null && Pointer.nativeValue(wParam) != 0L) {
+                        ensureFrameStyle(u32, hWnd)
+                    }
                     syncChildSubclasses()
-                    cc32.DefSubclassProc(hWnd, uMsg, wParam, lParam)
+                    callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
                 }
                 WM_COMMAND -> {
                     val handled = runCatching { onCommand?.invoke(wParam, lParam) == true }.getOrDefault(false)
-                    if (handled) Pointer(0L) else cc32.DefSubclassProc(hWnd, uMsg, wParam, lParam)
+                    if (handled) Pointer(0L) else callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
                 }
                 WM_COPYDATA -> {
                     val handled = runCatching { onCopyData?.invoke(wParam, lParam) == true }.getOrDefault(false)
-                    if (handled) Pointer(1L) else cc32.DefSubclassProc(hWnd, uMsg, wParam, lParam)
+                    if (handled) Pointer(1L) else callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
                 }
                 WM_NCDESTROY -> {
-                    val destroyCb = onNcDestroy
-                    val res = cc32.DefSubclassProc(hWnd, uMsg, wParam, lParam)
+                    val destroyCb: (() -> Unit)?
+                    synchronized(hookLock) {
+                        destroyCb = onNcDestroy
+                        val removedFrame = frameHook
+                        frameHook = null
+                        if (removedFrame != null) {
+                            unhookWndProc(u32, removedFrame)
+                        }
+                    }
+                    val res = callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
                     runCatching { destroyCb?.invoke() }
                     dispose()
                     res
                 }
-                else -> cc32.DefSubclassProc(hWnd, uMsg, wParam, lParam)
+                else -> callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
             }
         }
     }
@@ -644,8 +887,7 @@ class WindowsWindowChromeController {
     }
 }
 
-private val SUBCLASS_ID = Pointer(1L)
-
+private const val GWLP_WNDPROC = -4
 private const val GWL_STYLE = -16
 private const val WS_POPUP = 0x80000000.toInt()
 private const val WS_CAPTION = 0x00C00000
@@ -670,12 +912,26 @@ private const val ABM_GETTASKBARPOS = 0x00000005
 private const val ABS_AUTOHIDE = 0x00000001
 
 private const val WM_CREATE = 0x0001
-private const val WM_SIZE = 0x0005
+private const val WM_ACTIVATE = 0x0006
 private const val WM_SHOWWINDOW = 0x0018
+private const val WM_CANCELMODE = 0x001F
 private const val WM_GETMINMAXINFO = 0x0024
 internal const val WM_COPYDATA = 0x004A
 private const val WM_NCDESTROY = 0x0082
 private const val WM_NCCALCSIZE = 0x0083
 private const val WM_NCHITTEST = 0x0084
+private const val WM_NCMOUSEMOVE = 0x00A0
+private const val WM_NCLBUTTONDOWN = 0x00A1
+private const val WM_NCLBUTTONUP = 0x00A2
+private const val WM_NCLBUTTONDBLCLK = 0x00A3
 internal const val WM_COMMAND = 0x0111
+private const val WM_SYSCOMMAND = 0x0112
+private const val WM_MOUSEMOVE = 0x0200
 private const val WM_PARENTNOTIFY = 0x0210
+private const val WM_CAPTURECHANGED = 0x0215
+private const val WM_NCMOUSELEAVE = 0x02A2
+
+private const val SC_MAXIMIZE = 0xF030
+private const val SC_RESTORE = 0xF120
+private const val TME_LEAVE = 0x00000002
+private const val TME_NONCLIENT = 0x00000010
