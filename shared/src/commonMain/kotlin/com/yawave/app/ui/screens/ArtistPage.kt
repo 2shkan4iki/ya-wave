@@ -371,7 +371,7 @@ fun ArtistPage(
                                     label = strings.listen,
                                     primary = true,
                                     enabled = artist.popular.isNotEmpty(),
-                                    onClick = { store.playQueue(artist.popular, 0, artist.name) },
+                                    onClick = { store.playArtist(artist.id, artist.name) },
                                 ),
                             ),
                         )
@@ -437,7 +437,7 @@ fun ArtistPage(
                             icon = YaIconId.PlaySmall,
                             primary = true,
                             enabled = artist.popular.isNotEmpty(),
-                            onClick = { store.playQueue(artist.popular, 0, artist.name) },
+                            onClick = { store.playArtist(artist.id, artist.name) },
                         )
                         YaPillButton(
                             text = strings.trailer,
@@ -599,7 +599,15 @@ fun ArtistPage(
                                     isLiked = track.id in state.likedTrackIds,
                                     compact = true,
                                     showBestMark = true,
-                                    onPlay = { store.playOrToggleQueueTrack(artist.popular, idx, artist.name) },
+                                    onPlay = {
+                                        store.playOrTogglePreviewQueueTrack(
+                                            previewTracks = artist.popular,
+                                            startIndex = idx,
+                                            sourceTitle = artist.name,
+                                            sourceHeader = strings.artist,
+                                            sourceTarget = "artist-tracks:${artist.id}",
+                                        )
+                                    },
                                     onLike = { store.toggleLike(track) },
                                     onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                                     onArtistClick = { store.navigate(AppRoute.Artist(it)) },
@@ -666,7 +674,15 @@ fun ArtistPage(
                                 isLiked = track.id in state.likedTrackIds,
                                 compact = false,
                                 showBestMark = true,
-                                onPlay = { store.playOrToggleQueueTrack(artist.popular, idx, artist.name) },
+                                onPlay = {
+                                    store.playOrTogglePreviewQueueTrack(
+                                        previewTracks = artist.popular,
+                                        startIndex = idx,
+                                        sourceTitle = artist.name,
+                                        sourceHeader = strings.artist,
+                                        sourceTarget = "artist-tracks:${artist.id}",
+                                    )
+                                },
                                 onLike = { store.toggleLike(track) },
                                 onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                                 onArtistClick = { store.navigate(AppRoute.Artist(it)) },
@@ -692,7 +708,15 @@ fun ArtistPage(
                                     isPlaying = state.player.isPlaying,
                                     isLiked = track.id in state.likedTrackIds,
                                     showBestMark = true,
-                                    onPlay = { store.playOrToggleQueueTrack(artist.popular, idx, artist.name) },
+                                    onPlay = {
+                                        store.playOrTogglePreviewQueueTrack(
+                                            previewTracks = artist.popular,
+                                            startIndex = idx,
+                                            sourceTitle = artist.name,
+                                            sourceHeader = strings.artist,
+                                            sourceTarget = "artist-tracks:${artist.id}",
+                                        )
+                                    },
                                     onLike = { store.toggleLike(track) },
                                     onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                                     onArtistClick = { store.navigate(AppRoute.Artist(it)) },

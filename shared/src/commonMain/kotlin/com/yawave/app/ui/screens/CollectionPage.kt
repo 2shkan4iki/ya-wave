@@ -301,7 +301,15 @@ fun CollectionPage(
                             isPlaying = state.player.isPlaying,
                             isLiked = track.id in state.likedTrackIds,
                             compact = true,
-                            onPlay = { store.playOrToggleQueueTrack(mobilePreview, idx, strings.likesTitle) },
+                            onPlay = {
+                                store.playOrTogglePreviewQueueTrack(
+                                    mobilePreview,
+                                    idx,
+                                    strings.likesTitle,
+                                    strings.playlist,
+                                    "likes",
+                                )
+                            },
                             onLike = { store.toggleLike(track) },
                             onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                             onArtistClick = { store.navigate(AppRoute.Artist(it)) },
@@ -340,7 +348,15 @@ fun CollectionPage(
                                     isPlaying = state.player.isPlaying,
                                     isLiked = track.id in state.likedTrackIds,
                                     compact = false,
-                                    onPlay = { store.playOrToggleQueueTrack(preview, idx, strings.likesTitle) },
+                                    onPlay = {
+                                        store.playOrTogglePreviewQueueTrack(
+                                            preview,
+                                            idx,
+                                            strings.likesTitle,
+                                            strings.playlist,
+                                            "likes",
+                                        )
+                                    },
                                     onLike = { store.toggleLike(track) },
                                     onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                                     onArtistClick = { store.navigate(AppRoute.Artist(it)) },
@@ -358,7 +374,15 @@ fun CollectionPage(
                                         isCurrent = state.player.currentTrack?.id == track.id,
                                         isPlaying = state.player.isPlaying,
                                         isLiked = track.id in state.likedTrackIds,
-                                        onPlay = { store.playOrToggleQueueTrack(preview, idx, strings.likesTitle) },
+                                        onPlay = {
+                                            store.playOrTogglePreviewQueueTrack(
+                                                preview,
+                                                idx,
+                                                strings.likesTitle,
+                                                strings.playlist,
+                                                "likes",
+                                            )
+                                        },
                                         onLike = { store.toggleLike(track) },
                                         onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                                         onArtistClick = { store.navigate(AppRoute.Artist(it)) },
@@ -372,7 +396,15 @@ fun CollectionPage(
                                         isCurrent = state.player.currentTrack?.id == track.id,
                                         isPlaying = state.player.isPlaying,
                                         isLiked = track.id in state.likedTrackIds,
-                                        onPlay = { store.playOrToggleQueueTrack(preview, idx + 4, strings.likesTitle) },
+                                        onPlay = {
+                                            store.playOrTogglePreviewQueueTrack(
+                                                preview,
+                                                idx + 4,
+                                                strings.likesTitle,
+                                                strings.playlist,
+                                                "likes",
+                                            )
+                                        },
                                         onLike = { store.toggleLike(track) },
                                         onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                                         onArtistClick = { store.navigate(AppRoute.Artist(it)) },

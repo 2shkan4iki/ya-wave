@@ -33,6 +33,7 @@ import com.yawave.app.network.YnisonApi
 import com.yawave.app.network.YnisonPlaying
 import com.yawave.app.network.album
 import com.yawave.app.network.artistBrief
+import com.yawave.app.network.artistTracks
 import com.yawave.app.network.buildDownloadedAlbums
 import com.yawave.app.network.buildDownloadedArtists
 import com.yawave.app.network.buildDownloadedPlaylists
@@ -118,6 +119,22 @@ const val TRAILER_PREVIEW_LIMIT_MS = 30_000L
 private const val PRELOAD_TTL_MS = 12L * 60L * 1000L
 private const val MAX_TRACK_PROFILES = 16
 private const val MIX_VISUAL_LEAD_IN_SEC = 3.5f
+
+internal fun mergeExpandedQueue(
+    currentQueue: List<Track>,
+    currentIndex: Int,
+    fullTracks: List<Track>,
+): Pair<List<Track>, Int> {
+    if (fullTracks.isEmpty()) return currentQueue to currentIndex
+    val deduped = fullTracks.distinctBy { it.id }
+    val currentTrack = currentQueue.getOrNull(currentIndex) ?: return deduped to 0
+    val foundIndex = deduped.indexOfFirst { it.id == currentTrack.id }
+    return if (foundIndex >= 0) {
+        deduped to foundIndex
+    } else {
+        (listOf(currentTrack) + deduped) to 0
+    }
+}
 
 class AppStore(
     val api: YaMusicApi,
@@ -294,6 +311,7 @@ class AppStore(
     internal var wavePlayJob: Job? = null
     internal var waveMoreJob: Job? = null
     internal var waveSettingsJob: Job? = null
+    private var queueExpandJob: Job? = null
     private var settingsSaveJob: Job? = null
 
     private var playbackGeneration: Long = 0L
@@ -1650,6 +1668,147 @@ class AppStore(
         )
     }
 
+    fun playOrTogglePreviewQueueTrack(
+        previewTracks: List<Track>,
+        startIndex: Int = 0,
+        sourceTitle: String = "",
+        sourceHeader: String = "",
+        sourceTarget: String = "",
+    ) {
+        if (previewTracks.isEmpty()) return
+        val idx = startIndex.coerceIn(0, previewTracks.lastIndex)
+        val clickedTrack = previewTracks[idx]
+        val target = sourceTarget.trim()
+        val cur = _state.value
+
+        if (target.isNotBlank() &&
+            !cur.player.isWaveQueue &&
+            sameSourceTarget(cur.player.sourceTarget.trim(), target) &&
+            cur.player.queue.size > previewTracks.size
+        ) {
+            val existingIdx = cur.player.queue.indexOfFirst { it.id == clickedTrack.id }
+            if (existingIdx >= 0) {
+                if (cur.player.currentTrack?.id == clickedTrack.id) {
+                    togglePlayPause()
+                } else {
+                    selectQueueIndex(existingIdx)
+                }
+                return
+            }
+        }
+
+        val wasAlreadyCurrent = cur.player.currentTrack?.id == clickedTrack.id
+        playOrToggleQueueTrack(
+            tracks = previewTracks,
+            startIndex = idx,
+            sourceTitle = sourceTitle,
+            sourceHeader = sourceHeader,
+            sourceTarget = target,
+        )
+        if (wasAlreadyCurrent) return
+        if (target.isBlank() || _state.value.offlineMode || !isExpandablePreviewTarget(target)) return
+
+        val gen = playbackGeneration
+        queueExpandJob?.cancel()
+        queueExpandJob = scope.launch {
+            val fullTracks = fetchFullTracksForPreviewTarget(target) ?: return@launch
+            if (playbackGeneration != gen) return@launch
+            val latest = _state.value
+            val p = latest.player
+            if (p.isWaveQueue) return@launch
+            val (mergedQueue, mergedIndex) = mergeExpandedQueue(p.queue, p.index, fullTracks)
+            if (mergedQueue.size <= p.queue.size) return@launch
+            if (p.shuffle) {
+                shuffleOrder = buildShuffleOrder(mergedQueue.size, mergedIndex)
+            }
+            _state.update {
+                it.copy(
+                    player = it.player.copy(
+                        queue = mergedQueue,
+                        index = mergedIndex,
+                    ),
+                )
+            }
+            if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
+                scheduleNextTrackPreload()
+            }
+            recomputeActiveDjPlan()
+            scheduleNextTrackAnalysisIfNeeded()
+            persistSettingsDebounced()
+        }
+    }
+
+    private fun sameSourceTarget(a: String, b: String): Boolean {
+        if (a.isBlank() || b.isBlank()) return false
+        return a == b || (isLikesTarget(a) && isLikesTarget(b))
+    }
+
+    private fun isExpandablePreviewTarget(target: String): Boolean = when {
+        isLikesTarget(target) -> true
+        target.startsWith("playlist:") -> {
+            val parts = target.removePrefix("playlist:").split(':')
+            parts.size >= 2 && parts[0].isNotBlank() && parts[1].isNotBlank()
+        }
+        target.startsWith("playlist-uuid:") -> target.removePrefix("playlist-uuid:").trim().isNotEmpty()
+        target.startsWith("album:") -> target.removePrefix("album:").trim().isNotEmpty()
+        target.startsWith("artist-tracks:") -> target.removePrefix("artist-tracks:").trim().isNotEmpty()
+        target.startsWith("artist:") -> target.removePrefix("artist:").trim().isNotEmpty()
+        else -> false
+    }
+
+    private suspend fun fetchFullTracksForPreviewTarget(target: String): List<Track>? {
+        val uid = _state.value.uid
+        val result: Result<List<Track>> = when {
+            isLikesTarget(target) -> {
+                if (target.startsWith("playlist:")) {
+                    val parts = target.removePrefix("playlist:").split(':')
+                    if (parts.size >= 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                        if (parts[0] == uid && uid.isNotEmpty()) {
+                            api.likedTracks(uid)
+                        } else {
+                            api.playlist(parts[0], parts[1]).map { it.second }
+                        }
+                    } else {
+                        return null
+                    }
+                } else {
+                    if (uid.isEmpty()) return null
+                    api.likedTracks(uid)
+                }
+            }
+            target.startsWith("playlist:") -> {
+                val parts = target.removePrefix("playlist:").split(':')
+                if (parts.size >= 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                    api.playlist(parts[0], parts[1]).map { it.second }
+                } else {
+                    return null
+                }
+            }
+            target.startsWith("playlist-uuid:") -> {
+                val uuid = target.removePrefix("playlist-uuid:").trim()
+                if (uuid.isEmpty()) return null
+                api.playlistByUuid(uuid).map { it.second }
+            }
+            target.startsWith("album:") -> {
+                val id = target.removePrefix("album:").trim()
+                if (id.isEmpty()) return null
+                api.album(id).map { it.second }
+            }
+            target.startsWith("artist-tracks:") -> {
+                val id = target.removePrefix("artist-tracks:").trim()
+                if (id.isEmpty()) return null
+                api.artistTracks(id)
+            }
+            target.startsWith("artist:") -> {
+                val id = target.removePrefix("artist:").trim()
+                if (id.isEmpty()) return null
+                api.artistTracks(id)
+            }
+            else -> return null
+        }
+        return result.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
     internal fun playQueueInternal(
         tracks: List<Track>,
         startIndex: Int = 0,
@@ -1660,6 +1819,8 @@ class AppStore(
         trailerMode: Boolean = false,
     ) {
         if (tracks.isEmpty()) return
+        queueExpandJob?.cancel()
+        queueExpandJob = null
         if (!isWave) {
             wavePlayJob?.cancel()
             waveMoreJob?.cancel()
@@ -1823,6 +1984,8 @@ class AppStore(
         pendingWaveAdvance = false
         pendingSeekSec = null
         streamLoadJob?.cancel()
+        queueExpandJob?.cancel()
+        queueExpandJob = null
         sloplessCheckJob?.cancel()
         wavePlayJob?.cancel()
         waveMoreJob?.cancel()

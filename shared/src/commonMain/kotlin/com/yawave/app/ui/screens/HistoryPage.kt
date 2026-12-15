@@ -111,7 +111,14 @@ fun HistoryPage(
                                 isPlaying = state.player.isPlaying,
                                 isLiked = track.id in state.likedTrackIds,
                                 compact = narrow,
-                                onPlay = { store.playOrToggleQueueTrack(group.tracks, tIdx, group.title) },
+                                onPlay = {
+                                    store.playOrTogglePreviewQueueTrack(
+                                        group.tracks,
+                                        tIdx,
+                                        group.title,
+                                        sourceTarget = group.target,
+                                    )
+                                },
                                 onLike = { store.toggleLike(track) },
                                 onMore = { store.openModal(ActiveModal.TrackMenu(track)) },
                                 onArtistClick = { store.navigate(AppRoute.Artist(it)) },

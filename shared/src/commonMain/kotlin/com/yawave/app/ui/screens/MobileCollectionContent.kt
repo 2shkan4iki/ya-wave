@@ -228,10 +228,11 @@ fun MobileCollectionContent(
                         isLiked = track.id in state.likedTrackIds,
                         compact = true,
                         onPlay = {
-                            store.playOrToggleQueueTrack(
-                                tracks = likesPreview,
+                            store.playOrTogglePreviewQueueTrack(
+                                previewTracks = likesPreview,
                                 startIndex = idx,
                                 sourceTitle = strings.likesTitle,
+                                sourceHeader = strings.playlist,
                                 sourceTarget = "likes",
                             )
                         },

@@ -830,7 +830,13 @@ internal class PagesController(
             val tracks = offlineArtistTracks(state, artistId)
             if (tracks.isNotEmpty()) {
                 val name = artistName.ifBlank { state.downloadedArtists.firstOrNull { it.id == artistId }?.name.orEmpty() }
-                store.playQueue(tracks, 0, name.ifBlank { store.strings.artist })
+                store.playQueue(
+                    tracks = tracks,
+                    startIndex = 0,
+                    sourceTitle = name.ifBlank { store.strings.artist },
+                    sourceHeader = store.strings.artist,
+                    sourceTarget = "artist-tracks:$artistId",
+                )
             } else {
                 store.showToast(store.strings.artistTracksNotFound)
             }
@@ -841,7 +847,13 @@ internal class PagesController(
             store.api.artistTracks(artistId).onSuccess { tracks ->
                 if (pauseGeneration != store.playbackPauseGeneration) return@onSuccess
                 if (tracks.isNotEmpty()) {
-                    store.playQueue(tracks, 0, artistName.ifBlank { store.strings.artist })
+                    store.playQueue(
+                        tracks = tracks,
+                        startIndex = 0,
+                        sourceTitle = artistName.ifBlank { store.strings.artist },
+                        sourceHeader = store.strings.artist,
+                        sourceTarget = "artist-tracks:$artistId",
+                    )
                 } else {
                     store.showToast(store.strings.artistTracksNotFound)
                 }
