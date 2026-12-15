@@ -4,6 +4,7 @@ import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.fileUriToLocalPath
+import com.yawave.app.network.model.pic
 import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.discovery.BleDiscoveredPeer
 import com.yawave.app.sync.discovery.BleLinkAdapter
@@ -170,5 +171,11 @@ class SyncRoomControllerTest {
         )
         assertNull(fileUriToLocalPath("https://example.com/cover.jpg"))
         assertNull(fileUriToLocalPath("   "))
+    }
+
+    @Test
+    fun picPreservesDirectHttpCoverUrlsWithoutTemplatePlaceholder() {
+        val localCoverUrl = "http://192.168.1.10:51234/covers/42?token=abc"
+        assertEquals(localCoverUrl, pic(localCoverUrl, 200))
     }
 }

@@ -135,4 +135,43 @@ class DriftControllerTest {
         )
         assertEquals(DriftCorrectionAction.HardSeek(targetPositionMs = 15_116L), aboveThreshold)
     }
+
+    @Test
+    fun hardSeekRespectsCooldownToPreventThrashing() {
+        val controller = DriftController()
+
+        val firstSeek = controller.evaluate(
+            expectedPositionMs = 20_000L,
+            actualPositionMs = 19_750L, // 250 ms drift > 150 ms
+            supportsPlaybackRateControl = true,
+            nowMonoMs = 1_000L,
+        )
+        assertEquals(DriftCorrectionAction.HardSeek(targetPositionMs = 20_035L), firstSeek)
+
+        // Second large drift within 3s cooldown must be ignored so the previous seek settles
+        val duringCooldown = controller.evaluate(
+            expectedPositionMs = 20_500L,
+            actualPositionMs = 20_250L,
+            supportsPlaybackRateControl = true,
+            nowMonoMs = 2_500L,
+        )
+        assertEquals(DriftCorrectionAction.None, duringCooldown)
+
+        val stillInCooldown = controller.evaluate(
+            expectedPositionMs = 22_000L,
+            actualPositionMs = 21_750L,
+            supportsPlaybackRateControl = true,
+            nowMonoMs = 3_999L,
+        )
+        assertEquals(DriftCorrectionAction.None, stillInCooldown)
+
+        // Once 3s cooldown has elapsed, HardSeek is allowed again
+        val afterCooldown = controller.evaluate(
+            expectedPositionMs = 23_000L,
+            actualPositionMs = 22_750L,
+            supportsPlaybackRateControl = true,
+            nowMonoMs = 4_000L,
+        )
+        assertEquals(DriftCorrectionAction.HardSeek(targetPositionMs = 23_035L), afterCooldown)
+    }
 }

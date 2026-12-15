@@ -50,17 +50,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.yawave.app.network.Fmt
 import com.yawave.app.sync.discovery.HotspotFallbackReason
 import com.yawave.app.sync.discovery.MdnsServiceInfo
 import com.yawave.app.sync.discovery.QrCodeEncoder
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
-import com.yawave.app.sync.engine.SyncTrackMetadata
-import com.yawave.app.sync.engine.SyncTransitionMode
 import com.yawave.app.sync.transport.TransportKind
 import com.yawave.app.ui.assets.YaIconId
-import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
@@ -181,14 +177,6 @@ fun SyncRoomScreen(
 
                 syncState.isActive -> {
                     ActiveStatusCard(state = syncState)
-
-                    if (syncState.currentTrack != null) {
-                        NowPlayingSyncCard(state = syncState)
-                    }
-
-                    if (syncState.upcomingTracks.isNotEmpty()) {
-                        UpcomingQueueCard(tracks = syncState.upcomingTracks)
-                    }
 
                     if (syncState.role == SyncRole.HOST && syncState.inviteUri != null) {
                         HostQrInviteCard(
@@ -657,209 +645,6 @@ private fun ActiveStatusCard(state: SyncRoomUiState) {
         }
         state.currentTrackTitle?.let { title ->
             StatusMetricRow("Текущий трек", title)
-        }
-    }
-}
-
-@Composable
-private fun NowPlayingSyncCard(state: SyncRoomUiState) {
-    val track = state.currentTrack ?: return
-    val colors = YaWaveTheme.colors
-    val durationMs = state.playbackDurationMs.takeIf { it > 0L } ?: track.durationMs.coerceAtLeast(0L)
-    val positionMs = if (durationMs > 0L) {
-        state.playbackPositionMs.coerceIn(0L, durationMs)
-    } else {
-        state.playbackPositionMs.coerceAtLeast(0L)
-    }
-    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-
-    SyncCardContainer {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Сейчас играет",
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            TransitionModeChip(
-                mode = state.transitionMode,
-                crossfadeDurationMs = state.crossfadeDurationMs,
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CoverImage(
-                url = track.coverUrlOrLocalPath,
-                size = 64.dp,
-                cornerRadius = 12.dp,
-                contentDescription = track.title,
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = track.title,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (track.artists.isNotBlank()) {
-                    Text(
-                        text = track.artists,
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp)),
-                color = colors.controlsColorPrimaryDefaultEnabled,
-                trackColor = colors.sliderColorPrimaryProgress,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = Fmt.mmSs(positionMs),
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = 12.sp,
-                )
-                Text(
-                    text = Fmt.mmSs(durationMs),
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = 12.sp,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TransitionModeChip(
-    mode: SyncTransitionMode,
-    crossfadeDurationMs: Long,
-) {
-    val colors = YaWaveTheme.colors
-    val label = when (mode) {
-        SyncTransitionMode.DJ_MIX -> "DJ Mix"
-        SyncTransitionMode.CROSSFADE -> {
-            val secs = (crossfadeDurationMs / 1000L).coerceAtLeast(1L)
-            "Crossfade ${secs}s"
-        }
-        SyncTransitionMode.NONE -> "Без перехода"
-    }
-    val bg = if (mode == SyncTransitionMode.NONE) {
-        colors.controlsColorSecondaryDefaultEnabled
-    } else {
-        colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.16f)
-    }
-    val fg = if (mode == SyncTransitionMode.NONE) {
-        colors.controlsColorPrimaryTextEnabled
-    } else {
-        colors.controlsColorPrimaryDefaultEnabled
-    }
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(100.dp))
-            .background(bg)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-    ) {
-        Text(
-            text = label,
-            color = fg,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
-
-@Composable
-private fun UpcomingQueueCard(tracks: List<SyncTrackMetadata>) {
-    val colors = YaWaveTheme.colors
-    SyncCardContainer {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Далее в очереди",
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = tracks.size.toString(),
-                color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            tracks.forEach { track ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.backgroundColorPrimaryEnabledContent.copy(alpha = 0.65f))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    CoverImage(
-                        url = track.coverUrlOrLocalPath,
-                        size = 40.dp,
-                        cornerRadius = 8.dp,
-                        contentDescription = track.title,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            color = colors.controlsColorPrimaryTextEnabledVariant,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (track.artists.isNotBlank()) {
-                            Text(
-                                text = track.artists,
-                                color = colors.controlsColorPrimaryTextEnabled,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Text(
-                        text = Fmt.mmSs(track.durationMs.coerceAtLeast(0L)),
-                        color = colors.controlsColorPrimaryTextEnabled,
-                        fontSize = 12.sp,
-                    )
-                }
-            }
         }
     }
 }

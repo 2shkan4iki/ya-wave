@@ -10,6 +10,7 @@ data class DriftConfig(
     val fallbackHardSeekThresholdMs: Long = 80L,
     val maxRateAdjustment: Float = 0.02f,
     val rateUpdateCooldownMs: Long = 800L,
+    val hardSeekCooldownMs: Long = 3_000L,
     val seekLeadMs: Long = 35L,
 )
 
@@ -22,6 +23,7 @@ class DriftController(
 ) {
     private var currentRate: Float = 1.0f
     private var lastRateUpdateMonoMs: Long? = null
+    private var lastHardSeekMonoMs: Long? = null
 
     val activeRate: Float
         get() = currentRate
@@ -29,6 +31,7 @@ class DriftController(
     fun reset() {
         currentRate = 1.0f
         lastRateUpdateMonoMs = null
+        lastHardSeekMonoMs = null
     }
 
     fun evaluate(
@@ -44,16 +47,27 @@ class DriftController(
 
         if (!supportsPlaybackRateControl) {
             return if (absDrift > config.fallbackHardSeekThresholdMs) {
-                currentRate = 1.0f
-                DriftCorrectionAction.HardSeek(targetPositionMs = seekTargetMs)
+                val lastHardSeek = lastHardSeekMonoMs
+                if (lastHardSeek != null && (nowMonoMs - lastHardSeek) < config.hardSeekCooldownMs) {
+                    DriftCorrectionAction.None
+                } else {
+                    currentRate = 1.0f
+                    lastHardSeekMonoMs = nowMonoMs
+                    DriftCorrectionAction.HardSeek(targetPositionMs = seekTargetMs)
+                }
             } else {
                 DriftCorrectionAction.None
             }
         }
 
         if (absDrift > config.hardSeekThresholdMs) {
+            val lastHardSeek = lastHardSeekMonoMs
+            if (lastHardSeek != null && (nowMonoMs - lastHardSeek) < config.hardSeekCooldownMs) {
+                return DriftCorrectionAction.None
+            }
             currentRate = 1.0f
             lastRateUpdateMonoMs = nowMonoMs
+            lastHardSeekMonoMs = nowMonoMs
             return DriftCorrectionAction.HardSeek(targetPositionMs = seekTargetMs)
         }
 
@@ -77,6 +91,10 @@ class DriftController(
         val normalized = (driftMs.toFloat() / config.hardSeekThresholdMs.toFloat()).coerceIn(-1f, 1f)
         val targetRate = (1.0f + normalized * config.maxRateAdjustment)
             .coerceIn(1.0f - config.maxRateAdjustment, 1.0f + config.maxRateAdjustment)
+
+        if (abs(targetRate - currentRate) < 0.004f && targetRate != 1.0f) {
+            return DriftCorrectionAction.None
+        }
 
         currentRate = targetRate
         lastRateUpdateMonoMs = nowMonoMs

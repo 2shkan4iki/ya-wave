@@ -86,6 +86,7 @@ import com.yawave.app.offline.reactions.OfflineReactionStorage
 import com.yawave.app.offline.reactions.OfflineReactions
 import com.yawave.app.offline.reactions.createOfflineReactionStorage
 import com.yawave.app.sync.engine.SyncRole
+import com.yawave.app.sync.engine.SyncTrackMetadata
 import com.yawave.app.sync.engine.SyncTransitionMode
 import com.yawave.app.sync.protocol.SyncEqPresetType
 import com.yawave.app.sync.protocol.SyncTransitionCurve
@@ -309,6 +310,7 @@ class AppStore(
 
     private var tickerJob: Job? = null
     private var audioObserverJob: Job? = null
+    private var syncGuestObserverJob: Job? = null
     private var streamLoadJob: Job? = null
     internal var wavePlayJob: Job? = null
     internal var waveMoreJob: Job? = null
@@ -484,6 +486,7 @@ class AppStore(
                     }
                 }
         }
+        startSyncGuestObserver()
     }
 
     fun trimMemoryCaches() {
@@ -523,6 +526,8 @@ class AppStore(
         streamLoadJob?.cancel()
         waveMoreJob?.cancel()
         audioObserverJob?.cancel()
+        syncGuestObserverJob?.cancel()
+        syncGuestObserverJob = null
         currentTrackAnalysisJob?.cancel()
         currentTrackAnalysisJob = null
         nextTrackAnalysisJob?.cancel()
@@ -1630,7 +1635,10 @@ class AppStore(
         titleOverride: String? = null,
         headerOverride: String? = null,
         resetSettings: Boolean = false,
-    ) = waveController.playWave(seedOverride, titleOverride, headerOverride, resetSettings)
+    ) {
+        if (guardGuestPlaybackControl()) return
+        waveController.playWave(seedOverride, titleOverride, headerOverride, resetSettings)
+    }
 
     internal fun recordWaveFeedback(kind: String, track: Track?, playedSec: Float? = null) =
         waveController.recordWaveFeedback(kind, track, playedSec)
@@ -1670,6 +1678,7 @@ class AppStore(
         sourceHeader: String = "",
         sourceTarget: String = "",
     ) {
+        if (guardGuestPlaybackControl()) return
         if (tracks.isEmpty()) return
         val idx = startIndex.coerceIn(0, tracks.lastIndex)
         if (_state.value.player.currentTrack?.id == tracks[idx].id) {
@@ -1694,6 +1703,7 @@ class AppStore(
         isWave: Boolean = false,
         trailerMode: Boolean = false,
     ) {
+        if (guardGuestPlaybackControl()) return
         if (tracks.isEmpty()) return
         if (!isWave) {
             wavePlayJob?.cancel()
@@ -1735,6 +1745,7 @@ class AppStore(
     }
 
     fun playNextInQueue(track: Track) {
+        if (guardGuestPlaybackControl()) return
         if (_state.value.player.queue.isEmpty()) {
             playQueue(listOf(track), 0)
             showToast(strings.trackAddedNext)
@@ -1763,6 +1774,7 @@ class AppStore(
     }
 
     fun appendToQueue(track: Track) {
+        if (guardGuestPlaybackControl()) return
         _state.update { st ->
             val p = st.player
             val newIdx = p.queue.size
@@ -1787,6 +1799,7 @@ class AppStore(
     }
 
     fun playNextInQueue(tracks: List<Track>) {
+        if (guardGuestPlaybackControl()) return
         if (tracks.isEmpty()) return
         if (_state.value.player.queue.isEmpty()) {
             playQueue(tracks, 0)
@@ -1816,6 +1829,7 @@ class AppStore(
     }
 
     fun appendToQueue(tracks: List<Track>) {
+        if (guardGuestPlaybackControl()) return
         if (tracks.isEmpty()) return
         _state.update { st ->
             val p = st.player
@@ -1885,6 +1899,7 @@ class AppStore(
     }
 
     fun togglePlayPause() {
+        if (guardGuestPlaybackControl()) return
         val p = _state.value.player
         val current = p.currentTrack
         if (current == null) {
@@ -1955,6 +1970,7 @@ class AppStore(
     }
 
     fun nextTrack() {
+        if (guardGuestPlaybackControl()) return
         val p = _state.value.player
         if (p.queue.isEmpty()) return
         if (syncRoomController.isActiveHost && syncRoomController.isTransitionActive) {
@@ -1979,6 +1995,7 @@ class AppStore(
     }
 
     fun prevTrack() {
+        if (guardGuestPlaybackControl()) return
         val p = _state.value.player
         if (p.queue.isEmpty()) return
         if (syncRoomController.isActiveHost && syncRoomController.isTransitionActive) {
@@ -1999,6 +2016,7 @@ class AppStore(
     }
 
     fun selectQueueIndex(index: Int) {
+        if (guardGuestPlaybackControl()) return
         if (index == _state.value.player.index && _state.value.player.currentTrack != null) {
             togglePlayPause()
             return
@@ -2198,6 +2216,7 @@ class AppStore(
     }
 
     fun seekToPosition(sec: Float) {
+        if (guardGuestPlaybackControl()) return
         if (!sec.isFinite()) return
         if (syncRoomController.isActiveHost && syncRoomController.isTransitionActive) {
             syncTransitionAdvanceJob?.cancel()
@@ -2265,6 +2284,7 @@ class AppStore(
     }
 
     fun setShuffle(enabled: Boolean) {
+        if (guardGuestPlaybackControl()) return
         val p = _state.value.player
         if (p.isWaveQueue || p.shuffle == enabled) return
         shuffleOrder = if (enabled && p.queue.isNotEmpty()) {
@@ -2288,6 +2308,7 @@ class AppStore(
     }
 
     fun setRepeatMode(mode: RepeatMode) {
+        if (guardGuestPlaybackControl()) return
         if (_state.value.player.repeatMode == mode) return
         _state.update { st -> st.copy(player = st.player.copy(repeatMode = mode)) }
         if (preloadedTriggeredForGen == playbackGeneration || (audioPlayer == null && _state.value.player.isPlaying)) {
@@ -3642,8 +3663,126 @@ class AppStore(
         }
     }
 
+    private fun guardGuestPlaybackControl(): Boolean {
+        if (!syncRoomController.isActiveGuest) return false
+        showToast("Воспроизведением управляет хост комнаты")
+        return true
+    }
+
+    private fun startSyncGuestObserver() {
+        syncGuestObserverJob?.cancel()
+        syncGuestObserverJob = scope.launch {
+            var wasActiveGuest = false
+            syncRoomController.state.collect { syncState ->
+                if (syncState.isActive && syncState.role == SyncRole.GUEST) {
+                    wasActiveGuest = true
+                    val accountUid = _state.value.uid
+                    val guestQueue = buildList {
+                        syncState.currentTrack?.let { add(it.toGuestUiTrack(accountUid)) }
+                        syncState.upcomingTracks.forEach { add(it.toGuestUiTrack(accountUid)) }
+                    }
+                    val nextIndex = if (syncState.currentTrack != null && guestQueue.isNotEmpty()) 0 else -1
+                    val nextIsPlaying = syncState.isPlaying
+                    val nextPosSec = (syncState.playbackPositionMs / 1000f).coerceAtLeast(0f)
+                    _state.update { cur ->
+                        val p = cur.player
+                        val queueUnchanged = p.queue.size == guestQueue.size &&
+                            p.queue.indices.all { i ->
+                                val existing = p.queue[i]
+                                val incoming = guestQueue[i]
+                                existing.id == incoming.id &&
+                                    existing.title == incoming.title &&
+                                    existing.artists == incoming.artists &&
+                                    existing.durationMs == incoming.durationMs &&
+                                    existing.cover == incoming.cover
+                            }
+                        val posUnchanged = kotlin.math.abs(p.positionSec - nextPosSec) < 0.20f
+                        if (queueUnchanged &&
+                            p.index == nextIndex &&
+                            p.isPlaying == nextIsPlaying &&
+                            posUnchanged &&
+                            !p.shuffle &&
+                            p.repeatMode == RepeatMode.Off &&
+                            !p.isWaveQueue &&
+                            !p.trailerMode
+                        ) {
+                            cur
+                        } else {
+                            cur.copy(
+                                player = p.copy(
+                                    queue = if (queueUnchanged) p.queue else guestQueue,
+                                    index = nextIndex,
+                                    isPlaying = nextIsPlaying,
+                                    positionSec = nextPosSec,
+                                    shuffle = false,
+                                    repeatMode = RepeatMode.Off,
+                                    isWaveQueue = false,
+                                    trailerMode = false,
+                                    sourceTitle = "",
+                                    sourceHeader = "",
+                                    sourceTarget = "",
+                                    lyrics = if (queueUnchanged && p.index == nextIndex) p.lyrics else null,
+                                    lyricsLoading = if (queueUnchanged && p.index == nextIndex) p.lyricsLoading else false,
+                                    similarTracks = if (queueUnchanged && p.index == nextIndex) p.similarTracks else emptyList(),
+                                ),
+                            )
+                        }
+                    }
+                } else if (wasActiveGuest) {
+                    wasActiveGuest = false
+                    _state.update { cur ->
+                        cur.copy(
+                            player = cur.player.copy(
+                                queue = emptyList(),
+                                index = -1,
+                                isPlaying = false,
+                                positionSec = 0f,
+                                formatLabel = "",
+                                sourceTitle = "",
+                                sourceHeader = "",
+                                sourceTarget = "",
+                                lyrics = null,
+                                lyricsLoading = false,
+                                similarTracks = emptyList(),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun SyncTrackMetadata.toGuestUiTrack(accountUid: String): Track {
+        val offlineTrack = OfflineMusicStore.trackMeta(trackId, accountUid)?.toTrack()
+        if (offlineTrack != null) {
+            return offlineTrack.copy(
+                cover = coverUrlOrLocalPath ?: offlineTrack.cover,
+                durationMs = if (offlineTrack.durationMs > 0L) offlineTrack.durationMs else durationMs,
+            )
+        }
+        return Track(
+            id = trackId,
+            title = title,
+            artists = artists,
+            durationMs = durationMs,
+            cover = coverUrlOrLocalPath,
+        )
+    }
+
     private fun onAudioStateChanged(audio: AudioPlaybackState) {
-        if (syncRoomController.isActiveGuest) return
+        if (syncRoomController.isActiveGuest) {
+            val isAudioPlaying = audio.status == PlaybackStatus.Playing
+            _state.update { cur ->
+                val nextPos = if (audio.positionSec >= 0f) audio.positionSec else cur.player.positionSec
+                val posUnchanged = kotlin.math.abs(cur.player.positionSec - nextPos) < 0.20f
+                if (cur.player.isPlaying == isAudioPlaying && posUnchanged) {
+                    cur
+                } else {
+                    cur.copy(player = cur.player.copy(isPlaying = isAudioPlaying, positionSec = nextPos))
+                }
+            }
+            return
+        }
         if (activeAudioGen != playbackGeneration) return
         if (expectedAudioInstance != 0L && audio.playbackInstanceId != expectedAudioInstance) return
         val gen = playbackGeneration
