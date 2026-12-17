@@ -581,6 +581,7 @@ class PlayerControlsTest {
         val api = YaMusicApi(HttpClient(engine))
         val fake = FakeAudioPlayer().apply { simulateFakeFlacCodec = "aac" }
         val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
+        store.setQuality(0)
 
         store.playQueue(listOf(sampleTrack("77")), 0)
         runCurrent()

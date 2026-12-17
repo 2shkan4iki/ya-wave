@@ -121,6 +121,18 @@ class AppStoreAndLandingTest {
     }
 
     @Test
+    fun defaultAudioQualityIsOptimal() {
+        val api = mockApi()
+        try {
+            assertEquals(1, PersistedSettings().audioQuality)
+            assertEquals(1, AppUiState().audioQuality)
+            assertEquals(1, api.quality)
+        } finally {
+            api.close()
+        }
+    }
+
+    @Test
     fun setQualityUpdatesReactiveUiStateAndApi() = runTest {
         val api = mockApi()
         val store = AppStore(api = api, scope = backgroundScope)

@@ -77,7 +77,7 @@ data class PersistedSettings(
     val volume: Float = 0.8f,
     val muted: Boolean = false,
     val logVolume: Boolean = false,
-    val audioQuality: Int = 0,
+    val audioQuality: Int = 1,
     val eq: AudioEqSettings = AudioEqSettings(),
     val shuffle: Boolean = false,
     val repeatMode: String = RepeatMode.Off.name,

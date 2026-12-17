@@ -197,7 +197,7 @@ class YaMusicApi(
 
     /** Audio quality: 0 = superb, 1 = optimal, 2 = data saver. */
     @Volatile
-    var quality: Int = 0
+    var quality: Int = 1
 
     /** Append newly added tracks to the end of playlists. */
     @Volatile

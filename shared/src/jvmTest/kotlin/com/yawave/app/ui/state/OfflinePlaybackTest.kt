@@ -393,7 +393,7 @@ class OfflinePlaybackTest {
             store.playQueue(listOf(uncensoredCachedTrack))
             runCurrent()
             assertEquals("https://cdn.example/yandex-${uncensoredCachedTrack.id}.mp3", player.loadedUrls.last())
-            assertEquals("MP3 HQ", store.state.value.player.formatLabel)
+            assertEquals("MP3", store.state.value.player.formatLabel)
 
             // If Yandex stream fails while online & uncensoredTracks = false, do NOT fall back to cached UNCENSORED file.
             failYandexStream = true

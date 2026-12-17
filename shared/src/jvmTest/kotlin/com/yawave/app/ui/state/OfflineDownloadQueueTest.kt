@@ -115,6 +115,8 @@ class OfflineDownloadQueueTest {
         val api = YaMusicApi(HttpClient(engine))
         val store = AppStore(api, backgroundScope)
         try {
+            assertEquals(1, api.quality)
+            store.setQuality(0)
             assertEquals(0, api.quality)
             store._state.value = store.state.value.copy(uid = "queue-quality-test")
             store.downloadTracks(tracks)
@@ -196,6 +198,7 @@ class OfflineDownloadQueueTest {
         )
         var secondStore: AppStore? = null
         try {
+            firstStore.setQuality(0)
             firstStore.downloadTracks(
                 tracks = tracks,
                 albumMeta = OfflineAlbumMeta(

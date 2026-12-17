@@ -52,11 +52,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.yawave.app.getPlatform
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.ChartTrack
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.shell.LocalIsMobileLayout
+import com.yawave.app.ui.shell.LocalMobileTopBarController
 import com.yawave.app.ui.theme.YaWaveTheme
 
 @Composable
@@ -82,6 +85,7 @@ fun TrackRow(
     val colors = YaWaveTheme.colors
     val sizes = YaWaveTheme.sizes
     val typo = YaWaveTheme.typography
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null || getPlatform().isMobile
     val interaction = remember { MutableInteractionSource() }
     val interactionHovered by interaction.collectIsHoveredAsState()
     var pointerHovered by remember(track.id) { mutableStateOf(false) }
@@ -228,7 +232,7 @@ fun TrackRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                val resolvedTitleClick = onTitleClick ?: LocalTrackMenuCallbacks.current?.onTrackTitleClick
+                val resolvedTitleClick = if (isMobile) null else (onTitleClick ?: LocalTrackMenuCallbacks.current?.onTrackTitleClick)
                 val titleInteraction = remember { MutableInteractionSource() }
                 val titleHovered by titleInteraction.collectIsHoveredAsState()
 
@@ -282,6 +286,7 @@ fun TrackRow(
 
             if (track.artists.isNotEmpty()) {
                 val artistAction = remember(track.id, track.artistList) { resolveTrackArtistClick(track) }
+                val artistClickable = !isMobile && onArtistClick != null && artistAction != ArtistClickAction.None
                 var artistPickerOpen by remember(track.id) { mutableStateOf(false) }
                 Box {
                     Text(
@@ -291,7 +296,7 @@ fun TrackRow(
                         lineHeight = typo.fontLineHeightLabelM,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = if (onArtistClick != null && artistAction != ArtistClickAction.None) {
+                        modifier = if (artistClickable) {
                             Modifier
                                 .pointerHoverIcon(PointerIcon.Hand)
                                 .clickable {
@@ -305,7 +310,7 @@ fun TrackRow(
                             Modifier
                         },
                     )
-                    if (onArtistClick != null && artistAction is ArtistClickAction.ShowPicker) {
+                    if (artistClickable && artistAction is ArtistClickAction.ShowPicker) {
                         ArtistPickerMenu(
                             artists = artistAction.artists,
                             expanded = artistPickerOpen,
