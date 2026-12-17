@@ -1,8 +1,11 @@
 package com.yawave.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -79,6 +81,7 @@ import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -140,7 +143,8 @@ fun ArtistPage(
             ((doneCount + inFlightSum) / artistTrackIdSet.size.toFloat()).coerceIn(0f, 1f)
         }
     }
-    val listState = rememberLazyListState()
+    val artistId = (state.route as? AppRoute.Artist)?.id ?: page.id.ifBlank { artist?.id.orEmpty() }
+    val listState = rememberRestorableLazyListState("artist:$artistId")
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val platformShare = com.yawave.app.ui.shell.rememberPlatformShare()
@@ -149,7 +153,7 @@ fun ArtistPage(
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
     val density = LocalDensity.current
-    val scrollThresholdPx = with(density) { 260.dp.roundToPx() }
+    val scrollThresholdPx = with(density) { (if (narrow) 260.dp else 180.dp).roundToPx() }
     val scrolledPastHeader by remember(scrollThresholdPx) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > scrollThresholdPx }
     }
@@ -223,26 +227,50 @@ fun ArtistPage(
         }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            top = if (narrow) 0.dp else 24.dp,
-            bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(if (narrow) 28.dp else 32.dp),
-    ) {
+    Column(modifier = modifier.fillMaxSize()) {
         if (!narrow) {
-            item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 NavArrows(
                     canBack = state.canBack,
                     canForward = state.canForward,
                     onBack = store::back,
                     onForward = store::forward,
-                    modifier = Modifier.padding(horizontal = 24.dp),
                 )
+                AnimatedVisibility(
+                    visible = scrolledPastHeader && artist != null,
+                    enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(150, easing = FastOutSlowInEasing)),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = artist?.name.orEmpty(),
+                        fontFamily = typo.headlineFontFamily,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = typo.fontSizeHeadlineM,
+                        lineHeight = typo.fontLineHeightHeadlineM,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(
+                top = if (narrow) 0.dp else 4.dp,
+                bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (narrow) 28.dp else 32.dp),
+        ) {
 
         if (page.loading && artist == null) {
             item {
@@ -955,6 +983,7 @@ fun ArtistPage(
                     )
                 }
             }
+        }
         }
     }
 }

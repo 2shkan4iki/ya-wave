@@ -1,8 +1,11 @@
 package com.yawave.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -79,6 +81,7 @@ import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -409,12 +412,12 @@ fun ListPage(
         }
     }
     val hasDarkHero = isLikes || page.playlist?.color != null || isDark
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState("list:${page.target}")
     val coroutineScope = rememberCoroutineScope()
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
     val density = LocalDensity.current
-    val scrollThresholdPx = with(density) { 240.dp.roundToPx() }
+    val scrollThresholdPx = with(density) { (if (narrow) 240.dp else 180.dp).roundToPx() }
     val scrolledPastHeader by remember(scrollThresholdPx) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > scrollThresholdPx }
     }
@@ -560,60 +563,108 @@ fun ListPage(
         },
     )
 
-    Box(modifier = modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (narrow) {
-                        Modifier.background(colors.backgroundColorPrimaryEnabledContent)
-                    } else {
-                        Modifier.background(
-                            Brush.verticalGradient(
-                                0.0f to headerTint,
-                                0.32f to colors.backgroundColorPrimaryEnabledContent,
-                                1.0f to colors.backgroundColorPrimaryEnabledContent,
-                            ),
-                        )
-                    },
-                ),
-            contentPadding = PaddingValues(
-                start = if (narrow) 0.dp else 24.dp,
-                end = if (narrow) 0.dp else 24.dp,
-                top = if (narrow) 0.dp else 24.dp,
-                bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+    val playFilteredAction: () -> Unit = {
+        store.playQueue(
+            tracks = filtered,
+            startIndex = 0,
+            sourceTitle = page.title,
+            sourceHeader = when {
+                isArtistFamiliar -> strings.familiarToYou
+                isArtistTracks -> strings.popularTracks
+                isAlbum -> strings.album
+                else -> strings.playlist
+            },
+            sourceTarget = page.target,
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .then(
+                if (narrow) {
+                    Modifier.background(colors.backgroundColorPrimaryEnabledContent)
+                } else {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            0.0f to headerTint,
+                            0.32f to colors.backgroundColorPrimaryEnabledContent,
+                            1.0f to colors.backgroundColorPrimaryEnabledContent,
+                        ),
+                    )
+                },
             ),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+    ) {
         if (!narrow) {
-            item {
+            val hasDarkDesktopHeaderTint = isLikes || page.playlist?.color != null
+            val pinnedTitleColor = if (!isDark && hasDarkDesktopHeaderTint) {
+                Color.White
+            } else {
+                colors.controlsColorPrimaryTextEnabledVariant
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp)
+                    .height(40.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 NavArrows(
                     canBack = state.canBack,
                     canForward = state.canForward,
                     onBack = store::back,
                     onForward = store::forward,
                 )
-                Spacer(Modifier.height(16.dp))
+                AnimatedVisibility(
+                    visible = scrolledPastHeader,
+                    enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(150, easing = FastOutSlowInEasing)),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = page.title.ifEmpty { strings.trackListFallback },
+                            fontFamily = typo.headlineFontFamily,
+                            color = pinnedTitleColor,
+                            fontSize = typo.fontSizeHeadlineM,
+                            lineHeight = typo.fontLineHeightHeadlineM,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        CompositionLocalProvider(LocalYaWaveTheme provides buttonTheme) {
+                            YaPillButton(
+                                text = strings.listen,
+                                icon = YaIconId.PlaySmall,
+                                primary = true,
+                                enabled = filtered.isNotEmpty(),
+                                onClick = playFilteredAction,
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        // Header
-        item(key = "list_header") {
-            val playFilteredAction: () -> Unit = {
-                store.playQueue(
-                    tracks = filtered,
-                    startIndex = 0,
-                    sourceTitle = page.title,
-                    sourceHeader = when {
-                        isArtistFamiliar -> strings.familiarToYou
-                        isArtistTracks -> strings.popularTracks
-                        isAlbum -> strings.album
-                        else -> strings.playlist
-                    },
-                    sourceTarget = page.target,
-                )
-            }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = if (narrow) 0.dp else 24.dp,
+                    end = if (narrow) 0.dp else 24.dp,
+                    top = if (narrow) 0.dp else 4.dp,
+                    bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+            // Header
+            item(key = "list_header") {
 
             if (narrow) {
                 val heroTitleColor = if (hasDarkHero) Color.White else colors.controlsColorPrimaryTextEnabledVariant
@@ -1289,6 +1340,7 @@ fun ListPage(
             startAfterItemKey = if (!narrow && page.tracks.size > 5) "list_filter_bar" else "list_header",
             modifier = Modifier.align(Alignment.CenterEnd),
         )
+        }
     }
 }
 

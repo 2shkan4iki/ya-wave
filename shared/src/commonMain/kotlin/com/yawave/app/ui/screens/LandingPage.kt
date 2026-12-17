@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,6 +68,7 @@ import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.theme.YaWaveTheme
@@ -87,7 +87,7 @@ fun LandingPage(
     val colors = YaWaveTheme.colors
     val page = state.landings[skeletonId]
     val skeleton = page?.skeleton
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState("landing:$skeletonId")
     val scope = rememberCoroutineScope()
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
@@ -110,7 +110,7 @@ fun LandingPage(
     }
     val showStickyTabs by remember(hasMultipleTabs) {
         derivedStateOf {
-            hasMultipleTabs && (listState.firstVisibleItemIndex >= 2 || (listState.firstVisibleItemIndex == 1 && listState.firstVisibleItemScrollOffset > 36))
+            hasMultipleTabs && (listState.firstVisibleItemIndex >= 1 || (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 36))
         }
     }
     val showTopScrollScrim by remember(hasMultipleTabs) {
@@ -119,29 +119,31 @@ fun LandingPage(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                top = if (narrow) topOverlay + 12.dp else 24.dp,
-                bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(28.dp),
-        ) {
-            if (!narrow) {
-                item(key = "${skeletonId}_header") {
-                    NavArrows(
-                        canBack = state.canBack,
-                        canForward = state.canForward,
-                        onBack = store::back,
-                        onForward = store::forward,
-                        title = sectionTitle,
-                        showBack = state.canBack,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                    )
-                }
-            }
+    Column(modifier = modifier.fillMaxSize()) {
+        if (!narrow) {
+            NavArrows(
+                canBack = state.canBack,
+                canForward = state.canForward,
+                onBack = store::back,
+                onForward = store::forward,
+                title = sectionTitle,
+                showBack = state.canBack,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
+            )
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = if (narrow) topOverlay + 12.dp else 8.dp,
+                    bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(28.dp),
+            ) {
 
             if (page == null || (page.loading && skeleton == null)) {
                 item(key = "${skeletonId}_loading") {
@@ -278,7 +280,7 @@ fun LandingPage(
         }
 
         if (skeleton != null && hasMultipleTabs) {
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = showTopScrollScrim,
                 enter = fadeIn(),
                 exit = fadeOut(),
@@ -289,7 +291,7 @@ fun LandingPage(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (narrow) topOverlay + 64.dp else 92.dp)
+                        .height(if (narrow) topOverlay + 64.dp else 60.dp)
                         .background(
                             Brush.verticalGradient(
                                 0.0f to Color.Black.copy(alpha = 0.90f),
@@ -300,7 +302,7 @@ fun LandingPage(
                         ),
                 )
             }
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = showStickyTabs,
                 enter = fadeIn(),
                 exit = fadeOut(),
@@ -308,7 +310,7 @@ fun LandingPage(
                     .align(Alignment.TopStart)
                     .padding(
                         start = if (narrow) 16.dp else 24.dp,
-                        top = if (narrow) topOverlay + 6.dp else 14.dp,
+                        top = if (narrow) topOverlay + 6.dp else 8.dp,
                     ),
             ) {
                 StickyCompactTabs(
@@ -320,6 +322,7 @@ fun LandingPage(
                     },
                 )
             }
+        }
         }
     }
 }

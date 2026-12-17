@@ -50,6 +50,8 @@ import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.rememberRestorableLazyGridState
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
@@ -114,7 +116,9 @@ fun MyArtistsPage(
                 val split = remember(topArtists, page.artists) {
                     splitMobileMyArtists(topArtists = topArtists, likedArtists = page.artists)
                 }
+                val listState = rememberRestorableLazyListState("my_artists_mobile")
                 LazyColumn(
+                    state = listState,
                     modifier = modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         top = topOverlay + 12.dp,
@@ -307,8 +311,11 @@ fun MyArtistsPage(
             page.artists.isEmpty() && topArtists.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(strings.noFavoriteArtists, color = colors.controlsColorPrimaryTextEnabled)
             }
-            else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = if (narrow) 156.dp else 190.dp),
+            else -> {
+                val gridState = rememberRestorableLazyGridState("my_artists_desktop")
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Adaptive(minSize = if (narrow) 156.dp else 190.dp),
                 contentPadding = PaddingValues(bottom = if (narrow) bottomOverlay + 24.dp else 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (narrow) 12.dp else 20.dp),
                 verticalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 20.dp),
@@ -350,12 +357,11 @@ fun MyArtistsPage(
                                     round = true,
                                     requestPx = 300,
                                 )
-                                if (topHovered) {
-                                    ArtistAvatarHoverOverlay(
-                                        size = 186.dp,
-                                        onPlay = { store.playArtist(top.artist.id, top.artist.name) },
-                                    )
-                                }
+                                ArtistAvatarHoverOverlay(
+                                    size = 186.dp,
+                                    visible = topHovered,
+                                    onPlay = { store.playArtist(top.artist.id, top.artist.name) },
+                                )
                             }
                             Spacer(Modifier.height(8.dp))
                             Row(
@@ -406,6 +412,7 @@ fun MyArtistsPage(
                         onPlay = { store.playArtist(artist.id, artist.name) },
                     )
                 }
+            }
             }
         }
     }

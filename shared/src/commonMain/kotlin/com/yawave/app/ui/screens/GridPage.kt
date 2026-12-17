@@ -25,6 +25,8 @@ import com.yawave.app.ui.components.isNonMusicAlbumCard
 import com.yawave.app.ui.components.resolvePlaylistAuthor
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.rememberRestorableLazyGridState
+import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 
@@ -39,6 +41,8 @@ fun GridPage(
 ) {
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
+    val gridTarget = (state.route as? AppRoute.Grid)?.target?.takeIf { it.isNotBlank() } ?: title
+    val gridState = rememberRestorableLazyGridState("grid:$gridTarget")
 
     Column(
         modifier = modifier
@@ -63,6 +67,7 @@ fun GridPage(
             Spacer(Modifier.height(20.dp))
         }
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Adaptive(minSize = if (narrow) 156.dp else 204.dp),
             contentPadding = PaddingValues(bottom = if (narrow) bottomOverlay + 24.dp else 0.dp),
             horizontalArrangement = Arrangement.spacedBy(if (narrow) 12.dp else 24.dp),

@@ -51,6 +51,7 @@ import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -73,6 +74,10 @@ fun MobileArtistFamiliarScreen(
     val bottomOverlay = LocalMobileBottomOverlayPadding.current
 
     var selectedTab by rememberSaveable(fam.artistId) { mutableStateOf(0) }
+    val artistId = (state.route as? AppRoute.ArtistFamiliar)?.artistId ?: fam.artistId
+    val listState = rememberRestorableLazyListState(
+        if (selectedTab == 0) "artist_familiar:$artistId" else "artist_familiar:$artistId:wave",
+    )
 
     RegisterMobileTopBar(
         enabled = true,
@@ -166,6 +171,7 @@ fun MobileArtistFamiliarScreen(
                     }
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             top = 4.dp,
@@ -265,6 +271,7 @@ fun MobileArtistFamiliarScreen(
                     }
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             top = 4.dp,

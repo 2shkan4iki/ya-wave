@@ -79,6 +79,7 @@ import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -139,7 +140,7 @@ private fun MobileOfflineHubScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableStateOf(OfflineTrackFilter.Mine) }
 
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState("offline_hub")
     val scrolledPastHeader by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36
@@ -223,56 +224,59 @@ private fun MobileOfflineHubScreen(
         }
     }
 
-    LazyColumn(
-        state = listState,
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundColorPrimaryEnabledContent),
-        contentPadding = PaddingValues(
-            top = if (narrow) topOverlay else 18.dp,
-            bottom = if (narrow) bottomOverlay + 16.dp else 24.dp,
-        ),
     ) {
-        item(key = "hub_header") {
-            if (narrow) {
-                Text(
-                    text = strings.offlineHubTitle,
-                    fontFamily = typo.headlineFontFamily,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = hPad)
-                        .padding(top = 4.dp, bottom = 14.dp),
-                )
-            } else {
-                DesktopOfflineHeader(
-                    title = strings.offlineHubTitle,
-                    state = state,
-                    store = store,
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    modifier = Modifier
-                        .padding(horizontal = hPad)
-                        .padding(bottom = 18.dp),
-                    trailingAction = if (state.downloadedTracks.isNotEmpty()) {
-                        {
-                            YaPillButton(
-                                text = strings.offlineClearAll,
-                                icon = YaIconId.BucketSmall,
-                                onClick = store::clearOfflineDownloads,
-                                height = 38.dp,
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                )
-            }
+        if (!narrow) {
+            DesktopOfflineHeader(
+                title = strings.offlineHubTitle,
+                state = state,
+                store = store,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
+                trailingAction = if (state.downloadedTracks.isNotEmpty()) {
+                    {
+                        YaPillButton(
+                            text = strings.offlineClearAll,
+                            icon = YaIconId.BucketSmall,
+                            onClick = store::clearOfflineDownloads,
+                            height = 38.dp,
+                        )
+                    }
+                } else {
+                    null
+                },
+            )
         }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(
+                top = if (narrow) topOverlay else 4.dp,
+                bottom = if (narrow) bottomOverlay + 16.dp else 24.dp,
+            ),
+        ) {
+            if (narrow) {
+                item(key = "hub_header") {
+                    Text(
+                        text = strings.offlineHubTitle,
+                        fontFamily = typo.headlineFontFamily,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad)
+                            .padding(top = 4.dp, bottom = 14.dp),
+                    )
+                }
+            }
 
         if (isSearching) {
             if (matchingTracks.isEmpty() && matchingPlaylists.isEmpty() && matchingAlbums.isEmpty() && matchingArtists.isEmpty()) {
@@ -487,6 +491,7 @@ private fun MobileOfflineHubScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -653,7 +658,7 @@ private fun MobileOfflineTracksScreen(
     var selectedFilter by rememberSaveable { mutableStateOf(OfflineTrackFilter.Mine) }
     var selectedSort by rememberSaveable { mutableStateOf(OfflineSortOption.Recent) }
 
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState("offline_tracks")
     val coroutineScope = rememberCoroutineScope()
     val isScrolled by remember {
         derivedStateOf {
@@ -715,55 +720,55 @@ private fun MobileOfflineTracksScreen(
         sorted.map(OfflineTrackMeta::toTrack)
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.backgroundColorPrimaryEnabledContent),
-            contentPadding = PaddingValues(
-                top = if (narrow) topOverlay + 8.dp else 18.dp,
-                bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
-            ),
-        ) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.backgroundColorPrimaryEnabledContent),
+    ) {
         if (!narrow) {
-            item(key = "tracks_header") {
-                DesktopOfflineHeader(
-                    title = strings.offlineTracksTitle,
-                    state = state,
-                    store = store,
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    modifier = Modifier
-                        .padding(horizontal = hPad)
-                        .padding(bottom = 14.dp),
-                    trailingAction = {
-                        OfflineSortButton(
-                            selectedSort = selectedSort,
-                            options = listOf(
-                                OfflineSortOption.Recent,
-                                OfflineSortOption.ByArtist,
-                                OfflineSortOption.Alphabetical,
-                            ),
-                            onSelectSort = { selectedSort = it },
-                            iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
-                            buttonBg = colors.controlsColorSecondaryDefaultEnabled,
-                        )
-                    },
-                )
-            }
+            DesktopOfflineHeader(
+                title = strings.offlineTracksTitle,
+                state = state,
+                store = store,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 12.dp),
+                trailingAction = {
+                    OfflineSortButton(
+                        selectedSort = selectedSort,
+                        options = listOf(
+                            OfflineSortOption.Recent,
+                            OfflineSortOption.ByArtist,
+                            OfflineSortOption.Alphabetical,
+                        ),
+                        onSelectSort = { selectedSort = it },
+                        iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
+                        buttonBg = colors.controlsColorSecondaryDefaultEnabled,
+                    )
+                },
+            )
+        } else {
+            Spacer(Modifier.height(topOverlay + 8.dp))
         }
 
-        item(key = "tracks_filter_chips") {
-            OfflineFilterChipsRow(
-                selected = selectedFilter,
-                onSelect = { selectedFilter = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = hPad)
-                    .padding(bottom = 12.dp),
-            )
-        }
+        OfflineFilterChipsRow(
+            selected = selectedFilter,
+            onSelect = { selectedFilter = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = hPad)
+                .padding(bottom = 12.dp),
+        )
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = 4.dp,
+                    bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
+                ),
+            ) {
 
         if (displayedTracks.isEmpty()) {
             item(key = "tracks_empty") {
@@ -807,11 +812,11 @@ private fun MobileOfflineTracksScreen(
 
         LazyColumnScrollbar(
             listState = listState,
-            topPadding = if (narrow) topOverlay + 6.dp else 8.dp,
+            topPadding = 6.dp,
             bottomPadding = if (narrow) bottomOverlay + 6.dp else 8.dp,
-            startAfterItemKey = "tracks_filter_chips",
             modifier = Modifier.align(Alignment.CenterEnd),
         )
+        }
     }
 }
 
@@ -869,51 +874,54 @@ private fun MobileOfflinePlaylistsScreen(
         }
     }
 
-    LazyColumn(
+    val listState = rememberRestorableLazyListState("offline_playlists")
+
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundColorPrimaryEnabledContent),
-        contentPadding = PaddingValues(
-            top = if (narrow) topOverlay + 8.dp else 18.dp,
-            bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
-        ),
     ) {
         if (!narrow) {
-            item(key = "playlists_header") {
-                DesktopOfflineHeader(
-                    title = strings.offlinePlaylistsTitle,
-                    state = state,
-                    store = store,
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    modifier = Modifier
-                        .padding(horizontal = hPad)
-                        .padding(bottom = 14.dp),
-                    trailingAction = {
-                        OfflineSortButton(
-                            selectedSort = selectedSort,
-                            options = listOf(OfflineSortOption.Recent, OfflineSortOption.Alphabetical),
-                            onSelectSort = { selectedSort = it },
-                            iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
-                            buttonBg = colors.controlsColorSecondaryDefaultEnabled,
-                        )
-                    },
-                )
-            }
+            DesktopOfflineHeader(
+                title = strings.offlinePlaylistsTitle,
+                state = state,
+                store = store,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 12.dp),
+                trailingAction = {
+                    OfflineSortButton(
+                        selectedSort = selectedSort,
+                        options = listOf(OfflineSortOption.Recent, OfflineSortOption.Alphabetical),
+                        onSelectSort = { selectedSort = it },
+                        iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
+                        buttonBg = colors.controlsColorSecondaryDefaultEnabled,
+                    )
+                },
+            )
+        } else {
+            Spacer(Modifier.height(topOverlay + 8.dp))
         }
 
-        item(key = "playlists_tabs") {
-            OfflineTwoPillTabs(
-                leftLabel = strings.offlinePlaylistTabCollected,
-                rightLabel = strings.offlinePlaylistTabLiked,
-                selectedIndex = selectedTab,
-                onSelect = { selectedTab = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = hPad)
-                    .padding(bottom = 12.dp),
-            )
-        }
+        OfflineTwoPillTabs(
+            leftLabel = strings.offlinePlaylistTabCollected,
+            rightLabel = strings.offlinePlaylistTabLiked,
+            selectedIndex = selectedTab,
+            onSelect = { selectedTab = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = hPad)
+                .padding(bottom = 12.dp),
+        )
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(
+                top = 4.dp,
+                bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
+            ),
+        ) {
 
         if (displayedPlaylists.isEmpty()) {
             item(key = "playlists_empty") {
@@ -944,6 +952,7 @@ private fun MobileOfflinePlaylistsScreen(
                 )
             }
         }
+        }
     }
 }
 
@@ -964,7 +973,7 @@ private fun MobileOfflineAlbumsScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedSort by rememberSaveable { mutableStateOf(OfflineSortOption.Recent) }
 
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState("offline_albums")
     val scrolledPastHeader by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36
@@ -1017,57 +1026,60 @@ private fun MobileOfflineAlbumsScreen(
         }
     }
 
-    LazyColumn(
-        state = listState,
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundColorPrimaryEnabledContent),
-        contentPadding = PaddingValues(
-            top = if (narrow) topOverlay else 18.dp,
-            bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
-        ),
     ) {
-        item(key = "albums_header") {
-            if (narrow) {
-                Text(
-                    text = strings.offlineAlbumsTitle,
-                    fontFamily = typo.headlineFontFamily,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = hPad)
-                        .padding(top = 4.dp, bottom = 12.dp),
-                )
-            } else {
-                DesktopOfflineHeader(
-                    title = strings.offlineAlbumsTitle,
-                    state = state,
-                    store = store,
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    modifier = Modifier
-                        .padding(horizontal = hPad)
-                        .padding(bottom = 14.dp),
-                    trailingAction = {
-                        OfflineSortButton(
-                            selectedSort = selectedSort,
-                            options = listOf(
-                                OfflineSortOption.Recent,
-                                OfflineSortOption.ByArtist,
-                                OfflineSortOption.Alphabetical,
-                            ),
-                            onSelectSort = { selectedSort = it },
-                            iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
-                            buttonBg = colors.controlsColorSecondaryDefaultEnabled,
-                        )
-                    },
-                )
-            }
+        if (!narrow) {
+            DesktopOfflineHeader(
+                title = strings.offlineAlbumsTitle,
+                state = state,
+                store = store,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
+                trailingAction = {
+                    OfflineSortButton(
+                        selectedSort = selectedSort,
+                        options = listOf(
+                            OfflineSortOption.Recent,
+                            OfflineSortOption.ByArtist,
+                            OfflineSortOption.Alphabetical,
+                        ),
+                        onSelectSort = { selectedSort = it },
+                        iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
+                        buttonBg = colors.controlsColorSecondaryDefaultEnabled,
+                    )
+                },
+            )
         }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(
+                top = if (narrow) topOverlay else 4.dp,
+                bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
+            ),
+        ) {
+            if (narrow) {
+                item(key = "albums_header") {
+                    Text(
+                        text = strings.offlineAlbumsTitle,
+                        fontFamily = typo.headlineFontFamily,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad)
+                            .padding(top = 4.dp, bottom = 12.dp),
+                    )
+                }
+            }
 
         if (displayedAlbums.isEmpty()) {
             item(key = "albums_empty") {
@@ -1092,6 +1104,7 @@ private fun MobileOfflineAlbumsScreen(
                     horizontalPadding = hPad,
                 )
             }
+        }
         }
     }
 }
@@ -1147,38 +1160,41 @@ private fun MobileOfflineArtistsScreen(
         }
     }
 
-    LazyColumn(
+    val listState = rememberRestorableLazyListState("offline_artists")
+
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundColorPrimaryEnabledContent),
-        contentPadding = PaddingValues(
-            top = if (narrow) topOverlay + 8.dp else 18.dp,
-            bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
-        ),
     ) {
         if (!narrow) {
-            item(key = "artists_header") {
-                DesktopOfflineHeader(
-                    title = strings.offlineArtistsTitle,
-                    state = state,
-                    store = store,
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    modifier = Modifier
-                        .padding(horizontal = hPad)
-                        .padding(bottom = 14.dp),
-                    trailingAction = {
-                        OfflineSortButton(
-                            selectedSort = selectedSort,
-                            options = listOf(OfflineSortOption.Recent, OfflineSortOption.Alphabetical),
-                            onSelectSort = { selectedSort = it },
-                            iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
-                            buttonBg = colors.controlsColorSecondaryDefaultEnabled,
-                        )
-                    },
-                )
-            }
+            DesktopOfflineHeader(
+                title = strings.offlineArtistsTitle,
+                state = state,
+                store = store,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                modifier = Modifier.padding(start = hPad, end = hPad, top = 18.dp, bottom = 14.dp),
+                trailingAction = {
+                    OfflineSortButton(
+                        selectedSort = selectedSort,
+                        options = listOf(OfflineSortOption.Recent, OfflineSortOption.Alphabetical),
+                        onSelectSort = { selectedSort = it },
+                        iconTint = colors.controlsColorSecondaryOnDefaultEnabled,
+                        buttonBg = colors.controlsColorSecondaryDefaultEnabled,
+                    )
+                },
+            )
         }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(
+                top = if (narrow) topOverlay + 8.dp else 4.dp,
+                bottom = if (narrow) bottomOverlay + 20.dp else 24.dp,
+            ),
+        ) {
 
         if (displayedArtists.isEmpty()) {
             item(key = "artists_empty") {
@@ -1207,6 +1223,7 @@ private fun MobileOfflineArtistsScreen(
                     horizontalPadding = hPad,
                 )
             }
+        }
         }
     }
 }

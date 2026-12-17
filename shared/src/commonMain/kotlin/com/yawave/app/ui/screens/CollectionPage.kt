@@ -58,6 +58,7 @@ import com.yawave.app.ui.components.resolvePlaylistAuthor
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -86,30 +87,29 @@ fun CollectionPage(
     val typo = YaWaveTheme.typography
     val col = state.collection
     val data = col.data
-    val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
-    val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
+    val listState = rememberRestorableLazyListState("collection")
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            top = if (narrow) topOverlay + 12.dp else 24.dp,
-            bottom = if (narrow) bottomOverlay + 24.dp else 24.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(32.dp),
-    ) {
-        if (!narrow) {
-            item {
-                NavArrows(
-                    canBack = state.canBack,
-                    canForward = state.canForward,
-                    onBack = store::back,
-                    onForward = store::forward,
-                    title = strings.navCollection,
-                    showBack = true,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                )
-            }
-        }
+    Column(modifier = modifier.fillMaxSize()) {
+        NavArrows(
+            canBack = state.canBack,
+            canForward = state.canForward,
+            onBack = store::back,
+            onForward = store::forward,
+            title = strings.navCollection,
+            showBack = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
+        )
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(
+                top = 8.dp,
+                bottom = 24.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(32.dp),
+        ) {
 
         if (col.loading && data == null) {
             item {
@@ -745,6 +745,7 @@ fun CollectionPage(
                 }
             }
         }
+        }
     }
 }
 
@@ -799,12 +800,11 @@ internal fun FavoriteArtistsShelf(
                     round = true,
                     requestPx = 300,
                 )
-                if (artistHovered) {
-                    ArtistAvatarHoverOverlay(
-                        size = 191.dp,
-                        onPlay = { store.playArtist(top.artist.id, top.artist.name) },
-                    )
-                }
+                ArtistAvatarHoverOverlay(
+                    size = 191.dp,
+                    visible = artistHovered,
+                    onPlay = { store.playArtist(top.artist.id, top.artist.name) },
+                )
             }
             Spacer(Modifier.height(8.dp))
             Row(

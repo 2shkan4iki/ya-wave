@@ -40,6 +40,7 @@ import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -157,8 +158,10 @@ fun MobileCollectionContent(
 
     val likesPreview = data?.likesPreview.orEmpty().take(12)
     val likesCoverUrl = state.resolvedLikesCover ?: data?.likesCover?.takeIf { it.isNotBlank() }
+    val listState = rememberRestorableLazyListState("mobile_collection")
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = topOverlay + 8.dp, bottom = bottomOverlay + 20.dp),
     ) {

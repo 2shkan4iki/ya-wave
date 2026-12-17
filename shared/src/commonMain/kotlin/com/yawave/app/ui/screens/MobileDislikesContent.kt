@@ -47,6 +47,7 @@ import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -67,6 +68,7 @@ fun MobileDislikesContent(
     val bottomOverlay = LocalMobileBottomOverlayPadding.current
 
     var selectedTab by rememberSaveable { mutableStateOf(0) }
+    val listState = rememberRestorableLazyListState("dislikes:$selectedTab")
     val q = page.filterQuery.trim().lowercase()
     val filteredTracks = if (q.isEmpty()) page.tracks else page.tracks.filter { it.matches(q) }
 
@@ -157,6 +159,7 @@ fun MobileDislikesContent(
                     )
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         contentPadding = PaddingValues(
                             top = 4.dp,
@@ -218,6 +221,7 @@ fun MobileDislikesContent(
                     )
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         contentPadding = PaddingValues(
                             top = 4.dp,

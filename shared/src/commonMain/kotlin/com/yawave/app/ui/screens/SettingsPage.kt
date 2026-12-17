@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -83,6 +82,7 @@ import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.rememberRestorableScrollState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppIconVariant
 import com.yawave.app.ui.state.AppRoute
@@ -932,20 +932,14 @@ private fun SettingsPageScaffold(
     val typo = YaWaveTheme.typography
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
+    val scrollState = rememberRestorableScrollState("settings:$title")
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(
-                start = if (narrow) 16.dp else 24.dp,
-                top = if (narrow) topOverlay + 12.dp else 24.dp,
-                end = if (narrow) 16.dp else 24.dp,
-                bottom = if (narrow) bottomOverlay + 32.dp else 40.dp,
-            ),
-    ) {
+    Column(modifier = modifier.fillMaxSize()) {
         if (!narrow) {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 24.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -968,17 +962,28 @@ private fun SettingsPageScaffold(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-
-            Spacer(Modifier.height(56.dp))
         }
 
         Column(
             modifier = Modifier
-                .then(if (narrow) Modifier else Modifier.widthIn(max = maxContentWidth))
-                .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(36.dp),
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(scrollState)
+                .padding(
+                    start = if (narrow) 16.dp else 24.dp,
+                    top = if (narrow) topOverlay + 12.dp else 24.dp,
+                    end = if (narrow) 16.dp else 24.dp,
+                    bottom = if (narrow) bottomOverlay + 32.dp else 40.dp,
+                ),
         ) {
-            content()
+            Column(
+                modifier = Modifier
+                    .then(if (narrow) Modifier else Modifier.widthIn(max = maxContentWidth))
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(36.dp),
+            ) {
+                content()
+            }
         }
     }
 }

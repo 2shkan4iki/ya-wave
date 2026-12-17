@@ -23,6 +23,7 @@ import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -81,7 +82,9 @@ fun HistoryPage(
         Spacer(Modifier.height(14.dp))
 
         val day = hist.days[dayIdx]
+        val listState = rememberRestorableLazyListState("history:$dayIdx")
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(
                 start = if (narrow) 16.dp else 24.dp,

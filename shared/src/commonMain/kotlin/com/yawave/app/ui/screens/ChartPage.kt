@@ -2,9 +2,9 @@ package com.yawave.app.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -13,8 +13,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -26,6 +24,7 @@ import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -45,43 +44,51 @@ fun ChartPage(
     val allTracks = chart.tracks.map { it.track }
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
+    val listState = rememberRestorableLazyListState("chart")
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = if (narrow) 16.dp else 24.dp,
-            end = if (narrow) 16.dp else 24.dp,
-            top = if (narrow) topOverlay + 12.dp else 20.dp,
-            bottom = if (narrow) bottomOverlay + 24.dp else 20.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (narrow) Arrangement.Start else Arrangement.SpaceBetween,
-            ) {
-                if (!narrow) {
-                    NavArrows(
-                        canBack = state.canBack,
-                        canForward = state.canForward,
-                        onBack = store::back,
-                        onForward = store::forward,
-                        title = strings.chart,
-                        showBack = true,
-                    )
-                }
-                YaPillButton(
-                    text = strings.listen,
-                    icon = YaIconId.PlaySmall,
-                    primary = true,
-                    enabled = allTracks.isNotEmpty(),
-                    onClick = { store.playQueue(allTracks, 0, strings.chart) },
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = if (narrow) 16.dp else 24.dp,
+                    end = if (narrow) 16.dp else 24.dp,
+                    top = if (narrow) topOverlay + 12.dp else 20.dp,
+                    bottom = 12.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (narrow) Arrangement.Start else Arrangement.SpaceBetween,
+        ) {
+            if (!narrow) {
+                NavArrows(
+                    canBack = state.canBack,
+                    canForward = state.canForward,
+                    onBack = store::back,
+                    onForward = store::forward,
+                    title = strings.chart,
+                    showBack = true,
                 )
             }
-            Spacer(Modifier.height(16.dp))
+            YaPillButton(
+                text = strings.listen,
+                icon = YaIconId.PlaySmall,
+                primary = true,
+                enabled = allTracks.isNotEmpty(),
+                onClick = { store.playQueue(allTracks, 0, strings.chart) },
+            )
         }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(
+                start = if (narrow) 16.dp else 24.dp,
+                end = if (narrow) 16.dp else 24.dp,
+                top = 4.dp,
+                bottom = if (narrow) bottomOverlay + 24.dp else 20.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
 
         if (chart.loading) {
             item {
@@ -114,6 +121,7 @@ fun ChartPage(
                     onArtistClick = { store.navigate(AppRoute.Artist(it)) },
                 )
             }
+        }
         }
     }
 }

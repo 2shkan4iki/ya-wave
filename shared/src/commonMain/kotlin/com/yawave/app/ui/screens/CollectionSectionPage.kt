@@ -31,6 +31,7 @@ import com.yawave.app.ui.components.resolvePlaylistAuthor
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.rememberRestorableLazyGridState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
@@ -113,7 +114,9 @@ fun CollectionSectionPage(
                 )
             }
         } else {
+            val gridState = rememberRestorableLazyGridState("collection_section:${section.block}")
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Adaptive(minSize = if (narrow) 156.dp else 186.dp),
                 contentPadding = PaddingValues(bottom = if (narrow) bottomOverlay + 24.dp else 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (narrow) 12.dp else 20.dp),

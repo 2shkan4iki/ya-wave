@@ -66,7 +66,10 @@ import com.yawave.app.ui.screens.SettingsPage
 import com.yawave.app.ui.screens.WavePage
 import com.yawave.app.ui.shell.AppRouteTransition
 import com.yawave.app.ui.shell.AppShell
+import com.yawave.app.ui.shell.LocalRouteScrollReadOnly
+import com.yawave.app.ui.shell.LocalRouteScrollRegistry
 import com.yawave.app.ui.shell.LocalWindowControlsHeight
+import com.yawave.app.ui.shell.RouteScrollRegistry
 import com.yawave.app.ui.shell.SplashScreenHost
 import com.yawave.app.ui.shell.WINDOW_CONTROLS_HEIGHT
 import com.yawave.app.ui.state.AppRoute
@@ -550,9 +553,12 @@ fun App(
                         )
                     }
 
+                    val scrollRegistry = remember { RouteScrollRegistry() }
+
                     CompositionLocalProvider(
                         LocalStrings provides strings,
                         LocalSloplessAiTrackIds provides if (uiState.sloplessEnabled) uiState.sloplessAiTrackIds else emptySet(),
+                        LocalRouteScrollRegistry provides scrollRegistry,
                     ) {
                     YaWaveTheme(
                         dark = effectiveDark,
@@ -583,13 +589,15 @@ fun App(
                                 },
                                 previousPageContent = uiState.previousRoute?.let { prev ->
                                     {
-                                        RenderRoute(
-                                            route = prev,
-                                            uiState = uiState.stateForRoute(prev),
-                                            appStore = appStore,
-                                            onLogout = handleLogout,
-                                            narrow = true,
-                                        )
+                                        CompositionLocalProvider(LocalRouteScrollReadOnly provides true) {
+                                            RenderRoute(
+                                                route = prev,
+                                                uiState = uiState.stateForRoute(prev),
+                                                appStore = appStore,
+                                                onLogout = handleLogout,
+                                                narrow = true,
+                                            )
+                                        }
                                     }
                                 },
                                 modalOverlay = { modal, logout ->
