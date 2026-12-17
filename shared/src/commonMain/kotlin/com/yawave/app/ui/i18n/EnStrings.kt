@@ -792,6 +792,9 @@ object EnStrings : AppStrings {
     override val offlineDownloading: String = "Downloading..."
     override val offlineRemoveTrack: String = "Remove from offline"
     override val offlineDownloadAll: String = "Download"
+    override val downloadArtist: String = "Download artist"
+    override val removeArtistFromDownloads: String = "Remove from downloads"
+    override val artistDownloadStarted: String = "Downloading artist..."
     override val offlineStopDownload: String = "Stop"
     override val offlineDownloadStoppedToast: String = "Download stopped"
     override val offlineDownloaded: String = "Downloaded"
@@ -826,6 +829,12 @@ object EnStrings : AppStrings {
     override fun tracksCountFormatted(count: Int): String {
         val grouped = formatGroupedInt(count, ',')
         val word = if (kotlin.math.abs(count) == 1) "track" else "tracks"
+        return "$grouped $word"
+    }
+
+    override fun albumsCountFormatted(count: Int): String {
+        val grouped = formatGroupedInt(count, ',')
+        val word = if (kotlin.math.abs(count) == 1) "album" else "albums"
         return "$grouped $word"
     }
 

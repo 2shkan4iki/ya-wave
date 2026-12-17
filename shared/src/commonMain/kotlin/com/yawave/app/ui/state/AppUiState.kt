@@ -5,6 +5,7 @@ import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.AutoDjTransitionPlan
 import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.network.OfflineAlbumMeta
+import com.yawave.app.network.OfflineArtistMeta
 import com.yawave.app.network.OfflineArtistSummary
 import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
@@ -333,6 +334,8 @@ data class AppUiState(
     val downloadedPlaylists: List<OfflinePlaylistMeta> = emptyList(),
     val downloadedAlbums: List<OfflineAlbumMeta> = emptyList(),
     val downloadedArtists: List<OfflineArtistSummary> = emptyList(),
+    val downloadedArtistMetas: List<OfflineArtistMeta> = emptyList(),
+    val downloadingArtistIds: Set<String> = emptySet(),
     val downloadingTrackIds: Set<String> = emptySet(),
     val queuedDownloadTrackIds: Set<String> = emptySet(),
     val downloadProgressByTrackId: Map<String, Float> = emptyMap(),

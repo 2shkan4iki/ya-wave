@@ -1526,6 +1526,13 @@ private fun OfflineArtistRow(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val resolvedCover = rememberResolvedArtistCover(artist)
+    val subtitleText = remember(artist.trackIds.size, artist.albumCount, strings) {
+        if (artist.albumCount > 0) {
+            "${strings.tracksCountFormatted(artist.trackIds.size)} · ${strings.albumsCountFormatted(artist.albumCount)}"
+        } else {
+            strings.tracksCountFormatted(artist.trackIds.size)
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1552,7 +1559,7 @@ private fun OfflineArtistRow(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = strings.tracksCountFormatted(artist.trackIds.size),
+                text = subtitleText,
                 color = colors.controlsColorPrimaryTextEnabled,
                 fontSize = 14.sp,
                 maxLines = 1,

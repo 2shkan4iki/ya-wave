@@ -456,6 +456,11 @@ fun MobileListEntityMenuSheetContent(
 fun MobileArtistMenuSheetContent(
     artist: ArtistFull,
     isDisliked: Boolean,
+    isDownloaded: Boolean = false,
+    isDownloading: Boolean = false,
+    onDownload: (() -> Unit)? = null,
+    onCancelDownload: (() -> Unit)? = null,
+    onRemoveDownload: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onStartWave: () -> Unit,
     onShare: () -> Unit,
@@ -612,6 +617,34 @@ fun MobileArtistMenuSheetContent(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (isDownloading && onCancelDownload != null) {
+                YaDropdownMenuItem(
+                    text = strings.offlineStopDownload,
+                    icon = YaIconId.CloseSmall,
+                    onClick = {
+                        onCancelDownload()
+                        onDismiss()
+                    },
+                )
+            } else if (isDownloaded && onRemoveDownload != null) {
+                YaDropdownMenuItem(
+                    text = strings.removeArtistFromDownloads,
+                    icon = YaIconId.BucketSmall,
+                    onClick = {
+                        onRemoveDownload()
+                        onDismiss()
+                    },
+                )
+            } else if (onDownload != null) {
+                YaDropdownMenuItem(
+                    text = strings.downloadArtist,
+                    icon = YaIconId.DownloadSmall,
+                    onClick = {
+                        onDownload()
+                        onDismiss()
+                    },
+                )
+            }
             YaDropdownMenuItem(
                 text = strings.aboutArtist,
                 icon = YaIconId.Info,

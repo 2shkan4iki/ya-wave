@@ -666,6 +666,9 @@ interface AppStrings {
     val offlineDownloading: String
     val offlineRemoveTrack: String
     val offlineDownloadAll: String
+    val downloadArtist: String
+    val removeArtistFromDownloads: String
+    val artistDownloadStarted: String
     val offlineStopDownload: String
     val offlineDownloadStoppedToast: String
     val offlineDownloaded: String
@@ -697,6 +700,7 @@ interface AppStrings {
     val offlinePromptSubtitle: String
     val offlinePromptEnable: String
     fun tracksCountFormatted(count: Int): String
+    fun albumsCountFormatted(count: Int): String
     fun offlineDurationFormatted(totalMs: Long): String
     val wavePreviewLabel: String
 

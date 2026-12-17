@@ -1,6 +1,7 @@
 package com.yawave.app.ui.state
 
 import com.yawave.app.network.OfflineAlbumMeta
+import com.yawave.app.network.OfflineArtistMeta
 import com.yawave.app.network.OfflineArtistSummary
 import com.yawave.app.network.OfflineCollectionsStore
 import com.yawave.app.network.OfflineMusicStore
@@ -8,8 +9,11 @@ import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.buildDownloadedArtists
 import com.yawave.app.ui.screens.OfflineTrackFilter
 import com.yawave.app.ui.screens.filterOfflineMetas
+import com.yawave.app.network.model.AccountInfo
+import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Artist
 import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.Card
@@ -17,17 +21,24 @@ import com.yawave.app.network.model.ChartTrack
 import com.yawave.app.network.model.HistoryDay
 import com.yawave.app.network.model.Skeleton
 import com.yawave.app.network.model.Track
+import com.yawave.app.offline.InMemoryOfflineWaveStore
+import com.yawave.app.offline.reactions.InMemoryOfflineReactionStorage
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
@@ -340,5 +351,188 @@ class OfflinePagesTest {
             listOf(manual.id, autoLiked.id, autoWaveLiked.id, autoOnly.id),
             filterOfflineMetas(metas, OfflineTrackFilter.All, likedIds).map { it.id },
         )
+    }
+
+    @Test
+    fun downloadArtistPersistsMetadataAlbumsTracksReconstructsOfflineAndRemovesCleanly() = runTest {
+        val originalCollections = OfflineCollectionsStore.load()
+        val suffix = UUID.randomUUID().toString()
+        val uidNum = 777_421L
+        val uid = uidNum.toString()
+        val artistId = "artist-offline-$suffix"
+        val studioAlbumId = "studio-alb-$suffix"
+        val compAlbumId = "comp-alb-$suffix"
+        val popTrackId = "pop-track-$suffix"
+        val studioTrackId = "studio-track-$suffix"
+        val compTrackId = "comp-track-$suffix"
+        val allTrackIds = listOf(popTrackId, studioTrackId, compTrackId)
+        val audioPayload = byteArrayOf(
+            0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0A,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        )
+        val engine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { req ->
+                val path = req.url.encodedPath
+                val url = req.url.toString()
+                when {
+                    path.endsWith("/artists/$artistId/tracks") -> respond(
+                        """{"tracks":[{"id":"$popTrackId","title":"Popular Hit","artists":[{"id":"$artistId","name":"Test Artist"}],"albums":[{"id":"$studioAlbumId","title":"Studio LP"}]}],"pager":{"total":1}}""",
+                        HttpStatusCode.OK,
+                        headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/albums/$studioAlbumId/with-tracks") -> respond(
+                        """{"result":{"id":"$studioAlbumId","title":"Studio LP","year":2024,"artists":[{"id":"$artistId","name":"Test Artist"}],"volumes":[[{"id":"$studioTrackId","title":"Studio Track","artists":[{"id":"$artistId","name":"Test Artist"}],"albums":[{"id":"$studioAlbumId","title":"Studio LP"}]}]]}}""",
+                        HttpStatusCode.OK,
+                        headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/albums/$compAlbumId/with-tracks") -> respond(
+                        """{"result":{"id":"$compAlbumId","title":"Best Of","year":2025,"artists":[{"id":"$artistId","name":"Test Artist"}],"volumes":[[{"id":"$compTrackId","title":"Comp Track","artists":[{"id":"$artistId","name":"Test Artist"}],"albums":[{"id":"$compAlbumId","title":"Best Of"}]}]]}}""",
+                        HttpStatusCode.OK,
+                        headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/get-file-info") -> {
+                        val trackId = req.url.parameters["trackId"].orEmpty()
+                        respond(
+                            """{"result":{"downloadInfo":{"trackId":"$trackId","codec":"mp3","url":"https://cdn.example/$trackId.mp3"}}}""",
+                            HttpStatusCode.OK,
+                            headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    url.startsWith("https://cdn.example/") && url.endsWith(".mp3") -> respond(
+                        content = audioPayload,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(
+                            HttpHeaders.ContentType to listOf("audio/mpeg"),
+                            HttpHeaders.ContentLength to listOf(audioPayload.size.toString()),
+                        ),
+                    )
+                    else -> respond("""{"result":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine)).apply { quality = 0 }
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(account = AccountInfo(uid = uidNum)),
+            offlineWaveStorage = InMemoryOfflineWaveStore(),
+            offlineReactionStorage = InMemoryOfflineReactionStorage(),
+        )
+        try {
+            store.setQuality(0)
+            val artistFull = ArtistFull(
+                id = artistId,
+                name = "Test Artist",
+                listeners = 123456L,
+                description = "Artist bio",
+                popular = listOf(
+                    Track(id = popTrackId, title = "Popular Hit", artists = "Test Artist"),
+                ),
+                studio = listOf(
+                    Card(title = "Studio LP", year = "2024", target = "album:$studioAlbumId"),
+                ),
+                compilations = listOf(
+                    Card(title = "Best Of", year = "2025", target = "album:$compAlbumId"),
+                ),
+            )
+
+            store.downloadArtist(artistFull)
+            runCurrent()
+
+            assertFalse(artistId in store.state.value.downloadingArtistIds)
+            val savedCollections = OfflineCollectionsStore.load(uid)
+            val savedArtistMeta = assertNotNull(savedCollections.artists.firstOrNull { it.id == artistId })
+            assertEquals("Test Artist", savedArtistMeta.name)
+            assertEquals("123456", savedArtistMeta.listeners)
+            assertEquals("Artist bio", savedArtistMeta.description)
+            assertEquals(listOf(popTrackId), savedArtistMeta.popularTrackIds)
+            assertEquals(allTrackIds, savedArtistMeta.trackIds)
+            assertEquals(listOf(studioAlbumId), savedArtistMeta.studioAlbumIds)
+            assertEquals(listOf(compAlbumId), savedArtistMeta.compilationAlbumIds)
+            assertTrue(savedCollections.albums.any { it.id == studioAlbumId })
+            assertTrue(savedCollections.albums.any { it.id == compAlbumId })
+            allTrackIds.forEach { tId ->
+                assertTrue(OfflineMusicStore.isDownloaded(tId, uid), "Expected track $tId to be downloaded")
+            }
+
+            val summary = assertNotNull(store.state.value.downloadedArtists.firstOrNull { it.id == artistId })
+            assertTrue(summary.isExplicitlySaved)
+            assertEquals(2, summary.albumCount)
+            assertEquals(allTrackIds.toSet(), summary.trackIds.toSet())
+
+            // Offline Artist page reconstruction
+            store.setOfflineMode(true)
+            store.loadArtist(artistId)
+            runCurrent()
+            val offlineArtist = assertNotNull(store.state.value.artistPage.data)
+            assertFalse(store.state.value.artistPage.loading)
+            assertEquals("Test Artist", offlineArtist.name)
+            assertEquals(123456L, offlineArtist.listeners)
+            assertEquals("Artist bio", offlineArtist.description)
+            assertEquals(listOf(popTrackId), offlineArtist.popular.map { it.id })
+            assertEquals(listOf("album:$studioAlbumId"), offlineArtist.studio.map { it.target })
+            assertEquals(listOf("album:$compAlbumId"), offlineArtist.compilations.map { it.target })
+
+            // Offline artist-tracks:<id> list page
+            store.loadListPage("artist-tracks:$artistId", "Test Artist")
+            runCurrent()
+            assertFalse(store.state.value.listPage.loading)
+            assertEquals(allTrackIds, store.state.value.listPage.tracks.map { it.id })
+
+            // Remove downloaded artist
+            store.removeDownloadedArtist(artistId)
+            runCurrent()
+            assertTrue(OfflineCollectionsStore.load(uid).artists.none { it.id == artistId })
+            assertTrue(store.state.value.downloadedArtistMetas.none { it.id == artistId })
+            allTrackIds.forEach { tId ->
+                assertFalse(OfflineMusicStore.isDownloaded(tId, uid), "Expected track $tId to be removed")
+            }
+        } finally {
+            store.release()
+            runCurrent()
+            allTrackIds.forEach { OfflineMusicStore.removeTrack(it, uid) }
+            OfflineCollectionsStore.save(originalCollections)
+            api.close()
+        }
+    }
+
+    @Test
+    fun cancelArtistDownloadAbortsPreparingJobCleanly() = runTest {
+        val originalCollections = OfflineCollectionsStore.load()
+        val suffix = UUID.randomUUID().toString()
+        val artistId = "artist-cancel-$suffix"
+        val gate = CompletableDeferred<Unit>()
+        val engine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler {
+                gate.await()
+                respond("""{"tracks":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine))
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            offlineWaveStorage = InMemoryOfflineWaveStore(),
+            offlineReactionStorage = InMemoryOfflineReactionStorage(),
+        )
+        try {
+            val artistFull = ArtistFull(id = artistId, name = "Cancel Artist")
+            store.downloadArtist(artistFull)
+            runCurrent()
+            assertTrue(artistId in store.state.value.downloadingArtistIds)
+
+            store.cancelArtistDownload(artistId)
+            runCurrent()
+            assertFalse(artistId in store.state.value.downloadingArtistIds)
+            assertTrue(store.state.value.downloadedArtistMetas.none { it.id == artistId })
+        } finally {
+            gate.complete(Unit)
+            store.release()
+            runCurrent()
+            OfflineCollectionsStore.save(originalCollections)
+            api.close()
+        }
     }
 }

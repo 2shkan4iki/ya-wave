@@ -147,6 +147,7 @@ data class OfflineSyncedLine(
 object OfflineArtwork {
     fun trackKey(trackId: String): String = "track-cover-${OfflineIndexCodec.sanitizeTrackId(trackId)}"
     fun artistKey(artistId: String): String = "artist-avatar-${OfflineIndexCodec.sanitizeTrackId(artistId)}"
+    fun albumKey(albumId: String): String = "album-cover-${OfflineIndexCodec.sanitizeTrackId(albumId)}"
 }
 
 @Serializable
@@ -231,9 +232,26 @@ data class OfflinePendingTrack(
 }
 
 @Serializable
+data class OfflineArtistMeta(
+    val id: String,
+    val name: String,
+    val cover: String? = null,
+    val listeners: String = "",
+    val description: String = "",
+    val popularTrackIds: List<String> = emptyList(),
+    val trackIds: List<String> = emptyList(),
+    val studioAlbumIds: List<String> = emptyList(),
+    val albumIds: List<String> = emptyList(),
+    val compilationAlbumIds: List<String> = emptyList(),
+    val savedAtMs: Long = 0L,
+    val accountUid: String = "",
+)
+
+@Serializable
 data class OfflineCollectionsIndex(
     val playlists: List<OfflinePlaylistMeta> = emptyList(),
     val albums: List<OfflineAlbumMeta> = emptyList(),
+    val artists: List<OfflineArtistMeta> = emptyList(),
     val pendingTracks: List<OfflinePendingTrack> = emptyList(),
 )
 
@@ -245,6 +263,8 @@ data class OfflineArtistSummary(
     val trackIds: List<String>,
     val totalDurationMs: Long,
     val latestSavedAtMs: Long,
+    val albumCount: Int = 0,
+    val isExplicitlySaved: Boolean = false,
 )
 
 @OptIn(ExperimentalAtomicApi::class)
@@ -288,6 +308,7 @@ object OfflineCollectionsStore {
         current.copy(
             playlists = current.playlists.filter { it.accountUid == accountUid },
             albums = current.albums.filter { it.accountUid == accountUid },
+            artists = current.artists.filter { it.accountUid == accountUid },
         )
     }
 
@@ -309,6 +330,59 @@ object OfflineCollectionsStore {
         val updated = current.albums.filterNot { it.id == meta.id && it.accountUid == accountUid } +
             meta.copy(accountUid = accountUid)
         saveUnlocked(current.copy(albums = updated))
+    }
+
+    fun upsertArtist(meta: OfflineArtistMeta, accountUid: String = meta.accountUid) = withLock {
+        if (meta.id.isBlank()) return@withLock
+        val current = loadUnlocked()
+        val updated = current.artists.filterNot { it.id == meta.id && it.accountUid == accountUid } +
+            meta.copy(accountUid = accountUid)
+        saveUnlocked(current.copy(artists = updated))
+    }
+
+    fun upsertArtistWithAlbumsAndPendingTracks(
+        artistMeta: OfflineArtistMeta,
+        albumMetas: List<OfflineAlbumMeta> = emptyList(),
+        accountUid: String,
+        tracks: List<Track>,
+        automaticTrackIds: Set<String> = emptySet(),
+    ) = withLock {
+        val current = loadUnlocked()
+        var updated = current
+        if (artistMeta.id.isNotBlank()) {
+            updated = updated.copy(
+                artists = updated.artists.filterNot { it.id == artistMeta.id && it.accountUid == accountUid } +
+                    artistMeta.copy(accountUid = accountUid),
+            )
+        }
+        if (albumMetas.isNotEmpty()) {
+            val validAlbums = albumMetas.filter { it.id.isNotBlank() }
+            if (validAlbums.isNotEmpty()) {
+                val newAlbumIds = validAlbums.mapTo(HashSet()) { it.id }
+                updated = updated.copy(
+                    albums = updated.albums.filterNot { it.id in newAlbumIds && it.accountUid == accountUid } +
+                        validAlbums.map { it.copy(accountUid = accountUid) },
+                )
+            }
+        }
+        val pending = tracks.filter { it.id.isNotBlank() }
+            .distinctBy { it.id }
+            .map { OfflinePendingTrack.fromTrack(it, automatic = it.id in automaticTrackIds) }
+        if (updated.pendingTracks != pending) {
+            updated = updated.copy(pendingTracks = pending)
+        }
+        if (updated != current) {
+            saveUnlocked(updated)
+        }
+    }
+
+    fun removeArtist(artistId: String, accountUid: String) = withLock {
+        if (artistId.isBlank()) return@withLock
+        val current = loadUnlocked()
+        val updated = current.artists.filterNot { it.id == artistId && it.accountUid == accountUid }
+        if (updated.size != current.artists.size) {
+            saveUnlocked(current.copy(artists = updated))
+        }
     }
 
     fun loadPendingTracks(): List<Track> =
@@ -360,13 +434,17 @@ object OfflineCollectionsStore {
         val current = loadUnlocked()
         val scopedPlaylists = current.playlists.filter { it.accountUid.isNotBlank() }
         val scopedAlbums = current.albums.filter { it.accountUid.isNotBlank() }
+        val scopedArtists = current.artists.filter { it.accountUid.isNotBlank() }
         val legacyPlaylists = current.playlists.filter { it.accountUid.isBlank() }
         val legacyAlbums = current.albums.filter { it.accountUid.isBlank() }
-        if (legacyPlaylists.isEmpty() && legacyAlbums.isEmpty()) return@withLock
+        val legacyArtists = current.artists.filter { it.accountUid.isBlank() }
+        if (legacyPlaylists.isEmpty() && legacyAlbums.isEmpty() && legacyArtists.isEmpty()) return@withLock
         saveUnlocked(current.copy(
             playlists = (scopedPlaylists + legacyPlaylists.map { it.copy(accountUid = accountUid) })
                 .distinctBy { OfflineIndexCodec.storageKey(it.target, it.accountUid) },
             albums = (scopedAlbums + legacyAlbums.map { it.copy(accountUid = accountUid) })
+                .distinctBy { OfflineIndexCodec.storageKey(it.id, it.accountUid) },
+            artists = (scopedArtists + legacyArtists.map { it.copy(accountUid = accountUid) })
                 .distinctBy { OfflineIndexCodec.storageKey(it.id, it.accountUid) },
         ))
     }
@@ -376,6 +454,7 @@ object OfflineCollectionsStore {
         saveUnlocked(current.copy(
             playlists = current.playlists.filterNot { it.accountUid == accountUid },
             albums = current.albums.filterNot { it.accountUid == accountUid },
+            artists = current.artists.filterNot { it.accountUid == accountUid },
         ))
     }
 
@@ -400,11 +479,12 @@ fun buildDownloadedAlbums(
         coveredTrackIds.addAll(activeIds)
         val latestMs = activeIds.maxOf { metaById.getValue(it).savedAtMs }
         val firstMeta = metaById.getValue(activeIds.first())
+        val localCover = OfflineMusicStore.localAlbumCoverUri(saved.id)
         resultById[saved.id] = saved.copy(
             title = saved.title.ifBlank { firstMeta.albumTitle.ifBlank { firstMeta.title } },
             artists = saved.artists.ifBlank { firstMeta.artists },
             year = saved.year ?: firstMeta.year,
-            cover = saved.cover.ifBlank { firstMeta.cover.orEmpty() },
+            cover = localCover ?: saved.cover.ifBlank { firstMeta.cover.orEmpty() },
             trackIds = activeIds,
             savedAtMs = latestMs,
         )
@@ -424,12 +504,13 @@ fun buildDownloadedAlbums(
             val sorted = group.sortedByDescending { it.savedAtMs }
             val primary = sorted.firstOrNull { it.albumTitle.isNotBlank() } ?: sorted.first()
             val coverMeta = sorted.firstOrNull { !it.cover.isNullOrBlank() } ?: primary
+            val localCover = OfflineMusicStore.localAlbumCoverUri(albumId)
             resultById[albumId] = OfflineAlbumMeta(
                 id = albumId,
                 title = primary.albumTitle.ifBlank { primary.title },
                 artists = primary.artists,
                 year = sorted.firstNotNullOfOrNull { it.year },
-                cover = coverMeta.cover.orEmpty(),
+                cover = localCover ?: coverMeta.cover.orEmpty(),
                 trackIds = group.map { it.id },
                 savedAtMs = sorted.maxOf { it.savedAtMs },
             )
@@ -496,8 +577,15 @@ fun OfflineMusicStore.localTrackCoverUri(trackId: String): String? =
 fun OfflineMusicStore.localArtistCoverUri(artistId: String): String? =
     artistId.takeIf { it.isNotBlank() }?.let { artworkUri(OfflineArtwork.artistKey(it)) }
 
-fun buildDownloadedArtists(metas: List<OfflineTrackMeta>): List<OfflineArtistSummary> {
-    if (metas.isEmpty()) return emptyList()
+fun OfflineMusicStore.localAlbumCoverUri(albumId: String): String? =
+    albumId.takeIf { it.isNotBlank() }?.let { artworkUri(OfflineArtwork.albumKey(it)) }
+
+fun buildDownloadedArtists(
+    metas: List<OfflineTrackMeta>,
+    savedArtists: List<OfflineArtistMeta> = emptyList(),
+    downloadedAlbums: List<OfflineAlbumMeta> = emptyList(),
+): List<OfflineArtistSummary> {
+    if (metas.isEmpty() && savedArtists.isEmpty()) return emptyList()
     class ArtistAcc(
         val id: String,
         var name: String,
@@ -551,18 +639,83 @@ fun buildDownloadedArtists(metas: List<OfflineTrackMeta>): List<OfflineArtistSum
             }
         }
     }
-    return byKey.values
-        .map { acc ->
-            OfflineArtistSummary(
+
+    val savedById = LinkedHashMap<String, OfflineArtistMeta>()
+    for (saved in savedArtists) {
+        if (saved.id.isNotBlank()) {
+            savedById[saved.id] = saved
+        }
+    }
+
+    val result = mutableListOf<OfflineArtistSummary>()
+    val emittedSavedIds = HashSet<String>()
+
+    for (acc in byKey.values) {
+        val saved = acc.id.takeIf { it.isNotBlank() }?.let(savedById::get)
+        if (saved != null) {
+            emittedSavedIds.add(saved.id)
+            val localArtistCover = OfflineMusicStore.localArtistCoverUri(saved.id)
+            val resolvedCover = localArtistCover
+                ?: saved.cover?.takeIf { it.isNotBlank() }
+                ?: acc.fallbackCover
+            val mergedTrackIds = (saved.trackIds + acc.trackIds).filter { it.isNotBlank() }.distinct()
+            val explicitAlbumIds = (saved.studioAlbumIds + saved.albumIds + saved.compilationAlbumIds)
+                .filter { it.isNotBlank() }
+                .distinct()
+            val matchingDownloadedAlbums = downloadedAlbums
+                .filter { alb -> alb.trackIds.any { it in acc.seenTrackIds } }
+                .map { it.id }
+            val latest = maxOf(acc.latestSavedAtMs, saved.savedAtMs)
+            result += OfflineArtistSummary(
+                id = saved.id,
+                name = saved.name.ifBlank { acc.name }.ifBlank { saved.id },
+                fallbackCover = resolvedCover,
+                trackIds = mergedTrackIds,
+                totalDurationMs = acc.totalDurationMs,
+                latestSavedAtMs = if (latest == Long.MIN_VALUE) 0L else latest,
+                albumCount = (explicitAlbumIds + matchingDownloadedAlbums).distinct().size,
+                isExplicitlySaved = true,
+            )
+        } else {
+            val matchingDownloadedAlbumsCount = downloadedAlbums.count { alb ->
+                alb.trackIds.any { it in acc.seenTrackIds }
+            }
+            result += OfflineArtistSummary(
                 id = acc.id,
                 name = acc.name,
                 fallbackCover = acc.fallbackCover,
                 trackIds = acc.trackIds.toList(),
                 totalDurationMs = acc.totalDurationMs,
                 latestSavedAtMs = if (acc.latestSavedAtMs == Long.MIN_VALUE) 0L else acc.latestSavedAtMs,
+                albumCount = matchingDownloadedAlbumsCount,
+                isExplicitlySaved = false,
             )
         }
-        .sortedByDescending { it.latestSavedAtMs }
+    }
+
+    for ((artistId, saved) in savedById) {
+        if (artistId in emittedSavedIds) continue
+        val localArtistCover = OfflineMusicStore.localArtistCoverUri(artistId)
+        val resolvedCover = localArtistCover ?: saved.cover?.takeIf { it.isNotBlank() }.orEmpty()
+        val explicitAlbumIds = (saved.studioAlbumIds + saved.albumIds + saved.compilationAlbumIds)
+            .filter { it.isNotBlank() }
+            .distinct()
+        val extraDownloadedAlbums = downloadedAlbums
+            .filter { it.id !in explicitAlbumIds && it.trackIds.any { tId -> tId in saved.trackIds } }
+            .map { it.id }
+        result += OfflineArtistSummary(
+            id = artistId,
+            name = saved.name.ifBlank { artistId },
+            fallbackCover = resolvedCover,
+            trackIds = saved.trackIds.filter { it.isNotBlank() }.distinct(),
+            totalDurationMs = 0L,
+            latestSavedAtMs = saved.savedAtMs,
+            albumCount = (explicitAlbumIds + extraDownloadedAlbums).distinct().size,
+            isExplicitlySaved = true,
+        )
+    }
+
+    return result.sortedByDescending { it.latestSavedAtMs }
 }
 
 internal object OfflineIndexCodec {

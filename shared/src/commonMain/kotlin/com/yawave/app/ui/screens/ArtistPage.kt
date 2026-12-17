@@ -1,5 +1,9 @@
 package com.yawave.app.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +35,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
@@ -91,6 +97,49 @@ fun ArtistPage(
     val typo = YaWaveTheme.typography
     val page = state.artistPage
     val artist = page.data
+    val savedArtistMeta = remember(artist?.id, state.downloadedArtistMetas) {
+        artist?.id?.let { id -> state.downloadedArtistMetas.firstOrNull { it.id == id } }
+    }
+    val isArtistPreparing = artist != null && artist.id in state.downloadingArtistIds
+    val artistTrackIds = remember(artist?.id, artist?.popular, savedArtistMeta) {
+        val savedIds = savedArtistMeta?.trackIds.orEmpty().filter { it.isNotBlank() }
+        if (savedIds.isNotEmpty()) savedIds else artist?.popular.orEmpty().mapNotNull { it.id.takeIf(String::isNotBlank) }
+    }
+    val artistTrackIdSet = remember(artistTrackIds) { artistTrackIds.toHashSet() }
+    val isArtistDownloading = isArtistPreparing || remember(
+        artistTrackIdSet,
+        state.downloadingTrackIds,
+        state.queuedDownloadTrackIds,
+    ) {
+        artistTrackIdSet.any { it in state.downloadingTrackIds || it in state.queuedDownloadTrackIds }
+    }
+    val isArtistDownloaded = savedArtistMeta != null &&
+        artistTrackIdSet.isNotEmpty() &&
+        !isArtistDownloading &&
+        remember(artistTrackIdSet, state.downloadedTrackIds) {
+            artistTrackIdSet.all { it in state.downloadedTrackIds }
+        }
+    val artistDownloadProgress = remember(
+        isArtistPreparing,
+        artistTrackIdSet,
+        state.downloadedTrackIds,
+        state.downloadProgressByTrackId,
+    ) {
+        if (isArtistPreparing || artistTrackIdSet.isEmpty()) {
+            0f
+        } else {
+            var doneCount = 0
+            var inFlightSum = 0f
+            for (id in artistTrackIdSet) {
+                if (id in state.downloadedTrackIds) {
+                    doneCount++
+                } else {
+                    inFlightSum += (state.downloadProgressByTrackId[id] ?: 0f).coerceIn(0f, 1f)
+                }
+            }
+            ((doneCount + inFlightSum) / artistTrackIdSet.size.toFloat()).coerceIn(0f, 1f)
+        }
+    }
     val listState = rememberLazyListState()
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -122,6 +171,11 @@ fun ArtistPage(
                     MobileArtistMenuSheetContent(
                         artist = artist,
                         isDisliked = isArtistDisliked,
+                        isDownloaded = isArtistDownloaded || savedArtistMeta != null,
+                        isDownloading = isArtistDownloading,
+                        onDownload = { store.downloadArtist(artist) },
+                        onCancelDownload = { store.cancelArtistDownload(artist.id) },
+                        onRemoveDownload = { store.removeDownloadedArtist(artist.id) },
                         onDismiss = onDismiss,
                         onStartWave = {
                             store.playWave(
@@ -329,6 +383,34 @@ fun ArtistPage(
                             }
                         }
                         Spacer(Modifier.height(20.dp))
+                        val mobileDownloadAction = when {
+                            isArtistPreparing -> MobileHeroAction(
+                                icon = YaIconId.DownloadSmall,
+                                label = strings.offlineDownloading,
+                                progress = 0f,
+                                isStopAction = true,
+                                onClick = { store.cancelArtistDownload(artist.id) },
+                            )
+                            isArtistDownloading -> MobileHeroAction(
+                                icon = YaIconId.DownloadSmall,
+                                label = "${(artistDownloadProgress * 100).toInt()}%",
+                                progress = artistDownloadProgress,
+                                isStopAction = true,
+                                onClick = { store.cancelArtistDownload(artist.id) },
+                            )
+                            isArtistDownloaded -> MobileHeroAction(
+                                icon = YaIconId.DownloadSmall,
+                                label = strings.offlineDownloaded,
+                                active = true,
+                                activeTint = colors.messageColorSuccessfulTextEnabled,
+                                onClick = { store.downloadArtist(artist) },
+                            )
+                            else -> MobileHeroAction(
+                                icon = YaIconId.DownloadSmall,
+                                label = strings.download,
+                                onClick = { store.downloadArtist(artist) },
+                            )
+                        }
                         MobileHeroActionBar(
                             onDarkHero = true,
                             actions = listOf(
@@ -339,6 +421,7 @@ fun ArtistPage(
                                     activeTint = Color(0xFFFF3B30),
                                     onClick = { store.toggleLikeArtist(artist.id, artist.name) },
                                 ),
+                                mobileDownloadAction,
                                 MobileHeroAction(
                                     icon = YaIconId.Vibe,
                                     label = strings.navWaveShort,
@@ -504,8 +587,44 @@ fun ArtistPage(
                                         )
                                     },
                                 )
+                                if (isArtistDownloading) {
+                                    YaDropdownMenuItem(
+                                        text = strings.offlineStopDownload,
+                                        icon = YaIconId.CloseSmall,
+                                        onClick = {
+                                            artistMenuOpen = false
+                                            store.cancelArtistDownload(artist.id)
+                                        },
+                                    )
+                                } else if (isArtistDownloaded || savedArtistMeta != null) {
+                                    YaDropdownMenuItem(
+                                        text = strings.removeArtistFromDownloads,
+                                        icon = YaIconId.BucketSmall,
+                                        onClick = {
+                                            artistMenuOpen = false
+                                            store.removeDownloadedArtist(artist.id)
+                                        },
+                                    )
+                                } else {
+                                    YaDropdownMenuItem(
+                                        text = strings.downloadArtist,
+                                        icon = YaIconId.DownloadSmall,
+                                        onClick = {
+                                            artistMenuOpen = false
+                                            store.downloadArtist(artist)
+                                        },
+                                    )
+                                }
                             }
                         }
+                        DesktopArtistDownloadButton(
+                            isPreparing = isArtistPreparing,
+                            isDownloading = isArtistDownloading,
+                            isDownloaded = isArtistDownloaded,
+                            progress = artistDownloadProgress,
+                            onDownload = { store.downloadArtist(artist) },
+                            onCancel = { store.cancelArtistDownload(artist.id) },
+                        )
                     }
                 }
             }
@@ -837,5 +956,116 @@ fun ArtistPage(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DesktopArtistDownloadButton(
+    isPreparing: Boolean,
+    isDownloading: Boolean,
+    isDownloaded: Boolean,
+    progress: Float,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val strings = LocalStrings.current
+    if (isPreparing) {
+        Row(
+            modifier = Modifier
+                .height(40.dp)
+                .clip(CircleShape)
+                .background(colors.controlsColorSecondaryDefaultEnabled)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(onClick = onCancel)
+                .padding(start = 10.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            YaSpinner(
+                size = 18.dp,
+                color = colors.controlsColorPrimaryDefaultEnabled,
+            )
+            Text(
+                text = strings.offlineDownloading,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = YaWaveTheme.typography.fontSizeLabelM,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    } else if (isDownloading) {
+        val animatedProgress by animateFloatAsState(
+            targetValue = progress.coerceIn(0f, 1f),
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "desktopArtistDownloadProgress",
+        )
+        val accentColor = colors.controlsColorPrimaryDefaultEnabled
+        val trackColor = colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.22f)
+        val iconColor = colors.controlsColorPrimaryTextEnabledVariant
+        Row(
+            modifier = Modifier
+                .height(40.dp)
+                .clip(CircleShape)
+                .background(colors.controlsColorSecondaryDefaultEnabled)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(onClick = onCancel)
+                .padding(start = 8.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier.size(26.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 2.5.dp.toPx()
+                    drawCircle(
+                        color = trackColor,
+                        style = Stroke(width = strokePx),
+                    )
+                    drawArc(
+                        color = accentColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * animatedProgress,
+                        useCenter = false,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(iconColor),
+                )
+            }
+            Text(
+                text = "${(animatedProgress * 100f).toInt()}%",
+                color = iconColor,
+                fontSize = YaWaveTheme.typography.fontSizeLabelM,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    } else if (isDownloaded) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(colors.controlsColorSecondaryDefaultEnabled)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(onClick = onDownload),
+            contentAlignment = Alignment.Center,
+        ) {
+            YaIcon(
+                icon = YaIconId.DownloadSmall,
+                size = 18.dp,
+                tint = colors.messageColorSuccessfulTextEnabled,
+            )
+        }
+    } else {
+        YaCircleButton(
+            icon = YaIconId.DownloadSmall,
+            onClick = onDownload,
+            contentDescription = strings.downloadArtist,
+        )
     }
 }

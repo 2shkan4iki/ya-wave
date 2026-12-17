@@ -126,7 +126,14 @@ fun MobileHeroActionBar(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (actions.size >= 4) 10.dp else 16.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(
+            space = when {
+                actions.size >= 5 -> 6.dp
+                actions.size >= 4 -> 10.dp
+                else -> 16.dp
+            },
+            alignment = Alignment.CenterHorizontally,
+        ),
         verticalAlignment = Alignment.Top,
     ) {
         actions.forEach { action ->
@@ -134,6 +141,7 @@ fun MobileHeroActionBar(
                 action = action,
                 useLightText = useLightText,
                 accent = accent,
+                compactWidth = actions.size >= 5,
                 modifier = Modifier.weight(1f, fill = false),
             )
         }
@@ -145,6 +153,7 @@ private fun MobileHeroActionButton(
     action: MobileHeroAction,
     useLightText: Boolean,
     accent: YaWaveAccent?,
+    compactWidth: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors
@@ -185,7 +194,7 @@ private fun MobileHeroActionButton(
 
     Column(
         modifier = modifier
-            .widthIn(min = 58.dp, max = 82.dp)
+            .widthIn(min = if (compactWidth) 52.dp else 58.dp, max = 82.dp)
             .alpha(if (action.enabled) 1f else 0.45f)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(

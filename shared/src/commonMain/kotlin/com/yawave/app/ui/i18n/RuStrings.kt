@@ -792,6 +792,9 @@ object RuStrings : AppStrings {
     override val offlineDownloading: String = "Скачивается..."
     override val offlineRemoveTrack: String = "Удалить из офлайна"
     override val offlineDownloadAll: String = "Скачать"
+    override val downloadArtist: String = "Скачать исполнителя"
+    override val removeArtistFromDownloads: String = "Удалить из загрузок"
+    override val artistDownloadStarted: String = "Загрузка исполнителя..."
     override val offlineStopDownload: String = "Остановить"
     override val offlineDownloadStoppedToast: String = "Загрузка остановлена"
     override val offlineDownloaded: String = "Скачано"
@@ -826,6 +829,12 @@ object RuStrings : AppStrings {
     override fun tracksCountFormatted(count: Int): String {
         val grouped = formatGroupedInt(count, ' ')
         val word = ruPlural(count, "трек", "трека", "треков")
+        return "$grouped $word"
+    }
+
+    override fun albumsCountFormatted(count: Int): String {
+        val grouped = formatGroupedInt(count, ' ')
+        val word = ruPlural(count, "альбом", "альбома", "альбомов")
         return "$grouped $word"
     }
 

@@ -19,6 +19,7 @@ import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.LandingParser
 import com.yawave.app.network.OfflineAlbumMeta
+import com.yawave.app.network.OfflineArtistMeta
 import com.yawave.app.network.OfflineArtwork
 import com.yawave.app.network.OfflineCollectionsStore
 import com.yawave.app.network.OfflineDownloadBridge
@@ -48,6 +49,7 @@ import com.yawave.app.network.likedIds
 import com.yawave.app.network.likedPlaylistKeys
 import com.yawave.app.network.likedTracks
 import com.yawave.app.network.likesCover
+import com.yawave.app.network.localAlbumCoverUri
 import com.yawave.app.network.localArtistCoverUri
 import com.yawave.app.network.offlineIoDispatcher
 import com.yawave.app.network.lyricsFor
@@ -531,6 +533,8 @@ class AppStore(
         activeDownloadJobs.values.toList().forEach { it.cancel() }
         activeDownloadJobs.clear()
         activeDownloadRequests.clear()
+        artistDownloadPrepareJobs.values.toList().forEach { it.cancel() }
+        artistDownloadPrepareJobs.clear()
         offlineDownloadQueue.clear()
         retryableFailedRequests.clear()
         offlineBatchSaved = 0
@@ -4496,7 +4500,11 @@ class AppStore(
             metas = entries,
             savedAlbums = collections.albums,
         )
-        val artists = buildDownloadedArtists(entries)
+        val artists = buildDownloadedArtists(
+            metas = entries,
+            savedArtists = collections.artists,
+            downloadedAlbums = albums,
+        )
         _state.update { st ->
             val updatedListPage = if (st.listPage.target == "offline") {
                 st.listPage.copy(
@@ -4516,6 +4524,7 @@ class AppStore(
                 downloadedPlaylists = playlists,
                 downloadedAlbums = albums,
                 downloadedArtists = artists,
+                downloadedArtistMetas = collections.artists,
                 offlineSizeBytes = totalBytes,
                 listPage = updatedListPage,
             )
@@ -4595,6 +4604,7 @@ class AppStore(
     private val downloadQueueMutex = Mutex()
     private val activeDownloadJobs = LinkedHashMap<String, Job>()
     private val activeDownloadRequests = LinkedHashMap<String, OfflineDownloadRequest>()
+    private val artistDownloadPrepareJobs = LinkedHashMap<String, Job>()
     private val retryableFailedRequests = LinkedHashMap<String, OfflineDownloadRequest>()
     private val downloadSpeedLimiter = DownloadSpeedLimiter()
     private fun maxConcurrentDownloads(): Int {
@@ -4894,6 +4904,7 @@ class AppStore(
         tracks: List<Track>,
         playlistMeta: OfflinePlaylistMeta? = null,
         albumMeta: OfflineAlbumMeta? = null,
+        showToast: Boolean = true,
     ) {
         val nowMs = currentEpochMillis()
         val resolvedPlaylistMeta = playlistMeta?.let {
@@ -4934,13 +4945,259 @@ class AppStore(
         }
         if (pending.isEmpty()) {
             refreshOfflineDownloads()
-            if (tracks.none { it.id in activeDownloadJobs || it.id in alreadyQueued }) {
+            if (showToast && tracks.none { it.id in activeDownloadJobs || it.id in alreadyQueued }) {
                 showToast(strings.offlineSavedToast)
             }
             return
         }
-        showToast(strings.offlineBatchStarted(pending.size))
+        if (showToast) {
+            showToast(strings.offlineBatchStarted(pending.size))
+        }
         pumpOfflineDownloads()
+    }
+
+    private fun Card.albumIdOrNull(): String? =
+        target.takeIf { it.startsWith("album:") }?.removePrefix("album:")?.trim()?.takeIf { it.isNotBlank() }
+
+    fun downloadArtist(artist: ArtistFull) {
+        val artistId = artist.id.trim()
+        if (artistId.isBlank()) return
+        if (artistDownloadPrepareJobs[artistId]?.isActive == true) return
+        _state.update { it.copy(downloadingArtistIds = it.downloadingArtistIds + artistId) }
+        val job = scope.launch {
+            val selfJob = coroutineContext[Job]
+            try {
+                val nowMs = currentEpochMillis()
+                val uid = _state.value.uid
+                val coverUri = artist.cover?.takeIf { it.isNotBlank() }
+                if (coverUri != null && OfflineMusicStore.localArtistCoverUri(artistId) == null) {
+                    withContext(ioDispatcher) {
+                        api.fetchBytes(pic(coverUri, 600)).getOrNull()?.let { bytes ->
+                            OfflineMusicStore.saveArtwork(OfflineArtwork.artistKey(artistId), bytes)
+                        }
+                    }
+                }
+                ensureActive()
+
+                val fetchedArtistTracks = withContext(ioDispatcher) {
+                    api.artistTracks(artistId).getOrNull().orEmpty()
+                }.ifEmpty { artist.popular }
+                ensureActive()
+
+                val studioAlbumIds = artist.studio.mapNotNull { it.albumIdOrNull() }.distinct()
+                val albumIds = artist.albums.mapNotNull { it.albumIdOrNull() }.distinct()
+                val compilationAlbumIds = artist.compilations.mapNotNull { it.albumIdOrNull() }.distinct()
+                val releaseAlbumId = artist.release?.albumIdOrNull()
+                val allAlbumIds = (studioAlbumIds + albumIds + listOfNotNull(releaseAlbumId) + compilationAlbumIds).distinct()
+
+                val albumResults = withContext(ioDispatcher) {
+                    allAlbumIds.chunked(4).flatMap { chunk ->
+                        coroutineScope {
+                            chunk.map { albumId ->
+                                async {
+                                    val res = api.album(albumId).getOrNull() ?: return@async null
+                                    val (alb, albTracks) = res
+                                    val rawCover = alb.cover?.takeIf { it.isNotBlank() }
+                                        ?: albTracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
+                                    if (rawCover != null && OfflineMusicStore.localAlbumCoverUri(albumId) == null) {
+                                        api.fetchBytes(pic(rawCover, 400)).getOrNull()?.let { bytes ->
+                                            OfflineMusicStore.saveArtwork(OfflineArtwork.albumKey(albumId), bytes)
+                                        }
+                                    }
+                                    val savedCover = OfflineMusicStore.localAlbumCoverUri(albumId) ?: rawCover.orEmpty()
+                                    val meta = OfflineAlbumMeta(
+                                        id = albumId,
+                                        title = alb.title,
+                                        artists = alb.artists.ifBlank { artist.name },
+                                        year = alb.year,
+                                        cover = savedCover,
+                                        trackIds = albTracks.mapNotNull { it.id.takeIf(String::isNotBlank) }.distinct(),
+                                        savedAtMs = nowMs,
+                                        accountUid = uid,
+                                    )
+                                    meta to albTracks
+                                }
+                            }.mapNotNull { it.await() }
+                        }
+                    }
+                }
+                ensureActive()
+
+                val albumMetas = albumResults.map { it.first }
+                val albumTracks = albumResults.flatMap { it.second }
+                val allTracks = (fetchedArtistTracks + albumTracks)
+                    .filter { it.id.isNotBlank() }
+                    .distinctBy { it.id }
+
+                val savedArtistCover = OfflineMusicStore.localArtistCoverUri(artistId) ?: artist.cover
+                val popularIds = artist.popular.mapNotNull { it.id.takeIf(String::isNotBlank) }.distinct()
+                val allTrackIds = allTracks.map { it.id }
+                val artistMeta = OfflineArtistMeta(
+                    id = artistId,
+                    name = artist.name,
+                    cover = savedArtistCover,
+                    listeners = artist.listeners?.toString().orEmpty(),
+                    description = artist.description,
+                    popularTrackIds = popularIds,
+                    trackIds = allTrackIds,
+                    studioAlbumIds = studioAlbumIds,
+                    albumIds = albumIds,
+                    compilationAlbumIds = compilationAlbumIds,
+                    savedAtMs = nowMs,
+                    accountUid = uid,
+                )
+
+                val existingPending = pendingDownloadRequests()
+                OfflineCollectionsStore.upsertArtistWithAlbumsAndPendingTracks(
+                    artistMeta = artistMeta,
+                    albumMetas = albumMetas,
+                    accountUid = uid,
+                    tracks = existingPending.map { it.track },
+                    automaticTrackIds = existingPending.filter { it.automatic }.mapTo(HashSet()) { it.track.id },
+                )
+
+                if (allTracks.isEmpty()) {
+                    refreshOfflineDownloads()
+                    showToast(strings.offlineSavedToast)
+                } else {
+                    downloadTracks(allTracks, showToast = false)
+                    val anyQueuedOrDownloading = allTracks.any {
+                        it.id in activeDownloadJobs || offlineDownloadQueue.any { req -> req.track.id == it.id }
+                    }
+                    if (anyQueuedOrDownloading) {
+                        showToast(strings.artistDownloadStarted)
+                    } else {
+                        showToast(strings.offlineSavedToast)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                showToast(strings.offlineDownloadFailed)
+            } finally {
+                if (artistDownloadPrepareJobs[artistId] === selfJob) {
+                    artistDownloadPrepareJobs.remove(artistId)
+                }
+                _state.update { it.copy(downloadingArtistIds = it.downloadingArtistIds - artistId) }
+            }
+        }
+        if (job.isActive) {
+            artistDownloadPrepareJobs[artistId] = job
+        }
+    }
+
+    private fun collectArtistTrackIdsForOfflineOp(artistId: String): Set<String> {
+        val st = _state.value
+        val result = LinkedHashSet<String>()
+        st.downloadedArtistMetas.firstOrNull { it.id == artistId }?.trackIds?.forEach {
+            if (it.isNotBlank()) result.add(it)
+        }
+        st.downloadedArtists.firstOrNull { it.id == artistId }?.trackIds?.forEach {
+            if (it.isNotBlank()) result.add(it)
+        }
+        st.artistPage.data?.takeIf { it.id == artistId }?.popular?.forEach {
+            if (it.id.isNotBlank()) result.add(it.id)
+        }
+        st.cachedArtistPages[artistId]?.data?.popular?.forEach {
+            if (it.id.isNotBlank()) result.add(it.id)
+        }
+        for (req in activeDownloadRequests.values) {
+            if (req.track.artistList.any { it.id == artistId }) result.add(req.track.id)
+        }
+        for (req in offlineDownloadQueue) {
+            if (req.track.artistList.any { it.id == artistId }) result.add(req.track.id)
+        }
+        for (req in retryableFailedRequests.values) {
+            if (req.track.artistList.any { it.id == artistId }) result.add(req.track.id)
+        }
+        return result
+    }
+
+    fun cancelArtistDownload(artistId: String) {
+        val id = artistId.trim()
+        if (id.isBlank()) return
+        val prepareJob = artistDownloadPrepareJobs.remove(id)
+        val hadPrepareJob = prepareJob != null
+        prepareJob?.cancel()
+        _state.update { it.copy(downloadingArtistIds = it.downloadingArtistIds - id) }
+        val trackIds = collectArtistTrackIdsForOfflineOp(id)
+        if (trackIds.isNotEmpty()) {
+            val hadActiveOrQueued = trackIds.any {
+                it in activeDownloadJobs ||
+                    it in retryableFailedRequests ||
+                    offlineDownloadQueue.any { req -> req.track.id == it }
+            }
+            if (hadActiveOrQueued) {
+                cancelDownloadsForTracks(trackIds)
+                return
+            }
+        }
+        if (hadPrepareJob) {
+            showToast(strings.offlineDownloadStoppedToast)
+        }
+    }
+
+    fun removeDownloadedArtist(artistId: String) {
+        val id = artistId.trim()
+        if (id.isBlank()) return
+        val uid = _state.value.uid
+        artistDownloadPrepareJobs.remove(id)?.cancel()
+        _state.update { it.copy(downloadingArtistIds = it.downloadingArtistIds - id) }
+        val savedMeta = _state.value.downloadedArtistMetas.firstOrNull { it.id == id }
+            ?: OfflineCollectionsStore.load(uid).artists.firstOrNull { it.id == id }
+        val trackIds = LinkedHashSet<String>()
+        savedMeta?.trackIds?.forEach { if (it.isNotBlank()) trackIds.add(it) }
+        trackIds.addAll(collectArtistTrackIdsForOfflineOp(id))
+
+        var cancelledAny = false
+        if (trackIds.isNotEmpty()) {
+            if (preloadedNext?.trackId in trackIds) {
+                clearPreloadedNext()
+            }
+            val beforeQueue = offlineDownloadQueue.size
+            offlineDownloadQueue.removeAll { it.track.id in trackIds }
+            if (offlineDownloadQueue.size != beforeQueue) cancelledAny = true
+            for (tId in trackIds) {
+                offlineReserve?.removePending(tId)
+                if (retryableFailedRequests.remove(tId) != null) cancelledAny = true
+                if (activeDownloadJobs.remove(tId)?.also { it.cancel() } != null) cancelledAny = true
+                activeDownloadRequests.remove(tId)
+            }
+            if (cancelledAny) {
+                _state.update { st ->
+                    st.copy(
+                        downloadingTrackIds = activeDownloadJobs.keys.toSet(),
+                        queuedDownloadTrackIds = offlineDownloadQueue.mapTo(HashSet()) { it.track.id },
+                        downloadProgressByTrackId = st.downloadProgressByTrackId - trackIds,
+                    )
+                }
+                if (activeDownloadJobs.isEmpty() && offlineDownloadQueue.isEmpty() && retryableFailedRequests.isEmpty()) {
+                    offlineBatchTotal = 0
+                    offlineBatchSaved = 0
+                    offlineBatchFailed = 0
+                    lastCompletedDownloadTitle = ""
+                    lastCompletedDownloadArtist = ""
+                    offlineBatchHasManualDownloads = false
+                    notifyOfflineDownloadBridge(isActive = false, force = true)
+                }
+                persistPendingDownloadQueue()
+            }
+        }
+
+        OfflineCollectionsStore.removeArtist(id, uid)
+        var removedAnyTrack = false
+        for (tId in trackIds) {
+            if (OfflineMusicStore.removeTrack(tId, uid)) {
+                removedAnyTrack = true
+            }
+        }
+        refreshOfflineDownloads()
+        if (savedMeta != null || removedAnyTrack || cancelledAny) {
+            showToast(strings.offlineRemovedToast)
+        }
+        if (cancelledAny) {
+            pumpOfflineDownloads()
+        }
     }
 
     private fun pumpOfflineDownloads() {
