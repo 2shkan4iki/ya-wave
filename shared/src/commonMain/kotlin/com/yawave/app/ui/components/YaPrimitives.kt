@@ -8,6 +8,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -1002,18 +1003,28 @@ fun YaDropdownMenuItem(
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
 
-    val ink = when {
-        destructive -> colors.messageColorErrorTextEnabled
-        hovered || checked -> colors.controlsColorPrimaryTextEnabledVariant
-        else -> colors.controlsColorPrimaryTextEnabled
-    }
+    val ink by animateColorAsState(
+        targetValue = when {
+            destructive -> colors.messageColorErrorTextEnabled
+            hovered || checked -> colors.controlsColorPrimaryTextEnabledVariant
+            else -> colors.controlsColorPrimaryTextEnabled
+        },
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "dropdownItemInk",
+    )
+
+    val itemBg by animateColorAsState(
+        targetValue = if (hovered) colors.surfaceColorPrimaryEnabledList else Color.Transparent,
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "dropdownItemBg",
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (isMobile) Modifier.heightIn(min = 48.dp) else Modifier.height(36.dp))
             .clip(RoundedCornerShape(if (isMobile) 12.dp else 8.dp))
-            .background(if (hovered) colors.surfaceColorPrimaryEnabledList else Color.Transparent)
+            .background(itemBg)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = if (isMobile) 12.dp else 0.dp),
@@ -1063,12 +1074,33 @@ fun YaTooltipPopup(
         )
     }
 
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        shown = true
+    }
+    val tooltipAlpha by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "tooltipAlpha",
+    )
+    val tooltipScale by animateFloatAsState(
+        targetValue = if (shown) 1f else 0.94f,
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "tooltipScale",
+    )
+
     Popup(
         popupPositionProvider = provider,
         properties = PopupProperties(focusable = false),
     ) {
         Box(
             modifier = Modifier
+                .graphicsLayer {
+                    alpha = tooltipAlpha
+                    scaleX = tooltipScale
+                    scaleY = tooltipScale
+                    transformOrigin = TransformOrigin(0.5f, if (preferAbove) 1f else 0f)
+                }
                 .shadow(elevation = 12.dp, shape = shape, ambientColor = Color(0x66000000), spotColor = Color(0x66000000))
                 .clip(shape)
                 .background(colors.backgroundColorPrimaryEnabledPopover)

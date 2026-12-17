@@ -1,5 +1,9 @@
 package com.yawave.app.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -81,11 +85,15 @@ internal fun SpecialBannerBlock(
     val titleColor = Color.White
     val buttonInteraction = remember { MutableInteractionSource() }
     val buttonHovered by buttonInteraction.collectIsHoveredAsState()
-    val buttonBg = if (buttonHovered) {
-        colors.controlsColorPrimaryDefaultHovered
-    } else {
-        colors.controlsColorPrimaryDefaultEnabled
-    }
+    val buttonBg by animateColorAsState(
+        targetValue = if (buttonHovered) {
+            colors.controlsColorPrimaryDefaultHovered
+        } else {
+            colors.controlsColorPrimaryDefaultEnabled
+        },
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "bannerBtnBg",
+    )
     val buttonFg = colors.controlsColorPrimaryOnDefaultEnabled
 
     Row(
@@ -368,6 +376,11 @@ internal fun WavePillCard(
     val coverUrl = resolveCoverUrl(card.covers.firstOrNull { it.isNotBlank() }, requestPx = 400)
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    val hoverOverlayAlpha by animateFloatAsState(
+        targetValue = if (hovered) 1f else 0f,
+        animationSpec = tween(durationMillis = if (hovered) 160 else 120, easing = FastOutSlowInEasing),
+        label = "wavePillHoverAlpha",
+    )
     val shape = RoundedCornerShape(16.dp)
 
     Box(
@@ -392,10 +405,11 @@ internal fun WavePillCard(
                 filterQuality = FilterQuality.Medium,
             )
         }
-        if (hovered) {
+        if (hoverOverlayAlpha > 0.01f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = hoverOverlayAlpha }
                     .background(Color.White.copy(alpha = 0.08f)),
             )
         }
@@ -619,13 +633,16 @@ private fun ConcertPricePill(
     val typo = YaWaveTheme.typography
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    val pillBg by animateColorAsState(
+        targetValue = if (hovered) colors.controlsColorPrimaryDefaultHovered else colors.controlsColorPrimaryDefaultEnabled,
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "concertPricePillBg",
+    )
     Box(
         modifier = modifier
             .height(34.dp)
             .clip(RoundedCornerShape(100.dp))
-            .background(
-                if (hovered) colors.controlsColorPrimaryDefaultHovered else colors.controlsColorPrimaryDefaultEnabled,
-            )
+            .background(pillBg)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)

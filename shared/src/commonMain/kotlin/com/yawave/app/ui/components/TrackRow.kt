@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -364,15 +365,23 @@ fun TrackRow(
             )
         }
 
-        if (onDislike != null && (hovered || isDisliked) && !compact) {
-            YaIconButton(
-                icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
-                onClick = onDislike,
-                size = 32.dp,
-                iconSize = 18.dp,
-                tint = if (isDisliked) colors.messageColorErrorTextEnabled else colors.controlsColorPrimaryTextEnabled,
-                contentDescription = strings.dislike,
+        if (onDislike != null && !compact) {
+            val dislikeAlpha by animateFloatAsState(
+                targetValue = if (hovered || isDisliked) 1f else 0f,
+                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                label = "trackRowDislikeAlpha",
             )
+            if (dislikeAlpha > 0.01f) {
+                YaIconButton(
+                    icon = if (isDisliked) YaIconId.Disliked else YaIconId.Dislike,
+                    onClick = onDislike,
+                    size = 32.dp,
+                    iconSize = 18.dp,
+                    tint = if (isDisliked) colors.messageColorErrorTextEnabled else colors.controlsColorPrimaryTextEnabled,
+                    contentDescription = strings.dislike,
+                    modifier = Modifier.graphicsLayer { alpha = dislikeAlpha },
+                )
+            }
         }
 
         if (!compact) {

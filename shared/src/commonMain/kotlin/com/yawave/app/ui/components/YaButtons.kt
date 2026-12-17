@@ -439,7 +439,11 @@ fun ExplicitMark(
     val colors = YaWaveTheme.colors
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val iconTint = if (hovered) colors.controlsColorPrimaryTextEnabledVariant else tint
+    val iconTint by animateColorAsState(
+        targetValue = if (hovered) colors.controlsColorPrimaryTextEnabledVariant else tint,
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "explicitMarkTint",
+    )
 
     Box(
         modifier = modifier.hoverable(interaction),
