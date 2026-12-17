@@ -24,7 +24,12 @@ internal class LinuxStatusNotifierItem(
         pixmap = iconPixmap(image, ICON_SIZE)
     }
 
-    fun handle(call: DbusMessage, state: DesktopTrayState, revision: Int): DbusReply? {
+    fun handle(
+        call: DbusMessage,
+        state: DesktopTrayState,
+        revision: Int,
+        needUpdate: Boolean = false,
+    ): DbusReply? {
         val menu = when (call.path) {
             ITEM_PATH -> false
             MENU_PATH -> true
@@ -61,7 +66,7 @@ internal class LinuxStatusNotifierItem(
                     else -> null
                 }
             }
-            iface -> if (menu) LinuxTrayMenu.handle(call, state, revision, activate) else when (call.member) {
+            iface -> if (menu) LinuxTrayMenu.handle(call, state, revision, activate, needUpdate) else when (call.member) {
                 "Activate", "SecondaryActivate", "ContextMenu" -> {
                     require(call.signature == "ii" && call.body.size == 8)
                     activate(TrayAction.Show)

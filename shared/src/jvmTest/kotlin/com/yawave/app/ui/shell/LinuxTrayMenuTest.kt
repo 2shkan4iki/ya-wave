@@ -3,8 +3,10 @@ package com.yawave.app.ui.shell
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class LinuxTrayMenuTest {
     private val signedOut = desktopTrayState(null, "en")
@@ -14,6 +16,7 @@ class LinuxTrayMenuTest {
         member: String,
         signature: String,
         state: DesktopTrayState = signedOut,
+        needUpdate: Boolean = false,
         body: DbusWriter.() -> Unit,
     ): DbusReply? = LinuxTrayMenu.handle(
         DbusMessage(
@@ -21,7 +24,7 @@ class LinuxTrayMenuTest {
             iface = "com.canonical.dbusmenu", member = member, signature = signature,
             body = DbusWriter().apply(body).toByteArray(),
         ),
-        state, 42, actions::add,
+        state, 42, actions::add, needUpdate,
     )
 
     private fun DbusReader.arrayEnd(alignment: Int): Int {
@@ -174,5 +177,79 @@ class LinuxTrayMenuTest {
         }
         assertNull(request("Unknown", "") {})
         assertEquals(emptyList(), actions)
+    }
+
+    @Test
+    fun aboutToShowReportsRootUpdateWhenPendingRevisionDiffers() {
+        val rootUpdate = assertNotNull(request("AboutToShow", "i", needUpdate = true) { writeUint32(0) })
+        assertEquals("b", rootUpdate.signature)
+        assertEquals(1, DbusReader(rootUpdate.body, true).readUint32())
+
+        val itemUpdate = assertNotNull(request("AboutToShow", "i", needUpdate = true) { writeUint32(1) })
+        assertEquals(0, DbusReader(itemUpdate.body, true).readUint32())
+
+        val groupUpdate = assertNotNull(request("AboutToShowGroup", "ai", needUpdate = true) {
+            writeArray(4) { writeUint32(0); writeUint32(1); writeUint32(222) }
+        })
+        assertEquals("aiai", groupUpdate.signature)
+        with(DbusReader(groupUpdate.body, true)) {
+            assertEquals(4, readUint32())
+            assertEquals(0, readUint32())
+            assertEquals(4, readUint32())
+            assertEquals(222, readUint32())
+            assertEquals(groupUpdate.body.size, pos)
+        }
+    }
+
+    @Test
+    fun writePropertiesUpdatedEmitsOnlyChangedItemsAndProperties() {
+        val unchanged = DbusWriter()
+        assertFalse(LinuxTrayMenu.writePropertiesUpdated(unchanged, signedOut, signedOut))
+        assertEquals(0, unchanged.size)
+
+        val tooltipOnly = DbusWriter()
+        assertFalse(LinuxTrayMenu.writePropertiesUpdated(tooltipOnly, signedOut, signedOut.copy(tooltip = "YaWave · Song")))
+        assertEquals(0, tooltipOnly.size)
+
+        val volumeOutput = DbusWriter()
+        val updatedVolume = signedOut.copy(volume = "Volume: 55%")
+        assertTrue(LinuxTrayMenu.writePropertiesUpdated(volumeOutput, signedOut, updatedVolume))
+        val volumeBytes = volumeOutput.toByteArray()
+        with(DbusReader(volumeBytes, true)) {
+            val updatedEnd = arrayEnd(8)
+            assertEquals(11, readUint32())
+            assertEquals(mapOf<String, Any>("label" to "Volume: 55%"), properties())
+            assertEquals(updatedEnd, pos)
+            val removedEnd = arrayEnd(8)
+            assertEquals(removedEnd, pos)
+            assertEquals(volumeBytes.size, pos)
+        }
+
+        val multiOutput = DbusWriter()
+        val playing = signedOut.copy(canPlay = true, hasTrack = true, playPause = "Pause", volume = "Volume: muted")
+        assertTrue(LinuxTrayMenu.writePropertiesUpdated(multiOutput, signedOut, playing))
+        val multiBytes = multiOutput.toByteArray()
+        with(DbusReader(multiBytes, true)) {
+            val updatedEnd = arrayEnd(8)
+            val changed = buildMap {
+                while (pos < updatedEnd) {
+                    align(8)
+                    put(readUint32(), properties())
+                }
+            }
+            assertEquals(updatedEnd, pos)
+            assertEquals(
+                mapOf(
+                    3 to mapOf<String, Any>("enabled" to true),
+                    4 to mapOf<String, Any>("label" to "Pause", "enabled" to true),
+                    8 to mapOf<String, Any>("enabled" to true),
+                    9 to mapOf<String, Any>("enabled" to true),
+                    11 to mapOf<String, Any>("label" to "Volume: muted", "enabled" to true),
+                ),
+                changed,
+            )
+            assertEquals(arrayEnd(8), pos)
+            assertEquals(multiBytes.size, pos)
+        }
     }
 }

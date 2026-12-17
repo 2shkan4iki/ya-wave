@@ -33,7 +33,13 @@ internal object LinuxTrayMenu {
         <signal name="ItemActivationRequested"><arg type="i"/><arg type="u"/></signal>
     </interface>"""
 
-    fun handle(call: DbusMessage, state: DesktopTrayState, revision: Int, activate: (TrayAction) -> Unit): DbusReply? {
+    fun handle(
+        call: DbusMessage,
+        state: DesktopTrayState,
+        revision: Int,
+        activate: (TrayAction) -> Unit,
+        needUpdate: Boolean = false,
+    ): DbusReply? {
         val expected = when (call.member) {
             "GetLayout" -> "iias"
             "GetGroupProperties" -> "aias"
@@ -123,13 +129,16 @@ internal object LinuxTrayMenu {
                         "ai"
                     }
                     "AboutToShow" -> {
-                        require(readUint32() in ids)
-                        output.writeBoolean(false) // The advertised revision already reflects the current state.
+                        val id = readUint32()
+                        require(id in ids)
+                        output.writeBoolean(id == 0 && needUpdate)
                         "b"
                     }
                     else -> { // AboutToShowGroup
                         val selected = readArray(4, call.body.size) { readUint32() }
-                        output.writeArray(4) {}
+                        output.writeArray(4) {
+                            for (id in selected) if (id == 0 && needUpdate) writeUint32(id)
+                        }
                         output.writeArray(4) { for (id in selected) if (id !in ids) writeUint32(id) }
                         "aiai"
                     }
@@ -141,6 +150,42 @@ internal object LinuxTrayMenu {
         require(input.pos == call.body.size)
         clicks.forEach(activate)
         return DbusReply(signature, output.toByteArray())
+    }
+
+    fun writePropertiesUpdated(output: DbusWriter, previous: DesktopTrayState, current: DesktopTrayState): Boolean {
+        val prevEntries = previous.menuEntries()
+        val currEntries = current.menuEntries()
+        val updates = buildList {
+            currEntries.forEachIndexed { index, curr ->
+                if (curr.action == null) return@forEachIndexed
+                val prev = prevEntries.getOrNull(index)
+                val props = buildMap<String, Any> {
+                    if (prev == null || prev.action == null || prev.label != curr.label) put("label", curr.label)
+                    if (prev == null || prev.action == null || prev.enabled != curr.enabled) put("enabled", curr.enabled)
+                }
+                if (props.isNotEmpty()) add((index + 1) to props)
+            }
+        }
+        if (updates.isEmpty()) return false
+        with(output) {
+            writeArray(8) {
+                for ((id, props) in updates) {
+                    writeStruct {
+                        writeUint32(id)
+                        writeArray(8) {
+                            for ((key, value) in props) {
+                                writeDictEntry {
+                                    writeString(key)
+                                    writeProperty(value)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            writeArray(8) {}
+        }
+        return true
     }
 
     private fun DbusWriter.writeProperty(value: Any) {

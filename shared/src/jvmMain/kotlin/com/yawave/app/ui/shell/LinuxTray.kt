@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -89,6 +90,7 @@ internal class LinuxTray(
 
     private val item = LinuxStatusNotifierItem(image, activate, onScroll)
     private val snapshot = MutableStateFlow(Snapshot(initial, 1))
+    private var lastLayoutRevision = 0
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val bus = DbusConnection()
     private val watcher = LinuxTrayWatcher(
@@ -139,14 +141,14 @@ internal class LinuxTray(
     }
 
     fun update(state: DesktopTrayState) {
-        val previous = snapshot.value
-        if (state != previous.state) snapshot.value = previous.copy(state = state, revision = previous.revision + 1)
+        snapshot.update { previous ->
+            if (state != previous.state) previous.copy(state = state, revision = previous.revision + 1) else previous
+        }
     }
 
     fun updateIcon(image: Image) {
         item.updateIcon(image)
-        val previous = snapshot.value
-        snapshot.value = previous.copy(iconRevision = previous.iconRevision + 1)
+        snapshot.update { previous -> previous.copy(iconRevision = previous.iconRevision + 1) }
     }
 
     private suspend fun publishUpdates() {
@@ -154,6 +156,12 @@ internal class LinuxTray(
         snapshot.collect { current ->
             if (previous != current) {
                 if (current.state != previous.state) {
+                    val propWriter = DbusWriter()
+                    if (LinuxTrayMenu.writePropertiesUpdated(propWriter, previous.state, current.state)) {
+                        bus.signal(MENU_PATH, MENU_IFACE, "ItemsPropertiesUpdated", "a(ia{sv})a(ias)") {
+                            writeRaw(propWriter.toByteArray())
+                        }
+                    }
                     bus.signal(MENU_PATH, MENU_IFACE, "LayoutUpdated", "ui") {
                         writeUint32(current.revision)
                         writeUint32(0)
@@ -172,10 +180,13 @@ internal class LinuxTray(
         val expectsReply = call.flags and DbusMessage.FLAG_NO_REPLY_EXPECTED == 0
         val current = snapshot.value
         val reply = try {
-            item.handle(call, current.state, current.revision)
+            item.handle(call, current.state, current.revision, needUpdate = current.revision != lastLayoutRevision)
         } catch (_: Exception) {
             if (expectsReply) bus.sendError(call, "$BUS.Error.InvalidArgs", "Invalid arguments")
             return
+        }
+        if (reply != null && call.path == MENU_PATH && call.iface == MENU_IFACE && call.member == "GetLayout") {
+            lastLayoutRevision = current.revision
         }
         if (!expectsReply) return
         when {
