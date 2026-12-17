@@ -542,7 +542,6 @@ class SettingsPageRenderTest {
             darkTheme = true,
             crossfade = true,
             crossfadeSecs = 5,
-            disableAds = true,
             djMix = true,
             trackColorAccent = true,
             accentColorHex = "#8B62F7",
@@ -602,8 +601,12 @@ class SettingsPageRenderTest {
         assertEquals(AppRoute.Settings, store.state.value.route)
 
         // Verify UI state setters & mutual exclusions
-        store.setDisableAds(true)
-        assertTrue(store.state.value.disableAds)
+        store.setMaxParallelDownloads(4)
+        assertEquals(4, store.state.value.maxParallelDownloads)
+        store.setMaxParallelDownloads(99)
+        assertEquals(9, store.state.value.maxParallelDownloads)
+        store.setMaxParallelDownloads(-3)
+        assertEquals(0, store.state.value.maxParallelDownloads)
 
         store.setCrossfade(true)
         assertTrue(store.state.value.crossfade)

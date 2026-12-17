@@ -87,7 +87,7 @@ import com.yawave.app.ui.state.OfflineSection
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.launch
 
-private enum class OfflineTrackFilter {
+internal enum class OfflineTrackFilter {
     Mine,
     Auto,
     All,
@@ -163,8 +163,8 @@ private fun MobileOfflineHubScreen(
     val sortedMetas = remember(state.downloadedTrackMetas) {
         state.downloadedTrackMetas.sortedByDescending { it.savedAtMs }
     }
-    val filteredMetas = remember(sortedMetas, selectedFilter) {
-        filterOfflineMetas(sortedMetas, selectedFilter)
+    val filteredMetas = remember(sortedMetas, selectedFilter, state.likedTrackIds) {
+        filterOfflineMetas(sortedMetas, selectedFilter, state.likedTrackIds)
     }
     val filteredTracks = remember(filteredMetas) {
         filteredMetas.map(OfflineTrackMeta::toTrack)
@@ -698,8 +698,8 @@ private fun MobileOfflineTracksScreen(
     }
 
     val trimmedQuery = searchQuery.trim()
-    val displayedTracks = remember(state.downloadedTrackMetas, selectedFilter, selectedSort, trimmedQuery) {
-        val byFilter = filterOfflineMetas(state.downloadedTrackMetas, selectedFilter)
+    val displayedTracks = remember(state.downloadedTrackMetas, selectedFilter, selectedSort, trimmedQuery, state.likedTrackIds) {
+        val byFilter = filterOfflineMetas(state.downloadedTrackMetas, selectedFilter, state.likedTrackIds)
         val byQuery = if (trimmedQuery.isEmpty()) {
             byFilter
         } else {
@@ -1829,12 +1829,13 @@ private fun rememberResolvedArtistCover(artist: OfflineArtistSummary): String? {
     return resolved
 }
 
-private fun filterOfflineMetas(
+internal fun filterOfflineMetas(
     metas: List<OfflineTrackMeta>,
     filter: OfflineTrackFilter,
+    likedTrackIds: Set<String> = emptySet(),
 ): List<OfflineTrackMeta> = when (filter) {
-    OfflineTrackFilter.Mine -> metas.filter { it.hasManualOwnership }
-    OfflineTrackFilter.Auto -> metas.filter { it.hasAutomaticOwnership }
+    OfflineTrackFilter.Mine -> metas.filter { it.hasManualOwnership || it.id in likedTrackIds }
+    OfflineTrackFilter.Auto -> metas.filter { it.hasAutomaticOwnership && it.id !in likedTrackIds }
     OfflineTrackFilter.All -> metas
 }
 

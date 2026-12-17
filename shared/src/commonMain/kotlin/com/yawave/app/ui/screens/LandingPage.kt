@@ -216,6 +216,7 @@ fun LandingPage(
 
             val renderedAny = activeBlocks.any { def ->
                 val data = page.blocks[def.id]
+                if (data?.banner?.ad == true) return@any false
                 def.kind == "LIKES_AND_HISTORY" || (data != null && hasLandingBlockContent(data))
             }
             if (!renderedAny && !page.loading && skeletonId == "concerts") {
@@ -228,6 +229,7 @@ fun LandingPage(
 
             activeBlocks.forEach { def ->
                 val data = page.blocks[def.id]
+                if (data?.banner?.ad == true) return@forEach
                 if (def.kind == "LIKES_AND_HISTORY") {
                     item(key = "${skeletonId}_${def.id}") {
                         LikesAndHistoryRow(
@@ -237,7 +239,7 @@ fun LandingPage(
                             narrow = narrow,
                         )
                     }
-                } else if (data != null && hasLandingBlockContent(data) && !(state.disableAds && data.banner?.ad == true)) {
+                } else if (data != null && hasLandingBlockContent(data)) {
                     item(key = "${skeletonId}_${def.id}") {
                         LandingBlockView(
                             skeletonId = skeletonId,

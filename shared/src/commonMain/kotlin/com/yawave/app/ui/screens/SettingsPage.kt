@@ -109,6 +109,7 @@ internal val AccentColorPresets: List<Pair<String, Color>> = listOf(
 
 private val SloplessThresholdOptions = listOf(5, 10, 25, 50)
 private val DownloadSpeedLimitPresets = listOf(256, 512, 1024, 2048, 5120, 0)
+private val ParallelDownloadsPresets = listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 0)
 
 internal fun shouldShowDesktopSettings(platform: Platform = getPlatform()): Boolean = !platform.isMobile
 
@@ -264,14 +265,6 @@ internal fun GeneralPlaybackSettingsContent(
     store: AppStore,
 ) {
     val strings = LocalStrings.current
-
-    SettingItemRow(
-        title = strings.settingsDisableAds,
-        description = strings.settingsDisableAdsDesc,
-        toggle = true,
-        checked = state.disableAds,
-        onClick = { store.setDisableAds(!state.disableAds) },
-    )
 
     SettingItemRow(
         title = strings.settingsDjMix,
@@ -897,6 +890,15 @@ internal fun NetworkSettingsContent(
                 selectedIndex = resolveDownloadSpeedLimitIndex(state.downloadSpeedLimitKbps),
                 onSelect = { idx ->
                     DownloadSpeedLimitPresets.getOrNull(idx)?.let(store::setDownloadSpeedLimitKbps)
+                },
+            )
+            SettingSteppedSlider(
+                title = strings.settingsParallelDownloads,
+                description = strings.settingsParallelDownloadsDesc,
+                options = ParallelDownloadsPresets.map(strings::formatParallelDownloads),
+                selectedIndex = resolveParallelDownloadsIndex(state.maxParallelDownloads),
+                onSelect = { idx ->
+                    ParallelDownloadsPresets.getOrNull(idx)?.let(store::setMaxParallelDownloads)
                 },
             )
             SettingItemRow(
@@ -1568,6 +1570,20 @@ internal fun resolveDownloadSpeedLimitIndex(
         }
     }
     return bestIdx
+}
+
+internal fun resolveParallelDownloadsIndex(
+    limit: Int,
+    presets: List<Int> = ParallelDownloadsPresets,
+): Int {
+    if (presets.isEmpty()) return 0
+    if (limit <= 0) {
+        return presets.indexOf(0).takeIf { it >= 0 } ?: presets.lastIndex
+    }
+    val exact = presets.indexOf(limit)
+    if (exact >= 0) return exact
+    val clamped = limit.coerceIn(1, 9)
+    return presets.indexOf(clamped).takeIf { it >= 0 } ?: 0
 }
 
 @Composable

@@ -279,8 +279,6 @@ object EnStrings : AppStrings {
     override val settingsAppearance: String = "Appearance"
     override val settingsSlopless: String = "Slopless"
     override val settingsCensorship: String = "Censorship"
-    override val settingsDisableAds: String = "Disable ads"
-    override val settingsDisableAdsDesc: String = "Hide ad banners and promo cards on Home and in sections"
     override val settingsDjMix: String = "DJ track mixing"
     override val settingsDjMixDesc: String = "Smooth beat-matched transitions with tempo adjustment and bass swap"
     override val settingsDjStatusOff: String = "Off"
@@ -642,6 +640,10 @@ object EnStrings : AppStrings {
         kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} MB/s"
         else -> "$kbps KB/s"
     }
+    override val settingsParallelDownloads: String = "Parallel downloads"
+    override val settingsParallelDownloadsDesc: String = "How many tracks to download simultaneously"
+    override fun formatParallelDownloads(limit: Int): String =
+        if (limit <= 0) settingsDownloadSpeedUnlimited else limit.toString()
     override val settingsWaveMotion: String = "Vibe motion"
     override val settingsWaveMotionDesc: String = "My Vibe blob reacts to music"
     override val settingsSidebarSections: String = "Sidebar sections"

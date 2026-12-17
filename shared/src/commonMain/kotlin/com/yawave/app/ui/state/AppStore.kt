@@ -202,7 +202,6 @@ class AppStore(
             lessAi = initialSettings.lessAi,
             autostart = initialSettings.autostart,
             runInBackground = initialSettings.runInBackground,
-            disableAds = initialSettings.disableAds,
             djMix = initialSettings.djMix,
             djSettings = initialSettings.djSettings.sanitized(),
             trackColorAccent = initialSettings.trackColorAccent,
@@ -227,6 +226,7 @@ class AppStore(
             bypass451CustomUrl = initialSettings.bypass451CustomUrl,
             lang = initialSettings.lang,
             downloadSpeedLimitKbps = initialSettings.downloadSpeedLimitKbps,
+            maxParallelDownloads = initialSettings.maxParallelDownloads,
             autoDownloadListened = initialSettings.autoDownloadListened,
             offlineMode = initialSettings.offlineMode,
             manualOfflineMode = initialSettings.offlineMode,
@@ -589,7 +589,6 @@ class AppStore(
             lessAi = st.lessAi,
             autostart = st.autostart,
             runInBackground = st.runInBackground,
-            disableAds = st.disableAds,
             djMix = st.djMix,
             djSettings = st.djSettings.sanitized(),
             trackColorAccent = st.trackColorAccent,
@@ -614,6 +613,7 @@ class AppStore(
             bypass451CustomUrl = st.bypass451CustomUrl,
             lang = st.lang,
             downloadSpeedLimitKbps = st.downloadSpeedLimitKbps,
+            maxParallelDownloads = st.maxParallelDownloads,
             autoDownloadListened = st.autoDownloadListened,
             offlineMode = st.manualOfflineMode,
             sidebarCollapsed = st.sidebarCollapsed,
@@ -1479,7 +1479,6 @@ class AppStore(
     fun setAutostart(enabled: Boolean) = settingsController.setAutostart(enabled)
     fun setRunInBackground(enabled: Boolean) = settingsController.setRunInBackground(enabled)
     fun setAutoDownloadListened(enabled: Boolean) = settingsController.setAutoDownloadListened(enabled)
-    fun setDisableAds(enabled: Boolean) = settingsController.setDisableAds(enabled)
     fun setDjMix(enabled: Boolean) = settingsController.setDjMix(enabled)
     fun setDjEngineVersion(version: DjEngineVersion) = settingsController.setDjEngineVersion(version)
     fun setDjV2Mode(mode: DjV2Mode) = settingsController.setDjV2Mode(mode)
@@ -4598,7 +4597,10 @@ class AppStore(
     private val activeDownloadRequests = LinkedHashMap<String, OfflineDownloadRequest>()
     private val retryableFailedRequests = LinkedHashMap<String, OfflineDownloadRequest>()
     private val downloadSpeedLimiter = DownloadSpeedLimiter()
-    private fun maxConcurrentDownloads(): Int = if (api.quality == 0) 1 else 2
+    private fun maxConcurrentDownloads(): Int {
+        val configured = _state.value.maxParallelDownloads
+        return if (configured <= 0) Int.MAX_VALUE else configured
+    }
 
     internal fun onAudioQualityChangedForDownloads() {
         pumpOfflineDownloads()
@@ -4691,6 +4693,13 @@ class AppStore(
         _state.update { it.copy(downloadSpeedLimitKbps = clamped) }
         persistSettingsNow()
         scope.launch { downloadSpeedLimiter.reset() }
+    }
+
+    fun setMaxParallelDownloads(limit: Int) {
+        val clamped = limit.coerceIn(0, 9)
+        _state.update { it.copy(maxParallelDownloads = clamped) }
+        persistSettingsNow()
+        pumpOfflineDownloads()
     }
 
     private fun pendingDownloadRequests(): List<OfflineDownloadRequest> {

@@ -464,6 +464,35 @@ class LinksOfflineAndWavePreviewTest {
     }
 
     @Test
+    fun persistedSettingsRoundTripsAndClampsMaxParallelDownloads() {
+        val encoded = PersistedSettings.encode(PersistedSettings(maxParallelDownloads = 5))
+        val decoded = PersistedSettings.decodeOrDefault(encoded)
+        assertEquals(5, decoded.maxParallelDownloads)
+
+        val unlimited = PersistedSettings.decodeOrDefault("""{"maxParallelDownloads":0}""")
+        assertEquals(0, unlimited.maxParallelDownloads)
+
+        val negative = PersistedSettings.decodeOrDefault("""{"maxParallelDownloads":-4}""")
+        assertEquals(0, negative.maxParallelDownloads)
+
+        val tooHigh = PersistedSettings.decodeOrDefault("""{"maxParallelDownloads":42}""")
+        assertEquals(9, tooHigh.maxParallelDownloads)
+    }
+
+    @Test
+    fun formatParallelDownloadsFormatsRuAndEnStrings() {
+        assertEquals("Без ограничений", RuStrings.formatParallelDownloads(0))
+        assertEquals("Без ограничений", RuStrings.formatParallelDownloads(-1))
+        assertEquals("1", RuStrings.formatParallelDownloads(1))
+        assertEquals("9", RuStrings.formatParallelDownloads(9))
+
+        assertEquals("Unlimited", EnStrings.formatParallelDownloads(0))
+        assertEquals("Unlimited", EnStrings.formatParallelDownloads(-2))
+        assertEquals("2", EnStrings.formatParallelDownloads(2))
+        assertEquals("7", EnStrings.formatParallelDownloads(7))
+    }
+
+    @Test
     fun fetchBytesStreamingReportsChunksAndAssemblesPayload() = runBlocking {
         val payload = ByteArray(40 * 1024) { (it % 251).toByte() }
         val mockClient = HttpClient(MockEngine {

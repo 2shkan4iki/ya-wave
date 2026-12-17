@@ -99,10 +99,10 @@ class OfflineDownloadQueueTest {
     }
 
     @Test
-    fun losslessUsesSingleDownloadAndSwitchingQualityAwayStartsSecondImmediately() = runTest {
+    fun parallelDownloadsLimitControlsConcurrencyAndZeroIsUnlimited() = runTest {
         val originalCollections = OfflineCollectionsStore.load()
-        val tracks = List(4) {
-            Track(id = "quality-concurrency-${UUID.randomUUID()}", title = "Track $it", artists = "Artist")
+        val tracks = List(5) {
+            Track(id = "parallel-concurrency-${UUID.randomUUID()}", title = "Track $it", artists = "Artist")
         }
         val pending = CompletableDeferred<Unit>()
         val engine = MockEngine.create {
@@ -115,20 +115,24 @@ class OfflineDownloadQueueTest {
         val api = YaMusicApi(HttpClient(engine))
         val store = AppStore(api, backgroundScope)
         try {
-            assertEquals(1, api.quality)
-            store.setQuality(0)
-            assertEquals(0, api.quality)
-            store._state.value = store.state.value.copy(uid = "queue-quality-test")
+            store.setMaxParallelDownloads(1)
+            assertEquals(1, store.state.value.maxParallelDownloads)
+            store._state.value = store.state.value.copy(uid = "queue-parallel-test")
             store.downloadTracks(tracks)
             runCurrent()
 
             assertEquals(tracks.take(1).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
             assertEquals(tracks.drop(1).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
 
-            store.setQuality(1)
+            store.setMaxParallelDownloads(3)
             runCurrent()
-            assertEquals(tracks.take(2).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
-            assertEquals(tracks.drop(2).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
+            assertEquals(tracks.take(3).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
+            assertEquals(tracks.drop(3).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
+
+            store.setMaxParallelDownloads(0)
+            runCurrent()
+            assertEquals(tracks.mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
+            assertEquals(emptySet(), store.state.value.queuedDownloadTrackIds)
 
             store.cancelAllOfflineDownloads()
             runCurrent()
@@ -199,6 +203,7 @@ class OfflineDownloadQueueTest {
         var secondStore: AppStore? = null
         try {
             firstStore.setQuality(0)
+            firstStore.setMaxParallelDownloads(1)
             firstStore.downloadTracks(
                 tracks = tracks,
                 albumMeta = OfflineAlbumMeta(

@@ -258,8 +258,6 @@ interface AppStrings {
     val settingsAppearance: String
     val settingsSlopless: String
     val settingsCensorship: String
-    val settingsDisableAds: String
-    val settingsDisableAdsDesc: String
     val settingsDjMix: String
     val settingsDjMixDesc: String
     val settingsDjStatusOff: String
@@ -545,6 +543,9 @@ interface AppStrings {
     val settingsDownloadSpeedLimitDesc: String
     val settingsDownloadSpeedUnlimited: String
     fun formatDownloadSpeedLimit(kbps: Int): String
+    val settingsParallelDownloads: String
+    val settingsParallelDownloadsDesc: String
+    fun formatParallelDownloads(limit: Int): String
     val settingsAutoWaveDownloads: String
     val settingsAutoLikedDownloads: String
     val settingsOfflineReserveDesc: String

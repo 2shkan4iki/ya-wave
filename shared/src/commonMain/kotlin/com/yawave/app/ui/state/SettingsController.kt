@@ -183,11 +183,6 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
-    fun setDisableAds(enabled: Boolean) {
-        store._state.update { it.copy(disableAds = enabled) }
-        store.persistSettingsNow()
-    }
-
     fun setDjMix(enabled: Boolean) {
         store._state.update {
             it.copy(

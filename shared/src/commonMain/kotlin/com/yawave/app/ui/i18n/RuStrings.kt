@@ -279,8 +279,6 @@ object RuStrings : AppStrings {
     override val settingsAppearance: String = "Оформление"
     override val settingsSlopless: String = "Slopless"
     override val settingsCensorship: String = "Цензура"
-    override val settingsDisableAds: String = "Отключить рекламу"
-    override val settingsDisableAdsDesc: String = "Скрывать рекламные баннеры и промо-карточки на главной и в разделах"
     override val settingsDjMix: String = "DJ-сведение треков"
     override val settingsDjMixDesc: String = "Плавное сведение с подстройкой темпа, совмещением битов и обменом басами"
     override val settingsDjStatusOff: String = "Выключено"
@@ -642,6 +640,10 @@ object RuStrings : AppStrings {
         kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} МБ/с"
         else -> "$kbps КБ/с"
     }
+    override val settingsParallelDownloads: String = "Параллельные загрузки"
+    override val settingsParallelDownloadsDesc: String = "Сколько треков скачивать одновременно"
+    override fun formatParallelDownloads(limit: Int): String =
+        if (limit <= 0) settingsDownloadSpeedUnlimited else limit.toString()
     override val settingsWaveMotion: String = "Движение волны"
     override val settingsWaveMotionDesc: String = "Пятно «Моей волны» откликается на музыку"
     override val settingsSidebarSections: String = "Разделы боковой панели"

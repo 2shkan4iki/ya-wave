@@ -6,7 +6,10 @@ import com.yawave.app.network.OfflineCollectionsStore
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
+import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.ui.screens.OfflineTrackFilter
+import com.yawave.app.ui.screens.filterOfflineMetas
 import com.yawave.app.network.model.Artist
 import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.Card
@@ -295,5 +298,47 @@ class OfflinePagesTest {
             api.close()
             OfflineMusicStore.removeTrack(available.id)
         }
+    }
+
+    @Test
+    fun offlineFilterSeparatesLikedAutoDownloadsIntoMineAndKeepsNonLikedInAuto() {
+        val manual = OfflineTrackMeta(
+            id = "manual-1",
+            title = "Manual",
+            owners = setOf(OfflineTrackOwner.Manual),
+        )
+        val autoLiked = OfflineTrackMeta(
+            id = "auto-liked-1",
+            title = "Auto Liked",
+            isAutoDownloaded = true,
+            owners = setOf(OfflineTrackOwner.AutoLikes),
+        )
+        val autoWaveLiked = OfflineTrackMeta(
+            id = "auto-wave-liked-1",
+            title = "Auto Wave Liked",
+            isAutoDownloaded = true,
+            owners = setOf(OfflineTrackOwner.AutoWave),
+        )
+        val autoOnly = OfflineTrackMeta(
+            id = "auto-only-1",
+            title = "Auto Non-Liked",
+            isAutoDownloaded = true,
+            owners = setOf(OfflineTrackOwner.AutoWave),
+        )
+        val metas = listOf(manual, autoLiked, autoWaveLiked, autoOnly)
+        val likedIds = setOf(autoLiked.id, autoWaveLiked.id)
+
+        assertEquals(
+            listOf(manual.id, autoLiked.id, autoWaveLiked.id),
+            filterOfflineMetas(metas, OfflineTrackFilter.Mine, likedIds).map { it.id },
+        )
+        assertEquals(
+            listOf(autoOnly.id),
+            filterOfflineMetas(metas, OfflineTrackFilter.Auto, likedIds).map { it.id },
+        )
+        assertEquals(
+            listOf(manual.id, autoLiked.id, autoWaveLiked.id, autoOnly.id),
+            filterOfflineMetas(metas, OfflineTrackFilter.All, likedIds).map { it.id },
+        )
     }
 }
