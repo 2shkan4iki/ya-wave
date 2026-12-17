@@ -60,18 +60,19 @@ class LinuxTrayMenuTest {
             assertEquals("submenu", properties()["children-display"])
             val end = arrayEnd(1)
             val labels = mutableListOf<Any?>()
-            for (id in 1..11) {
+            for (id in 1..13) {
                 assertEquals("(ia{sv}av)", readSignature())
                 align(8)
                 assertEquals(id, readUint32())
                 val properties = properties()
-                if (id in listOf(2, 7, 10)) assertEquals("separator", properties["type"])
-                else assertEquals(id == 1 || id == 11, properties["enabled"])
+                if (id in listOf(2, 7, 10, 12)) assertEquals("separator", properties["type"])
+                else assertEquals(id == 1 || id == 13, properties["enabled"])
                 labels += properties["label"]
                 assertEquals(0, readUint32())
             }
             assertEquals("Show window", labels.first())
             assertEquals("Play", labels[3])
+            assertEquals("Volume: 80%", labels[10])
             assertEquals("Exit", labels.last())
             assertEquals(end, pos)
             assertEquals(reply.body.size, pos)
@@ -81,7 +82,7 @@ class LinuxTrayMenuTest {
     @Test
     fun propertiesRespectLanguageIdAndNameFilters() {
         val reply = assertNotNull(request("GetGroupProperties", "aias", desktopTrayState(null, "ru")) {
-            writeArray(4) { writeUint32(1); writeUint32(11) }
+            writeArray(4) { writeUint32(1); writeUint32(13) }
             writeArray(4) { writeString("label") }
         })
         assertEquals("a(ia{sv})", reply.signature)
@@ -90,7 +91,7 @@ class LinuxTrayMenuTest {
             assertEquals(1, readUint32())
             assertEquals(mapOf<String, Any>("label" to "Показать окно"), properties())
             align(8)
-            assertEquals(11, readUint32())
+            assertEquals(13, readUint32())
             assertEquals(mapOf<String, Any>("label" to "Выйти"), properties())
             assertEquals(end, pos)
         }
@@ -143,14 +144,14 @@ class LinuxTrayMenuTest {
     fun onlyEnabledClicksActivateEvenInBatchedGtkEvents() {
         request("Event", "isvu") { event(1) }
         request("Event", "isvu") { event(4) }
-        request("Event", "isvu") { event(11, "hovered") }
+        request("Event", "isvu") { event(13, "hovered") }
         assertEquals(listOf(TrayAction.Show), actions)
         val group = assertNotNull(request("EventGroup", "a(isvu)", signedOut.copy(canPlay = true)) {
             writeArray(8) {
-                for (id in listOf(2, 4, 99, 11)) writeStruct { event(id) }
+                for (id in listOf(2, 4, 11, 99, 13)) writeStruct { event(id) }
             }
         })
-        assertEquals(listOf(TrayAction.Show, TrayAction.PlayPause, TrayAction.Exit), actions)
+        assertEquals(listOf(TrayAction.Show, TrayAction.PlayPause, TrayAction.ToggleMute, TrayAction.Exit), actions)
         assertEquals("ai", group.signature)
         with(DbusReader(group.body, true)) {
             assertEquals(4, readUint32())
@@ -163,12 +164,12 @@ class LinuxTrayMenuTest {
         val opening = assertNotNull(request("AboutToShow", "i") { writeUint32(0) })
         assertEquals("b", opening.signature)
         assertEquals(0, DbusReader(opening.body, true).readUint32())
-        assertFailsWith<IllegalArgumentException> { request("Event", "isvu") { writeUint32(11); writeString("clicked") } }
-        assertFailsWith<IllegalArgumentException> { request("Event", "ss") { event(11) } }
+        assertFailsWith<IllegalArgumentException> { request("Event", "isvu") { writeUint32(13); writeString("clicked") } }
+        assertFailsWith<IllegalArgumentException> { request("Event", "ss") { event(13) } }
         assertFailsWith<IllegalArgumentException> { request("Event", "isvu") { event(999) } }
         assertFailsWith<IllegalArgumentException> {
             request("EventGroup", "a(isvu)") {
-                writeArray(8) { writeStruct { event(11) }; writeStruct { writeUint32(1) } }
+                writeArray(8) { writeStruct { event(13) }; writeStruct { writeUint32(1) } }
             }
         }
         assertNull(request("Unknown", "") {})

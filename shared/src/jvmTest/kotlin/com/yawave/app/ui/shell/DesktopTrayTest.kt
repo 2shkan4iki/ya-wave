@@ -34,6 +34,7 @@ class DesktopTrayTest {
         val menu = desktopTrayState(null, "en")
         assertEquals("YaWave", menu.tooltip)
         assertEquals("Show window", menu.show)
+        assertEquals("Volume: 80%", menu.volume)
         assertEquals("Exit", menu.exit)
         assertFalse(menu.canPlay)
         assertFalse(menu.hasTrack)
@@ -66,16 +67,23 @@ class DesktopTrayTest {
         assertEquals("Пауза", menu.playPause)
         assertEquals("Убрать лайк", menu.like)
         assertEquals("Не нравится", menu.dislike)
+        assertEquals("Громкость: 80%", menu.volume)
         assertTrue(menu.tooltip.contains("Группа — Свет"))
         assertTrue(menu.hasTrack)
         assertFalse(menu.canGoNext)
         assertEquals(menu, desktopTrayState(state.copy(player = player.copy(positionSec = 5f))))
+        assertEquals("Громкость: 65%", desktopTrayState(state.copy(player = player.copy(volume = 0.65f))).volume)
+        assertEquals("Громкость: без звука", desktopTrayState(state.copy(player = player.copy(muted = true))).volume)
+        assertEquals("Громкость: без звука", desktopTrayState(state.copy(player = player.copy(volume = 0f))).volume)
 
         val paused = desktopTrayState(AppUiState(
-            player = player.copy(isPlaying = false), lang = "en", dislikedTrackIds = setOf(track.id),
+            player = player.copy(isPlaying = false, volume = 0.4f, muted = true),
+            lang = "en",
+            dislikedTrackIds = setOf(track.id),
         ))
         assertEquals("Play", paused.playPause)
         assertEquals("Like", paused.like)
+        assertEquals("Volume: muted", paused.volume)
         assertEquals(com.yawave.app.ui.i18n.EnStrings.removeFromDisliked, paused.dislike)
     }
 
@@ -137,45 +145,45 @@ class DesktopTrayTest {
             tray.bind(store, "ru")
             store.setVolume(0.50f)
 
-            tray.scroll(120, "vertical")
+            tray.scroll(-120, "vertical")
             assertEquals(0.55f, store.state.value.player.volume, 0.0001f)
             assertFalse(store.state.value.player.muted)
 
-            tray.scroll(-120, "vertical")
+            tray.scroll(120, "vertical")
             assertEquals(0.50f, store.state.value.player.volume, 0.0001f)
 
-            tray.scroll(1, "vertical")
+            tray.scroll(-1, "vertical")
             assertEquals(0.55f, store.state.value.player.volume, 0.0001f)
 
-            tray.scroll(120, "horizontal")
+            tray.scroll(-120, "horizontal")
             assertEquals(0.55f, store.state.value.player.volume, 0.0001f)
 
             tray.scroll(0, "vertical")
             assertEquals(0.55f, store.state.value.player.volume, 0.0001f)
 
             // Multi-notch clamp & bounds clamping
-            tray.scroll(240, "vertical")
+            tray.scroll(-240, "vertical")
             assertEquals(0.65f, store.state.value.player.volume, 0.0001f)
 
             store.setVolume(0.95f)
-            tray.scroll(1200, "vertical")
+            tray.scroll(-1200, "vertical")
             assertEquals(1f, store.state.value.player.volume, 0.0001f)
 
             store.setVolume(0.02f)
-            tray.scroll(-120, "vertical")
+            tray.scroll(120, "vertical")
             assertEquals(0f, store.state.value.player.volume, 0.0001f)
             assertTrue(store.state.value.player.muted)
 
-            // Unmute on scroll up, ignore scroll down while muted
+            // Unmute on scroll up (negative delta), ignore scroll down (positive delta) while muted
             store.setVolume(0.40f)
             store.toggleMute()
             assertTrue(store.state.value.player.muted)
 
-            tray.scroll(-120, "vertical")
+            tray.scroll(120, "vertical")
             assertTrue(store.state.value.player.muted)
             assertEquals(0.40f, store.state.value.player.volume, 0.0001f)
 
-            tray.scroll(120, "vertical")
+            tray.scroll(-120, "vertical")
             assertFalse(store.state.value.player.muted)
             assertEquals(0.05f, store.state.value.player.volume, 0.0001f)
         } finally {

@@ -16,6 +16,7 @@ import java.beans.PropertyChangeListener
 import java.nio.file.Path
 import java.util.concurrent.Executor
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -33,6 +34,7 @@ internal data class DesktopTrayState(
     val next: String,
     val like: String,
     val dislike: String,
+    val volume: String,
     val exit: String,
     val canPlay: Boolean,
     val canStop: Boolean,
@@ -47,6 +49,12 @@ internal fun desktopTrayState(state: AppUiState?, lang: String = "ru"): DesktopT
     val track = metadata?.let {
         listOf(it.artists.joinToString(", "), it.title).filter(String::isNotBlank).joinToString(" — ")
     }.orEmpty()
+    val volumePercent = ((state?.player?.volume ?: 0.8f) * 100f).roundToInt().coerceIn(0, 100)
+    val volumeLabel = if (state?.player?.muted == true || volumePercent == 0) {
+        if (english) "${strings.volume}: muted" else "${strings.volume}: без звука"
+    } else {
+        "${strings.volume}: $volumePercent%"
+    }
     return DesktopTrayState(
         tooltip = if (track.isBlank()) "YaWave" else "YaWave · $track",
         show = if (english) "Show window" else "Показать окно",
@@ -58,6 +66,7 @@ internal fun desktopTrayState(state: AppUiState?, lang: String = "ru"): DesktopT
         dislike = if (metadata != null && metadata.trackId in state.dislikedTrackIds) {
             strings.removeFromDisliked
         } else strings.dislike,
+        volume = volumeLabel,
         exit = if (english) "Exit" else "Выйти",
         canPlay = state != null,
         canStop = metadata != null || (state?.wave?.loading == true && state.wave.activeStation.isNotBlank()),
@@ -66,7 +75,7 @@ internal fun desktopTrayState(state: AppUiState?, lang: String = "ru"): DesktopT
     )
 }
 
-internal enum class TrayAction { Show, Previous, PlayPause, Stop, Next, Like, Dislike, Exit }
+internal enum class TrayAction { Show, Previous, PlayPause, Stop, Next, Like, Dislike, ToggleMute, Exit }
 
 internal const val TRAY_VOLUME_STEP = 0.05f
 
@@ -87,6 +96,8 @@ internal fun DesktopTrayState.menuEntries() = listOf(
     TrayEntry(null),
     TrayEntry(TrayAction.Like, like, hasTrack),
     TrayEntry(TrayAction.Dislike, dislike, hasTrack),
+    TrayEntry(null),
+    TrayEntry(TrayAction.ToggleMute, volume, canPlay),
     TrayEntry(null),
     TrayEntry(TrayAction.Exit, exit),
 )
@@ -216,7 +227,7 @@ class DesktopTray(
     internal fun scroll(delta: Int, orientation: String) {
         if (delta == 0 || !orientation.equals("vertical", ignoreCase = true)) return
         val activeStore = store ?: return
-        val steps = normalizeTrayScrollSteps(delta)
+        val steps = -normalizeTrayScrollSteps(delta)
         if (steps == 0) return
         val player = activeStore.state.value.player
         if (player.muted && steps < 0) return
@@ -233,6 +244,7 @@ class DesktopTray(
             TrayAction.Next -> store?.nextTrack()
             TrayAction.Like -> store?.let { it.state.value.player.currentTrack?.let(it::toggleLike) }
             TrayAction.Dislike -> store?.let { it.state.value.player.currentTrack?.let(it::toggleDislike) }
+            TrayAction.ToggleMute -> store?.toggleMute()
             TrayAction.Exit -> onExit()
         }
     }
