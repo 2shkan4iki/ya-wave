@@ -896,4 +896,33 @@ class AppStoreAndLandingTest {
         assertTrue(after.cachedArtistFamiliar.isEmpty())
         api.close()
     }
+
+    @Test
+    fun setAppIconUpdatesStatePersistsAndHandlesUnknownIds() = runTest {
+        var persisted = PersistedSettings()
+        val storage = object : AppSettingsStorage {
+            override fun load(): PersistedSettings = persisted
+            override fun save(settings: PersistedSettings) {
+                persisted = settings
+            }
+        }
+        val api = mockApi()
+        val store = AppStore(api = api, scope = backgroundScope, settingsStorage = storage)
+        assertEquals(AppIconVariant.Default, store.state.value.appIcon)
+
+        store.setAppIcon(AppIconVariant.Teal)
+        assertEquals(AppIconVariant.Teal, store.state.value.appIcon)
+        assertEquals("teal", persisted.appIcon)
+
+        // Restore from persisted settings
+        val restoredStore = AppStore(api = api, scope = backgroundScope, settingsStorage = storage)
+        assertEquals(AppIconVariant.Teal, restoredStore.state.value.appIcon)
+
+        // Unknown persisted IDs fall back gracefully to Default
+        val unknownDecoded = PersistedSettings.decodeOrDefault("""{"appIcon":"non_existent_color"}""")
+        assertEquals(AppIconVariant.Default.id, unknownDecoded.appIcon)
+        assertEquals(AppIconVariant.Default, unknownDecoded.parsedAppIcon())
+
+        api.close()
+    }
 }

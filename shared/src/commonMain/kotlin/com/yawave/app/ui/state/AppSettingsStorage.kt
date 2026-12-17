@@ -103,6 +103,7 @@ data class PersistedSettings(
     val djSettings: DjMixSettings = DjMixSettings(),
     val trackColorAccent: Boolean = false,
     val accentColorHex: String = ColorExtractor.DEFAULT_ACCENT_HEX,
+    val appIcon: String = AppIconVariant.Default.id,
     val playerBlurredBg: Boolean = true,
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,
@@ -158,6 +159,7 @@ data class PersistedSettings(
             }
         },
         playerPulseSharpness = playerPulseSharpness.coerceIn(0, 100),
+        appIcon = parsedAppIcon().id,
         sloplessMode = parsedSloplessMode().name,
         sloplessArtistThreshold = if (sloplessArtistThreshold in setOf(5, 10, 25, 50)) sloplessArtistThreshold else 10,
         bypass451Mode = parsedBypass451Mode().name,
@@ -176,6 +178,9 @@ data class PersistedSettings(
     fun parsedThemeMode(): ThemeMode =
         ThemeMode.entries.firstOrNull { it.name == themeMode }
             ?: if (darkTheme) ThemeMode.Dark else ThemeMode.Light
+
+    fun parsedAppIcon(): AppIconVariant =
+        AppIconVariant.fromId(appIcon)
 
     fun parsedWaveAnimationStyle(): WaveAnimationStyle =
         WaveAnimationStyle.entries.firstOrNull { it.name == waveAnimationStyle } ?: WaveAnimationStyle.Original

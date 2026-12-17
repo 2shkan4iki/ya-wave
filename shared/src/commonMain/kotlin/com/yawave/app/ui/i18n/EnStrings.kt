@@ -14,6 +14,7 @@ import com.yawave.app.audio.DjTempoSyncMode
 import com.yawave.app.audio.DjTransitionStyle
 import com.yawave.app.audio.DjVolumeCurve
 import com.yawave.app.offline.OFFLINE_RESERVE_UNLIMITED
+import com.yawave.app.ui.state.AppIconVariant
 import com.yawave.app.ui.state.HotkeyAction
 import com.yawave.app.ui.state.ThemeMode
 
@@ -544,6 +545,18 @@ object EnStrings : AppStrings {
     override val settingsTrackColor: String = "Track color"
     override val settingsTrackColorDesc: String = "Automatically pick the interface accent color from the track cover"
     override val settingsAccentColor: String = "Accent color"
+    override val settingsAppIcon: String = "App icon"
+    override val settingsAppIconDesc: String = "Choose the app icon color for your home screen and system"
+    override fun appIconName(variant: AppIconVariant): String = when (variant) {
+        AppIconVariant.Default -> "Purple"
+        AppIconVariant.Yellow -> "Yellow"
+        AppIconVariant.Blue -> "Blue"
+        AppIconVariant.Pink -> "Pink"
+        AppIconVariant.Teal -> "Teal"
+        AppIconVariant.Green -> "Green"
+        AppIconVariant.Red -> "Red"
+        AppIconVariant.Orange -> "Orange"
+    }
     override val settingsApply: String = "Apply"
     override val settingsFullscreenPlayerGroup: String = "Fullscreen player"
     override val settingsPlayerBlurredBg: String = "Blurred player background"

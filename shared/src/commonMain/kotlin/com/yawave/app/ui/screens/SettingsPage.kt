@@ -7,6 +7,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,7 +47,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yawave.app.AppBuildInfo
 import com.yawave.app.Platform
+import com.yawave.app.PlatformAppIcon
 import com.yawave.app.getPlatform
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.offline.OFFLINE_RESERVE_UNLIMITED
@@ -74,6 +84,7 @@ import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.state.ActiveModal
+import com.yawave.app.ui.state.AppIconVariant
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
@@ -371,6 +382,16 @@ internal fun AppearanceSettingsContent(
             enabled = !state.trackColorAccent,
             onSelectHex = store::setAccentColorHex,
         )
+    }
+
+    if (PlatformAppIcon.isSupported) {
+        SettingSectionGroup(title = strings.settingsAppIcon) {
+            AppIconPicker(
+                description = strings.settingsAppIconDesc,
+                selected = state.appIcon,
+                onSelect = store::setAppIcon,
+            )
+        }
     }
 
     SettingSectionGroup(title = strings.settingsFullscreenPlayerGroup) {
@@ -1253,6 +1274,155 @@ private fun AccentColorPicker(
                     fontWeight = FontWeight.SemiBold,
                 )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppIconPicker(
+    description: String,
+    selected: AppIconVariant,
+    onSelect: (AppIconVariant) -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val strings = LocalStrings.current
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = description,
+            color = colors.controlsColorPrimaryTextEnabled,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Medium,
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AppIconVariant.entries.forEach { variant ->
+                val isSelected = variant == selected
+                val interaction = remember { MutableInteractionSource() }
+                val hovered by interaction.collectIsHoveredAsState()
+                val ringColor = when {
+                    isSelected -> Color.White
+                    hovered -> Color.White.copy(alpha = 0.55f)
+                    else -> Color.White.copy(alpha = 0.12f)
+                }
+                Column(
+                    modifier = Modifier
+                        .width(68.dp)
+                        .hoverable(interaction)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = null,
+                            onClick = { onSelect(variant) },
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val iconShape = RoundedCornerShape(14.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(iconShape)
+                            .border(2.5.dp, ringColor, iconShape),
+                    ) {
+                        AppIconPreviewCanvas(
+                            variant = variant,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Text(
+                        text = strings.appIconName(variant),
+                        color = if (isSelected) {
+                            colors.controlsColorPrimaryTextEnabledVariant
+                        } else {
+                            colors.controlsColorPrimaryTextEnabled
+                        },
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val AppIconWavePath: Path = Path().apply {
+    fun arc(cx: Float, cy: Float, r: Float, startDeg: Float, sweepDeg: Float) {
+        arcTo(
+            rect = Rect(cx - r, cy - r, cx + r, cy + r),
+            startAngleDegrees = startDeg,
+            sweepAngleDegrees = sweepDeg,
+            forceMoveTo = false,
+        )
+    }
+    moveTo(96f, 256f)
+    lineTo(124f, 256f)
+    arc(124f, 272f, 16f, -90f, 90f)
+    lineTo(140f, 284f)
+    arc(156f, 284f, 16f, 180f, -180f)
+    lineTo(172f, 208f)
+    arc(188f, 208f, 16f, 180f, 180f)
+    lineTo(204f, 352f)
+    arc(220f, 352f, 16f, 180f, -180f)
+    lineTo(236f, 144f)
+    arc(252f, 144f, 16f, 180f, 180f)
+    lineTo(268f, 318f)
+    arc(284f, 318f, 16f, 180f, -180f)
+    lineTo(300f, 198f)
+    arc(316f, 198f, 16f, 180f, 180f)
+    lineTo(332f, 276f)
+    arc(348f, 276f, 16f, 180f, -180f)
+    lineTo(364f, 272f)
+    arc(380f, 272f, 16f, 180f, 90f)
+    lineTo(416f, 256f)
+}
+
+@Composable
+private fun AppIconPreviewCanvas(
+    variant: AppIconVariant,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val s = minOf(w, h) / 512f
+
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(variant.bgCenterHex), Color(variant.bgEdgeHex)),
+                center = Offset(w / 2f, h / 2f),
+                radius = maxOf(w, h) * 0.6f,
+            ),
+        )
+
+        scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
+            val waveBrush = Brush.verticalGradient(
+                0f to Color(variant.waveTopHex),
+                0.5f to Color(variant.waveMidHex),
+                1f to Color(variant.waveBottomHex),
+                startY = 128f,
+                endY = 368f,
+            )
+            drawPath(
+                path = AppIconWavePath,
+                brush = waveBrush,
+                alpha = 0.28f,
+                style = Stroke(width = 30f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+            drawPath(
+                path = AppIconWavePath,
+                brush = waveBrush,
+                style = Stroke(width = 22f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
         }
     }
 }

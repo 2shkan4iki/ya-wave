@@ -14,6 +14,7 @@ import com.yawave.app.audio.DjTempoSyncMode
 import com.yawave.app.audio.DjTransitionStyle
 import com.yawave.app.audio.DjVolumeCurve
 import com.yawave.app.offline.OFFLINE_RESERVE_UNLIMITED
+import com.yawave.app.ui.state.AppIconVariant
 import com.yawave.app.ui.state.HotkeyAction
 import com.yawave.app.ui.state.ThemeMode
 
@@ -544,6 +545,18 @@ object RuStrings : AppStrings {
     override val settingsTrackColor: String = "Цвет по треку"
     override val settingsTrackColorDesc: String = "Подбирать акцентный цвет интерфейса автоматически из обложки трека"
     override val settingsAccentColor: String = "Цвет акцента"
+    override val settingsAppIcon: String = "Иконка приложения"
+    override val settingsAppIconDesc: String = "Выберите цвет иконки на главном экране и в системе"
+    override fun appIconName(variant: AppIconVariant): String = when (variant) {
+        AppIconVariant.Default -> "Фиолетовая"
+        AppIconVariant.Yellow -> "Жёлтая"
+        AppIconVariant.Blue -> "Синяя"
+        AppIconVariant.Pink -> "Розовая"
+        AppIconVariant.Teal -> "Бирюзовая"
+        AppIconVariant.Green -> "Зелёная"
+        AppIconVariant.Red -> "Красная"
+        AppIconVariant.Orange -> "Оранжевая"
+    }
     override val settingsApply: String = "Применить"
     override val settingsFullscreenPlayerGroup: String = "Полноэкранный плеер"
     override val settingsPlayerBlurredBg: String = "Размытый фон плеера"

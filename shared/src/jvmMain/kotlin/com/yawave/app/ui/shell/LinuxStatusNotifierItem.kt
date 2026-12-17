@@ -13,7 +13,12 @@ internal const val PROPERTIES_IFACE = "org.freedesktop.DBus.Properties"
 
 /** StatusNotifierItem and its exported menu share the same unique bus connection. */
 internal class LinuxStatusNotifierItem(image: Image, private val activate: (TrayAction) -> Unit) {
-    private val pixmap = iconPixmap(image, ICON_SIZE)
+    @Volatile
+    private var pixmap = iconPixmap(image, ICON_SIZE)
+
+    fun updateIcon(image: Image) {
+        pixmap = iconPixmap(image, ICON_SIZE)
+    }
 
     fun handle(call: DbusMessage, state: DesktopTrayState, revision: Int): DbusReply? {
         val menu = when (call.path) {
@@ -130,7 +135,7 @@ internal class LinuxStatusNotifierItem(image: Image, private val activate: (Tray
                 append("""<method name="$method"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>""")
             }
             append("""<method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>""")
-            append("""<signal name="NewToolTip"/></interface>""")
+            append("""<signal name="NewToolTip"/><signal name="NewIcon"/></interface>""")
         }
 
         // D-Bus specifies network byte order ARGB, even on a little-endian session bus.

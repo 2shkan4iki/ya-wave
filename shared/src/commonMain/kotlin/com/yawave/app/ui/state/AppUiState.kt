@@ -288,6 +288,7 @@ data class AppUiState(
     val djAnalysisInProgress: Boolean = false,
     val trackColorAccent: Boolean = false,
     val accentColorHex: String = ColorExtractor.DEFAULT_ACCENT_HEX,
+    val appIcon: AppIconVariant = AppIconVariant.Default,
     val playerBlurredBg: Boolean = true,
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,

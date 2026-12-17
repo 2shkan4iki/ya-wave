@@ -207,6 +207,7 @@ class AppStore(
             djSettings = initialSettings.djSettings.sanitized(),
             trackColorAccent = initialSettings.trackColorAccent,
             accentColorHex = initialSettings.accentColorHex,
+            appIcon = initialSettings.parsedAppIcon(),
             playerBlurredBg = initialSettings.playerBlurredBg,
             playerBeatPulse = initialSettings.playerBeatPulse,
             playerCoverShake = initialSettings.playerCoverShake,
@@ -391,6 +392,7 @@ class AppStore(
             initialUi.waveAuraPulse ||
             (initialUi.djMix && initialUi.djSettings.requiresAudioAnalysis())
         settingsController.applyBypass451ToApi()
+        com.yawave.app.PlatformAppIcon.apply(initialSettings.parsedAppIcon())
         api.onAutoBypass451 = {
             if (!_state.value.bypass451) {
                 _state.update { it.copy(bypass451 = true) }
@@ -592,6 +594,7 @@ class AppStore(
             djSettings = st.djSettings.sanitized(),
             trackColorAccent = st.trackColorAccent,
             accentColorHex = st.accentColorHex,
+            appIcon = st.appIcon.id,
             playerBlurredBg = st.playerBlurredBg,
             playerBeatPulse = st.playerBeatPulse,
             playerCoverShake = st.playerCoverShake,
@@ -1486,6 +1489,7 @@ class AppStore(
     fun resetDjSettings() = settingsController.resetDjSettings()
     fun setTrackColorAccent(enabled: Boolean) = settingsController.setTrackColorAccent(enabled)
     fun setAccentColorHex(hex: String) = settingsController.setAccentColorHex(hex)
+    fun setAppIcon(variant: AppIconVariant) = settingsController.setAppIcon(variant)
     fun setPlayerBlurredBg(enabled: Boolean) = settingsController.setPlayerBlurredBg(enabled)
     fun setPlayerBeatPulse(enabled: Boolean) = settingsController.setPlayerBeatPulse(enabled)
     fun setPlayerCoverShake(enabled: Boolean) = settingsController.setPlayerCoverShake(enabled)

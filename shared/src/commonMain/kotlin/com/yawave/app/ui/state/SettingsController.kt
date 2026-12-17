@@ -351,6 +351,12 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
+    fun setAppIcon(variant: AppIconVariant) {
+        store._state.update { it.copy(appIcon = variant) }
+        store.persistSettingsNow()
+        com.yawave.app.PlatformAppIcon.apply(variant)
+    }
+
     fun setPlayerBlurredBg(enabled: Boolean) {
         store._state.update { it.copy(playerBlurredBg = enabled) }
         store.persistSettingsNow()

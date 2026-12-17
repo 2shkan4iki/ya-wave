@@ -14,6 +14,7 @@ import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjTempoSyncMode
 import com.yawave.app.audio.DjTransitionStyle
 import com.yawave.app.audio.DjVolumeCurve
+import com.yawave.app.ui.state.AppIconVariant
 import com.yawave.app.ui.state.HotkeyAction
 import com.yawave.app.ui.state.ThemeMode
 
@@ -448,6 +449,9 @@ interface AppStrings {
     val settingsTrackColor: String
     val settingsTrackColorDesc: String
     val settingsAccentColor: String
+    val settingsAppIcon: String
+    val settingsAppIconDesc: String
+    fun appIconName(variant: AppIconVariant): String
     val settingsApply: String
     val settingsFullscreenPlayerGroup: String
     val settingsPlayerBlurredBg: String

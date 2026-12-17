@@ -84,7 +84,7 @@ internal class LinuxTray(
     activate: (TrayAction) -> Unit,
     private val availability: (Boolean) -> Unit,
 ) : AutoCloseable {
-    private data class Snapshot(val state: DesktopTrayState, val revision: Int)
+    private data class Snapshot(val state: DesktopTrayState, val revision: Int, val iconRevision: Int = 0)
 
     private val item = LinuxStatusNotifierItem(image, activate)
     private val snapshot = MutableStateFlow(Snapshot(initial, 1))
@@ -139,18 +139,29 @@ internal class LinuxTray(
 
     fun update(state: DesktopTrayState) {
         val previous = snapshot.value
-        if (state != previous.state) snapshot.value = Snapshot(state, previous.revision + 1)
+        if (state != previous.state) snapshot.value = previous.copy(state = state, revision = previous.revision + 1)
+    }
+
+    fun updateIcon(image: Image) {
+        item.updateIcon(image)
+        val previous = snapshot.value
+        snapshot.value = previous.copy(iconRevision = previous.iconRevision + 1)
     }
 
     private suspend fun publishUpdates() {
         var previous = snapshot.value
         snapshot.collect { current ->
             if (previous != current) {
-                bus.signal(MENU_PATH, MENU_IFACE, "LayoutUpdated", "ui") {
-                    writeUint32(current.revision)
-                    writeUint32(0)
+                if (current.state != previous.state) {
+                    bus.signal(MENU_PATH, MENU_IFACE, "LayoutUpdated", "ui") {
+                        writeUint32(current.revision)
+                        writeUint32(0)
+                    }
+                    if (current.state.tooltip != previous.state.tooltip) bus.signal(ITEM_PATH, ITEM_IFACE, "NewToolTip")
                 }
-                if (current.state.tooltip != previous.state.tooltip) bus.signal(ITEM_PATH, ITEM_IFACE, "NewToolTip")
+                if (current.iconRevision != previous.iconRevision) {
+                    bus.signal(ITEM_PATH, ITEM_IFACE, "NewIcon")
+                }
                 previous = current
             }
         }

@@ -95,6 +95,7 @@ class DesktopTray(
 
     private var linux: LinuxTray? = null
     private var linuxAvailable = false
+    private var currentImage: Image? = null
     val isAvailable: Boolean get() = menu?.available == true || linuxAvailable
 
     fun install(image: Image): Boolean {
@@ -106,6 +107,7 @@ class DesktopTray(
 
     internal fun install(image: Image, path: Path?): Boolean {
         if (menu != null || linux != null) return isAvailable
+        currentImage = image
         if (path == null || System.getenv("WAYLAND_DISPLAY").isNullOrBlank()) installAwt(image)
         if (path != null && menu == null) {
             runCatching {
@@ -118,7 +120,7 @@ class DesktopTray(
                             if (linux === backend) {
                                 val wasAvailable = isAvailable
                                 linuxAvailable = ready
-                                if (ready) removeAwt() else installAwt(image)
+                                if (ready) removeAwt() else installAwt(currentImage ?: image)
                                 if (wasAvailable && !isAvailable) onUnavailable()
                             }
                         }
@@ -171,6 +173,21 @@ class DesktopTray(
         val edt = Executor(EventQueue::invokeLater).asCoroutineDispatcher()
         updates = CoroutineScope(edt).launch {
             activeStore.state.map { desktopTrayState(it) }.distinctUntilChanged().collect(::update)
+        }
+    }
+
+    fun updateIcon(image: Image) {
+        val applyUpdate = {
+            if (currentImage !== image) {
+                currentImage = image
+                menu?.updateIcon(image)
+                linux?.updateIcon(image)
+            }
+        }
+        if (EventQueue.isDispatchThread()) {
+            applyUpdate()
+        } else {
+            EventQueue.invokeLater(applyUpdate)
         }
     }
 
@@ -251,6 +268,10 @@ class DesktopTray(
                     }
                 }
             }
+        }
+
+        fun updateIcon(image: Image) {
+            icon.image = image
         }
     }
 }

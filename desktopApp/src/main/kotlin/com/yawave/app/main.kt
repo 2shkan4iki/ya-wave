@@ -1,6 +1,8 @@
 package com.yawave.app
 
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,7 +33,6 @@ import com.yawave.app.update.AppUpdateManager
 import java.awt.Color as AwtColor
 import java.awt.Desktop
 import java.awt.Dimension
-import javax.imageio.ImageIO
 import kotlin.system.exitProcess
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -91,11 +92,9 @@ fun main(args: Array<String>) {
             ThemeMode.Light -> AwtColor.WHITE
             ThemeMode.Dark, ThemeMode.System -> AwtColor.BLACK
         }
-        val iconImage = remember {
-            runCatching {
-                DesktopWindowController::class.java.getResourceAsStream("/yawave-icon.png")?.use(ImageIO::read)
-            }.getOrNull()
-        }
+        val initialIconVariant = remember { settings.parsedAppIcon().also(PlatformAppIcon::apply) }
+        val activeIconVariant by PlatformAppIcon.current.collectAsState(initialIconVariant)
+        val iconImage = remember(activeIconVariant) { PlatformAppIcon.loadBufferedImage(activeIconVariant) }
         val windowIcon = remember(iconImage) { iconImage?.toComposeImageBitmap()?.let(::BitmapPainter) }
         val windowState = rememberWindowState(
             width = 1200.dp,
@@ -111,6 +110,9 @@ fun main(args: Array<String>) {
             iconImage?.let(controller.tray::install)
             controller.startLinuxSingleInstance()
             onDispose { controller.dispose() }
+        }
+        LaunchedEffect(iconImage) {
+            iconImage?.let(controller.tray::updateIcon)
         }
         val integrated = remember { usesIntegratedTitleBar() }
         var nativeChromeActive by remember { mutableStateOf(false) }
