@@ -1306,9 +1306,9 @@ private fun AppIconPicker(
                 val interaction = remember { MutableInteractionSource() }
                 val hovered by interaction.collectIsHoveredAsState()
                 val ringColor = when {
-                    isSelected -> Color.White
-                    hovered -> Color.White.copy(alpha = 0.55f)
-                    else -> Color.White.copy(alpha = 0.12f)
+                    isSelected -> colors.controlsColorPrimaryDefaultEnabled
+                    hovered -> colors.controlsColorPrimaryTextEnabledVariant.copy(alpha = 0.45f)
+                    else -> colors.outlineColorPrimaryDisabled
                 }
                 Column(
                     modifier = Modifier
