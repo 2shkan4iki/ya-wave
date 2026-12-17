@@ -127,6 +127,9 @@ compose.desktop {
                 shortcut = true
                 menu = true
             }
+            macOS {
+                iconFile.set(project.file("src/main/resources/yawave.icns"))
+            }
         }
     }
 }
