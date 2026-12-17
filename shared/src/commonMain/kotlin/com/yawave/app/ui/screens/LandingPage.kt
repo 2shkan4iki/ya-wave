@@ -108,12 +108,12 @@ fun LandingPage(
     } else {
         0
     }
-    val showStickyTabs by remember(hasMultipleTabs) {
+    val showStickyTabs by remember(listState, hasMultipleTabs) {
         derivedStateOf {
             hasMultipleTabs && (listState.firstVisibleItemIndex >= 1 || (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 36))
         }
     }
-    val showTopScrollScrim by remember(hasMultipleTabs) {
+    val showTopScrollScrim by remember(listState, hasMultipleTabs) {
         derivedStateOf {
             hasMultipleTabs && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 12)
         }

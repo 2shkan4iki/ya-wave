@@ -578,13 +578,16 @@ fun App(
                                         direction = uiState.navDirection,
                                         skipAnimation = uiState.skipNextRouteAnimation,
                                     ) { route ->
-                                        RenderRoute(
-                                            route = route,
-                                            uiState = uiState,
-                                            appStore = appStore,
-                                            onLogout = handleLogout,
-                                            narrow = narrow,
-                                        )
+                                        val routeState = if (route == uiState.route) uiState else uiState.stateForRoute(route)
+                                        CompositionLocalProvider(LocalRouteScrollReadOnly provides (route != uiState.route)) {
+                                            RenderRoute(
+                                                route = route,
+                                                uiState = routeState,
+                                                appStore = appStore,
+                                                onLogout = handleLogout,
+                                                narrow = narrow,
+                                            )
+                                        }
                                     }
                                 },
                                 previousPageContent = uiState.previousRoute?.let { prev ->

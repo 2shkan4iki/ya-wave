@@ -4962,6 +4962,16 @@ class AppStore(
     fun downloadArtist(artist: ArtistFull) {
         val artistId = artist.id.trim()
         if (artistId.isBlank()) return
+        val st = _state.value
+        if (st.offlineMode || !st.networkAvailable) {
+            val popularIds = artist.popular.mapNotNull { it.id.takeIf(String::isNotBlank) }
+            val alreadySaved = st.downloadedArtistMetas.any { it.id == artistId }
+            val allPopularDownloaded = popularIds.isNotEmpty() && popularIds.all { it in st.downloadedTrackIds }
+            if (alreadySaved || allPopularDownloaded) {
+                showToast(strings.offlineSavedToast)
+            }
+            return
+        }
         if (artistDownloadPrepareJobs[artistId]?.isActive == true) return
         _state.update { it.copy(downloadingArtistIds = it.downloadingArtistIds + artistId) }
         val job = scope.launch {
@@ -4979,9 +4989,11 @@ class AppStore(
                 }
                 ensureActive()
 
-                val fetchedArtistTracks = withContext(ioDispatcher) {
-                    api.artistTracks(artistId).getOrNull().orEmpty()
-                }.ifEmpty { artist.popular }
+                val artistTracksResult = withContext(ioDispatcher) {
+                    api.artistTracks(artistId)
+                }
+                val artistTracksFailedOrEmpty = artistTracksResult.isFailure || artistTracksResult.getOrNull().isNullOrEmpty()
+                val fetchedArtistTracks = artistTracksResult.getOrNull().orEmpty().ifEmpty { artist.popular }
                 ensureActive()
 
                 val studioAlbumIds = artist.studio.mapNotNull { it.albumIdOrNull() }.distinct()
@@ -5025,6 +5037,7 @@ class AppStore(
 
                 val albumMetas = albumResults.map { it.first }
                 val albumTracks = albumResults.flatMap { it.second }
+                val anyAlbumFailedOrEmpty = albumResults.size < allAlbumIds.size || albumResults.any { it.second.isEmpty() }
                 val allTracks = (fetchedArtistTracks + albumTracks)
                     .filter { it.id.isNotBlank() }
                     .distinctBy { it.id }
@@ -5032,17 +5045,44 @@ class AppStore(
                 val savedArtistCover = OfflineMusicStore.localArtistCoverUri(artistId) ?: artist.cover
                 val popularIds = artist.popular.mapNotNull { it.id.takeIf(String::isNotBlank) }.distinct()
                 val allTrackIds = allTracks.map { it.id }
+                val existingMeta = OfflineCollectionsStore.load(uid).artists.firstOrNull { it.id == artistId }
+                val shouldPreserveExisting = existingMeta != null && (artistTracksFailedOrEmpty || anyAlbumFailedOrEmpty)
+                val mergedPopularIds = if (shouldPreserveExisting) {
+                    (popularIds + existingMeta.popularTrackIds).distinct()
+                } else {
+                    popularIds.ifEmpty { existingMeta?.popularTrackIds.orEmpty() }
+                }
+                val mergedTrackIds = if (shouldPreserveExisting) {
+                    (allTrackIds + existingMeta.trackIds).distinct()
+                } else {
+                    allTrackIds.ifEmpty { existingMeta?.trackIds.orEmpty() }
+                }
+                val mergedStudioAlbumIds = if (shouldPreserveExisting) {
+                    (studioAlbumIds + existingMeta.studioAlbumIds).distinct()
+                } else {
+                    studioAlbumIds.ifEmpty { existingMeta?.studioAlbumIds.orEmpty() }
+                }
+                val mergedAlbumIds = if (shouldPreserveExisting) {
+                    (albumIds + existingMeta.albumIds).distinct()
+                } else {
+                    albumIds.ifEmpty { existingMeta?.albumIds.orEmpty() }
+                }
+                val mergedCompilationAlbumIds = if (shouldPreserveExisting) {
+                    (compilationAlbumIds + existingMeta.compilationAlbumIds).distinct()
+                } else {
+                    compilationAlbumIds.ifEmpty { existingMeta?.compilationAlbumIds.orEmpty() }
+                }
                 val artistMeta = OfflineArtistMeta(
                     id = artistId,
-                    name = artist.name,
-                    cover = savedArtistCover,
-                    listeners = artist.listeners?.toString().orEmpty(),
-                    description = artist.description,
-                    popularTrackIds = popularIds,
-                    trackIds = allTrackIds,
-                    studioAlbumIds = studioAlbumIds,
-                    albumIds = albumIds,
-                    compilationAlbumIds = compilationAlbumIds,
+                    name = artist.name.ifBlank { existingMeta?.name.orEmpty() },
+                    cover = savedArtistCover?.takeIf { it.isNotBlank() } ?: existingMeta?.cover,
+                    listeners = artist.listeners?.toString().orEmpty().ifBlank { existingMeta?.listeners.orEmpty() },
+                    description = artist.description.ifBlank { existingMeta?.description.orEmpty() },
+                    popularTrackIds = mergedPopularIds,
+                    trackIds = mergedTrackIds,
+                    studioAlbumIds = mergedStudioAlbumIds,
+                    albumIds = mergedAlbumIds,
+                    compilationAlbumIds = mergedCompilationAlbumIds,
                     savedAtMs = nowMs,
                     accountUid = uid,
                 )

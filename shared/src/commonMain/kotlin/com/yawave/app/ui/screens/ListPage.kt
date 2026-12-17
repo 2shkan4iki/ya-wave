@@ -412,13 +412,14 @@ fun ListPage(
         }
     }
     val hasDarkHero = isLikes || page.playlist?.color != null || isDark
-    val listState = rememberRestorableLazyListState("list:${page.target}")
+    val routeTarget = (state.route as? AppRoute.ListPage)?.target ?: page.target
+    val listState = rememberRestorableLazyListState("list:$routeTarget")
     val coroutineScope = rememberCoroutineScope()
     val topOverlay = if (narrow) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
     val density = LocalDensity.current
     val scrollThresholdPx = with(density) { (if (narrow) 240.dp else 180.dp).roundToPx() }
-    val scrolledPastHeader by remember(scrollThresholdPx) {
+    val scrolledPastHeader by remember(listState, scrollThresholdPx) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > scrollThresholdPx }
     }
 

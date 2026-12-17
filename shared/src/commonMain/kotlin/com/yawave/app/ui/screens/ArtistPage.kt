@@ -154,7 +154,7 @@ fun ArtistPage(
     val bottomOverlay = if (narrow) LocalMobileBottomOverlayPadding.current else 0.dp
     val density = LocalDensity.current
     val scrollThresholdPx = with(density) { (if (narrow) 260.dp else 180.dp).roundToPx() }
-    val scrolledPastHeader by remember(scrollThresholdPx) {
+    val scrolledPastHeader by remember(listState, scrollThresholdPx) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > scrollThresholdPx }
     }
 

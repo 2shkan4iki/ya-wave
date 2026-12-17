@@ -640,6 +640,8 @@ fun buildDownloadedArtists(
         }
     }
 
+    val metaById = metas.associateBy { it.id }
+    val downloadedAlbumIds = downloadedAlbums.mapTo(HashSet()) { it.id }
     val savedById = LinkedHashMap<String, OfflineArtistMeta>()
     for (saved in savedArtists) {
         if (saved.id.isNotBlank()) {
@@ -658,9 +660,10 @@ fun buildDownloadedArtists(
             val resolvedCover = localArtistCover
                 ?: saved.cover?.takeIf { it.isNotBlank() }
                 ?: acc.fallbackCover
-            val mergedTrackIds = (saved.trackIds + acc.trackIds).filter { it.isNotBlank() }.distinct()
+            val savedDownloadedTrackIds = saved.trackIds.filter { it.isNotBlank() && it in metaById.keys }
+            val mergedTrackIds = (savedDownloadedTrackIds + acc.trackIds).filter { it.isNotBlank() }.distinct()
             val explicitAlbumIds = (saved.studioAlbumIds + saved.albumIds + saved.compilationAlbumIds)
-                .filter { it.isNotBlank() }
+                .filter { it.isNotBlank() && it in downloadedAlbumIds }
                 .distinct()
             val matchingDownloadedAlbums = downloadedAlbums
                 .filter { alb -> alb.trackIds.any { it in acc.seenTrackIds } }
@@ -697,18 +700,20 @@ fun buildDownloadedArtists(
         if (artistId in emittedSavedIds) continue
         val localArtistCover = OfflineMusicStore.localArtistCoverUri(artistId)
         val resolvedCover = localArtistCover ?: saved.cover?.takeIf { it.isNotBlank() }.orEmpty()
+        val downloadedTrackIds = saved.trackIds.filter { it.isNotBlank() && it in metaById.keys }.distinct()
+        val downloadedTrackSet = downloadedTrackIds.toHashSet()
         val explicitAlbumIds = (saved.studioAlbumIds + saved.albumIds + saved.compilationAlbumIds)
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && it in downloadedAlbumIds }
             .distinct()
         val extraDownloadedAlbums = downloadedAlbums
-            .filter { it.id !in explicitAlbumIds && it.trackIds.any { tId -> tId in saved.trackIds } }
+            .filter { it.id !in explicitAlbumIds && it.trackIds.any { tId -> tId in downloadedTrackSet } }
             .map { it.id }
         result += OfflineArtistSummary(
             id = artistId,
             name = saved.name.ifBlank { artistId },
             fallbackCover = resolvedCover,
-            trackIds = saved.trackIds.filter { it.isNotBlank() }.distinct(),
-            totalDurationMs = 0L,
+            trackIds = downloadedTrackIds,
+            totalDurationMs = downloadedTrackIds.sumOf { metaById.getValue(it).durationMs.coerceAtLeast(0L) },
             latestSavedAtMs = saved.savedAtMs,
             albumCount = (explicitAlbumIds + extraDownloadedAlbums).distinct().size,
             isExplicitlySaved = true,

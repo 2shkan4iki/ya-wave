@@ -352,17 +352,26 @@ class OfflineMusicStoreMetadataTest {
             compilationAlbumIds = listOf("c1"),
             savedAtMs = 42L,
         )
-        val summaries = buildDownloadedArtists(
+        val pendingOnly = buildDownloadedArtists(
             metas = emptyList(),
             savedArtists = listOf(savedArtist),
             downloadedAlbums = emptyList(),
-        )
-        val summary = summaries.single()
-        assertEquals("explicit-artist", summary.id)
-        assertEquals("Saved Artist", summary.name)
-        assertEquals("https://example.test/artist.jpg", summary.fallbackCover)
-        assertEquals(listOf("t1", "t2"), summary.trackIds)
-        assertEquals(3, summary.albumCount)
-        assertTrue(summary.isExplicitlySaved)
+        ).single()
+        assertEquals("explicit-artist", pendingOnly.id)
+        assertEquals("Saved Artist", pendingOnly.name)
+        assertEquals("https://example.test/artist.jpg", pendingOnly.fallbackCover)
+        assertEquals(emptyList(), pendingOnly.trackIds)
+        assertEquals(0, pendingOnly.albumCount)
+        assertTrue(pendingOnly.isExplicitlySaved)
+
+        val partial = buildDownloadedArtists(
+            metas = listOf(OfflineTrackMeta(id = "t1", title = "Track 1", durationMs = 1500L)),
+            savedArtists = listOf(savedArtist),
+            downloadedAlbums = listOf(OfflineAlbumMeta(id = "a1", title = "Album 1", trackIds = listOf("t1"))),
+        ).single()
+        assertEquals(listOf("t1"), partial.trackIds)
+        assertEquals(1, partial.albumCount)
+        assertEquals(1500L, partial.totalDurationMs)
+        assertTrue(partial.isExplicitlySaved)
     }
 }

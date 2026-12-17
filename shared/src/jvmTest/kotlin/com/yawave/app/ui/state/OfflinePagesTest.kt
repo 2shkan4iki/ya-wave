@@ -535,4 +535,90 @@ class OfflinePagesTest {
             api.close()
         }
     }
+
+    @Test
+    fun downloadArtistPreservesExistingMetadataOfflineAndOnApiFailure() = runTest {
+        val originalCollections = OfflineCollectionsStore.load()
+        val suffix = UUID.randomUUID().toString()
+        val uidNum = 888_888L
+        val uid = uidNum.toString()
+        val artistId = "artist-preserve-$suffix"
+        val popTrackId = "pop-preserve-$suffix"
+        val albumTrackId = "alb-preserve-$suffix"
+        val studioAlbumId = "studio-preserve-$suffix"
+        val compAlbumId = "comp-preserve-$suffix"
+        val existingMeta = OfflineArtistMeta(
+            id = artistId,
+            name = "Preserved Artist",
+            cover = "https://example.test/artist.jpg",
+            listeners = "999",
+            description = "Saved bio",
+            popularTrackIds = listOf(popTrackId),
+            trackIds = listOf(popTrackId, albumTrackId),
+            studioAlbumIds = listOf(studioAlbumId),
+            compilationAlbumIds = listOf(compAlbumId),
+            savedAtMs = 100L,
+            accountUid = uid,
+        )
+        var requestedWhileOffline = 0
+        val engine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { req ->
+                val path = req.url.encodedPath
+                if (path.endsWith("/artists/$artistId/tracks") || path.contains("/albums/")) {
+                    requestedWhileOffline++
+                    respond("error", HttpStatusCode.ServiceUnavailable)
+                } else {
+                    respond("""{"result":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+        }
+        val api = YaMusicApi(HttpClient(engine))
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(account = AccountInfo(uid = uidNum)),
+            offlineWaveStorage = InMemoryOfflineWaveStore(),
+            offlineReactionStorage = InMemoryOfflineReactionStorage(),
+        )
+        try {
+            OfflineCollectionsStore.upsertArtist(existingMeta, uid)
+            store.refreshOfflineDownloads()
+
+            // Offline: must return early without API calls and without clobbering existing metadata
+            store.setOfflineMode(true)
+            val partialOfflineArtist = ArtistFull(
+                id = artistId,
+                name = "Preserved Artist",
+                popular = listOf(Track(id = popTrackId, title = "Pop", artists = "Preserved Artist")),
+            )
+            store.downloadArtist(partialOfflineArtist)
+            runCurrent()
+            assertEquals(0, requestedWhileOffline)
+            assertEquals(store.strings.offlineSavedToast, store.state.value.toast)
+            val afterOffline = assertNotNull(OfflineCollectionsStore.load(uid).artists.firstOrNull { it.id == artistId })
+            assertEquals(existingMeta.trackIds, afterOffline.trackIds)
+            assertEquals(existingMeta.studioAlbumIds, afterOffline.studioAlbumIds)
+            assertEquals(existingMeta.compilationAlbumIds, afterOffline.compilationAlbumIds)
+
+            // Online with API failure: must merge and preserve existing tracks, albums, listeners, description, cover
+            store.setOfflineMode(false)
+            store.downloadArtist(partialOfflineArtist)
+            runCurrent()
+            assertTrue(requestedWhileOffline > 0)
+            val afterFailure = assertNotNull(OfflineCollectionsStore.load(uid).artists.firstOrNull { it.id == artistId })
+            assertEquals(setOf(popTrackId, albumTrackId), afterFailure.trackIds.toSet())
+            assertEquals(listOf(popTrackId), afterFailure.popularTrackIds)
+            assertEquals(listOf(studioAlbumId), afterFailure.studioAlbumIds)
+            assertEquals(listOf(compAlbumId), afterFailure.compilationAlbumIds)
+            assertEquals("999", afterFailure.listeners)
+            assertEquals("Saved bio", afterFailure.description)
+            assertEquals("https://example.test/artist.jpg", afterFailure.cover)
+        } finally {
+            store.release()
+            runCurrent()
+            OfflineCollectionsStore.save(originalCollections)
+            api.close()
+        }
+    }
 }
