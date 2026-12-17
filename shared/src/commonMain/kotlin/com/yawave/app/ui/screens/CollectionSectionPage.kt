@@ -25,6 +25,7 @@ import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.albumFromTargetOrNull
 import com.yawave.app.ui.components.formatPlaylistSubtitle
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.resolvePlaylistAuthor
@@ -125,7 +126,15 @@ fun CollectionSectionPage(
                 items(cards) { card ->
                     val isLikesCard = isLikesTarget(card.target)
                     val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
-                    val isAlbumCard = card.target.startsWith("album:")
+                    val album = albumFromTargetOrNull(
+                        target = card.target,
+                        title = card.title,
+                        artists = card.subtitle,
+                        covers = card.covers,
+                        explicit = card.explicit,
+                    )
+                    val isAlbumCard = album != null
+                    val isAlbumLiked = album != null && album.id in state.likedAlbumIds
                     val isPinned = (isPlaylistCard || isAlbumCard) && state.isTargetPinned(card.target)
                     val resolvedSubtitle = if (isPlaylistCard) {
                         val author = resolvePlaylistAuthor(
@@ -155,6 +164,7 @@ fun CollectionSectionPage(
                         explicit = card.explicit,
                         isLikes = isLikesCard,
                         isPinned = isPinned,
+                        isLiked = isAlbumLiked,
                         cardWidth = 186.dp,
                         onClick = { store.openTarget(card.target, card.title) },
                         onPlay = when {
@@ -176,6 +186,7 @@ fun CollectionSectionPage(
                         } else {
                             null
                         },
+                        onLike = album?.let { { store.toggleLikeAlbum(it) } },
                         moreMenuContent = if (isPlaylistCard) {
                             { dismiss ->
                                 PlaylistCardMenuItems(

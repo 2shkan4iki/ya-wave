@@ -46,7 +46,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.BlockDef
 import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.LBlock
@@ -62,6 +61,7 @@ import com.yawave.app.ui.components.PodcastBookCardMenuItems
 import com.yawave.app.ui.components.Shelf
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.albumFromTargetOrNull
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.isNonMusicAlbumCard
 import com.yawave.app.ui.i18n.LocalStrings
@@ -811,11 +811,17 @@ private fun LandingBlockView(
                     else -> {
                         val isLikesCard = isLikesTarget(c.target)
                         val isPlaylistCard = c.target.startsWith("playlist:") || isLikesCard
-                        val isAlbumCard = c.target.startsWith("album:")
                         val isNonMusicAlbum = isNonMusicAlbumCard(c.target, c.kind, skeletonId)
-                        val albumId = if (isAlbumCard) c.target.removePrefix("album:") else ""
-                        val isAlbumLiked = isNonMusicAlbum && albumId in state.likedAlbumIds
-                        val isPinned = (isPlaylistCard || isNonMusicAlbum) && state.isTargetPinned(c.target)
+                        val album = albumFromTargetOrNull(
+                            target = c.target,
+                            title = c.title,
+                            artists = c.subtitle,
+                            covers = c.covers,
+                            explicit = c.explicit,
+                        )
+                        val isAlbumCard = album != null
+                        val isAlbumLiked = album != null && album.id in state.likedAlbumIds
+                        val isPinned = (isPlaylistCard || isAlbumCard) && state.isTargetPinned(c.target)
                         CardTile(
                             title = c.title,
                             subtitle = c.subtitle,
@@ -853,25 +859,12 @@ private fun LandingBlockView(
                             } else {
                                 null
                             },
-                            onPin = if (isPlaylistCard || isNonMusicAlbum) {
+                            onPin = if (isPlaylistCard || isAlbumCard) {
                                 { store.togglePin(c.target) }
                             } else {
                                 null
                             },
-                            onLike = if (isNonMusicAlbum) {
-                                {
-                                    store.toggleLikeAlbum(
-                                        Album(
-                                            id = albumId,
-                                            title = c.title,
-                                            artists = c.subtitle,
-                                            cover = c.covers.firstOrNull { it.isNotBlank() },
-                                        ),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
+                            onLike = album?.let { { store.toggleLikeAlbum(it) } },
                             moreMenuContent = when {
                                 isPlaylistCard -> {
                                     { dismiss ->
@@ -887,23 +880,14 @@ private fun LandingBlockView(
                                     }
                                 }
 
-                                isNonMusicAlbum -> {
+                                isNonMusicAlbum && album != null -> {
                                     { dismiss ->
                                         PodcastBookCardMenuItems(
                                             target = c.target,
                                             isPinned = isPinned,
                                             isLiked = isAlbumLiked,
                                             onPlay = { store.playTarget(c.target, c.title) },
-                                            onToggleLike = {
-                                                store.toggleLikeAlbum(
-                                                    Album(
-                                                        id = albumId,
-                                                        title = c.title,
-                                                        artists = c.subtitle,
-                                                        cover = c.covers.firstOrNull { it.isNotBlank() },
-                                                    ),
-                                                )
-                                            },
+                                            onToggleLike = { store.toggleLikeAlbum(album) },
                                             onTogglePin = { store.togglePin(c.target) },
                                             onOpen = { store.openTarget(c.target, c.title) },
                                             onDismiss = dismiss,

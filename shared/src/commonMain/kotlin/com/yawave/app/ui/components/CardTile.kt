@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.Fmt
+import com.yawave.app.network.model.Album
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalIsMobileLayout
@@ -147,6 +148,25 @@ internal fun isNonMusicAlbumCard(
         )
 
     return inNonMusicSkeleton || kind.lowercase() in NON_MUSIC_ALBUM_KINDS
+}
+
+internal fun albumFromTargetOrNull(
+    target: String,
+    title: String,
+    artists: String = "",
+    covers: List<String> = emptyList(),
+    explicit: Boolean = false,
+): Album? {
+    if (!target.startsWith("album:")) return null
+    val albumId = target.removePrefix("album:").trim()
+    if (albumId.isEmpty()) return null
+    return Album(
+        id = albumId,
+        title = title,
+        artists = artists,
+        cover = covers.firstOrNull { it.isNotBlank() },
+        explicit = explicit,
+    )
 }
 
 @Composable
@@ -560,7 +580,7 @@ fun CardTile(
 
                                 if (onLike != null) {
                                     YaCircleButton(
-                                        icon = YaIconId.LikeSmall,
+                                        icon = if (isLiked) YaIconId.LikedSmall else YaIconId.LikeSmall,
                                         onClick = onLike,
                                         size = 36.dp,
                                         iconSize = 18.dp,

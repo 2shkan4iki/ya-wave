@@ -665,7 +665,13 @@ fun CollectionPage(
                             title = alb.title,
                             subtitle = alb.artists,
                             covers = listOfNotNull(alb.cover),
+                            explicit = alb.explicit,
+                            isPinned = state.isTargetPinned(target),
+                            isLiked = alb.id in state.likedAlbumIds,
                             onClick = { store.openTarget(target, alb.title) },
+                            onPlay = { store.playTarget(target, alb.title) },
+                            onPin = { store.togglePin(target) },
+                            onLike = { store.toggleLikeAlbum(alb) },
                         )
                     }
                 }

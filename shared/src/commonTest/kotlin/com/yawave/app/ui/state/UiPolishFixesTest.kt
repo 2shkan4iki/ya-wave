@@ -3,6 +3,7 @@ package com.yawave.app.ui.state
 import androidx.compose.ui.unit.sp
 import com.yawave.app.network.LandingParser
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.ui.components.albumFromTargetOrNull
 import com.yawave.app.ui.components.isNonMusicAlbumCard
 import com.yawave.app.ui.theme.YaWaveTypography
 import io.ktor.client.HttpClient
@@ -183,5 +184,24 @@ class UiPolishFixesTest {
         assertTrue(isNonMusicAlbumCard("album:4", kind = "audiobook"))
         assertFalse(isNonMusicAlbumCard("album:5", kind = "album", skeletonId = "main"))
         assertFalse(isNonMusicAlbumCard("playlist:1:2", kind = "podcast", skeletonId = "non_music"))
+    }
+
+    @Test
+    fun albumFromTargetOrNullExtractsAlbumMetadataAndRejectsInvalidTargets() {
+        val album = albumFromTargetOrNull(
+            target = "album:42",
+            title = "Test Album",
+            artists = "Test Artist",
+            covers = listOf("", "https://example.com/cover.jpg"),
+            explicit = true,
+        )
+        assertEquals("42", album?.id)
+        assertEquals("Test Album", album?.title)
+        assertEquals("Test Artist", album?.artists)
+        assertEquals("https://example.com/cover.jpg", album?.cover)
+        assertEquals(true, album?.explicit)
+
+        assertEquals(null, albumFromTargetOrNull(target = "album:", title = "Empty"))
+        assertEquals(null, albumFromTargetOrNull(target = "playlist:1:2", title = "Playlist"))
     }
 }

@@ -49,6 +49,7 @@ import com.yawave.app.ui.components.Shelf
 import com.yawave.app.ui.components.TrackRow
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaTextField
+import com.yawave.app.ui.components.albumFromTargetOrNull
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
@@ -238,17 +239,28 @@ fun SearchPage(
                                     ) { _, card ->
                                         val isLikesCard = isLikesTarget(card.target)
                                         val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
-                                        val isPinned = isPlaylistCard && state.isTargetPinned(card.target)
+                                        val album = albumFromTargetOrNull(
+                                            target = card.target,
+                                            title = card.title,
+                                            artists = card.subtitle,
+                                            covers = card.covers,
+                                            explicit = card.explicit,
+                                        )
+                                        val isAlbumCard = album != null
+                                        val isAlbumLiked = album != null && album.id in state.likedAlbumIds
+                                        val isPinned = (isPlaylistCard || isAlbumCard) && state.isTargetPinned(card.target)
                                         CardTile(
                                             title = card.title,
                                             subtitle = card.subtitle,
                                             covers = card.covers,
                                             round = card.round,
+                                            explicit = card.explicit,
                                             isLikes = isLikesCard,
                                             isPinned = isPinned,
+                                            isLiked = isAlbumLiked,
                                             onClick = { store.openTarget(card.target, card.title) },
                                             onPlay = when {
-                                                isPlaylistCard -> {
+                                                isPlaylistCard || isAlbumCard -> {
                                                     { store.playTarget(card.target, card.title) }
                                                 }
                                                 card.round && card.target.startsWith("artist:") -> {
@@ -261,11 +273,12 @@ fun SearchPage(
                                             } else {
                                                 null
                                             },
-                                            onPin = if (isPlaylistCard) {
+                                            onPin = if (isPlaylistCard || isAlbumCard) {
                                                 { store.togglePin(card.target) }
                                             } else {
                                                 null
                                             },
+                                            onLike = album?.let { { store.toggleLikeAlbum(it) } },
                                             moreMenuContent = if (isPlaylistCard) {
                                                 { dismiss ->
                                                     PlaylistCardMenuItems(
@@ -303,16 +316,27 @@ fun SearchPage(
                                 ) { _, card ->
                                     val isLikesCard = isLikesTarget(card.target)
                                     val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
-                                    val isPinned = isPlaylistCard && state.isTargetPinned(card.target)
+                                    val album = albumFromTargetOrNull(
+                                        target = card.target,
+                                        title = card.title,
+                                        artists = card.subtitle,
+                                        covers = card.covers,
+                                        explicit = card.explicit,
+                                    )
+                                    val isAlbumCard = album != null
+                                    val isAlbumLiked = album != null && album.id in state.likedAlbumIds
+                                    val isPinned = (isPlaylistCard || isAlbumCard) && state.isTargetPinned(card.target)
                                     CardTile(
                                         title = card.title,
                                         subtitle = card.subtitle,
                                         covers = card.covers,
+                                        explicit = card.explicit,
                                         isMix = true,
                                         isLikes = isLikesCard,
                                         isPinned = isPinned,
+                                        isLiked = isAlbumLiked,
                                         onClick = { store.openTarget(card.target, card.title) },
-                                        onPlay = if (isPlaylistCard) {
+                                        onPlay = if (isPlaylistCard || isAlbumCard) {
                                             { store.playTarget(card.target, card.title) }
                                         } else {
                                             null
@@ -322,11 +346,12 @@ fun SearchPage(
                                         } else {
                                             null
                                         },
-                                        onPin = if (isPlaylistCard) {
+                                        onPin = if (isPlaylistCard || isAlbumCard) {
                                             { store.togglePin(card.target) }
                                         } else {
                                             null
                                         },
+                                        onLike = album?.let { { store.toggleLikeAlbum(it) } },
                                         moreMenuContent = if (isPlaylistCard) {
                                             { dismiss ->
                                                 PlaylistCardMenuItems(
@@ -425,26 +450,46 @@ fun SearchPage(
                                     items = landing.newPlaylists,
                                     onMoreClick = { store.openGrid(strings.searchNewPlaylists, landing.newPlaylists) },
                                 ) { _, card ->
+                                    val album = albumFromTargetOrNull(
+                                        target = card.target,
+                                        title = card.title,
+                                        artists = card.subtitle,
+                                        covers = card.covers,
+                                        explicit = card.explicit,
+                                    )
+                                    val isAlbumCard = album != null
+                                    val isAlbumLiked = album != null && album.id in state.likedAlbumIds
                                     val isPinned = state.isTargetPinned(card.target)
                                     CardTile(
                                         title = card.title,
                                         subtitle = card.subtitle,
                                         covers = card.covers,
+                                        explicit = card.explicit,
                                         isPinned = isPinned,
+                                        isLiked = isAlbumLiked,
                                         onClick = { store.openTarget(card.target, card.title) },
                                         onPlay = { store.playTarget(card.target, card.title) },
-                                        onWave = { store.startPlaylistWave(card.target, card.title) },
+                                        onWave = if (!isAlbumCard) {
+                                            { store.startPlaylistWave(card.target, card.title) }
+                                        } else {
+                                            null
+                                        },
                                         onPin = { store.togglePin(card.target) },
-                                        moreMenuContent = { dismiss ->
-                                            PlaylistCardMenuItems(
-                                                target = card.target,
-                                                isPinned = isPinned,
-                                                onPlay = { store.playTarget(card.target, card.title) },
-                                                onWave = { store.startPlaylistWave(card.target, card.title) },
-                                                onTogglePin = { store.togglePin(card.target) },
-                                                onOpen = { store.openTarget(card.target, card.title) },
-                                                onDismiss = dismiss,
-                                            )
+                                        onLike = album?.let { { store.toggleLikeAlbum(it) } },
+                                        moreMenuContent = if (!isAlbumCard) {
+                                            { dismiss ->
+                                                PlaylistCardMenuItems(
+                                                    target = card.target,
+                                                    isPinned = isPinned,
+                                                    onPlay = { store.playTarget(card.target, card.title) },
+                                                    onWave = { store.startPlaylistWave(card.target, card.title) },
+                                                    onTogglePin = { store.togglePin(card.target) },
+                                                    onOpen = { store.openTarget(card.target, card.title) },
+                                                    onDismiss = dismiss,
+                                                )
+                                            }
+                                        } else {
+                                            null
                                         },
                                     )
                                 }
@@ -683,16 +728,23 @@ fun SearchPage(
                     if (res.albums.isNotEmpty()) {
                         item {
                             Shelf(title = strings.albums, items = res.albums) { idx, alb ->
+                                val target = ApiTarget.album(alb.id)
+                                val isPinned = state.isTargetPinned(target)
+                                val isLiked = alb.id in state.likedAlbumIds
                                 val albumCard = Card(
                                     title = alb.title,
                                     subtitle = alb.artists,
                                     covers = listOfNotNull(alb.cover),
-                                    target = ApiTarget.album(alb.id),
+                                    target = target,
+                                    explicit = alb.explicit,
                                 )
                                 CardTile(
                                     title = alb.title,
                                     subtitle = alb.artists,
                                     covers = listOfNotNull(alb.cover),
+                                    explicit = alb.explicit,
+                                    isPinned = isPinned,
+                                    isLiked = isLiked,
                                     onClick = {
                                         store.recordSearchClick(
                                             blockType = "album",
@@ -702,7 +754,30 @@ fun SearchPage(
                                             position = idx,
                                             card = albumCard,
                                         )
-                                        store.openTarget(ApiTarget.album(alb.id), alb.title)
+                                        store.openTarget(target, alb.title)
+                                    },
+                                    onPlay = {
+                                        store.recordSearchClick(
+                                            blockType = "album",
+                                            rawId = alb.id,
+                                            clickType = "play",
+                                            blockPosition = 2,
+                                            position = idx,
+                                            card = albumCard,
+                                        )
+                                        store.playTarget(target, alb.title)
+                                    },
+                                    onPin = { store.togglePin(target) },
+                                    onLike = {
+                                        store.recordSearchClick(
+                                            blockType = "album",
+                                            rawId = alb.id,
+                                            clickType = "like",
+                                            blockPosition = 2,
+                                            position = idx,
+                                            card = albumCard,
+                                        )
+                                        store.toggleLikeAlbum(alb)
                                     },
                                 )
                             }

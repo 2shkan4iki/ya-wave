@@ -13,12 +13,12 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Card
 import com.yawave.app.ui.components.CardTile
 import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.PodcastBookCardMenuItems
+import com.yawave.app.ui.components.albumFromTargetOrNull
 import com.yawave.app.ui.components.formatPlaylistSubtitle
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.isNonMusicAlbumCard
@@ -77,9 +77,16 @@ fun GridPage(
                 val isLikesCard = isLikesTarget(card.target)
                 val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
                 val isNonMusicAlbum = isNonMusicAlbumCard(card.target, card.kind)
-                val albumId = if (isNonMusicAlbum) card.target.removePrefix("album:") else ""
-                val isAlbumLiked = isNonMusicAlbum && albumId in state.likedAlbumIds
-                val isPinned = (isPlaylistCard || isNonMusicAlbum) && state.isTargetPinned(card.target)
+                val album = albumFromTargetOrNull(
+                    target = card.target,
+                    title = card.title,
+                    artists = card.subtitle,
+                    covers = card.covers,
+                    explicit = card.explicit,
+                )
+                val isAlbumCard = album != null
+                val isAlbumLiked = album != null && album.id in state.likedAlbumIds
+                val isPinned = (isPlaylistCard || isAlbumCard) && state.isTargetPinned(card.target)
                 val resolvedSubtitle = if (isPlaylistCard) {
                     val author = resolvePlaylistAuthor(
                         owner = card.subtitle,
@@ -112,7 +119,7 @@ fun GridPage(
                     cardWidth = 204.dp,
                     onClick = { store.openTarget(card.target, card.title) },
                     onPlay = when {
-                        isPlaylistCard || isNonMusicAlbum -> {
+                        isPlaylistCard || isAlbumCard -> {
                             { store.playTarget(card.target, card.title) }
                         }
                         card.round && card.target.startsWith("artist:") -> {
@@ -125,25 +132,12 @@ fun GridPage(
                     } else {
                         null
                     },
-                    onPin = if (isPlaylistCard || isNonMusicAlbum) {
+                    onPin = if (isPlaylistCard || isAlbumCard) {
                         { store.togglePin(card.target) }
                     } else {
                         null
                     },
-                    onLike = if (isNonMusicAlbum) {
-                        {
-                            store.toggleLikeAlbum(
-                                Album(
-                                    id = albumId,
-                                    title = card.title,
-                                    artists = card.subtitle,
-                                    cover = card.covers.firstOrNull { it.isNotBlank() },
-                                ),
-                            )
-                        }
-                    } else {
-                        null
-                    },
+                    onLike = album?.let { { store.toggleLikeAlbum(it) } },
                     moreMenuContent = when {
                         isPlaylistCard -> {
                             { dismiss ->
@@ -158,23 +152,14 @@ fun GridPage(
                                 )
                             }
                         }
-                        isNonMusicAlbum -> {
+                        isNonMusicAlbum && album != null -> {
                             { dismiss ->
                                 PodcastBookCardMenuItems(
                                     target = card.target,
                                     isPinned = isPinned,
                                     isLiked = isAlbumLiked,
                                     onPlay = { store.playTarget(card.target, card.title) },
-                                    onToggleLike = {
-                                        store.toggleLikeAlbum(
-                                            Album(
-                                                id = albumId,
-                                                title = card.title,
-                                                artists = card.subtitle,
-                                                cover = card.covers.firstOrNull { it.isNotBlank() },
-                                            ),
-                                        )
-                                    },
+                                    onToggleLike = { store.toggleLikeAlbum(album) },
                                     onTogglePin = { store.togglePin(card.target) },
                                     onOpen = { store.openTarget(card.target, card.title) },
                                     onDismiss = dismiss,

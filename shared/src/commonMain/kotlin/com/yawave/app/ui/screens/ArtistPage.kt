@@ -55,6 +55,7 @@ import com.yawave.app.auth.openBrowserUrl
 import com.yawave.app.network.ApiLinks
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
+import com.yawave.app.network.model.Card
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.BlockHeader
 import com.yawave.app.ui.components.CardTile
@@ -76,6 +77,7 @@ import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaMobileBottomSheetOverlay
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.albumFromTargetOrNull
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
@@ -874,14 +876,26 @@ fun ArtistPage(
                             BlockHeader(title = strings.newRelease)
                             Spacer(Modifier.height(10.dp))
                             val rel = artist.release
+                            val relAlbum = albumFromTargetOrNull(
+                                target = rel.target,
+                                title = rel.title,
+                                artists = rel.subtitle.ifEmpty { artist.name },
+                                covers = rel.covers,
+                                explicit = rel.explicit,
+                            )
                             CardTile(
                                 title = rel.title,
                                 subtitle = rel.subtitle,
                                 sub2 = rel.year,
                                 covers = rel.covers,
                                 explicit = rel.explicit,
+                                isPinned = relAlbum != null && state.isTargetPinned(rel.target),
+                                isLiked = relAlbum != null && relAlbum.id in state.likedAlbumIds,
                                 cardWidth = 220.dp,
                                 onClick = { store.openTarget(rel.target, rel.title) },
+                                onPlay = relAlbum?.let { { store.playTarget(rel.target, rel.title) } },
+                                onPin = relAlbum?.let { { store.togglePin(rel.target) } },
+                                onLike = relAlbum?.let { { store.toggleLikeAlbum(it) } },
                             )
                         }
                     }
@@ -896,12 +910,11 @@ fun ArtistPage(
                     items = artist.studio,
                     onMoreClick = { store.openGrid(strings.artistAlbumsTitle(artist.name), artist.studio) },
                 ) { _, card ->
-                    CardTile(
-                        title = card.title,
-                        subtitle = card.year.ifEmpty { card.subtitle },
-                        covers = card.covers,
-                        explicit = card.explicit,
-                        onClick = { store.openTarget(card.target, card.title) },
+                    ArtistAlbumCardTile(
+                        card = card,
+                        artistName = artist.name,
+                        state = state,
+                        store = store,
                     )
                 }
             }
@@ -914,12 +927,11 @@ fun ArtistPage(
                     items = artist.albums,
                     onMoreClick = { store.openGrid(strings.artistReleasesTitle(artist.name), artist.albums) },
                 ) { _, card ->
-                    CardTile(
-                        title = card.title,
-                        subtitle = card.year.ifEmpty { card.subtitle },
-                        covers = card.covers,
-                        explicit = card.explicit,
-                        onClick = { store.openTarget(card.target, card.title) },
+                    ArtistAlbumCardTile(
+                        card = card,
+                        artistName = artist.name,
+                        state = state,
+                        store = store,
                     )
                 }
             }
@@ -928,11 +940,12 @@ fun ArtistPage(
         if (artist.compilations.isNotEmpty()) {
             item {
                 Shelf(title = strings.compilations, items = artist.compilations) { _, card ->
-                    CardTile(
-                        title = card.title,
-                        subtitle = card.year.ifEmpty { card.subtitle },
-                        covers = card.covers,
-                        onClick = { store.openTarget(card.target, card.title) },
+                    ArtistAlbumCardTile(
+                        card = card,
+                        artistName = artist.name,
+                        state = state,
+                        store = store,
+                        showExplicit = false,
                     )
                 }
             }
@@ -1097,4 +1110,33 @@ private fun DesktopArtistDownloadButton(
             contentDescription = strings.downloadArtist,
         )
     }
+}
+
+@Composable
+private fun ArtistAlbumCardTile(
+    card: Card,
+    artistName: String,
+    state: AppUiState,
+    store: AppStore,
+    showExplicit: Boolean = true,
+) {
+    val album = albumFromTargetOrNull(
+        target = card.target,
+        title = card.title,
+        artists = card.subtitle.ifEmpty { artistName },
+        covers = card.covers,
+        explicit = card.explicit,
+    )
+    CardTile(
+        title = card.title,
+        subtitle = card.year.ifEmpty { card.subtitle },
+        covers = card.covers,
+        explicit = showExplicit && card.explicit,
+        isPinned = album != null && state.isTargetPinned(card.target),
+        isLiked = album != null && album.id in state.likedAlbumIds,
+        onClick = { store.openTarget(card.target, card.title) },
+        onPlay = album?.let { { store.playTarget(card.target, card.title) } },
+        onPin = album?.let { { store.togglePin(card.target) } },
+        onLike = album?.let { { store.toggleLikeAlbum(it) } },
+    )
 }
