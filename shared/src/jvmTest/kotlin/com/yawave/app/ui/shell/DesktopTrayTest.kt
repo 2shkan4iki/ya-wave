@@ -1,9 +1,17 @@
 package com.yawave.app.ui.shell
 
+import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
+import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import java.awt.EventQueue
 import java.awt.SystemTray
 import java.awt.image.BufferedImage
@@ -12,6 +20,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 
 class DesktopTrayTest {
     private val track = Track(id = "1", title = "Свет", artists = "Группа")
@@ -104,6 +116,73 @@ class DesktopTrayTest {
             }
         } finally {
             Files.delete(dir)
+        }
+    }
+
+    @Test
+    fun trayScrollAdjustsVolumeClampsAndUnmutes() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = YaMusicApi(
+            HttpClient(MockEngine {
+                respond(
+                    content = """{"result":{}}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            }),
+        )
+        val store = AppStore(api = api, scope = scope)
+        val tray = DesktopTray(onShow = {}, onExit = {})
+        try {
+            tray.bind(store, "ru")
+            store.setVolume(0.50f)
+
+            tray.scroll(120, "vertical")
+            assertEquals(0.55f, store.state.value.player.volume, 0.0001f)
+            assertFalse(store.state.value.player.muted)
+
+            tray.scroll(-120, "vertical")
+            assertEquals(0.50f, store.state.value.player.volume, 0.0001f)
+
+            tray.scroll(1, "vertical")
+            assertEquals(0.55f, store.state.value.player.volume, 0.0001f)
+
+            tray.scroll(120, "horizontal")
+            assertEquals(0.55f, store.state.value.player.volume, 0.0001f)
+
+            tray.scroll(0, "vertical")
+            assertEquals(0.55f, store.state.value.player.volume, 0.0001f)
+
+            // Multi-notch clamp & bounds clamping
+            tray.scroll(240, "vertical")
+            assertEquals(0.65f, store.state.value.player.volume, 0.0001f)
+
+            store.setVolume(0.95f)
+            tray.scroll(1200, "vertical")
+            assertEquals(1f, store.state.value.player.volume, 0.0001f)
+
+            store.setVolume(0.02f)
+            tray.scroll(-120, "vertical")
+            assertEquals(0f, store.state.value.player.volume, 0.0001f)
+            assertTrue(store.state.value.player.muted)
+
+            // Unmute on scroll up, ignore scroll down while muted
+            store.setVolume(0.40f)
+            store.toggleMute()
+            assertTrue(store.state.value.player.muted)
+
+            tray.scroll(-120, "vertical")
+            assertTrue(store.state.value.player.muted)
+            assertEquals(0.40f, store.state.value.player.volume, 0.0001f)
+
+            tray.scroll(120, "vertical")
+            assertFalse(store.state.value.player.muted)
+            assertEquals(0.05f, store.state.value.player.volume, 0.0001f)
+        } finally {
+            tray.dispose()
+            store.release()
+            api.close()
+            scope.cancel()
         }
     }
 }

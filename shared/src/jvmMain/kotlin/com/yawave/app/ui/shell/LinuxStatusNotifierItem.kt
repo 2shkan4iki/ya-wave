@@ -12,7 +12,11 @@ internal const val MENU_IFACE = "com.canonical.dbusmenu"
 internal const val PROPERTIES_IFACE = "org.freedesktop.DBus.Properties"
 
 /** StatusNotifierItem and its exported menu share the same unique bus connection. */
-internal class LinuxStatusNotifierItem(image: Image, private val activate: (TrayAction) -> Unit) {
+internal class LinuxStatusNotifierItem(
+    image: Image,
+    private val activate: (TrayAction) -> Unit,
+    private val onScroll: (Int, String) -> Unit = { _, _ -> },
+) {
     @Volatile
     private var pixmap = iconPixmap(image, ICON_SIZE)
 
@@ -63,7 +67,15 @@ internal class LinuxStatusNotifierItem(image: Image, private val activate: (Tray
                     activate(TrayAction.Show)
                     DbusReply()
                 }
-                "Scroll" -> DbusReply()
+                "Scroll" -> {
+                    require(call.signature == "is")
+                    val input = DbusReader(call.body, call.littleEndian)
+                    val delta = input.readUint32()
+                    val orientation = input.readString()
+                    require(input.pos == call.body.size)
+                    onScroll(delta, orientation)
+                    DbusReply()
+                }
                 else -> null
             }
             else -> null
@@ -134,7 +146,7 @@ internal class LinuxStatusNotifierItem(image: Image, private val activate: (Tray
             for (method in listOf("Activate", "SecondaryActivate", "ContextMenu")) {
                 append("""<method name="$method"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>""")
             }
-            append("""<method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>""")
+            append("""<method name="Scroll"><arg name="delta" type="i" direction="in"/><arg name="orientation" type="s" direction="in"/></method>""")
             append("""<signal name="NewToolTip"/><signal name="NewIcon"/></interface>""")
         }
 

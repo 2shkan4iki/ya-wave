@@ -83,10 +83,11 @@ internal class LinuxTray(
     initial: DesktopTrayState,
     activate: (TrayAction) -> Unit,
     private val availability: (Boolean) -> Unit,
+    onScroll: (Int, String) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private data class Snapshot(val state: DesktopTrayState, val revision: Int, val iconRevision: Int = 0)
 
-    private val item = LinuxStatusNotifierItem(image, activate)
+    private val item = LinuxStatusNotifierItem(image, activate, onScroll)
     private val snapshot = MutableStateFlow(Snapshot(initial, 1))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val bus = DbusConnection()

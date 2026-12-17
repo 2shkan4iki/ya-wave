@@ -15,6 +15,8 @@ import java.awt.event.MouseEvent
 import java.beans.PropertyChangeListener
 import java.nio.file.Path
 import java.util.concurrent.Executor
+import kotlin.math.abs
+import kotlin.math.sign
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -65,6 +67,13 @@ internal fun desktopTrayState(state: AppUiState?, lang: String = "ru"): DesktopT
 }
 
 internal enum class TrayAction { Show, Previous, PlayPause, Stop, Next, Like, Dislike, Exit }
+
+internal const val TRAY_VOLUME_STEP = 0.05f
+
+internal fun normalizeTrayScrollSteps(delta: Int): Int {
+    if (delta == 0) return 0
+    return if (abs(delta) >= 120) (delta / 120).coerceIn(-4, 4) else delta.sign
+}
 
 internal data class TrayEntry(val action: TrayAction?, val label: String = "", val enabled: Boolean = true)
 
@@ -124,6 +133,9 @@ class DesktopTray(
                                 if (wasAvailable && !isAvailable) onUnavailable()
                             }
                         }
+                    },
+                    onScroll = { delta, orientation ->
+                        EventQueue.invokeLater { if (linux === backend) scroll(delta, orientation) }
                     },
                 )
                 linux = backend
@@ -199,6 +211,17 @@ class DesktopTray(
         linux?.close()
         linux = null
         linuxAvailable = false
+    }
+
+    internal fun scroll(delta: Int, orientation: String) {
+        if (delta == 0 || !orientation.equals("vertical", ignoreCase = true)) return
+        val activeStore = store ?: return
+        val steps = normalizeTrayScrollSteps(delta)
+        if (steps == 0) return
+        val player = activeStore.state.value.player
+        if (player.muted && steps < 0) return
+        val base = if (player.muted) 0f else player.volume
+        activeStore.setVolume((base + steps * TRAY_VOLUME_STEP).coerceIn(0f, 1f))
     }
 
     private fun activate(action: TrayAction) {
