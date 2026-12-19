@@ -843,7 +843,7 @@ fun App(
                                         )
                                     }
                                     val activeProximityCandidate = proximityCandidate
-                                    if (uiState.offlineRoomEnabled && !uiState.showOnboarding && activeProximityCandidate != null) {
+                                    if (splashFinished && uiState.offlineRoomEnabled && !uiState.showOnboarding && activeProximityCandidate != null) {
                                         ProximityJoinSheet(
                                             candidate = activeProximityCandidate,
                                             onAccept = {
@@ -856,7 +856,7 @@ fun App(
                                         )
                                     }
                                     val topPendingHostRequest = pendingHostRequests.firstOrNull()
-                                    if (!uiState.showOnboarding && topPendingHostRequest != null) {
+                                    if (splashFinished && !uiState.showOnboarding && topPendingHostRequest != null) {
                                         GuestActionApprovalDialog(
                                             request = topPendingHostRequest,
                                             pendingCount = pendingHostRequests.size,

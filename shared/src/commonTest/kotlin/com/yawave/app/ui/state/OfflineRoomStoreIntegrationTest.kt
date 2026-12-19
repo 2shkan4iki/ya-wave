@@ -1680,4 +1680,122 @@ class OfflineRoomStoreIntegrationTest {
             runtimeJob.cancel()
         }
     }
+
+    @Test
+    fun previewQueueExpansionSyncsHostQueueAndIsBlockedForGuest() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var guestExpandRequests = 0
+        fun previewMockApi(onArtistTracks: () -> Unit = {}): YaMusicApi {
+            val engine = MockEngine.create {
+                this.dispatcher = dispatcher
+                addHandler { request ->
+                    val path = request.url.encodedPath
+                    val content = when {
+                        path.endsWith("/get-file-info") -> {
+                            val trackId = request.url.parameters["trackId"] ?: "101"
+                            """{"result":{"downloadInfo":{"trackId":"$trackId","codec":"mp3","url":"https://cdn.test/$trackId.mp3"}}}"""
+                        }
+                        path.endsWith("/artists/42/tracks") -> {
+                            onArtistTracks()
+                            """
+                            {
+                              "tracks": [
+                                {"id":"101","title":"Song 101","durationMs":180000,"artists":[{"id":"42","name":"Artist 42"}]},
+                                {"id":"102","title":"Song 102","durationMs":180000,"artists":[{"id":"42","name":"Artist 42"}]},
+                                {"id":"103","title":"Song 103","durationMs":180000,"artists":[{"id":"42","name":"Artist 42"}]},
+                                {"id":"104","title":"Song 104","durationMs":180000,"artists":[{"id":"42","name":"Artist 42"}]}
+                              ],
+                              "pager": {"total": 4}
+                            }
+                            """.trimIndent()
+                        }
+                        else -> """{"result":{}}"""
+                    }
+                    respond(
+                        content = content,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+            return YaMusicApi(HttpClient(engine))
+        }
+
+        val hostStorage = FakeSettingsStorage(PersistedSettings(offlineRoomEnabled = true))
+        val guestStorage = FakeSettingsStorage(PersistedSettings(offlineRoomEnabled = true))
+        val hostStore = AppStore(
+            api = previewMockApi(),
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(
+                account = AccountInfo(uid = 42L, login = "host"),
+                plus = PlusInfo(hasPlus = true),
+            ),
+            audioPlayer = FakeAudioPlayer(),
+            settingsStorage = hostStorage,
+            initialNetworkAvailable = true,
+        )
+        val guestStore = AppStore(
+            api = previewMockApi(onArtistTracks = { guestExpandRequests++ }),
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(
+                account = AccountInfo(uid = 43L, login = "guest"),
+                plus = PlusInfo(hasPlus = true),
+            ),
+            audioPlayer = FakeAudioPlayer(),
+            settingsStorage = guestStorage,
+            initialNetworkAvailable = true,
+        )
+        try {
+            hostStore.syncRoomController.startHostRoom(preferBleOnly = false)
+            awaitUntil {
+                runCurrent()
+                hostStore.syncRoomController.state.value.let {
+                    it.isActive && it.role == SyncRole.HOST && !it.inviteUri.isNullOrBlank()
+                }
+            }
+            val inviteUri = hostStore.syncRoomController.state.value.inviteUri!!
+            guestStore.syncRoomController.joinByInviteUri(inviteUri)
+            awaitUntil {
+                runCurrent()
+                guestStore.syncRoomController.state.value.let {
+                    it.isActive && it.role == SyncRole.GUEST && it.connectedPeers >= 1
+                }
+            }
+
+            // Host plays a preview queue -> expands to 4 tracks and pushes the expanded queue to the guest
+            val preview = listOf(sampleTrack("101", "Song 101"), sampleTrack("103", "Song 103"))
+            hostStore.playOrTogglePreviewQueueTrack(
+                previewTracks = preview,
+                startIndex = 0,
+                sourceTitle = "Artist 42",
+                sourceTarget = "artist-tracks:42",
+            )
+            awaitUntil(onTimeout = {
+                "host=${hostStore.state.value.player.queue.map { it.id }}, guest=${guestStore.state.value.player.queue.map { it.id }}"
+            }) {
+                runCurrent()
+                hostStore.state.value.player.queue.map { it.id } == listOf("101", "102", "103", "104") &&
+                    guestStore.state.value.player.queue.map { it.id } == listOf("101", "102", "103", "104")
+            }
+
+            // Guest clicking a preview queue must NOT trigger local expansion or overwrite the projected room queue
+            val guestPreview = listOf(sampleTrack("901", "Local 1"), sampleTrack("902", "Local 2"))
+            guestStore.playOrTogglePreviewQueueTrack(
+                previewTracks = guestPreview,
+                startIndex = 0,
+                sourceTitle = "Artist 42",
+                sourceTarget = "artist-tracks:42",
+            )
+            runCurrent()
+
+            assertEquals(0, guestExpandRequests)
+            assertEquals(
+                listOf("101", "102", "103", "104"),
+                guestStore.state.value.player.queue.map { it.id },
+            )
+        } finally {
+            guestStore.release()
+            hostStore.release()
+        }
+    }
 }

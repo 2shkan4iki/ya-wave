@@ -2002,6 +2002,7 @@ class AppStore(
             sourceTarget = target,
         )
         if (wasAlreadyCurrent) return
+        if (syncRoomController.isActiveGuest || isProjectingGuestQueue) return
         if (target.isBlank() || _state.value.offlineMode || !isExpandablePreviewTarget(target)) return
 
         val gen = playbackGeneration
@@ -2011,7 +2012,7 @@ class AppStore(
             if (playbackGeneration != gen) return@launch
             val latest = _state.value
             val p = latest.player
-            if (p.isWaveQueue) return@launch
+            if (p.isWaveQueue || syncRoomController.isActiveGuest || isProjectingGuestQueue) return@launch
             val (mergedQueue, mergedIndex) = mergeExpandedQueue(p.queue, p.index, fullTracks)
             if (mergedQueue.size <= p.queue.size) return@launch
             if (p.shuffle) {
@@ -2030,6 +2031,7 @@ class AppStore(
             }
             recomputeActiveDjPlan()
             scheduleNextTrackAnalysisIfNeeded()
+            syncHostQueueToRoom()
             persistSettingsDebounced()
         }
     }
@@ -4555,6 +4557,8 @@ class AppStore(
             syncRoomController.state.collect { syncState ->
                 val isGuest = syncState.isActive && syncState.role == SyncRole.GUEST
                 if (isGuest) {
+                    queueExpandJob?.cancel()
+                    queueExpandJob = null
                     isProjectingGuestQueue = true
                     val roomDj = syncState.activeRoomDjSettings
                     if (syncState.compatibility.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC) && roomDj != null) {
