@@ -22,6 +22,8 @@
 #define AppPublisher "YaWave"
 #define AppURL "https://github.com/2shkan4iki/ya-wave"
 #define AppExeName "YaWave.exe"
+#define SyncHostPort "41731"
+#define MdnsPort "5353"
 
 #if !FileExists(SourceDir + "\app\resources\ffmpeg\ffmpeg.exe")
   #error Windows app image is missing FFmpeg. Rebuild with :desktopApp:createReleaseDistributable.
@@ -59,8 +61,15 @@ RestartApplications=yes
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[CustomMessages]
+russian.FirewallRuleTask=Разрешить синхронизацию в локальной сети (брандмауэр Windows, потребуется UAC)
+english.FirewallRuleTask=Allow local network sync in Windows Firewall (requires UAC prompt)
+russian.FirewallRuleStatus=Настройка правил брандмауэра Windows...
+english.FirewallRuleStatus=Configuring Windows Firewall rules...
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "firewallrule"; Description: "{cm:FirewallRuleTask}"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -74,6 +83,28 @@ Root: HKA; Subkey: "Software\Classes\yawave-sync"; ValueType: string; ValueName:
 Root: HKA; Subkey: "Software\Classes\yawave-sync"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\yawave-sync\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0"
 Root: HKA; Subkey: "Software\Classes\yawave-sync\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""
+Root: HKA; Subkey: "Software\YaWave"; ValueType: dword; ValueName: "FirewallRuleAdded"; ValueData: 1; Tasks: firewallrule; Flags: uninsdeletevalue uninsdeletekeyifempty
 
 [Run]
+Filename: "{sys}\cmd.exe"; Parameters: "/c """"{sys}\netsh.exe"" advfirewall firewall delete rule name=""YaWave Sync (TCP)"" & ""{sys}\netsh.exe"" advfirewall firewall delete rule name=""YaWave Sync (UDP)"" & ""{sys}\netsh.exe"" advfirewall firewall add rule name=""YaWave Sync (TCP)"" dir=in action=allow program=""{app}\{#AppExeName}"" protocol=TCP localport={#SyncHostPort} profile=private,domain remoteip=localsubnet enable=yes & ""{sys}\netsh.exe"" advfirewall firewall add rule name=""YaWave Sync (UDP)"" dir=in action=allow program=""{app}\{#AppExeName}"" protocol=UDP localport={#MdnsPort} profile=private,domain remoteip=localsubnet enable=yes"""; Verb: "runas"; StatusMsg: "{cm:FirewallRuleStatus}"; Tasks: firewallrule; Flags: shellexec runhidden waituntilterminated skipifsilent
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{sys}\cmd.exe"; Parameters: "/c """"{sys}\netsh.exe"" advfirewall firewall delete rule name=""YaWave Sync (TCP)"" & ""{sys}\netsh.exe"" advfirewall firewall delete rule name=""YaWave Sync (UDP)"""""; Verb: "runas"; RunOnceId: "RemoveFirewallRules"; Check: HasFirewallRule; Flags: shellexec runhidden waituntilterminated
+
+[Code]
+function HasFirewallRule: Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := False;
+  if not RegValueExists(HKA, 'Software\YaWave', 'FirewallRuleAdded') then
+    Exit;
+  if Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall show rule name="YaWave Sync (TCP)"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  if Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall show rule name="YaWave Sync (UDP)"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+    Result := True;
+end;
