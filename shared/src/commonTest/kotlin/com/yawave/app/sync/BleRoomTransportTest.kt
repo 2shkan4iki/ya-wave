@@ -52,7 +52,9 @@ class BleRoomTransportTest {
         private val hostIncoming = MutableSharedFlow<BlePacket>(extraBufferCapacity = 64)
         private val guestIncoming = MutableSharedFlow<BlePacket>(extraBufferCapacity = 64)
         private val hostPeers = MutableStateFlow(0)
+        private val hostPeerIds = MutableStateFlow<Set<String>>(emptySet())
         private val guestPeers = MutableStateFlow(0)
+        private val guestPeerIds = MutableStateFlow<Set<String>>(emptySet())
 
         var advertising = false
             private set
@@ -65,6 +67,7 @@ class BleRoomTransportTest {
             override val isSupported: Boolean = true
             override val incomingGattPackets: Flow<BlePacket> = hostIncoming.asSharedFlow()
             override val connectedPeerCount: StateFlow<Int> = hostPeers.asStateFlow()
+            override val connectedPeerIds: StateFlow<Set<String>> = hostPeerIds.asStateFlow()
 
             override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit> {
                 startAdvertisingCalls++
@@ -94,6 +97,7 @@ class BleRoomTransportTest {
             override suspend fun close() {
                 advertising = false
                 hostPeers.value = 0
+                hostPeerIds.value = emptySet()
                 hostFramer.clear()
             }
         }
@@ -102,6 +106,7 @@ class BleRoomTransportTest {
             override val isSupported: Boolean = true
             override val incomingGattPackets: Flow<BlePacket> = guestIncoming.asSharedFlow()
             override val connectedPeerCount: StateFlow<Int> = guestPeers.asStateFlow()
+            override val connectedPeerIds: StateFlow<Set<String>> = guestPeerIds.asStateFlow()
 
             override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit> =
                 Result.failure(UnsupportedOperationException("Guest does not advertise"))
@@ -112,7 +117,9 @@ class BleRoomTransportTest {
 
             override suspend fun connectAsCentral(serviceUuid: String): Result<ByteArray?> {
                 guestPeers.value = 1
+                guestPeerIds.value = setOf(HOST_PEER_ID)
                 hostPeers.value = 1
+                hostPeerIds.value = setOf(GUEST_PEER_ID)
                 return Result.success(handshakePayload)
             }
 
@@ -127,7 +134,9 @@ class BleRoomTransportTest {
 
             override suspend fun close() {
                 guestPeers.value = 0
+                guestPeerIds.value = emptySet()
                 hostPeers.value = 0
+                hostPeerIds.value = emptySet()
                 guestFramer.clear()
             }
         }
@@ -237,6 +246,7 @@ class BleRoomTransportTest {
 
         val hostConnectedState = assertIs<TransportConnectionState.Connected>(hostTransport.connectionState.value)
         assertEquals(1, hostConnectedState.peerCount)
+        assertEquals(setOf(InMemoryBleBus.GUEST_PEER_ID), hostConnectedState.connectedPeerIds)
 
         // 1) Guest -> Host PING, Host -> Guest PONG
         val ping = SyncMessage.Ping(seq = 1L, clientSendMonoMs = 1_000L)
@@ -354,5 +364,55 @@ class BleRoomTransportTest {
         guestTransport.stop()
         hostTransport.stop()
         assertEquals(1, bus.stopAdvertisingCalls)
+    }
+
+    @Test
+    fun bleRoomTransportPropagatesConnectedPeerIdsOnMultiPeerConnectAndDisconnect() = runTest {
+        val packets = MutableSharedFlow<BlePacket>(extraBufferCapacity = 16)
+        val peerCount = MutableStateFlow(0)
+        val peerIds = MutableStateFlow<Set<String>>(emptySet())
+        val fakeHostLink = object : BleLinkAdapter {
+            override val isSupported: Boolean = true
+            override val incomingGattPackets: Flow<BlePacket> = packets.asSharedFlow()
+            override val connectedPeerCount: StateFlow<Int> = peerCount.asStateFlow()
+            override val connectedPeerIds: StateFlow<Set<String>> = peerIds.asStateFlow()
+
+            override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit> =
+                Result.success(Unit)
+            override suspend fun stopAdvertising() {}
+            override fun scanPeers(serviceUuid: String): Flow<BleDiscoveredPeer> = emptyFlow()
+            override suspend fun connectAsCentral(serviceUuid: String): Result<ByteArray?> =
+                Result.failure(UnsupportedOperationException())
+            override suspend fun sendGattPacket(bytes: ByteArray, targetPeerId: String?) {}
+            override suspend fun close() {
+                peerCount.value = 0
+                peerIds.value = emptySet()
+            }
+        }
+
+        val transport = BleRoomTransport(
+            role = BleRole.HOST,
+            bleLink = fakeHostLink,
+            clock = FixedClock(1_000L),
+            parentScope = backgroundScope,
+        )
+        transport.start()
+        runCurrent()
+
+        peerIds.value = setOf("ble-p1", "ble-p2")
+        peerCount.value = 2
+        runCurrent()
+        val bothConnected = assertIs<TransportConnectionState.Connected>(transport.connectionState.value)
+        assertEquals(2, bothConnected.peerCount)
+        assertEquals(setOf("ble-p1", "ble-p2"), bothConnected.connectedPeerIds)
+
+        peerIds.value = setOf("ble-p1")
+        peerCount.value = 1
+        runCurrent()
+        val afterDisconnect = assertIs<TransportConnectionState.Connected>(transport.connectionState.value)
+        assertEquals(1, afterDisconnect.peerCount)
+        assertEquals(setOf("ble-p1"), afterDisconnect.connectedPeerIds)
+
+        transport.stop()
     }
 }

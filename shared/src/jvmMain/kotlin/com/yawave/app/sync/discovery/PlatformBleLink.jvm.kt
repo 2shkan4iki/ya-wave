@@ -17,6 +17,9 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     private val _connectedPeerCount = MutableStateFlow(0)
     actual override val connectedPeerCount: StateFlow<Int> = _connectedPeerCount.asStateFlow()
 
+    private val _connectedPeerIds = MutableStateFlow<Set<String>>(emptySet())
+    actual override val connectedPeerIds: StateFlow<Set<String>> = _connectedPeerIds.asStateFlow()
+
     actual override suspend fun startAdvertising(
         serviceUuid: String,
         handshakePayload: ByteArray,

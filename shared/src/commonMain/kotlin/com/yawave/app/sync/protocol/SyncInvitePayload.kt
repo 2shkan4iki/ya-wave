@@ -21,13 +21,24 @@ data class SyncInvitePayload(
     val port: Int? = null,
     val sessionToken: String,
     val bleServiceUuid: String? = null,
+    val minCompatibleVersion: Int = OfflineRoomVersion.MIN_COMPATIBLE_VERSION,
+    val compatibilityTag: String = OfflineRoomVersion.formatCompatibilityTag(protocolVersion, minCompatibleVersion),
 ) {
+    fun toHostCapabilities(): OfflineRoomCapabilities =
+        OfflineRoomVersion.resolvePeerCapabilities(
+            roomVersion = protocolVersion,
+            minCompatibleVersion = minCompatibleVersion,
+            compatibilityTag = compatibilityTag,
+        )
+
     /**
      * Encodes this invite into a compact `yawave-sync://v1?...` URI.
      */
     fun toUri(): String {
         val params = buildList {
             add("v" to protocolVersion.toString())
+            add("minv" to minCompatibleVersion.toString())
+            add("compat" to compatibilityTag)
             add("room" to roomId)
             add("platform" to hostPlatform)
             add("mode" to transportMode.name)
@@ -90,8 +101,18 @@ data class SyncInvitePayload(
                 }
             }
 
-            val protocolVersion = params["v"]?.toIntOrNull()
-                ?: SyncMessage.CURRENT_PROTOCOL_VERSION
+            val parsedV = params["v"]?.toIntOrNull()
+            val parsedMinV = params["minv"]?.toIntOrNull()
+            val parsedCompat = params["compat"]?.takeIf { it.isNotBlank() }
+            val resolvedCaps = if (parsedV == null && parsedCompat == null) {
+                OfflineRoomVersion.legacyCapabilities(OfflineRoomVersion.LEGACY_V1_VERSION)
+            } else {
+                OfflineRoomVersion.resolvePeerCapabilities(
+                    roomVersion = parsedV,
+                    minCompatibleVersion = parsedMinV,
+                    compatibilityTag = parsedCompat,
+                )
+            }
             val roomId = params["room"]?.takeIf { it.isNotEmpty() }
                 ?: throw IllegalArgumentException("Sync invite URI missing 'room'")
             val hostPlatform = params["platform"]?.takeIf { it.isNotEmpty() }
@@ -111,7 +132,7 @@ data class SyncInvitePayload(
             }
 
             return SyncInvitePayload(
-                protocolVersion = protocolVersion,
+                protocolVersion = resolvedCaps.roomVersion,
                 roomId = roomId,
                 hostPlatform = hostPlatform,
                 transportMode = transportMode,
@@ -121,6 +142,8 @@ data class SyncInvitePayload(
                 port = port,
                 sessionToken = sessionToken,
                 bleServiceUuid = params["ble"],
+                minCompatibleVersion = resolvedCaps.minCompatibleVersion,
+                compatibilityTag = resolvedCaps.compatibilityTag,
             )
         }
 

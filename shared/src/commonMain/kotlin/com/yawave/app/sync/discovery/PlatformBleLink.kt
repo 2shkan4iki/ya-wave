@@ -1,7 +1,11 @@
 package com.yawave.app.sync.discovery
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+private val EMPTY_BLE_PEER_IDS: StateFlow<Set<String>> = MutableStateFlow<Set<String>>(emptySet()).asStateFlow()
 
 const val SYNC_BLE_SERVICE_UUID: String = "7a9b4c10-6d2e-4f8a-9c31-5e8b2a1d4f00"
 const val SYNC_BLE_TX_CHAR_UUID: String = "7a9b4c10-6d2e-4f8a-9c31-5e8b2a1d4f01"
@@ -67,6 +71,8 @@ interface BleLinkAdapter {
     val isSupported: Boolean
     val incomingGattPackets: Flow<BlePacket>
     val connectedPeerCount: StateFlow<Int>
+    val connectedPeerIds: StateFlow<Set<String>>
+        get() = EMPTY_BLE_PEER_IDS
 
     suspend fun startAdvertising(
         serviceUuid: String = SYNC_BLE_SERVICE_UUID,
@@ -102,6 +108,7 @@ expect class PlatformBleLink() : BleLinkAdapter {
     override val isSupported: Boolean
     override val incomingGattPackets: Flow<BlePacket>
     override val connectedPeerCount: StateFlow<Int>
+    override val connectedPeerIds: StateFlow<Set<String>>
 
     override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit>
     override suspend fun startAdvertisingWithBeacon(

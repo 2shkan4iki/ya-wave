@@ -2,6 +2,8 @@ package com.yawave.app.sync.discovery
 
 import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.clock.SystemMonotonicSyncClock
+import com.yawave.app.sync.protocol.OfflineRoomVersion
+import com.yawave.app.sync.protocol.SyncInvitePayload
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -153,6 +155,32 @@ class BleProximityScanner(
                     ?: peer.name?.takeIf { it.isNotBlank() }
                     ?: "Комната YaWave"
 
+                val inviteUri = previewInfo?.inviteUri?.takeIf { it.isNotBlank() }
+                val resolvedCaps = when {
+                    previewInfo != null && (
+                        previewInfo.compatibilityTag != null ||
+                            previewInfo.roomVersion > OfflineRoomVersion.LEGACY_V1_VERSION ||
+                            previewInfo.minCompatibleVersion > OfflineRoomVersion.LEGACY_V1_VERSION
+                        ) -> {
+                        OfflineRoomVersion.resolvePeerCapabilities(
+                            roomVersion = previewInfo.roomVersion,
+                            minCompatibleVersion = previewInfo.minCompatibleVersion,
+                            compatibilityTag = previewInfo.compatibilityTag,
+                        )
+                    }
+                    inviteUri != null -> {
+                        runCatching { SyncInvitePayload.fromUri(inviteUri).toHostCapabilities() }.getOrNull()
+                            ?: OfflineRoomVersion.legacyCapabilities(
+                                beacon?.protocolVersion ?: OfflineRoomVersion.LEGACY_V1_VERSION,
+                            )
+                    }
+                    else -> {
+                        OfflineRoomVersion.legacyCapabilities(
+                            beacon?.protocolVersion ?: OfflineRoomVersion.LEGACY_V1_VERSION,
+                        )
+                    }
+                }
+
                 _candidate.value = ProximityRoomCandidate(
                     peerId = peer.peerId,
                     roomCode = effectiveRoomCode,
@@ -161,7 +189,10 @@ class BleProximityScanner(
                     currentTrackArtist = previewInfo?.currentTrackArtist?.takeIf { it.isNotBlank() },
                     rssiDbm = rssiSnapshot,
                     needsWifi = previewInfo?.needsWifi ?: needsWifi,
-                    inviteUri = previewInfo?.inviteUri?.takeIf { it.isNotBlank() },
+                    inviteUri = inviteUri,
+                    roomVersion = resolvedCaps.roomVersion,
+                    minCompatibleVersion = resolvedCaps.minCompatibleVersion,
+                    compatibilityTag = resolvedCaps.compatibilityTag,
                 )
             } finally {
                 inFlightEnrichPeers.remove(peer.peerId)

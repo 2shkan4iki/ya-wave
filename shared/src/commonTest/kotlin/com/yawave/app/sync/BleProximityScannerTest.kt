@@ -11,9 +11,15 @@ import com.yawave.app.sync.discovery.BleProximityBeacon
 import com.yawave.app.sync.discovery.BleProximityConfig
 import com.yawave.app.sync.discovery.BleProximityScanner
 import com.yawave.app.sync.discovery.BleRoomPreviewInfo
+import com.yawave.app.sync.discovery.MdnsServiceInfo
 import com.yawave.app.sync.discovery.PlatformHotspotController
 import com.yawave.app.sync.discovery.PlatformMdnsDiscovery
+import com.yawave.app.sync.discovery.hostCapabilities
 import com.yawave.app.sync.protocol.InviteTransportMode
+import com.yawave.app.sync.protocol.OfflineRoomCapabilities
+import com.yawave.app.sync.protocol.OfflineRoomFeature
+import com.yawave.app.sync.protocol.OfflineRoomVersion
+import com.yawave.app.sync.protocol.RoomCompatibilityStatus
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.ui.SyncRoomController
 import kotlin.test.Test
@@ -390,5 +396,110 @@ class BleProximityScannerTest {
         assertEquals(0, bleLink.activeScanCollectors)
 
         controller.release()
+    }
+
+    @Test
+    fun proximityCandidateAndMdnsPropagateVersionAndCompatibility() = runTest {
+        val clock = FakeSyncClock(nowMs = 1_000L)
+        val bleLink = FakeScanBleLink()
+        val scanner = BleProximityScanner(bleLink = bleLink, clock = clock)
+
+        // 1) Preview info carrying explicit v2 capabilities
+        val peerV2 = "peer-v2"
+        val beaconV2 = BleProximityBeacon(protocolVersion = 2, roomCode = "V2RM", flags = BleBeaconFlags.HOST_ANDROID)
+        bleLink.previewPayloadByPeer[peerV2] = Json.encodeToString(
+            BleRoomPreviewInfo.serializer(),
+            BleRoomPreviewInfo(
+                roomCode = "V2RM",
+                hostName = "Host V2",
+                inviteUri = "yawave-sync://v1?v=2&minv=1&compat=or2-compat1&room=V2RM&platform=android&mode=BLE_ONLY&token=t",
+                needsWifi = false,
+                roomVersion = 2,
+                minCompatibleVersion = 1,
+                compatibilityTag = "or2-compat1",
+            ),
+        ).encodeToByteArray()
+
+        scanner.start(backgroundScope)
+        runCurrent()
+        for (t in listOf(1_000L, 1_250L, 1_550L)) {
+            clock.nowMs = t
+            bleLink.scanResults.emit(
+                BleDiscoveredPeer(peerId = peerV2, name = null, handshakePayload = null, rssiDbm = -50, serviceData = beaconV2.encodeToBytes()),
+            )
+            runCurrent()
+        }
+        val candV2 = assertNotNull(scanner.candidate.value)
+        assertEquals(2, candV2.roomVersion)
+        assertEquals(1, candV2.minCompatibleVersion)
+        assertEquals("or2-compat1", candV2.compatibilityTag)
+        assertEquals(RoomCompatibilityStatus.FULL_MATCH, candV2.evaluateCompatibility().status)
+        scanner.stop()
+
+        // 2) Fallback to inviteUri when previewInfo omits explicit version fields
+        val peerFromInvite = "peer-invite"
+        bleLink.previewPayloadByPeer[peerFromInvite] = Json.encodeToString(
+            BleRoomPreviewInfo.serializer(),
+            BleRoomPreviewInfo(
+                roomCode = "INV2",
+                hostName = "Host Strict",
+                inviteUri = "yawave-sync://v1?v=2&minv=2&compat=or2-compat2&room=INV2&platform=ios&mode=BLE_ONLY&token=t2",
+                needsWifi = false,
+            ),
+        ).encodeToByteArray()
+        scanner.start(backgroundScope)
+        runCurrent()
+        for (t in listOf(2_000L, 2_250L, 2_550L)) {
+            clock.nowMs = t
+            bleLink.scanResults.emit(
+                BleDiscoveredPeer(peerId = peerFromInvite, name = null, handshakePayload = null, rssiDbm = -50, serviceData = beaconV2.encodeToBytes()),
+            )
+            runCurrent()
+        }
+        val candFromInvite = assertNotNull(scanner.candidate.value)
+        assertEquals(2, candFromInvite.roomVersion)
+        assertEquals(2, candFromInvite.minCompatibleVersion)
+        assertEquals("or2-compat2", candFromInvite.compatibilityTag)
+        val v1Local = OfflineRoomVersion.legacyCapabilities(1)
+        assertEquals(RoomCompatibilityStatus.INCOMPATIBLE, candFromInvite.evaluateCompatibility(v1Local).status)
+        scanner.stop()
+
+        // 3) Fallback to beacon protocolVersion when previewInfo is unavailable
+        val peerBeaconOnly = "peer-beacon-only"
+        val beaconV3 = BleProximityBeacon(protocolVersion = 3, roomCode = "V3BC", flags = BleBeaconFlags.HOST_ANDROID)
+        scanner.start(backgroundScope)
+        runCurrent()
+        for (t in listOf(3_000L, 3_250L, 3_550L)) {
+            clock.nowMs = t
+            bleLink.scanResults.emit(
+                BleDiscoveredPeer(peerId = peerBeaconOnly, name = null, handshakePayload = null, rssiDbm = -50, serviceData = beaconV3.encodeToBytes()),
+            )
+            runCurrent()
+        }
+        val candBeacon = assertNotNull(scanner.candidate.value)
+        assertEquals(3, candBeacon.roomVersion)
+        assertEquals(1, candBeacon.minCompatibleVersion)
+        assertEquals("or3-compat1", candBeacon.compatibilityTag)
+        scanner.stop()
+
+        // 4) MdnsServiceInfo.hostCapabilities defaults to legacy v1 and reads TXT version tags
+        val legacyMdns = MdnsServiceInfo(serviceName = "YaWave-r1", host = "192.168.1.2", port = 8080)
+        assertEquals(OfflineRoomVersion.legacyCapabilities(1), legacyMdns.hostCapabilities())
+
+        val v2Mdns = MdnsServiceInfo(
+            serviceName = "YaWave-r2",
+            host = "192.168.1.3",
+            port = 8080,
+            txtRecords = mapOf("ver" to "2", "minVer" to "2", "compat" to "or2-compat2"),
+        )
+        assertEquals(
+            OfflineRoomCapabilities(
+                roomVersion = 2,
+                minCompatibleVersion = 2,
+                compatibilityTag = "or2-compat2",
+                supportedFeatures = OfflineRoomFeature.defaultFeaturesForVersion(2),
+            ),
+            v2Mdns.hostCapabilities(),
+        )
     }
 }

@@ -1,5 +1,6 @@
 package com.yawave.app.sync.clock
 
+import com.yawave.app.sync.protocol.OfflineRoomCapabilities
 import com.yawave.app.sync.protocol.SyncMessage
 import com.yawave.app.sync.transport.IncomingSyncEnvelope
 import com.yawave.app.sync.transport.RoomTransport
@@ -41,6 +42,12 @@ data class ClockSyncSnapshot(
 interface ClockSynchronizer {
     val snapshot: StateFlow<ClockSyncSnapshot>
     suspend fun runBurstSync(burstCount: Int = DEFAULT_WIFI_BURST_COUNT): ClockSyncSnapshot
+    suspend fun runBurstSync(
+        burstCount: Int = DEFAULT_WIFI_BURST_COUNT,
+        localCapabilities: OfflineRoomCapabilities?,
+        offlineMode: Boolean? = null,
+        networkAvailable: Boolean? = null,
+    ): ClockSyncSnapshot = runBurstSync(burstCount)
     fun localToHostMs(localMonoMs: Long): Long
     fun hostToLocalMs(hostMonoMs: Long): Long
 
@@ -74,7 +81,20 @@ class NtpClockSynchronizer(
 
     fun recommendedBurstCount(): Int = recommendedBurstCount(transport.kind)
 
-    override suspend fun runBurstSync(burstCount: Int): ClockSyncSnapshot = syncMutex.withLock {
+    override suspend fun runBurstSync(burstCount: Int): ClockSyncSnapshot =
+        runBurstSync(
+            burstCount = burstCount,
+            localCapabilities = null,
+            offlineMode = null,
+            networkAvailable = null,
+        )
+
+    override suspend fun runBurstSync(
+        burstCount: Int,
+        localCapabilities: OfflineRoomCapabilities?,
+        offlineMode: Boolean?,
+        networkAvailable: Boolean?,
+    ): ClockSyncSnapshot = syncMutex.withLock {
         val count = burstCount.coerceAtLeast(1)
         val samples = ArrayList<ClockSyncSample>(count)
 
@@ -105,7 +125,18 @@ class NtpClockSynchronizer(
                     activeDeferred = deferred
 
                     val envelope = try {
-                        transport.send(SyncMessage.Ping(seq = seq, clientSendMonoMs = t1))
+                        transport.send(
+                            SyncMessage.Ping(
+                                protocolVersion = localCapabilities?.roomVersion ?: SyncMessage.CURRENT_PROTOCOL_VERSION,
+                                seq = seq,
+                                clientSendMonoMs = t1,
+                                minCompatibleVersion = localCapabilities?.minCompatibleVersion,
+                                compatibilityTag = localCapabilities?.compatibilityTag,
+                                supportedFeatures = localCapabilities?.wireFeatureCodes(),
+                                offlineMode = offlineMode,
+                                networkAvailable = networkAvailable,
+                            ),
+                        )
                         withTimeoutOrNull(pingTimeoutMs) { deferred.await() }
                     } finally {
                         activeSeq = null
@@ -129,6 +160,9 @@ class NtpClockSynchronizer(
                             rttMs = rtt,
                             offsetMs = offset,
                         )
+                        if (pong.incompatibleReason != null) {
+                            break
+                        }
                     }
 
                     if (i < count - 1 && interPingDelayMs > 0L) {

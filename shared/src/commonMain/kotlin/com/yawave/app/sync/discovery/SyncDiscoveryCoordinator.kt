@@ -6,6 +6,8 @@ import com.yawave.app.sync.host.HostServerEndpoint
 import com.yawave.app.sync.host.LocalSyncHostServer
 import com.yawave.app.sync.host.SessionTokenValidator
 import com.yawave.app.sync.protocol.InviteTransportMode
+import com.yawave.app.sync.protocol.OfflineRoomCapabilities
+import com.yawave.app.sync.protocol.OfflineRoomVersion
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.transport.BleRole
 import com.yawave.app.sync.transport.BleRoomTransport
@@ -75,23 +77,28 @@ class SyncDiscoveryCoordinator(
         preferHotspot: Boolean,
         hostServer: LocalSyncHostServer,
         hostDisplayName: String = "Хост YaWave",
+        localCapabilities: OfflineRoomCapabilities = OfflineRoomVersion.LOCAL_CAPABILITIES,
     ): Result<HostSessionInfo> = stateMutex.withLock {
         stopAllLocked()
 
         if (preferBleOnly && bleLink.isSupported) {
             val sessionToken = SessionTokenValidator.generateToken()
             val invite = SyncInvitePayload(
+                protocolVersion = localCapabilities.roomVersion,
                 roomId = roomId,
                 hostPlatform = hostPlatform,
                 transportMode = InviteTransportMode.BLE_ONLY,
                 sessionToken = sessionToken,
                 bleServiceUuid = SYNC_BLE_SERVICE_UUID,
+                minCompatibleVersion = localCapabilities.minCompatibleVersion,
+                compatibilityTag = localCapabilities.compatibilityTag,
             )
             val inviteUri = invite.toUri()
             val beacon = buildProximityBeacon(
                 roomId = roomId,
                 hostPlatform = hostPlatform,
                 needsWifi = false,
+                protocolVersion = localCapabilities.roomVersion,
             )
             val previewBytes = encodePreviewPayload(
                 roomCode = roomId,
@@ -100,6 +107,7 @@ class SyncDiscoveryCoordinator(
                 currentTrackArtist = null,
                 inviteUri = inviteUri,
                 needsWifi = false,
+                localCapabilities = localCapabilities,
             )
             val advertiseResult = bleLink.startAdvertisingWithBeacon(
                 serviceUuid = SYNC_BLE_SERVICE_UUID,
@@ -180,6 +188,9 @@ class SyncDiscoveryCoordinator(
                 "token" to endpoint.sessionToken,
                 "platform" to hostPlatform,
                 "mode" to transportMode.name,
+                "ver" to localCapabilities.roomVersion.toString(),
+                "minVer" to localCapabilities.minCompatibleVersion.toString(),
+                "compat" to localCapabilities.compatibilityTag,
             )
             val mdnsResult = runCatching {
                 mdnsDiscovery.registerService(
@@ -194,6 +205,7 @@ class SyncDiscoveryCoordinator(
         }
 
         val invite = SyncInvitePayload(
+            protocolVersion = localCapabilities.roomVersion,
             roomId = roomId,
             hostPlatform = hostPlatform,
             transportMode = transportMode,
@@ -203,6 +215,8 @@ class SyncDiscoveryCoordinator(
             port = endpoint.port,
             sessionToken = endpoint.sessionToken,
             bleServiceUuid = if (bleLink.isSupported) SYNC_BLE_SERVICE_UUID else null,
+            minCompatibleVersion = localCapabilities.minCompatibleVersion,
+            compatibilityTag = localCapabilities.compatibilityTag,
         )
         val inviteUri = invite.toUri()
 
@@ -211,6 +225,7 @@ class SyncDiscoveryCoordinator(
                 roomId = roomId,
                 hostPlatform = hostPlatform,
                 needsWifi = true,
+                protocolVersion = localCapabilities.roomVersion,
             )
             val previewBytes = encodePreviewPayload(
                 roomCode = roomId,
@@ -219,6 +234,7 @@ class SyncDiscoveryCoordinator(
                 currentTrackArtist = null,
                 inviteUri = inviteUri,
                 needsWifi = true,
+                localCapabilities = localCapabilities,
             )
             val bleResult = bleLink.startAdvertisingWithBeacon(
                 serviceUuid = SYNC_BLE_SERVICE_UUID,
@@ -307,6 +323,7 @@ class SyncDiscoveryCoordinator(
         currentTrackArtist: String?,
         inviteUri: String?,
         needsWifi: Boolean,
+        localCapabilities: OfflineRoomCapabilities = OfflineRoomVersion.LOCAL_CAPABILITIES,
     ) {
         if (!bleLink.isSupported) return
         val bytes = encodePreviewPayload(
@@ -316,6 +333,7 @@ class SyncDiscoveryCoordinator(
             currentTrackArtist = currentTrackArtist,
             inviteUri = inviteUri,
             needsWifi = needsWifi,
+            localCapabilities = localCapabilities,
         )
         bleLink.updateRoomPreviewPayload(bytes)
     }
@@ -328,6 +346,7 @@ class SyncDiscoveryCoordinator(
         roomId: String,
         hostPlatform: String,
         needsWifi: Boolean,
+        protocolVersion: Int = OfflineRoomVersion.CURRENT_VERSION,
     ): BleProximityBeacon {
         var flags = when {
             hostPlatform.equals("android", ignoreCase = true) -> BleBeaconFlags.HOST_ANDROID
@@ -338,6 +357,7 @@ class SyncDiscoveryCoordinator(
             flags = flags or BleBeaconFlags.NEEDS_WIFI
         }
         return BleProximityBeacon(
+            protocolVersion = protocolVersion,
             roomCode = BleProximityBeacon.extractRoomCode(roomId),
             flags = flags,
         )
@@ -350,6 +370,7 @@ class SyncDiscoveryCoordinator(
         currentTrackArtist: String?,
         inviteUri: String?,
         needsWifi: Boolean,
+        localCapabilities: OfflineRoomCapabilities = OfflineRoomVersion.LOCAL_CAPABILITIES,
     ): ByteArray {
         val info = BleRoomPreviewInfo(
             roomCode = BleProximityBeacon.extractRoomCode(roomCode),
@@ -358,6 +379,9 @@ class SyncDiscoveryCoordinator(
             currentTrackArtist = currentTrackArtist?.takeIf { it.isNotBlank() },
             inviteUri = inviteUri?.takeIf { it.isNotBlank() },
             needsWifi = needsWifi,
+            roomVersion = localCapabilities.roomVersion,
+            minCompatibleVersion = localCapabilities.minCompatibleVersion,
+            compatibilityTag = localCapabilities.compatibilityTag,
         )
         return previewJson.encodeToString(BleRoomPreviewInfo.serializer(), info).encodeToByteArray()
     }

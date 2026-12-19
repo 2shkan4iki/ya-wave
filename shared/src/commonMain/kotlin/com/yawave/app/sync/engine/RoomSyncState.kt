@@ -1,6 +1,7 @@
 package com.yawave.app.sync.engine
 
 import com.yawave.app.sync.clock.ClockSyncSnapshot
+import com.yawave.app.sync.protocol.RoomNegotiatedCompatibility
 import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.transport.TransportConnectionState
 import com.yawave.app.sync.transport.TransportKind
@@ -89,5 +90,6 @@ data class RoomSyncState(
     val isTransitionActive: Boolean = false,
     val preloadedNextTrackId: String? = null,
     val nextTrackReadyPeers: Set<String> = emptySet(),
+    val compatibility: RoomNegotiatedCompatibility = RoomNegotiatedCompatibility(),
     val errorMessage: String? = null,
 )

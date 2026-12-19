@@ -1,5 +1,8 @@
 package com.yawave.app.sync.discovery
 
+import com.yawave.app.sync.protocol.OfflineRoomCapabilities
+import com.yawave.app.sync.protocol.OfflineRoomVersion
+
 data class LocalHotspotInfo(
     val ssid: String,
     val passphrase: String,
@@ -27,5 +30,12 @@ data class MdnsServiceInfo(
     val port: Int,
     val txtRecords: Map<String, String> = emptyMap(),
 )
+
+fun MdnsServiceInfo.hostCapabilities(): OfflineRoomCapabilities =
+    OfflineRoomVersion.resolvePeerCapabilities(
+        roomVersion = txtRecords["ver"]?.toIntOrNull(),
+        minCompatibleVersion = txtRecords["minVer"]?.toIntOrNull(),
+        compatibilityTag = txtRecords["compat"],
+    )
 
 expect fun resolveActiveLanIpAddress(): String?

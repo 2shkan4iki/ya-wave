@@ -60,6 +60,9 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     private val _connectedPeerCount = MutableStateFlow(0)
     actual override val connectedPeerCount: StateFlow<Int> = _connectedPeerCount.asStateFlow()
 
+    private val _connectedPeerIds = MutableStateFlow<Set<String>>(emptySet())
+    actual override val connectedPeerIds: StateFlow<Set<String>> = _connectedPeerIds.asStateFlow()
+
     // Host GATT server state
     private val connectedServerDevices = ConcurrentHashMap<String, BluetoothDevice>()
     private val deviceMaxChunkSizes = ConcurrentHashMap<String, Int>()
@@ -179,6 +182,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
                     framer.clearPeer(peerId)
                 }
                 _connectedPeerCount.value = connectedServerDevices.size
+                _connectedPeerIds.value = connectedServerDevices.keys.toSet()
             }
 
             override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
@@ -569,6 +573,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
                 if (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
                     framer.clearPeer(HOST_PEER_ID)
                     _connectedPeerCount.value = 0
+                    _connectedPeerIds.value = emptySet()
                     if (!connectDeferred.isCompleted) {
                         connectDeferred.completeExceptionally(
                             IllegalStateException("BLE GATT disconnected (status=$status)"),
@@ -763,6 +768,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
                 closeClientLocked()
                 framer.clear()
                 _connectedPeerCount.value = 0
+                _connectedPeerIds.value = emptySet()
             }
         }
     }
@@ -777,10 +783,12 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             val readStarted = runCatching { gatt.readCharacteristic(handshakeChar) }.getOrDefault(false)
             if (!readStarted && !connectDeferred.isCompleted) {
                 _connectedPeerCount.value = 1
+                _connectedPeerIds.value = setOf(HOST_PEER_ID)
                 connectDeferred.complete(HandshakeResult(null))
             }
         } else if (!connectDeferred.isCompleted) {
             _connectedPeerCount.value = 1
+            _connectedPeerIds.value = setOf(HOST_PEER_ID)
             connectDeferred.complete(HandshakeResult(null))
         }
     }
@@ -793,6 +801,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     ) {
         if (characteristic.uuid != UUID.fromString(SYNC_BLE_HANDSHAKE_CHAR_UUID)) return
         _connectedPeerCount.value = 1
+        _connectedPeerIds.value = setOf(HOST_PEER_ID)
         if (!connectDeferred.isCompleted) {
             val payload = if (status == BluetoothGatt.GATT_SUCCESS) bytes else null
             connectDeferred.complete(HandshakeResult(payload))
@@ -851,6 +860,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         }
         gattServer = null
         _connectedPeerCount.value = if (clientGatt != null) 1 else 0
+        _connectedPeerIds.value = if (clientGatt != null) setOf(HOST_PEER_ID) else emptySet()
     }
 
     @SuppressLint("MissingPermission")

@@ -1,5 +1,9 @@
 package com.yawave.app.sync.discovery
 
+import com.yawave.app.sync.protocol.OfflineRoomCapabilities
+import com.yawave.app.sync.protocol.OfflineRoomNegotiator
+import com.yawave.app.sync.protocol.OfflineRoomVersion
+import com.yawave.app.sync.protocol.RoomNegotiatedCompatibility
 import kotlinx.serialization.Serializable
 
 const val SYNC_BLE_ROOM_INFO_CHAR_UUID: String = "7a9b4c10-6d2e-4f8a-9c31-5e8b2a1d4f04"
@@ -99,6 +103,9 @@ data class BleRoomPreviewInfo(
     val currentTrackArtist: String? = null,
     val inviteUri: String? = null,
     val needsWifi: Boolean = true,
+    val roomVersion: Int = OfflineRoomVersion.LEGACY_V1_VERSION,
+    val minCompatibleVersion: Int = OfflineRoomVersion.LEGACY_V1_VERSION,
+    val compatibilityTag: String? = null,
 )
 
 data class BleProximityConfig(
@@ -119,4 +126,19 @@ data class ProximityRoomCandidate(
     val rssiDbm: Int,
     val needsWifi: Boolean,
     val inviteUri: String?,
-)
+    val roomVersion: Int = OfflineRoomVersion.LEGACY_V1_VERSION,
+    val minCompatibleVersion: Int = OfflineRoomVersion.LEGACY_V1_VERSION,
+    val compatibilityTag: String = OfflineRoomVersion.formatCompatibilityTag(roomVersion, minCompatibleVersion),
+) {
+    fun hostCapabilities(): OfflineRoomCapabilities =
+        OfflineRoomVersion.resolvePeerCapabilities(
+            roomVersion = roomVersion,
+            minCompatibleVersion = minCompatibleVersion,
+            compatibilityTag = compatibilityTag,
+        )
+
+    fun evaluateCompatibility(
+        local: OfflineRoomCapabilities = OfflineRoomVersion.LOCAL_CAPABILITIES,
+    ): RoomNegotiatedCompatibility =
+        OfflineRoomNegotiator.evaluatePair(local, hostCapabilities())
+}

@@ -39,6 +39,11 @@ sealed interface SyncMessage {
         override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
         override val seq: Long,
         val clientSendMonoMs: Long,
+        val minCompatibleVersion: Int? = null,
+        val compatibilityTag: String? = null,
+        val supportedFeatures: List<String>? = null,
+        val offlineMode: Boolean? = null,
+        val networkAvailable: Boolean? = null,
     ) : SyncMessage
 
     @Serializable
@@ -49,6 +54,12 @@ sealed interface SyncMessage {
         val clientSendMonoMs: Long,
         val hostRecvMonoMs: Long,
         val hostSendMonoMs: Long,
+        val minCompatibleVersion: Int? = null,
+        val compatibilityTag: String? = null,
+        val supportedFeatures: List<String>? = null,
+        val negotiatedVersion: Int? = null,
+        val negotiatedFeatures: List<String>? = null,
+        val incompatibleReason: String? = null,
     ) : SyncMessage
 
     @Serializable
@@ -245,7 +256,19 @@ sealed interface SyncMessage {
         val djSettings: SyncRoomDjSettings,
     ) : SyncMessage
 
+    @Serializable
+    @SerialName("ROOM_COMPATIBILITY_SYNC")
+    data class RoomCompatibilitySync(
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+        override val seq: Long,
+        val hostVersion: Int,
+        val hostMinCompatibleVersion: Int,
+        val hostCompatibilityTag: String,
+        val effectiveVersion: Int,
+        val activeFeatures: List<String>,
+    ) : SyncMessage
+
     companion object {
-        const val CURRENT_PROTOCOL_VERSION: Int = 1
+        const val CURRENT_PROTOCOL_VERSION: Int = OfflineRoomVersion.CURRENT_VERSION
     }
 }

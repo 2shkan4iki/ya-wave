@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -102,6 +103,7 @@ class BleRoomTransport(
                     _connectionState.value = TransportConnectionState.Connected(
                         peerCount = bleLink.connectedPeerCount.value,
                         transportKind = TransportKind.LOCAL_BLE,
+                        connectedPeerIds = bleLink.connectedPeerIds.value,
                     )
                     startPeerCountCollectorLocked()
                 }
@@ -122,6 +124,7 @@ class BleRoomTransport(
                     _connectionState.value = TransportConnectionState.Connected(
                         peerCount = bleLink.connectedPeerCount.value.coerceAtLeast(1),
                         transportKind = TransportKind.LOCAL_BLE,
+                        connectedPeerIds = bleLink.connectedPeerIds.value,
                     )
                     startPeerCountCollectorLocked()
                 }
@@ -170,13 +173,16 @@ class BleRoomTransport(
         peerCountJob?.cancel()
         var guestSawConnectedPeer = bleLink.connectedPeerCount.value > 0
         peerCountJob = transportScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            bleLink.connectedPeerCount.collect { count ->
+            combine(bleLink.connectedPeerCount, bleLink.connectedPeerIds) { count, peerIds ->
+                count to peerIds
+            }.collect { (count, peerIds) ->
                 if (!started) return@collect
                 when (role) {
                     BleRole.HOST -> {
                         _connectionState.value = TransportConnectionState.Connected(
                             peerCount = count.coerceAtLeast(0),
                             transportKind = TransportKind.LOCAL_BLE,
+                            connectedPeerIds = peerIds,
                         )
                     }
 
@@ -186,6 +192,7 @@ class BleRoomTransport(
                             _connectionState.value = TransportConnectionState.Connected(
                                 peerCount = count,
                                 transportKind = TransportKind.LOCAL_BLE,
+                                connectedPeerIds = peerIds,
                             )
                         } else if (guestSawConnectedPeer) {
                             _connectionState.value = TransportConnectionState.Failed(

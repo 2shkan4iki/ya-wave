@@ -21,6 +21,7 @@ class OfflineSyncTrackResolver(
     private val offlineModeProvider: () -> Boolean = { true },
     private val networkAvailableProvider: () -> Boolean = { false },
     private val onlineStreamResolver: (suspend (trackId: String) -> ResolvedSyncTrack?)? = null,
+    private val allowOnlineStreamProvider: () -> Boolean = { true },
 ) : SyncTrackResolver {
     private val leaseLock = AtomicBoolean(false)
     private val acquiredLeasePaths = mutableListOf<String>()
@@ -41,13 +42,14 @@ class OfflineSyncTrackResolver(
         role: SyncRole,
     ): ResolvedSyncTrack {
         val expectFlac = track.audioExtension.equals("flac", ignoreCase = true)
-        val canStreamOnline = !offlineModeProvider() && networkAvailableProvider()
+        val baseCanStreamOnline = !offlineModeProvider() && networkAvailableProvider()
+        val guestCanStreamOnline = baseCanStreamOnline && allowOnlineStreamProvider()
 
         acquireLocalCacheTrack(track)?.let { return it }
 
         when (role) {
             SyncRole.GUEST -> {
-                if (canStreamOnline) {
+                if (guestCanStreamOnline) {
                     val onlineResolved = resolveOnlineStreamSafely(track.trackId)
                     if (onlineResolved != null) {
                         return onlineResolved
@@ -64,7 +66,7 @@ class OfflineSyncTrackResolver(
                 }
             }
             SyncRole.HOST -> {
-                if (canStreamOnline) {
+                if (baseCanStreamOnline) {
                     val onlineResolved = resolveOnlineStreamSafely(track.trackId)
                     if (onlineResolved != null) {
                         return onlineResolved

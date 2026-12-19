@@ -11,6 +11,12 @@ import com.yawave.app.sync.protocol.GuestPermissionMode
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.GuestRequestedTrack
 import com.yawave.app.sync.protocol.InviteTransportMode
+import com.yawave.app.sync.protocol.OfflineRoomCapabilities
+import com.yawave.app.sync.protocol.OfflineRoomFeature
+import com.yawave.app.sync.protocol.OfflineRoomNegotiator
+import com.yawave.app.sync.protocol.OfflineRoomVersion
+import com.yawave.app.sync.protocol.RoomCompatibilityStatus
+import com.yawave.app.sync.protocol.RoomIncompatibilityReason
 import com.yawave.app.sync.protocol.SyncEqPresetType
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.protocol.SyncMessage
@@ -207,8 +213,8 @@ class SyncProtocolTest {
                 "Expected discriminator $expectedDiscriminator in $encoded",
             )
             assertTrue(
-                encoded.contains("\"protocolVersion\":1"),
-                "Expected protocolVersion=1 in $encoded",
+                encoded.contains("\"protocolVersion\":${SyncMessage.CURRENT_PROTOCOL_VERSION}"),
+                "Expected protocolVersion=${SyncMessage.CURRENT_PROTOCOL_VERSION} in $encoded",
             )
             val decoded = SyncProtocolCodec.decode(encoded)
             assertEquals(original, decoded)
@@ -233,6 +239,7 @@ class SyncProtocolTest {
         val decoded = SyncProtocolCodec.decode(raw)
         assertEquals(
             SyncMessage.Heartbeat(
+                protocolVersion = 1,
                 seq = 10L,
                 hostMonoMs = 5000L,
                 trackId = "t1",
@@ -412,5 +419,217 @@ class SyncProtocolTest {
         assertEquals(0L, decodedLegacy.transitionDurationMs)
         assertFalse(decodedLegacy.transitionDjMode)
         assertFalse(decodedLegacy.autoPlayOnReady)
+    }
+
+    @Test
+    fun versionNegotiationMatrixAndFeatureWireCodes() {
+        assertEquals(2, SyncMessage.CURRENT_PROTOCOL_VERSION)
+        assertEquals(2, OfflineRoomVersion.CURRENT_VERSION)
+        assertEquals(1, OfflineRoomVersion.MIN_COMPATIBLE_VERSION)
+        assertEquals("or2-compat1", OfflineRoomVersion.COMPATIBILITY_TAG)
+
+        // Deterministic wire encoding & unknown future wire code tolerance
+        val decodedFeatures = OfflineRoomFeature.decodeWireCodes(
+            listOf("future_v99_feat", "online", "core", "unknown_x"),
+        )
+        assertEquals(
+            setOf(OfflineRoomFeature.CORE_PLAYBACK, OfflineRoomFeature.ONLINE_STREAM_SYNC),
+            decodedFeatures,
+        )
+        assertEquals(
+            listOf("core", "online"),
+            OfflineRoomFeature.encodeWireCodes(decodedFeatures),
+        )
+
+        // Tag formatting & parsing
+        assertEquals("or3-compat2", OfflineRoomVersion.formatCompatibilityTag(3, 2))
+        assertEquals(3 to 2, OfflineRoomVersion.parseCompatibilityTag("  OR3-COMPAT2 "))
+        assertNull(OfflineRoomVersion.parseCompatibilityTag("or1-compat2"))
+        assertNull(OfflineRoomVersion.parseCompatibilityTag("invalid"))
+
+        val v1 = OfflineRoomVersion.legacyCapabilities(1)
+        val v2 = OfflineRoomVersion.LOCAL_CAPABILITIES
+
+        // Standalone
+        val standalone = OfflineRoomNegotiator.evaluateRoom(v2, emptyList())
+        assertEquals(RoomCompatibilityStatus.STANDALONE, standalone.status)
+        assertTrue(standalone.isCompatible)
+        assertFalse(standalone.isDowngraded)
+        assertEquals(OfflineRoomVersion.LOCAL_SUPPORTED_FEATURES, standalone.activeFeatures)
+
+        // Full match v2 <-> v2
+        val fullMatch = OfflineRoomNegotiator.evaluatePair(v2, v2)
+        assertEquals(RoomCompatibilityStatus.FULL_MATCH, fullMatch.status)
+        assertEquals(2, fullMatch.effectiveVersion)
+        assertTrue(fullMatch.restrictedFeatures.isEmpty())
+
+        // Bidirectional v1 <-> v2
+        val v2SeeingV1 = OfflineRoomNegotiator.evaluatePair(v2, v1)
+        assertEquals(RoomCompatibilityStatus.COMPATIBILITY_MODE, v2SeeingV1.status)
+        assertTrue(v2SeeingV1.isCompatible)
+        assertTrue(v2SeeingV1.isDowngraded)
+        assertEquals(1, v2SeeingV1.effectiveVersion)
+        assertFalse(v2SeeingV1.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC))
+        assertFalse(v2SeeingV1.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC))
+        assertTrue(v2SeeingV1.supports(OfflineRoomFeature.CORE_PLAYBACK))
+        assertEquals(
+            setOf(OfflineRoomFeature.ONLINE_STREAM_SYNC, OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC),
+            v2SeeingV1.restrictedFeatures,
+        )
+
+        val v1SeeingV2 = OfflineRoomNegotiator.evaluatePair(v1, v2)
+        assertEquals(RoomCompatibilityStatus.COMPATIBILITY_MODE, v1SeeingV2.status)
+        assertTrue(v1SeeingV2.isCompatible)
+        assertEquals(1, v1SeeingV2.effectiveVersion)
+        assertEquals(OfflineRoomFeature.defaultFeaturesForVersion(1), v1SeeingV2.activeFeatures)
+
+        // v2 <-> v3 (minCompat=2) with preserved v2 features & deprecated feature test
+        val v3WithAllV2 = OfflineRoomCapabilities(
+            roomVersion = 3,
+            minCompatibleVersion = 2,
+            compatibilityTag = "or3-compat2",
+            supportedFeatures = OfflineRoomFeature.entries.toSet(),
+        )
+        val v2SeeingV3 = OfflineRoomNegotiator.evaluatePair(v2, v3WithAllV2)
+        assertEquals(RoomCompatibilityStatus.COMPATIBILITY_MODE, v2SeeingV3.status)
+        assertEquals(2, v2SeeingV3.effectiveVersion)
+        assertTrue(v2SeeingV3.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC))
+        assertTrue(v2SeeingV3.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC))
+
+        val v3DeprecatedDj = OfflineRoomCapabilities(
+            roomVersion = 3,
+            minCompatibleVersion = 1,
+            compatibilityTag = "or3-compat1",
+            supportedFeatures = OfflineRoomFeature.entries.toSet() - OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC,
+        )
+        val v2SeeingV3Deprecated = OfflineRoomNegotiator.evaluatePair(v2, v3DeprecatedDj)
+        assertEquals(RoomCompatibilityStatus.COMPATIBILITY_MODE, v2SeeingV3Deprecated.status)
+        assertTrue(v2SeeingV3Deprecated.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC))
+        assertFalse(v2SeeingV3Deprecated.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC))
+        assertEquals(setOf(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC), v2SeeingV3Deprecated.restrictedFeatures)
+
+        // Incompatibility reasons
+        val v3Strict = OfflineRoomCapabilities(
+            roomVersion = 3,
+            minCompatibleVersion = 3,
+            compatibilityTag = "or3-compat3",
+            supportedFeatures = OfflineRoomFeature.entries.toSet(),
+        )
+        val localTooOld = OfflineRoomNegotiator.evaluatePair(v2, v3Strict)
+        assertEquals(RoomCompatibilityStatus.INCOMPATIBLE, localTooOld.status)
+        assertFalse(localTooOld.isCompatible)
+        assertEquals(RoomIncompatibilityReason.LOCAL_TOO_OLD, localTooOld.incompatibilityReason)
+        assertEquals(3, localTooOld.incompatiblePeerVersion)
+        assertEquals(3, localTooOld.incompatiblePeerMinVersion)
+
+        val v2Strict = OfflineRoomCapabilities(
+            roomVersion = 2,
+            minCompatibleVersion = 2,
+            compatibilityTag = "or2-compat2",
+            supportedFeatures = OfflineRoomFeature.entries.toSet(),
+        )
+        val remoteTooOld = OfflineRoomNegotiator.evaluatePair(v2Strict, v1)
+        assertEquals(RoomCompatibilityStatus.INCOMPATIBLE, remoteTooOld.status)
+        assertEquals(RoomIncompatibilityReason.REMOTE_TOO_OLD, remoteTooOld.incompatibilityReason)
+
+        val missingCoreRemote = v2.copy(supportedFeatures = v2.supportedFeatures - OfflineRoomFeature.CORE_PLAYBACK)
+        val missingCore = OfflineRoomNegotiator.evaluatePair(v2, missingCoreRemote)
+        assertEquals(RoomCompatibilityStatus.INCOMPATIBLE, missingCore.status)
+        assertEquals(RoomIncompatibilityReason.MISSING_CORE_FEATURE, missingCore.incompatibilityReason)
+
+        // applyHostRoomRestriction downgrades v2 guest when host restricts room to v1
+        val restrictedByHost = OfflineRoomNegotiator.applyHostRoomRestriction(
+            local = v2,
+            host = v2,
+            roomEffectiveVersion = 1,
+            roomActiveFeatureCodes = OfflineRoomFeature.encodeWireCodes(OfflineRoomFeature.defaultFeaturesForVersion(1)),
+        )
+        assertEquals(RoomCompatibilityStatus.COMPATIBILITY_MODE, restrictedByHost.status)
+        assertEquals(1, restrictedByHost.effectiveVersion)
+        assertFalse(restrictedByHost.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC))
+    }
+
+    @Test
+    fun v1AndV2PingPongRoomCompatibilitySyncAndInviteUriBackwardsCompatibility() {
+        // Legacy v1 PING/PONG without v2 optional fields decodes cleanly
+        val legacyPingJson = """
+            {"type":"PING","protocolVersion":1,"seq":1,"clientSendMonoMs":100}
+        """.trimIndent()
+        val decodedLegacyPing = SyncProtocolCodec.decode(legacyPingJson) as SyncMessage.Ping
+        assertEquals(1, decodedLegacyPing.protocolVersion)
+        assertNull(decodedLegacyPing.minCompatibleVersion)
+        assertNull(decodedLegacyPing.compatibilityTag)
+        assertNull(decodedLegacyPing.supportedFeatures)
+
+        val v2CompatSync = SyncMessage.RoomCompatibilitySync(
+            seq = 42L,
+            hostVersion = 2,
+            hostMinCompatibleVersion = 1,
+            hostCompatibilityTag = "or2-compat1",
+            effectiveVersion = 1,
+            activeFeatures = listOf("core", "queue", "sched_trans", "guest_act"),
+        )
+        val encodedSync = SyncProtocolCodec.encode(v2CompatSync)
+        assertTrue(encodedSync.contains("\"type\":\"ROOM_COMPATIBILITY_SYNC\""))
+        assertEquals(v2CompatSync, SyncProtocolCodec.decode(encodedSync))
+
+        // Extended Ping/Pong round-trip
+        val extPing = SyncMessage.Ping(
+            seq = 5L,
+            clientSendMonoMs = 200L,
+            minCompatibleVersion = 1,
+            compatibilityTag = "or2-compat1",
+            supportedFeatures = listOf("core", "online"),
+            offlineMode = false,
+            networkAvailable = true,
+        )
+        assertEquals(extPing, SyncProtocolCodec.decode(SyncProtocolCodec.encode(extPing)))
+
+        val extPong = SyncMessage.Pong(
+            seq = 5L,
+            clientSendMonoMs = 200L,
+            hostRecvMonoMs = 300L,
+            hostSendMonoMs = 305L,
+            minCompatibleVersion = 1,
+            compatibilityTag = "or2-compat1",
+            supportedFeatures = listOf("core", "online"),
+            negotiatedVersion = 2,
+            negotiatedFeatures = listOf("core", "online"),
+            incompatibleReason = null,
+        )
+        assertEquals(extPong, SyncProtocolCodec.decode(SyncProtocolCodec.encode(extPong)))
+
+        // Legacy invite URI missing v and compat defaults to v1
+        val legacyInvite = SyncInvitePayload.fromUri(
+            "yawave-sync://v1?room=r-old&platform=android&mode=LAN_BONJOUR&ip=192.168.1.5&port=8080&token=t1",
+        )
+        assertEquals(1, legacyInvite.protocolVersion)
+        assertEquals(1, legacyInvite.minCompatibleVersion)
+        assertEquals("or1-compat1", legacyInvite.compatibilityTag)
+        assertEquals(OfflineRoomVersion.legacyCapabilities(1), legacyInvite.toHostCapabilities())
+
+        // Invite URI with v=1 and no compat resolves to v1
+        val explicitV1Invite = SyncInvitePayload.fromUri(
+            "yawave-sync://v1?v=1&room=r-v1&platform=ios&mode=BLE_ONLY&token=t2",
+        )
+        assertEquals(1, explicitV1Invite.protocolVersion)
+        assertEquals(1, explicitV1Invite.minCompatibleVersion)
+        assertEquals("or1-compat1", explicitV1Invite.compatibilityTag)
+
+        // V2 invite round-trip preserves minv and compat
+        val v2Invite = SyncInvitePayload(
+            protocolVersion = 2,
+            roomId = "r-v2",
+            hostPlatform = "android",
+            transportMode = InviteTransportMode.BLE_ONLY,
+            sessionToken = "t3",
+            minCompatibleVersion = 2,
+            compatibilityTag = "or2-compat2",
+        )
+        val uri = v2Invite.toUri()
+        assertTrue(uri.contains("minv=2"))
+        assertTrue(uri.contains("compat=or2-compat2"))
+        assertEquals(v2Invite, SyncInvitePayload.fromUri(uri))
+        assertEquals(2, v2Invite.toHostCapabilities().minCompatibleVersion)
     }
 }

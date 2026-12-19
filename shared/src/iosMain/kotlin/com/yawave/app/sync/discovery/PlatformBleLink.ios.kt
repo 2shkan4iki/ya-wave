@@ -76,6 +76,9 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     private val _connectedPeerCount = MutableStateFlow(0)
     actual override val connectedPeerCount: StateFlow<Int> = _connectedPeerCount.asStateFlow()
 
+    private val _connectedPeerIds = MutableStateFlow<Set<String>>(emptySet())
+    actual override val connectedPeerIds: StateFlow<Set<String>> = _connectedPeerIds.asStateFlow()
+
     @Volatile
     private var supportedFlag: Boolean = true
     actual override val isSupported: Boolean
@@ -166,6 +169,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             val peerId = central.identifier.UUIDString
             subscribedCentrals[peerId] = central
             _connectedPeerCount.value = subscribedCentrals.size
+            _connectedPeerIds.value = subscribedCentrals.keys.toSet()
         }
 
         @ObjCSignatureOverride
@@ -178,6 +182,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             subscribedCentrals.remove(peerId)
             framer.clearPeer(peerId)
             _connectedPeerCount.value = subscribedCentrals.size
+            _connectedPeerIds.value = subscribedCentrals.keys.toSet()
         }
 
         override fun peripheralManager(peripheral: CBPeripheralManager, didReceiveReadRequest: CBATTRequest) {
@@ -289,6 +294,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
                 peripheral.readValueForCharacteristic(hsChar)
             } else {
                 _connectedPeerCount.value = 1
+                _connectedPeerIds.value = setOf(HOST_PEER_ID)
                 pendingConnectDeferred?.complete(HandshakeResult(null))
             }
         }
@@ -302,6 +308,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             val uuid = didUpdateValueForCharacteristic.UUID.UUIDString
             if (uuid.equals(SYNC_BLE_HANDSHAKE_CHAR_UUID, ignoreCase = true)) {
                 _connectedPeerCount.value = 1
+                _connectedPeerIds.value = setOf(HOST_PEER_ID)
                 if (error != null) {
                     pendingConnectDeferred?.complete(HandshakeResult(null))
                 } else {
@@ -440,6 +447,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
                 return
             }
             _connectedPeerCount.value = 0
+            _connectedPeerIds.value = emptySet()
             pendingConnectDeferred?.completeExceptionally(
                 IllegalStateException(error?.localizedDescription ?: "Failed to connect to BLE peripheral"),
             )
@@ -462,6 +470,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
                 clientHandshakeChar = null
             }
             _connectedPeerCount.value = 0
+            _connectedPeerIds.value = emptySet()
             pendingConnectDeferred?.completeExceptionally(
                 IllegalStateException(error?.localizedDescription ?: "BLE peripheral disconnected"),
             )
@@ -724,6 +733,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             closeClientLocked()
             framer.clear()
             _connectedPeerCount.value = 0
+            _connectedPeerIds.value = emptySet()
         }
     }
 
@@ -810,6 +820,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             }
         }
         _connectedPeerCount.value = if (connectedPeripheral != null) 1 else 0
+        _connectedPeerIds.value = if (connectedPeripheral != null) setOf(HOST_PEER_ID) else emptySet()
     }
 
     private fun closeClientLocked() {
