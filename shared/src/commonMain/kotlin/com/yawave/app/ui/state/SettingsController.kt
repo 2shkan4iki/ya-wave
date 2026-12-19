@@ -1,5 +1,6 @@
 package com.yawave.app.ui.state
 
+import com.yawave.app.getPlatform
 import com.yawave.app.audio.AudioEq
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.AudioLoudness
@@ -11,6 +12,10 @@ import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.history
 import com.yawave.app.network.playlist
 import com.yawave.app.network.search
+import com.yawave.app.sync.protocol.GuestPermissionMode
+import com.yawave.app.sync.protocol.GuestPlaybackPermissions
+import com.yawave.app.sync.protocol.OfflineRoomTransportMode
+import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -730,6 +735,55 @@ internal class SettingsController(
             delay(2800L)
             store._state.update { if (it.toast == message) it.copy(toast = null) else it }
         }
+    }
+
+    fun setOfflineRoomEnabled(enabled: Boolean) {
+        store._state.update { it.copy(offlineRoomEnabled = enabled) }
+        store.syncRoomController.setFeatureEnabled(enabled)
+        store.persistSettingsNow()
+    }
+
+    fun setOfflineRoomTransportMode(mode: OfflineRoomTransportMode) {
+        val effective = effectiveOfflineRoomTransport(mode, getPlatform().isMobile)
+        store._state.update { it.copy(offlineRoomTransportMode = effective) }
+        store.persistSettingsNow()
+    }
+
+    fun setOfflineRoomGuestPermissions(permissions: GuestPlaybackPermissions) {
+        store._state.update { it.copy(offlineRoomGuestPermissions = permissions) }
+        store.syncRoomController.setHostGuestPermissions(permissions)
+        store.persistSettingsNow()
+    }
+
+    fun setOfflineRoomPausePlayPermission(mode: GuestPermissionMode) {
+        setOfflineRoomGuestPermissions(
+            store._state.value.offlineRoomGuestPermissions.copy(pausePlay = mode),
+        )
+    }
+
+    fun setOfflineRoomSeekPermission(mode: GuestPermissionMode) {
+        setOfflineRoomGuestPermissions(
+            store._state.value.offlineRoomGuestPermissions.copy(seek = mode),
+        )
+    }
+
+    fun setOfflineRoomSkipPermission(mode: GuestPermissionMode) {
+        setOfflineRoomGuestPermissions(
+            store._state.value.offlineRoomGuestPermissions.copy(skip = mode),
+        )
+    }
+
+    fun setOfflineRoomQueuePermission(mode: GuestPermissionMode) {
+        setOfflineRoomGuestPermissions(
+            store._state.value.offlineRoomGuestPermissions.copy(queue = mode),
+        )
+    }
+
+    fun setOfflineRoomBluetoothOffsetMs(offsetMs: Long) {
+        val clamped = offsetMs.coerceIn(-300L, 300L)
+        store._state.update { it.copy(offlineRoomBluetoothOffsetMs = clamped) }
+        store.syncRoomController.setBluetoothLatencyOffsetMs(clamped)
+        store.persistSettingsDebounced()
     }
 
 }
