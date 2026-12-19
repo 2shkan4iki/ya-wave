@@ -66,7 +66,6 @@ import com.yawave.app.network.model.RgbColor
 import com.yawave.app.offline.OFFLINE_RESERVE_UNLIMITED
 import com.yawave.app.sync.protocol.GuestPermissionMode
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
-import com.yawave.app.sync.protocol.OfflineRoomVersion
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.sync.ui.SyncRoomControlsContent
 import com.yawave.app.ui.assets.YaIconId
@@ -932,58 +931,13 @@ internal fun OfflineRoomSettingsContent(
     val isMobilePlatform = remember { getPlatform().isMobile }
     val syncState by store.syncRoomController.state.collectAsState()
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        SettingItemRow(
-            title = strings.offlineRoomEnableTitle,
-            description = strings.offlineRoomEnableDesc,
-            toggle = true,
-            checked = state.offlineRoomEnabled,
-            onClick = { store.setOfflineRoomEnabled(!state.offlineRoomEnabled) },
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(colors.controlsColorSecondaryCardEnabled)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = strings.offlineRoomVersionLabel,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "${strings.offlineRoomCompatibilityTagLabel}: v${OfflineRoomVersion.MIN_COMPATIBLE_VERSION}+ · ${OfflineRoomVersion.COMPATIBILITY_TAG}",
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(100.dp))
-                    .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.14f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = "v${OfflineRoomVersion.VERSION_NAME}",
-                    color = colors.controlsColorPrimaryDefaultEnabled,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
-    }
+    SettingItemRow(
+        title = strings.offlineRoomEnableTitle,
+        description = strings.offlineRoomEnableDesc,
+        toggle = true,
+        checked = state.offlineRoomEnabled,
+        onClick = { store.setOfflineRoomEnabled(!state.offlineRoomEnabled) },
+    )
 
     AnimatedVisibility(
         visible = state.offlineRoomEnabled,

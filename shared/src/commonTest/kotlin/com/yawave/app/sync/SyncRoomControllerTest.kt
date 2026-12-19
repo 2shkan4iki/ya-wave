@@ -1332,7 +1332,8 @@ class SyncRoomControllerTest {
         assertEquals(RoomIncompatibilityReason.LOCAL_TOO_OLD, controller.state.value.compatibility.incompatibilityReason)
         assertEquals(4, controller.state.value.compatibility.incompatiblePeerVersion)
         assertEquals(3, controller.state.value.compatibility.incompatiblePeerMinVersion)
-        assertNotNull(controller.state.value.errorMessage)
+        val err1 = assertNotNull(controller.state.value.errorMessage)
+        assertFalse(err1.any { it.isDigit() }, "Error message must not expose version numbers: $err1")
         assertNull(controller.state.value.statusMessage)
         assertEquals(0, connectCalls)
 
@@ -1534,15 +1535,15 @@ class SyncRoomControllerTest {
         runCurrent()
         assertTrue(hostController.state.value.isActive)
 
-        // Invite claims v2/min1 so pre-join passes, then Ping/Pong reveals host is v4/min3.
+        // Invite claims v1/min1 so pre-join passes, then Ping/Pong reveals host is v4/min3.
         val misleadingInvite = SyncInvitePayload(
-            protocolVersion = 2,
+            protocolVersion = 1,
             roomId = hostController.state.value.roomId ?: "room-v4",
             hostPlatform = "android",
             transportMode = InviteTransportMode.BLE_ONLY,
             sessionToken = "tok",
             minCompatibleVersion = 1,
-            compatibilityTag = "or2-compat1",
+            compatibilityTag = "or1-compat1",
         )
         guestController.joinByInviteUri(misleadingInvite.toUri())
         runCurrent()
@@ -1555,7 +1556,8 @@ class SyncRoomControllerTest {
         assertFalse(state.compatibility.isCompatible)
         assertEquals(RoomCompatibilityStatus.INCOMPATIBLE, state.compatibility.status)
         assertEquals(RoomIncompatibilityReason.LOCAL_TOO_OLD, state.compatibility.incompatibilityReason)
-        assertNotNull(state.errorMessage)
+        val err2 = assertNotNull(state.errorMessage)
+        assertFalse(err2.any { it.isDigit() }, "Error message must not expose version numbers: $err2")
         assertEquals(0, state.connectedPeers)
         assertNull(state.currentTrack)
         assertTrue(state.upcomingTracks.isEmpty())
@@ -1617,13 +1619,13 @@ class SyncRoomControllerTest {
         hostController.startHostRoom(preferBleOnly = true)
         runCurrent()
         val misleadingInvite = SyncInvitePayload(
-            protocolVersion = 2,
+            protocolVersion = 1,
             roomId = "room-v4",
             hostPlatform = "android",
             transportMode = InviteTransportMode.BLE_ONLY,
             sessionToken = "tok",
             minCompatibleVersion = 1,
-            compatibilityTag = "or2-compat1",
+            compatibilityTag = "or1-compat1",
         )
         controller.joinByInviteUri(misleadingInvite.toUri())
         runCurrent()
@@ -1645,10 +1647,11 @@ class SyncRoomControllerTest {
     @Test
     fun joinByManualEndpointSkipsPreJoinCheckAndNegotiatesViaPingPong() = runTest {
         val clock = SchedulerClock(testScheduler)
+        val nextVersion = OfflineRoomVersion.CURRENT_VERSION + 1
         val v3Caps = OfflineRoomCapabilities(
-            roomVersion = OfflineRoomVersion.CURRENT_VERSION + 1,
-            minCompatibleVersion = OfflineRoomVersion.CURRENT_VERSION + 1,
-            compatibilityTag = "or3-compat3",
+            roomVersion = nextVersion,
+            minCompatibleVersion = nextVersion,
+            compatibilityTag = OfflineRoomVersion.formatCompatibilityTag(nextVersion, nextVersion),
         )
 
         // 1) Compatible v3 host + v3 guest (minCompatibleVersion > CURRENT_VERSION) connects via manual endpoint

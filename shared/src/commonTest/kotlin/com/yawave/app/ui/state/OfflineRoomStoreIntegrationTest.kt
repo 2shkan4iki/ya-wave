@@ -974,7 +974,7 @@ class OfflineRoomStoreIntegrationTest {
                 crossfade = false,
                 crossfadeSecs = 8,
             ),
-            localCapabilities = OfflineRoomVersion.legacyCapabilities(1),
+            localCapabilities = OfflineRoomVersion.legacyPreVersioningCapabilities(),
         )
         val guestStore = AppStore(
             api = mockApi(dispatcher),
@@ -1068,7 +1068,7 @@ class OfflineRoomStoreIntegrationTest {
             parentScope = backgroundScope,
             accountUidProvider = { "v1-peer" },
             initialFeatureEnabled = true,
-            localCapabilities = OfflineRoomVersion.legacyCapabilities(1),
+            localCapabilities = OfflineRoomVersion.legacyPreVersioningCapabilities(),
         )
         try {
             hostStore.syncRoomController.startHostRoom(preferBleOnly = false)

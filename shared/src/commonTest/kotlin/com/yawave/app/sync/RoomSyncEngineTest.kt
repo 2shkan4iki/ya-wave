@@ -2181,7 +2181,7 @@ class RoomSyncEngineTest {
             },
         )
 
-        // Simulate legacy v1 host
+        // Simulate pre-versioning legacy host
         val v1HostEngine = RoomSyncEngine(
             transport = bus.hostTransport,
             audioPlayer = hostPlayer,
@@ -2189,7 +2189,7 @@ class RoomSyncEngineTest {
             clock = hostClock,
             localPeerId = "host-v1",
             parentScope = backgroundScope,
-            localCapabilities = OfflineRoomVersion.legacyCapabilities(1),
+            localCapabilities = OfflineRoomVersion.legacyPreVersioningCapabilities(),
         )
         // Real v2 guest
         val v2GuestEngine = RoomSyncEngine(
@@ -2327,7 +2327,7 @@ class RoomSyncEngineTest {
             clockSynchronizer = NtpClockSynchronizer(bus.guestTransport, guestClock, interPingDelayMs = 0L),
             localPeerId = "guest-v1",
             parentScope = backgroundScope,
-            localCapabilities = OfflineRoomVersion.legacyCapabilities(1),
+            localCapabilities = OfflineRoomVersion.legacyPreVersioningCapabilities(),
         )
 
         v2HostEngine.start(SyncRole.HOST)
@@ -2497,7 +2497,7 @@ class RoomSyncEngineTest {
             clockSynchronizer = NtpClockSynchronizer(g2Transport, g2Clock, interPingDelayMs = 0L),
             localPeerId = "guest-v1",
             parentScope = backgroundScope,
-            localCapabilities = OfflineRoomVersion.legacyCapabilities(1),
+            localCapabilities = OfflineRoomVersion.legacyPreVersioningCapabilities(),
         )
 
         hostEngine.start(SyncRole.HOST)
@@ -2513,7 +2513,7 @@ class RoomSyncEngineTest {
         assertTrue(hostEngine.allDevicesOnline.value)
         assertEquals(djSettings, guestV2Engine.roomDjSettings.value)
 
-        // Legacy v1 guest joins -> both host and guest-v2 downgrade to v1 compatibility mode
+        // Pre-versioning legacy guest joins -> both host and modern guest downgrade to compatibility mode
         guestV1Engine.start(SyncRole.GUEST)
         runCurrent()
 
@@ -2524,15 +2524,15 @@ class RoomSyncEngineTest {
         assertEquals(1, guestV2Engine.compatibility.value.effectiveVersion)
         assertNull(guestV2Engine.roomDjSettings.value)
 
-        // Legacy v1 guest leaves -> host restores FULL_MATCH v2, notifies guest-v2, and re-broadcasts DJ settings
+        // Pre-versioning guest leaves -> host restores FULL_MATCH 1.0, notifies guest, and re-broadcasts DJ settings
         guestV1Engine.stop()
         runCurrent()
 
         assertEquals(RoomCompatibilityStatus.FULL_MATCH, hostEngine.compatibility.value.status)
-        assertEquals(2, hostEngine.compatibility.value.effectiveVersion)
+        assertEquals(OfflineRoomVersion.CURRENT_VERSION, hostEngine.compatibility.value.effectiveVersion)
         assertTrue(hostEngine.allDevicesOnline.value)
         assertEquals(RoomCompatibilityStatus.FULL_MATCH, guestV2Engine.compatibility.value.status)
-        assertEquals(2, guestV2Engine.compatibility.value.effectiveVersion)
+        assertEquals(OfflineRoomVersion.CURRENT_VERSION, guestV2Engine.compatibility.value.effectiveVersion)
         assertEquals(djSettings, guestV2Engine.roomDjSettings.value)
 
         hostEngine.stop()
@@ -2590,7 +2590,8 @@ class RoomSyncEngineTest {
         assertEquals(SyncSessionPhase.ERROR, v1Guest.state.value.phase)
         assertEquals(RoomCompatibilityStatus.INCOMPATIBLE, v1Guest.compatibility.value.status)
         assertEquals(RoomIncompatibilityReason.LOCAL_TOO_OLD, v1Guest.compatibility.value.incompatibilityReason)
-        assertNotNull(v1Guest.state.value.errorMessage)
+        val errMsg = assertNotNull(v1Guest.state.value.errorMessage)
+        assertFalse(errMsg.any { it.isDigit() }, "User-facing error must not expose version numbers: $errMsg")
         assertIs<TransportConnectionState.Disconnected>(bus.guestState.value)
 
         // Subsequent non-Ping messages from rejected peer must be ignored by host
@@ -3051,9 +3052,9 @@ class RoomSyncEngineTest {
             localPeerId = "guest-restricted",
             parentScope = backgroundScope,
             localCapabilities = OfflineRoomCapabilities(
-                roomVersion = 2,
+                roomVersion = 1,
                 minCompatibleVersion = 1,
-                compatibilityTag = "or2-compat1",
+                compatibilityTag = "or1-compat1",
                 supportedFeatures = setOf(OfflineRoomFeature.CORE_PLAYBACK),
             ),
         )
@@ -3094,5 +3095,109 @@ class RoomSyncEngineTest {
 
         hostEngine.stop()
         guestV1Engine.stop()
+    }
+
+    @Test
+    fun rawPreVersioningPingAndPongWithoutMetadataResolveToLegacyFeatures() = runTest {
+        val hostClock = SchedulerSyncClock(testScheduler, offsetMs = 1_000L)
+        val guestClock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+        val resolver = object : SyncTrackResolver {
+            override suspend fun resolveTrack(track: SyncTrackMetadata, role: SyncRole): ResolvedSyncTrack =
+                ResolvedSyncTrack("file:///cache/${track.trackId}.mp3", TrackReadySource.LOCAL_CACHE)
+        }
+
+        // 1) Host 1.0 receives raw unversioned v1 Ping (minCompatibleVersion=null, compatibilityTag=null, supportedFeatures=null)
+        val hostBus = InMemoryRoomBus(hostClock = hostClock, guestClock = guestClock)
+        val hostPlayer = SyncTestAudioPlayer(clock = hostClock)
+        val hostEngine = RoomSyncEngine(
+            transport = hostBus.hostTransport,
+            audioPlayer = hostPlayer,
+            trackResolver = resolver,
+            clock = hostClock,
+            localPeerId = "host-v1",
+            parentScope = backgroundScope,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+            ensureHostTrackTransferPath = { trackId -> "/sync/$trackId.mp3" to 2_048L },
+        )
+        hostEngine.start(SyncRole.HOST)
+        hostBus.guestTransport.start()
+        hostBus.guestTransport.send(
+            SyncMessage.Ping(
+                protocolVersion = 1,
+                seq = 1L,
+                clientSendMonoMs = guestClock.nowMs(),
+                minCompatibleVersion = null,
+                compatibilityTag = null,
+                supportedFeatures = null,
+            ),
+        )
+        runCurrent()
+
+        assertEquals(RoomCompatibilityStatus.COMPATIBILITY_MODE, hostEngine.compatibility.value.status)
+        assertFalse(hostEngine.compatibility.value.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC))
+        assertFalse(hostEngine.compatibility.value.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC))
+        assertTrue(hostEngine.compatibility.value.supports(OfflineRoomFeature.CORE_PLAYBACK))
+
+        // Attaching playing track forces transferPath + autoPlayOnReady=false and sends ScheduledPlay after Ready
+        hostPlayer.load("https://stream.host/raw.mp3", autoPlay = true)
+        hostEngine.hostAttachCurrentTrack(
+            track = SyncTrackMetadata("raw-1", "Raw", "Art", 120_000L, 0L, "mp3"),
+            positionMs = 5_000L,
+            isPlaying = true,
+        )
+        runCurrent()
+        val loadMsg = hostBus.sentToGuest.filterIsInstance<SyncMessage.LoadTrack>().last()
+        assertEquals("/sync/raw-1.mp3", loadMsg.transferPath)
+        assertFalse(loadMsg.autoPlayOnReady)
+
+        hostBus.guestTransport.send(
+            SyncMessage.Ready(
+                protocolVersion = 1,
+                seq = 2L,
+                commandId = loadMsg.commandId,
+                peerId = "guest-raw",
+                trackId = "raw-1",
+                source = TrackReadySource.DOWNLOADED_FROM_HOST,
+                bufferedPositionMs = 5_000L,
+            ),
+        )
+        runCurrent()
+        assertTrue(hostBus.sentToGuest.any { it is SyncMessage.ScheduledPlay && it.trackId == "raw-1" })
+        hostEngine.stop()
+
+        // 2) Guest 1.0 receives raw unversioned v1 Pong (no metadata fields)
+        val guestBus = InMemoryRoomBus(hostClock = hostClock, guestClock = guestClock)
+        val guestEngine = RoomSyncEngine(
+            transport = guestBus.guestTransport,
+            audioPlayer = SyncTestAudioPlayer(clock = guestClock),
+            trackResolver = resolver,
+            clock = guestClock,
+            clockSynchronizer = NtpClockSynchronizer(guestBus.guestTransport, guestClock, pingTimeoutMs = 50L, interPingDelayMs = 0L),
+            localPeerId = "guest-v1",
+            parentScope = backgroundScope,
+        )
+        guestEngine.start(SyncRole.GUEST)
+        runCurrent()
+        val ping = guestBus.sentToHost.filterIsInstance<SyncMessage.Ping>().first()
+        guestBus.hostTransport.send(
+            SyncMessage.Pong(
+                protocolVersion = 1,
+                seq = ping.seq,
+                clientSendMonoMs = ping.clientSendMonoMs,
+                hostRecvMonoMs = hostClock.nowMs(),
+                hostSendMonoMs = hostClock.nowMs(),
+                minCompatibleVersion = null,
+                compatibilityTag = null,
+                supportedFeatures = null,
+            ),
+        )
+        runCurrent()
+
+        assertEquals(RoomCompatibilityStatus.COMPATIBILITY_MODE, guestEngine.compatibility.value.status)
+        assertFalse(guestEngine.compatibility.value.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC))
+        assertFalse(guestEngine.compatibility.value.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC))
+        assertTrue(guestEngine.compatibility.value.supports(OfflineRoomFeature.CORE_PLAYBACK))
+        guestEngine.stop()
     }
 }

@@ -60,7 +60,6 @@ import com.yawave.app.sync.protocol.OfflineRoomFeature
 import com.yawave.app.sync.protocol.OfflineRoomNegotiator
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.OfflineRoomVersion
-import com.yawave.app.sync.protocol.RoomCompatibilityStatus
 import com.yawave.app.sync.protocol.RoomIncompatibilityReason
 import com.yawave.app.sync.protocol.RoomNegotiatedCompatibility
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
@@ -451,7 +450,6 @@ internal fun OfflineRoomJoinOverlayContent(
                                 text = buildString {
                                     append("${service.host}:${service.port}")
                                     if (platform != null) append(" · $platform")
-                                    append(" · v${hostCaps.roomVersion} · ${hostCaps.compatibilityTag}")
                                 },
                                 color = colors.controlsColorPrimaryTextEnabled,
                                 fontSize = 12.sp,
@@ -465,9 +463,9 @@ internal fun OfflineRoomJoinOverlayContent(
                                     fontSize = 12.sp,
                                     lineHeight = 16.sp,
                                 )
-                            } else if (compat.isDowngraded) {
+                            } else if (compat.isDowngraded && compat.restrictedFeatures.isNotEmpty()) {
                                 Text(
-                                    text = "${strings.offlineRoomCompatibilityLimitedMode} (v${compat.effectiveVersion})",
+                                    text = strings.offlineRoomCompatibilityLimitedMode,
                                     color = colors.controlsColorPrimaryDefaultEnabled,
                                     fontSize = 12.sp,
                                     lineHeight = 16.sp,
@@ -774,28 +772,13 @@ private fun ActiveStatusCard(
         StatusMetricRow("Комната", state.roomId ?: "—")
         StatusMetricRow("Транспорт", transportLabel(state.transportKind))
         StatusMetricRow("Подключено устройств", state.connectedPeers.toString())
-        StatusMetricRow(
-            strings.offlineRoomVersionLabel,
-            "v${OfflineRoomVersion.VERSION_NAME} · ${compat.localCompatibilityTag}",
-        )
-        if (compat.status == RoomCompatibilityStatus.FULL_MATCH) {
-            StatusMetricRow(
-                strings.offlineRoomCompatibilityTagLabel,
-                "${strings.offlineRoomCompatibilityFull} · v${compat.effectiveVersion}",
-            )
-        } else if (!compat.isCompatible) {
-            StatusMetricRow(
-                strings.offlineRoomCompatibilityTagLabel,
-                strings.offlineRoomCompatibilityIncompatible,
-            )
-        }
         state.hostEndpointLabel?.let { endpoint ->
             StatusMetricRow("Адрес хоста", endpoint)
         }
         state.currentTrackTitle?.let { title ->
             StatusMetricRow("Текущий трек", title)
         }
-        if (compat.isDowngraded) {
+        if (compat.isDowngraded && compat.restrictedFeatures.isNotEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -805,17 +788,13 @@ private fun ActiveStatusCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "${strings.offlineRoomCompatibilityLimitedMode} · v${compat.effectiveVersion}",
+                    text = strings.offlineRoomCompatibilityLimitedMode,
                     color = colors.controlsColorPrimaryDefaultEnabled,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = if (restrictedLabels.isNotEmpty()) {
-                        "${strings.offlineRoomRestrictedFeaturesLabel}: ${restrictedLabels.joinToString(", ")}"
-                    } else {
-                        strings.offlineRoomDowngradedNotice
-                    },
+                    text = "${strings.offlineRoomRestrictedFeaturesLabel}: ${restrictedLabels.joinToString(", ")}",
                     color = colors.controlsColorPrimaryTextEnabled,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,

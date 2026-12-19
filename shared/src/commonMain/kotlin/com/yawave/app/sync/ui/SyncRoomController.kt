@@ -1244,18 +1244,16 @@ class SyncRoomController(
         return true
     }
 
-    private fun formatIncompatibilityFallbackMessage(compat: RoomNegotiatedCompatibility): String {
-        val peerVer = compat.incompatiblePeerVersion ?: compat.remoteMinVersion
-        return when (compat.incompatibilityReason) {
+    private fun formatIncompatibilityFallbackMessage(compat: RoomNegotiatedCompatibility): String =
+        when (compat.incompatibilityReason) {
             RoomIncompatibilityReason.LOCAL_TOO_OLD ->
-                "Версия комнаты хоста (${peerVer ?: "?"}) новее и не поддерживает текущую версию клиента (${compat.localVersion})"
+                "Комната создана в более новой версии приложения и несовместима с этим устройством. Обновите приложение"
             RoomIncompatibilityReason.REMOTE_TOO_OLD ->
-                "Версия комнаты хоста (${peerVer ?: "?"}) устарела (требуется >= ${compat.localMinCompatibleVersion})"
+                "Устройство хоста использует устаревшую версию приложения и несовместимо с этой комнатой"
             RoomIncompatibilityReason.MISSING_CORE_FEATURE ->
                 "Устройства не поддерживают базовый протокол воспроизведения"
             null -> "Несовместимая версия комнаты"
         }
-    }
 
     private fun launchGuestJoin(
         roomIdHint: String? = null,

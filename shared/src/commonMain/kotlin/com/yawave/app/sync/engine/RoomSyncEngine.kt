@@ -1159,6 +1159,7 @@ class RoomSyncEngine(
                     minCompatibleVersion = msg.minCompatibleVersion,
                     compatibilityTag = msg.compatibilityTag,
                     supportedFeatureCodes = msg.supportedFeatures,
+                    assumeLegacyUnversionedWhenMissingMetadata = true,
                 )
                 val pairResult = OfflineRoomNegotiator.evaluatePair(localCapabilities, peerCaps)
                 var rejectionReason: RoomIncompatibilityReason? = if (!pairResult.isCompatible) {
@@ -1518,8 +1519,10 @@ class RoomSyncEngine(
                         activeLoadReadyDeferred?.complete(Unit)
                     }
                 } else if (matchedNonBarrierPeerReady) {
-                    val isLegacyPeer = (senderCapabilities?.roomVersion ?: OfflineRoomVersion.LEGACY_V1_VERSION) < 2
-                    val needsFollowupPlayOrPause = isLegacyPeer ||
+                    val peerSupportsAutoPlay = senderCapabilities?.supportedFeatures?.contains(
+                        OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC,
+                    ) == true
+                    val needsFollowupPlayOrPause = !peerSupportsAutoPlay ||
                         !roomCompatSnapshot.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC) ||
                         !lastLoadAutoPlay
                     if (needsFollowupPlayOrPause) {
@@ -1668,6 +1671,7 @@ class RoomSyncEngine(
             minCompatibleVersion = msg.minCompatibleVersion,
             compatibilityTag = msg.compatibilityTag,
             supportedFeatureCodes = msg.supportedFeatures,
+            assumeLegacyUnversionedWhenMissingMetadata = true,
         )
         val pairResult = OfflineRoomNegotiator.evaluatePair(localCapabilities, hostCaps)
         val explicitReason = when (msg.incompatibleReason) {
@@ -2362,18 +2366,16 @@ class RoomSyncEngine(
         }
     }
 
-    private fun buildIncompatibilityErrorMessage(compat: RoomNegotiatedCompatibility): String {
-        val peerVer = compat.incompatiblePeerVersion ?: compat.remoteMinVersion
-        return when (compat.incompatibilityReason) {
+    private fun buildIncompatibilityErrorMessage(compat: RoomNegotiatedCompatibility): String =
+        when (compat.incompatibilityReason) {
             RoomIncompatibilityReason.LOCAL_TOO_OLD ->
-                "Версия комнаты хоста (${peerVer ?: "?"}) новее и не поддерживает текущую версию клиента (${compat.localVersion})"
+                "Комната создана в более новой версии приложения и несовместима с этим устройством. Обновите приложение"
             RoomIncompatibilityReason.REMOTE_TOO_OLD ->
-                "Версия комнаты хоста (${peerVer ?: "?"}) устарела (требуется >= ${compat.localMinCompatibleVersion})"
+                "Устройство хоста использует устаревшую версию приложения и несовместимо с этой комнатой"
             RoomIncompatibilityReason.MISSING_CORE_FEATURE ->
                 "Устройства не поддерживают базовый протокол воспроизведения"
             null -> "Несовместимая версия комнаты"
         }
-    }
 
     private fun recomputeAllDevicesOnlineLocked() {
         val (offlineMode, networkAvailable) = currentLocalConnectivity()

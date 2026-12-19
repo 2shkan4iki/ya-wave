@@ -113,7 +113,7 @@ fun ProximityJoinSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "BLE • ${candidate.rssiDbm} dBm • v${candidate.roomVersion} (${candidate.compatibilityTag})",
+                    text = "BLE • ${candidate.rssiDbm} dBm",
                     color = colors.controlsColorPrimaryTextEnabled,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -165,7 +165,7 @@ fun ProximityJoinSheet(
                         textAlign = TextAlign.Center,
                     )
                 }
-            } else if (compat.isDowngraded) {
+            } else if (compat.isDowngraded && compat.restrictedFeatures.isNotEmpty()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -176,18 +176,14 @@ fun ProximityJoinSheet(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "${strings.offlineRoomCompatibilityLimitedMode} · v${compat.effectiveVersion}",
+                        text = strings.offlineRoomCompatibilityLimitedMode,
                         color = colors.controlsColorPrimaryDefaultEnabled,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
                     )
                     Text(
-                        text = if (restrictedLabels.isNotEmpty()) {
-                            "${strings.offlineRoomDowngradedNotice} (${strings.offlineRoomRestrictedFeaturesLabel}: ${restrictedLabels.joinToString(", ")})"
-                        } else {
-                            strings.offlineRoomDowngradedNotice
-                        },
+                        text = "${strings.offlineRoomRestrictedFeaturesLabel}: ${restrictedLabels.joinToString(", ")}",
                         color = colors.controlsColorPrimaryTextEnabled,
                         fontSize = 12.sp,
                         lineHeight = 16.sp,

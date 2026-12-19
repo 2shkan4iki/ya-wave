@@ -12,8 +12,8 @@ enum class OfflineRoomFeature(
     QUEUE_SYNC("queue", 1),
     SCHEDULED_TRANSITIONS("sched_trans", 1),
     GUEST_ACTIONS("guest_act", 1),
-    ONLINE_STREAM_SYNC("online", 2),
-    ROOM_DJ_SETTINGS_SYNC("dj_sync", 2),
+    ONLINE_STREAM_SYNC("online", 1),
+    ROOM_DJ_SETTINGS_SYNC("dj_sync", 1),
     ;
 
     companion object {
@@ -46,11 +46,18 @@ data class OfflineRoomCapabilities(
 }
 
 object OfflineRoomVersion {
-    const val CURRENT_VERSION: Int = 2
+    const val CURRENT_VERSION: Int = 1
     const val MIN_COMPATIBLE_VERSION: Int = 1
     const val LEGACY_V1_VERSION: Int = 1
-    const val VERSION_NAME: String = "2.0"
-    const val COMPATIBILITY_TAG: String = "or2-compat1"
+    const val VERSION_NAME: String = "1.0"
+    const val COMPATIBILITY_TAG: String = "or1-compat1"
+
+    val LEGACY_PRE_VERSIONING_FEATURES: Set<OfflineRoomFeature> = setOf(
+        OfflineRoomFeature.CORE_PLAYBACK,
+        OfflineRoomFeature.QUEUE_SYNC,
+        OfflineRoomFeature.SCHEDULED_TRANSITIONS,
+        OfflineRoomFeature.GUEST_ACTIONS,
+    )
 
     val LOCAL_SUPPORTED_FEATURES: Set<OfflineRoomFeature> = OfflineRoomFeature.entries.toSet()
     val LOCAL_CAPABILITIES: OfflineRoomCapabilities = OfflineRoomCapabilities()
@@ -84,11 +91,20 @@ object OfflineRoomVersion {
         )
     }
 
+    fun legacyPreVersioningCapabilities(): OfflineRoomCapabilities =
+        OfflineRoomCapabilities(
+            roomVersion = LEGACY_V1_VERSION,
+            minCompatibleVersion = LEGACY_V1_VERSION,
+            compatibilityTag = formatCompatibilityTag(LEGACY_V1_VERSION, LEGACY_V1_VERSION),
+            supportedFeatures = LEGACY_PRE_VERSIONING_FEATURES,
+        )
+
     fun resolvePeerCapabilities(
         roomVersion: Int?,
         minCompatibleVersion: Int? = null,
         compatibilityTag: String? = null,
         supportedFeatureCodes: Collection<String>? = null,
+        assumeLegacyUnversionedWhenMissingMetadata: Boolean = false,
     ): OfflineRoomCapabilities {
         val parsedTag = parseCompatibilityTag(compatibilityTag)
         val resolvedVer = roomVersion?.takeIf { it >= LEGACY_V1_VERSION }
@@ -101,10 +117,13 @@ object OfflineRoomVersion {
             ).coerceAtMost(resolvedVer)
         val resolvedTag = compatibilityTag?.trim()?.takeIf { parseCompatibilityTag(it) != null }
             ?: formatCompatibilityTag(resolvedVer, resolvedMin)
-        val resolvedFeatures = if (supportedFeatureCodes != null) {
-            OfflineRoomFeature.decodeWireCodes(supportedFeatureCodes)
-        } else {
-            OfflineRoomFeature.defaultFeaturesForVersion(resolvedVer)
+        val resolvedFeatures = when {
+            supportedFeatureCodes != null -> OfflineRoomFeature.decodeWireCodes(supportedFeatureCodes)
+            assumeLegacyUnversionedWhenMissingMetadata &&
+                minCompatibleVersion == null &&
+                compatibilityTag == null &&
+                resolvedVer == LEGACY_V1_VERSION -> LEGACY_PRE_VERSIONING_FEATURES
+            else -> OfflineRoomFeature.defaultFeaturesForVersion(resolvedVer)
         }
         return OfflineRoomCapabilities(
             roomVersion = resolvedVer,

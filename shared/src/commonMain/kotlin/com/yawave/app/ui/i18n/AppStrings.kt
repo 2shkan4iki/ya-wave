@@ -764,9 +764,6 @@ interface AppStrings {
     val guestActionLabelPlayNext: String
     val guestActionLabelAppendQueue: String
     val guestActionLabelSelectQueue: String
-    val offlineRoomVersionLabel: String
-    val offlineRoomCompatibilityTagLabel: String
-    val offlineRoomCompatibilityFull: String
     val offlineRoomCompatibilityLimitedMode: String
     val offlineRoomCompatibilityIncompatible: String
     val offlineRoomRestrictedFeaturesLabel: String
@@ -780,7 +777,6 @@ interface AppStrings {
     val offlineRoomIncompatibleRemoteTooOld: String
     val offlineRoomIncompatibleMissingCore: String
     val offlineRoomGuestActionsUnsupportedToast: String
-    val offlineRoomDowngradedNotice: String
 }
 
 fun stringsForLang(lang: String): AppStrings =

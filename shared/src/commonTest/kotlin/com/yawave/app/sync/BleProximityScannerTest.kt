@@ -404,7 +404,39 @@ class BleProximityScannerTest {
         val bleLink = FakeScanBleLink()
         val scanner = BleProximityScanner(bleLink = bleLink, clock = clock)
 
-        // 1) Preview info carrying explicit v2 capabilities
+        // 1) Preview info carrying explicit v1 (1.0) capabilities -> FULL_MATCH
+        val peerV1 = "peer-v1"
+        val beaconV1 = BleProximityBeacon(protocolVersion = 1, roomCode = "V1RM", flags = BleBeaconFlags.HOST_ANDROID)
+        bleLink.previewPayloadByPeer[peerV1] = Json.encodeToString(
+            BleRoomPreviewInfo.serializer(),
+            BleRoomPreviewInfo(
+                roomCode = "V1RM",
+                hostName = "Host V1",
+                inviteUri = "yawave-sync://v1?v=1&minv=1&compat=or1-compat1&room=V1RM&platform=android&mode=BLE_ONLY&token=t",
+                needsWifi = false,
+                roomVersion = 1,
+                minCompatibleVersion = 1,
+                compatibilityTag = "or1-compat1",
+            ),
+        ).encodeToByteArray()
+
+        scanner.start(backgroundScope)
+        runCurrent()
+        for (t in listOf(1_000L, 1_250L, 1_550L)) {
+            clock.nowMs = t
+            bleLink.scanResults.emit(
+                BleDiscoveredPeer(peerId = peerV1, name = null, handshakePayload = null, rssiDbm = -50, serviceData = beaconV1.encodeToBytes()),
+            )
+            runCurrent()
+        }
+        val candV1 = assertNotNull(scanner.candidate.value)
+        assertEquals(1, candV1.roomVersion)
+        assertEquals(1, candV1.minCompatibleVersion)
+        assertEquals("or1-compat1", candV1.compatibilityTag)
+        assertEquals(RoomCompatibilityStatus.FULL_MATCH, candV1.evaluateCompatibility().status)
+        scanner.stop()
+
+        // 1b) Preview info carrying future v2 (minv=1) capabilities -> COMPATIBILITY_MODE
         val peerV2 = "peer-v2"
         val beaconV2 = BleProximityBeacon(protocolVersion = 2, roomCode = "V2RM", flags = BleBeaconFlags.HOST_ANDROID)
         bleLink.previewPayloadByPeer[peerV2] = Json.encodeToString(
@@ -422,7 +454,7 @@ class BleProximityScannerTest {
 
         scanner.start(backgroundScope)
         runCurrent()
-        for (t in listOf(1_000L, 1_250L, 1_550L)) {
+        for (t in listOf(1_700L, 1_950L, 2_250L)) {
             clock.nowMs = t
             bleLink.scanResults.emit(
                 BleDiscoveredPeer(peerId = peerV2, name = null, handshakePayload = null, rssiDbm = -50, serviceData = beaconV2.encodeToBytes()),
@@ -433,7 +465,9 @@ class BleProximityScannerTest {
         assertEquals(2, candV2.roomVersion)
         assertEquals(1, candV2.minCompatibleVersion)
         assertEquals("or2-compat1", candV2.compatibilityTag)
-        assertEquals(RoomCompatibilityStatus.FULL_MATCH, candV2.evaluateCompatibility().status)
+        val v2Compat = candV2.evaluateCompatibility()
+        assertEquals(RoomCompatibilityStatus.COMPATIBILITY_MODE, v2Compat.status)
+        assertEquals(1, v2Compat.effectiveVersion)
         scanner.stop()
 
         // 2) Fallback to inviteUri when previewInfo omits explicit version fields
@@ -449,7 +483,7 @@ class BleProximityScannerTest {
         ).encodeToByteArray()
         scanner.start(backgroundScope)
         runCurrent()
-        for (t in listOf(2_000L, 2_250L, 2_550L)) {
+        for (t in listOf(2_500L, 2_750L, 3_050L)) {
             clock.nowMs = t
             bleLink.scanResults.emit(
                 BleDiscoveredPeer(peerId = peerFromInvite, name = null, handshakePayload = null, rssiDbm = -50, serviceData = beaconV2.encodeToBytes()),
@@ -469,7 +503,7 @@ class BleProximityScannerTest {
         val beaconV3 = BleProximityBeacon(protocolVersion = 3, roomCode = "V3BC", flags = BleBeaconFlags.HOST_ANDROID)
         scanner.start(backgroundScope)
         runCurrent()
-        for (t in listOf(3_000L, 3_250L, 3_550L)) {
+        for (t in listOf(3_300L, 3_550L, 3_850L)) {
             clock.nowMs = t
             bleLink.scanResults.emit(
                 BleDiscoveredPeer(peerId = peerBeaconOnly, name = null, handshakePayload = null, rssiDbm = -50, serviceData = beaconV3.encodeToBytes()),
