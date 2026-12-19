@@ -19,6 +19,7 @@ import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.network.OfflineDownloadBridge
 import com.yawave.app.sync.discovery.AndroidSyncPermissions
 import com.yawave.app.sync.lifecycle.PlatformSyncSessionKeeper
+import com.yawave.app.sync.lifecycle.SyncLifecycleEvent
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.OnboardingLaunchConfig
@@ -27,6 +28,8 @@ import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.update.AppUpdateManager
 
 class MainActivity : AppCompatActivity() {
+
+    private var hasStoppedOnce: Boolean = false
 
     private val requestAudioVisualizerPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
@@ -167,6 +170,21 @@ class MainActivity : AppCompatActivity() {
         if (intent?.action == Intent.ACTION_VIEW) {
             intent.dataString?.let { DeepLinkBus.emit(it) }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (hasStoppedOnce) {
+            PlatformSyncSessionKeeper.dispatchLifecycleEvent(SyncLifecycleEvent.WillEnterForeground)
+        }
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) {
+            hasStoppedOnce = true
+            PlatformSyncSessionKeeper.dispatchLifecycleEvent(SyncLifecycleEvent.EnteredBackground)
+        }
+        super.onStop()
     }
 
     override fun onDestroy() {

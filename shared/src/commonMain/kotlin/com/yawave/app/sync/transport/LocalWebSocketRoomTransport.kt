@@ -93,6 +93,34 @@ class LocalWebSocketRoomTransport(
         ready.await()
     }
 
+    override suspend fun reconnectIfNeeded() {
+        val ready = CompletableDeferred<Unit>()
+        var started = false
+        lifecycleMutex.withLock {
+            if (stopping || connectionJob?.isActive == true) {
+                return@withLock
+            }
+            val client = httpClient ?: ownedClient ?: HttpClient {
+                install(HttpTimeout) {
+                    connectTimeoutMillis = INITIAL_CONNECT_TIMEOUT_MS
+                    socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                    requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                }
+                install(WebSockets)
+            }.also { ownedClient = it }
+            _connectionState.value = TransportConnectionState.Connecting
+            connectionJob = transportScope.launch {
+                runConnectionLoop(client, ready)
+            }
+            started = true
+        }
+        if (started) {
+            withTimeoutOrNull(INITIAL_CONNECT_TIMEOUT_MS + 2_000L) {
+                runCatching { ready.await() }
+            }
+        }
+    }
+
     override suspend fun send(message: SyncMessage, targetPeerId: String?) {
         val payload = SyncProtocolCodec.encode(message)
         sendMutex.withLock {

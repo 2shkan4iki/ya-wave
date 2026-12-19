@@ -492,6 +492,19 @@ class RoomSyncEngine(
         runGuestClockSync()
     }
 
+    suspend fun onForegroundResumed() {
+        if (_state.value.role != SyncRole.GUEST) return
+        runCatching { transport.reconnectIfNeeded() }
+        if (transport.connectionState.value is TransportConnectionState.Connected) {
+            runCatching { runGuestClockSync() }
+            if (_compatibility.value.isCompatible &&
+                _compatibility.value.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC)
+            ) {
+                sendGuestPeerStatus()
+            }
+        }
+    }
+
     suspend fun reportLocalConnectivity(offlineMode: Boolean, networkAvailable: Boolean) {
         reportedOfflineMode = offlineMode
         reportedNetworkAvailable = networkAvailable
@@ -695,6 +708,7 @@ class RoomSyncEngine(
         }
 
         val resolved = trackResolver.resolveTrack(track, SyncRole.HOST)
+        _state.update { it.copy(activeTrackSource = resolved.source) }
         val expectFlac = if (resolved.source == TrackReadySource.DOWNLOADED_FROM_HOST) {
             resolved.expectFlac || track.audioExtension.equals("flac", ignoreCase = true)
         } else {
@@ -1147,6 +1161,7 @@ class RoomSyncEngine(
                     activeTransitionEvent = null,
                     preloadedNextTrackId = null,
                     nextTrackReadyPeers = emptySet(),
+                    activeTrackSource = null,
                     compatibility = _compatibility.value,
                 )
             }
@@ -1959,6 +1974,7 @@ class RoomSyncEngine(
             }
             return
         }
+        _state.update { it.copy(activeTrackSource = resolved.source) }
         val expectFlac = if (resolved.source == TrackReadySource.DOWNLOADED_FROM_HOST) {
             resolved.expectFlac || track.audioExtension.equals("flac", ignoreCase = true)
         } else {
@@ -2303,6 +2319,7 @@ class RoomSyncEngine(
             supportsPlaybackRateControl = audioPlayer.supportsPlaybackRateControl,
             isBleTransport = transport.kind == TransportKind.LOCAL_BLE,
             nowMonoMs = envelope.receivedLocalMonoMs,
+            fallbackHardSeekThresholdMs = audioPlayer.recommendedFallbackHardSeekThresholdMs,
         )
 
         when (action) {

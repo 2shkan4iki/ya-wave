@@ -1359,7 +1359,7 @@ class SyncRoomController(
                             PlatformSyncSessionKeeper.setLifecycleListener { event ->
                                 if (event == SyncLifecycleEvent.WillEnterForeground) {
                                     controllerScope.launch {
-                                        runCatching { activeEngine?.resyncClock() }
+                                        runCatching { activeEngine?.onForegroundResumed() }
                                     }
                                 }
                             }
@@ -1649,6 +1649,7 @@ class SyncRoomController(
                 compatibility = rs.compatibility,
                 currentTrack = mergedTrack,
                 currentTrackTitle = trackTitle,
+                activeTrackSource = rs.activeTrackSource,
                 playbackDurationMs = if (cur.playbackDurationMs > 0L) {
                     cur.playbackDurationMs
                 } else {
@@ -1926,6 +1927,7 @@ class SyncRoomController(
                 trackTransferProgress = null,
                 currentTrackTitle = null,
                 currentTrack = null,
+                activeTrackSource = null,
                 upcomingTracks = emptyList(),
                 transitionMode = SyncTransitionMode.NONE,
                 crossfadeDurationMs = 0L,

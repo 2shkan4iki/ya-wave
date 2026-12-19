@@ -1564,7 +1564,9 @@ internal class IosAudioPlayer : AudioPlayer {
     private fun deactivateAudioSession() {
         // Keep the audio session active while offline track downloads are in progress
         // so iOS does not suspend the background download keep-alive.
-        if (com.yawave.app.network.OfflineDownloadBridge.isDownloadActive) return
+        if (com.yawave.app.network.OfflineDownloadBridge.isDownloadActive ||
+            com.yawave.app.sync.lifecycle.PlatformSyncSessionKeeper.hasActiveSession
+        ) return
         val session = AVAudioSession.sharedInstance()
         memScoped {
             val errorPtr = alloc<ObjCObjectVar<NSError?>>()

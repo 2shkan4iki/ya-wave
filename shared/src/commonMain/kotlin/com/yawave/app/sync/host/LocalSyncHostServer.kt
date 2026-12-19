@@ -136,7 +136,7 @@ class LocalSyncHostServer(
         ) {
             install(WebSockets) {
                 pingPeriod = 15.seconds
-                timeout = 30.seconds
+                timeout = 60.seconds
             }
             install(PartialContent)
 

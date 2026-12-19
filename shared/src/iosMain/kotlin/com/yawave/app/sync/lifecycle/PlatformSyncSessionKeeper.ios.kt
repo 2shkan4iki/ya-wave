@@ -17,12 +17,21 @@ import platform.AVFAudio.setActive
 import platform.Foundation.NSError
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
+import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
+import platform.UIKit.UIBackgroundTaskIdentifier
+import platform.UIKit.UIBackgroundTaskInvalid
 
 actual object PlatformSyncSessionKeeper {
     @Volatile
     private var isSessionAcquired: Boolean = false
+
+    val hasActiveSession: Boolean
+        get() = isSessionAcquired
+
+    @Volatile
+    private var backgroundTaskId: UIBackgroundTaskIdentifier = UIBackgroundTaskInvalid
 
     @Volatile
     private var lifecycleListener: ((SyncLifecycleEvent) -> Unit)? = null
@@ -41,6 +50,7 @@ actual object PlatformSyncSessionKeeper {
 
     actual fun releaseSession() {
         isSessionAcquired = false
+        endBackgroundTask()
     }
 
     actual fun setLifecycleListener(listener: ((SyncLifecycleEvent) -> Unit)?) {
@@ -50,6 +60,21 @@ actual object PlatformSyncSessionKeeper {
         } else {
             registerObserversIfNeeded()
         }
+    }
+
+    private fun beginBackgroundTask() {
+        if (!isSessionAcquired || backgroundTaskId != UIBackgroundTaskInvalid) return
+        val app = UIApplication.sharedApplication
+        backgroundTaskId = app.beginBackgroundTaskWithName("ya-wave.sync-room") {
+            endBackgroundTask()
+        }
+    }
+
+    private fun endBackgroundTask() {
+        val taskId = backgroundTaskId
+        if (taskId == UIBackgroundTaskInvalid) return
+        backgroundTaskId = UIBackgroundTaskInvalid
+        UIApplication.sharedApplication.endBackgroundTask(taskId)
     }
 
     private fun ensurePlaybackAudioSession() {
@@ -73,6 +98,10 @@ actual object PlatformSyncSessionKeeper {
             `object` = null,
             queue = queue,
         ) { _ ->
+            if (isSessionAcquired) {
+                ensurePlaybackAudioSession()
+                beginBackgroundTask()
+            }
             lifecycleListener?.invoke(SyncLifecycleEvent.EnteredBackground)
         }
         observers += center.addObserverForName(
@@ -80,6 +109,7 @@ actual object PlatformSyncSessionKeeper {
             `object` = null,
             queue = queue,
         ) { _ ->
+            endBackgroundTask()
             if (isSessionAcquired) {
                 ensurePlaybackAudioSession()
             }

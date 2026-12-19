@@ -36,5 +36,6 @@ interface RoomTransport {
     suspend fun start()
     suspend fun send(message: SyncMessage, targetPeerId: String? = null)
     suspend fun disconnectPeer(peerId: String, reason: String) {}
+    suspend fun reconnectIfNeeded() {}
     suspend fun stop()
 }
