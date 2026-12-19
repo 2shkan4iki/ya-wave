@@ -3210,12 +3210,14 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
 
             val pcmReader = streamHandle.pcmReader
             while (!primedEof && generation.get() == gen && !released.get()) {
-                pauseLock.withLock {
-                    while (paused && generation.get() == gen && !released.get()) {
-                        pauseCondition.await(200L, TimeUnit.MILLISECONDS)
+                if (started) {
+                    pauseLock.withLock {
+                        while (paused && generation.get() == gen && !released.get()) {
+                            pauseCondition.await(200L, TimeUnit.MILLISECONDS)
+                        }
                     }
+                    if (generation.get() != gen || released.get()) break
                 }
-                if (generation.get() != gen || released.get()) break
 
                 val aligned = if (pendingFirstChunk != null) {
                     val len = pendingFirstChunkLen
@@ -3232,13 +3234,20 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                 if (generation.get() != gen || released.get()) break
 
                 if (!started) {
+                    if (aligned == 0) continue
                     started = true
-                    _state.update {
-                        if (it.playbackInstanceId != gen) it else it.copy(
-                            status = if (paused) PlaybackStatus.Paused else PlaybackStatus.Playing,
-                            buffering = false,
-                        )
+                    pauseLock.withLock {
+                        _state.update {
+                            if (it.playbackInstanceId != gen) it else it.copy(
+                                status = if (paused) PlaybackStatus.Paused else PlaybackStatus.Playing,
+                                buffering = false,
+                            )
+                        }
+                        while (paused && generation.get() == gen && !released.get()) {
+                            pauseCondition.await(200L, TimeUnit.MILLISECONDS)
+                        }
                     }
+                    if (generation.get() != gen || released.get()) break
                 }
 
                 if (aligned > 0) {
@@ -3409,7 +3418,9 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             }
 
             if (generation.get() == gen && !released.get()) {
-                line.drain()
+                if (totalBytesWritten > 0L) {
+                    line.drain()
+                }
                 BassMeterBus.reset()
                 val exitCode = runCatching { streamHandle.process.waitFor() }.getOrDefault(0)
                 if (totalBytesWritten == 0L && exitCode != 0) {

@@ -1953,7 +1953,8 @@ class RoomSyncEngine(
             _state.update {
                 it.copy(
                     phase = SyncSessionPhase.ERROR,
-                    errorMessage = err.message ?: "Guest failed to load track",
+                    errorMessage = err.message?.takeIf { it.isNotBlank() }
+                        ?: "Guest failed to load track (${err::class.simpleName})",
                 )
             }
             return
@@ -2049,7 +2050,8 @@ class RoomSyncEngine(
             _state.update {
                 it.copy(
                     phase = SyncSessionPhase.ERROR,
-                    errorMessage = audioPlayer.state.value.error ?: "Guest failed to load track",
+                    errorMessage = audioPlayer.state.value.error?.takeIf { it.isNotBlank() }
+                        ?: "Guest failed to load track (status=${audioPlayer.state.value.status}, buffering=${audioPlayer.state.value.buffering})",
                 )
             }
             return
