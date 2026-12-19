@@ -226,6 +226,12 @@ internal class PagesController(
 
     fun updateSearchQuery(query: String) {
         val trimmed = query.trim()
+        if (trimmed.startsWith("yawave-sync://", ignoreCase = true)) {
+            searchJob?.cancel()
+            store._state.update { it.copy(search = it.search.copy(query = "", result = null, suggestions = emptyList(), loading = false)) }
+            store.openTarget(trimmed)
+            return
+        }
         if (
             trimmed.startsWith("https://music.yandex.", ignoreCase = true) ||
             trimmed.startsWith("http://music.yandex.", ignoreCase = true) ||

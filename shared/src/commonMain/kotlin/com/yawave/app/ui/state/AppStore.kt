@@ -100,6 +100,7 @@ import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.GuestRequestedTrack
 import com.yawave.app.sync.protocol.OfflineRoomFeature
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
+import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
@@ -1146,6 +1147,10 @@ class AppStore(
     fun openTarget(target: String, title: String = "") {
         val t = target.trim()
         if (t.isEmpty()) return
+        if (t.startsWith("${SyncInvitePayload.URI_SCHEME}://", ignoreCase = true)) {
+            handleSyncInviteLink(t)
+            return
+        }
         if (
             t.startsWith("url:") ||
             t.startsWith("http://", ignoreCase = true) ||
@@ -1707,6 +1712,19 @@ class AppStore(
         settingsController.setOfflineRoomQueuePermission(mode)
     fun setOfflineRoomBluetoothOffsetMs(offsetMs: Long) =
         settingsController.setOfflineRoomBluetoothOffsetMs(offsetMs)
+
+    fun handleSyncInviteLink(uri: String) {
+        val trimmed = uri.trim()
+        if (!trimmed.startsWith("${SyncInvitePayload.URI_SCHEME}://", ignoreCase = true)) return
+        closeModal()
+        setFullscreen(false)
+        navigate(AppRoute.SyncRoom)
+        if (!_state.value.offlineRoomEnabled) {
+            showToast(strings.offlineRoomDisabledHint)
+            return
+        }
+        syncRoomController.joinByInviteUri(trimmed)
+    }
 
     fun startOfflineRoomFromShare(track: Track) {
         if (!_state.value.offlineRoomEnabled) return

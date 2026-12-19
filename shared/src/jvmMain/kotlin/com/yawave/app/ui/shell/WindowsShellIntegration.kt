@@ -201,6 +201,7 @@ internal fun isDeepLinkArg(arg: String): Boolean {
     return trimmed.startsWith("https://", ignoreCase = true) ||
         trimmed.startsWith("http://", ignoreCase = true) ||
         trimmed.startsWith("yandexmusic://", ignoreCase = true) ||
+        trimmed.startsWith("yawave-sync://", ignoreCase = true) ||
         trimmed.startsWith("music.yandex.", ignoreCase = true) ||
         trimmed.startsWith("www.music.yandex.", ignoreCase = true) ||
         trimmed.startsWith("m.music.yandex.", ignoreCase = true)

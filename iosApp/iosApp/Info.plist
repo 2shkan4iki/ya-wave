@@ -39,6 +39,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>yandexmusic</string>
+				<string>yawave-sync</string>
 			</array>
 		</dict>
 	</array>

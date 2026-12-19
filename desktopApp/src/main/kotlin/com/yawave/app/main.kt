@@ -120,6 +120,7 @@ fun main(args: Array<String>) {
         arg.startsWith("https://", ignoreCase = true) ||
             arg.startsWith("http://", ignoreCase = true) ||
             arg.startsWith("yandexmusic://", ignoreCase = true) ||
+            arg.startsWith("yawave-sync://", ignoreCase = true) ||
             arg.startsWith("music.yandex.", ignoreCase = true)
     }?.let { DeepLinkBus.emit(it) }
 

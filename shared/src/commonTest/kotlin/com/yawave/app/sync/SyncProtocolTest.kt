@@ -271,6 +271,9 @@ class SyncProtocolTest {
 
         val decoded = SyncInvitePayload.fromUri(uri)
         assertEquals(payload, decoded)
+
+        val upperSchemeUri = uri.replaceFirst("yawave-sync://v1?", "YaWave-Sync://V1?")
+        assertEquals(payload, SyncInvitePayload.fromUri(upperSchemeUri))
     }
 
     @Test

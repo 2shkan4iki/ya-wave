@@ -259,11 +259,16 @@ class WindowsShellIntegrationTest {
             listOf(WindowsLaunchCommand.DeepLink("https://music.yandex.ru/album/123")),
             parseWindowsLaunchCommands(listOf("https://music.yandex.ru/album/123")),
         )
+        assertEquals(
+            listOf(WindowsLaunchCommand.DeepLink("yawave-sync://v1?room=r1&platform=win&mode=LAN_BONJOUR&token=t1")),
+            parseWindowsLaunchCommands(listOf("yawave-sync://v1?room=r1&platform=win&mode=LAN_BONJOUR&token=t1")),
+        )
 
         assertTrue(shouldBringWindowToFront(listOf(WindowsLaunchCommand.ShowWindow)))
         assertTrue(shouldBringWindowToFront(listOf(WindowsLaunchCommand.JumpWave)))
         assertTrue(shouldBringWindowToFront(listOf(WindowsLaunchCommand.JumpLikes)))
         assertTrue(shouldBringWindowToFront(listOf(WindowsLaunchCommand.DeepLink("yandexmusic://album/1"))))
+        assertTrue(shouldBringWindowToFront(listOf(WindowsLaunchCommand.DeepLink("yawave-sync://v1?room=r1"))))
         assertFalse(shouldBringWindowToFront(listOf(WindowsLaunchCommand.PlayPause)))
         assertFalse(shouldBringWindowToFront(listOf(WindowsLaunchCommand.NextTrack)))
 

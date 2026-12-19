@@ -77,15 +77,15 @@ data class SyncInvitePayload(
         fun fromUri(uri: String): SyncInvitePayload {
             val trimmed = uri.trim()
             val expectedSchemePrefix = "$URI_SCHEME://"
-            require(trimmed.startsWith(expectedSchemePrefix)) {
+            require(trimmed.startsWith(expectedSchemePrefix, ignoreCase = true)) {
                 "Unsupported sync invite URI scheme: $uri"
             }
-            val afterScheme = trimmed.removePrefix(expectedSchemePrefix)
+            val afterScheme = trimmed.substring(expectedSchemePrefix.length)
             val questionIdx = afterScheme.indexOf('?')
             require(questionIdx >= 0) { "Sync invite URI missing query parameters: $uri" }
 
             val authorityAndPath = afterScheme.substring(0, questionIdx).trimEnd('/')
-            require(authorityAndPath == URI_VERSION_HOST) {
+            require(authorityAndPath.equals(URI_VERSION_HOST, ignoreCase = true)) {
                 "Unsupported sync invite URI version: $authorityAndPath"
             }
 

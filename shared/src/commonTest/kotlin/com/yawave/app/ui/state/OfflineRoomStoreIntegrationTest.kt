@@ -1798,4 +1798,76 @@ class OfflineRoomStoreIntegrationTest {
             hostStore.release()
         }
     }
+
+    @Test
+    fun openTargetSyncInviteNavigatesAndShowsHintWhenOfflineRoomDisabled() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val guestStore = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            audioPlayer = FakeAudioPlayer(),
+            settingsStorage = FakeSettingsStorage(PersistedSettings(offlineRoomEnabled = false)),
+            initialNetworkAvailable = true,
+        )
+        try {
+            guestStore.openTarget("yawave-sync://v1?room=r1&platform=win&mode=LAN_BONJOUR&ip=192.168.1.10&port=8080&token=t1")
+            runCurrent()
+
+            assertEquals(AppRoute.SyncRoom, guestStore.state.value.route)
+            assertEquals(guestStore.strings.offlineRoomDisabledHint, guestStore.state.value.toast)
+            assertFalse(guestStore.syncRoomController.state.value.isActive)
+        } finally {
+            guestStore.release()
+        }
+    }
+
+    @Test
+    fun openTargetSyncInviteNavigatesAndJoinsHostWhenOfflineRoomEnabled() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val hostStore = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(
+                account = AccountInfo(uid = 42L, login = "host"),
+                plus = PlusInfo(hasPlus = true),
+            ),
+            audioPlayer = FakeAudioPlayer(),
+            settingsStorage = FakeSettingsStorage(PersistedSettings(offlineRoomEnabled = true)),
+            initialNetworkAvailable = true,
+        )
+        val guestStore = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(
+                account = AccountInfo(uid = 43L, login = "guest"),
+                plus = PlusInfo(hasPlus = true),
+            ),
+            audioPlayer = FakeAudioPlayer(),
+            settingsStorage = FakeSettingsStorage(PersistedSettings(offlineRoomEnabled = true)),
+            initialNetworkAvailable = true,
+        )
+        try {
+            hostStore.syncRoomController.startHostRoom(preferBleOnly = false)
+            awaitUntil {
+                runCurrent()
+                hostStore.syncRoomController.state.value.let {
+                    it.isActive && it.role == SyncRole.HOST && !it.inviteUri.isNullOrBlank()
+                }
+            }
+            val inviteUri = hostStore.syncRoomController.state.value.inviteUri!!
+            guestStore.openTarget(inviteUri)
+            awaitUntil {
+                runCurrent()
+                guestStore.syncRoomController.state.value.let {
+                    it.isActive && it.role == SyncRole.GUEST && it.connectedPeers >= 1
+                }
+            }
+
+            assertEquals(AppRoute.SyncRoom, guestStore.state.value.route)
+            assertTrue(guestStore.syncRoomController.state.value.isActive)
+        } finally {
+            guestStore.release()
+            hostStore.release()
+        }
+    }
 }
