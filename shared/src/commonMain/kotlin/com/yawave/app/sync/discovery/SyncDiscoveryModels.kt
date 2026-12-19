@@ -42,3 +42,5 @@ fun MdnsServiceInfo.hostCapabilities(): OfflineRoomCapabilities =
     )
 
 expect fun resolveActiveLanIpAddress(): String?
+
+expect suspend fun ensureLocalNetworkPermission(): Boolean

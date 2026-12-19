@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.os.Build
+import com.yawave.app.ui.assets.PlatformAssetStorage
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -75,4 +76,9 @@ object AndroidSyncPermissions {
             }
         }
     }
+}
+
+actual suspend fun ensureLocalNetworkPermission(): Boolean {
+    val context = PlatformAssetStorage.contextOrNull()?.applicationContext ?: return true
+    return AndroidSyncPermissions.ensureLocalNetworkPermission(context)
 }

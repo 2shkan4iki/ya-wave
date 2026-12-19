@@ -98,3 +98,5 @@ fun selectActiveLanInterfaces(): List<Pair<NetworkInterface, Inet4Address>> {
 fun selectActiveLanInterface(): Pair<NetworkInterface, Inet4Address>? = selectActiveLanInterfaces().firstOrNull()
 
 actual fun resolveActiveLanIpAddress(): String? = selectActiveLanInterface()?.second?.hostAddress
+
+actual suspend fun ensureLocalNetworkPermission(): Boolean = true

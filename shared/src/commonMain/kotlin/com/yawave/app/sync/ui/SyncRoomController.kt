@@ -20,6 +20,7 @@ import com.yawave.app.sync.discovery.PlatformMdnsDiscovery
 import com.yawave.app.sync.discovery.ProximityRoomCandidate
 import com.yawave.app.sync.discovery.SYNC_BLE_SERVICE_UUID
 import com.yawave.app.sync.discovery.SyncDiscoveryCoordinator
+import com.yawave.app.sync.discovery.ensureLocalNetworkPermission
 import com.yawave.app.sync.discovery.hostCapabilities
 import com.yawave.app.sync.discovery.txtValue
 import com.yawave.app.sync.engine.IncomingGuestActionRequest
@@ -687,7 +688,13 @@ class SyncRoomController(
             parentScope = controllerScope,
         )
         launchGuestJoin(roomIdHint = invite.roomId) {
-            GuestJoinOutcome.Connected(transport = transport, endpoint = endpoint)
+            if (!ensureLocalNetworkPermission()) {
+                GuestJoinOutcome.Failed(
+                    "Нет разрешения на доступ к локальной сети. Разрешите его в настройках приложения.",
+                )
+            } else {
+                GuestJoinOutcome.Connected(transport = transport, endpoint = endpoint)
+            }
         }
     }
 

@@ -397,10 +397,15 @@ class SyncDiscoveryCoordinator(
         return previewJson.encodeToString(BleRoomPreviewInfo.serializer(), info).encodeToByteArray()
     }
 
-    private fun buildWebSocketJoinOutcome(
+    private suspend fun buildWebSocketJoinOutcome(
         invite: SyncInvitePayload,
         clock: SyncClock,
     ): GuestJoinOutcome {
+        if (!ensureLocalNetworkPermission()) {
+            return GuestJoinOutcome.Failed(
+                "Нет разрешения на доступ к локальной сети. Разрешите его в настройках приложения.",
+            )
+        }
         val hostIp = invite.hostIp?.takeIf { it.isNotBlank() }
             ?: return GuestJoinOutcome.Failed("Sync invite is missing host IP address")
         val port = invite.port?.takeIf { it in 1..65535 }

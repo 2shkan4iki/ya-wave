@@ -101,3 +101,5 @@ actual fun resolveActiveLanIpAddress(): String? = memScoped {
 
     bestIp
 }
+
+actual suspend fun ensureLocalNetworkPermission(): Boolean = true
