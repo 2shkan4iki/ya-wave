@@ -17,6 +17,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.yawave.app.audio.AndroidAudioVisualizerPermission
 import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.network.OfflineDownloadBridge
+import com.yawave.app.sync.discovery.AndroidSyncPermissions
 import com.yawave.app.sync.lifecycle.PlatformSyncSessionKeeper
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import com.yawave.app.ui.state.DeepLinkBus
@@ -29,6 +30,13 @@ class MainActivity : AppCompatActivity() {
 
     private val requestAudioVisualizerPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+
+    private val requestLocalNetworkPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            AndroidSyncPermissions.dispatchLocalNetworkResult(granted)
+        }
+
+    private var localNetworkRequesterHandle: (() -> Unit)? = null
 
     private val requestNotificationsPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -98,6 +106,17 @@ class MainActivity : AppCompatActivity() {
                 requestAudioVisualizerPermission.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
+        val localNetRequester: () -> Unit = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+                checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestLocalNetworkPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            } else {
+                AndroidSyncPermissions.dispatchLocalNetworkResult(true)
+            }
+        }
+        localNetworkRequesterHandle = localNetRequester
+        AndroidSyncPermissions.registerLocalNetworkRequester(localNetRequester)
         PlatformAssetStorage.init(applicationContext)
         val initialSettings = createAppSettingsStorage().load()
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -153,6 +172,8 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         notificationPermissionRequester = null
         AndroidAudioVisualizerPermission.registerRequester(null)
+        localNetworkRequesterHandle?.let { AndroidSyncPermissions.unregisterLocalNetworkRequester(it) }
+        localNetworkRequesterHandle = null
         super.onDestroy()
     }
 

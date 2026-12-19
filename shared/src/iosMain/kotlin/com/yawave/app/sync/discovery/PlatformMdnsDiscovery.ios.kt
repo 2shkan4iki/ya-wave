@@ -25,6 +25,7 @@ import platform.Foundation.NSNetService
 import platform.Foundation.NSNetServiceBrowser
 import platform.Foundation.NSNetServiceBrowserDelegateProtocol
 import platform.Foundation.NSNetServiceDelegateProtocol
+import platform.Foundation.NSNumber
 import platform.Foundation.create
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
@@ -50,14 +51,14 @@ actual class PlatformMdnsDiscovery actual constructor() {
     ) {
         registrationMutex.withLock {
             unregisterServiceInternal()
-            withTimeoutOrNull(PUBLISH_TIMEOUT_MS) {
-                suspendCancellableCoroutine { cont ->
+            val publishResult = withTimeoutOrNull(PUBLISH_TIMEOUT_MS) {
+                suspendCancellableCoroutine<Result<Unit>> { cont ->
                     dispatch_async(dispatch_get_main_queue()) {
                         var resumed = false
-                        fun completeOnce() {
+                        fun completeOnce(result: Result<Unit>) {
                             if (!resumed && cont.isActive) {
                                 resumed = true
-                                cont.resume(Unit)
+                                cont.resume(result)
                             }
                         }
 
@@ -87,8 +88,20 @@ actual class PlatformMdnsDiscovery actual constructor() {
                         }
 
                         val delegate = PublishDelegate(
-                            onPublished = ::completeOnce,
-                            onFailed = ::completeOnce,
+                            onPublished = { completeOnce(Result.success(Unit)) },
+                            onFailed = { errorCode ->
+                                if (publishedService === service) {
+                                    service.stop()
+                                    service.delegate = null
+                                    publishedService = null
+                                    publishDelegate = null
+                                }
+                                completeOnce(
+                                    Result.failure(
+                                        IllegalStateException(formatBonjourError("Не удалось опубликовать комнату в сети", errorCode)),
+                                    ),
+                                )
+                            },
                         )
                         service.delegate = delegate
                         publishedService = service
@@ -107,7 +120,11 @@ actual class PlatformMdnsDiscovery actual constructor() {
                         }
                     }
                 }
+            } ?: run {
+                unregisterServiceInternal()
+                Result.failure(IllegalStateException("Таймаут публикации комнаты в локальной сети"))
             }
+            publishResult.getOrThrow()
         }
     }
 
@@ -137,11 +154,31 @@ actual class PlatformMdnsDiscovery actual constructor() {
     actual fun discoverServices(): Flow<List<MdnsServiceInfo>> = callbackFlow {
         val servicesByName = LinkedHashMap<String, MdnsServiceInfo>()
         val pendingResolves = LinkedHashMap<String, Pair<NSNetService, ResolveDelegate>>()
+        val resolvedHostsByName = LinkedHashMap<String, Pair<String, Int>>()
         var browser: NSNetServiceBrowser? = null
         var browserDelegate: BrowserDelegate? = null
 
         fun emitSnapshot() {
             trySend(servicesByName.values.toList())
+        }
+
+        fun updateFromTxt(service: NSNetService, txtRecords: Map<String, String>): Boolean {
+            val hostPort = resolvedHostsByName[service.name] ?: return false
+            val info = MdnsServiceInfo(
+                serviceName = service.name,
+                host = hostPort.first,
+                port = hostPort.second,
+                txtRecords = txtRecords,
+            )
+            if (info.txtValue("token").isNullOrBlank()) return false
+            servicesByName[service.name] = info
+            emitSnapshot()
+            pendingResolves.remove(service.name)?.let { (oldService, _) ->
+                oldService.stopMonitoring()
+                oldService.stop()
+                oldService.delegate = null
+            }
+            return true
         }
 
         dispatch_async(dispatch_get_main_queue()) {
@@ -150,6 +187,7 @@ actual class PlatformMdnsDiscovery actual constructor() {
                 onFoundService = { netService ->
                     val key = netService.name
                     pendingResolves.remove(key)?.let { (oldService, _) ->
+                        oldService.stopMonitoring()
                         oldService.stop()
                         oldService.delegate = null
                     }
@@ -158,18 +196,31 @@ actual class PlatformMdnsDiscovery actual constructor() {
                             val host = extractIpv4Address(resolved)
                                 ?: resolved.hostName?.trimEnd('.')?.takeIf { it.isNotEmpty() }
                             val port = resolved.port.toInt()
-                            if (host != null && port > 0) {
-                                servicesByName[resolved.name] = MdnsServiceInfo(
-                                    serviceName = resolved.name,
-                                    host = host,
-                                    port = port,
-                                    txtRecords = parseTxtRecords(resolved),
-                                )
-                                emitSnapshot()
+                            if (host != null && port in 1..65535) {
+                                resolvedHostsByName[resolved.name] = host to port
+                                val txt = parseTxtRecords(resolved)
+                                if (!updateFromTxt(resolved, txt)) {
+                                    // Keep monitoring until the TXT record carrying room metadata arrives.
+                                    resolved.startMonitoring()
+                                }
+                            } else {
+                                pendingResolves.remove(resolved.name)?.let { (oldService, _) ->
+                                    oldService.stopMonitoring()
+                                    oldService.stop()
+                                    oldService.delegate = null
+                                }
                             }
                         },
+                        onTxtUpdated = { updated, txtData ->
+                            val txt = parseTxtData(txtData)
+                            updateFromTxt(updated, txt)
+                        },
                         onFailed = { failed ->
-                            pendingResolves.remove(failed.name)
+                            pendingResolves.remove(failed.name)?.let { (oldService, _) ->
+                                oldService.stopMonitoring()
+                                oldService.stop()
+                                oldService.delegate = null
+                            }
                         },
                     )
                     netService.delegate = resolveDelegate
@@ -177,13 +228,22 @@ actual class PlatformMdnsDiscovery actual constructor() {
                     netService.resolveWithTimeout(5.0)
                 },
                 onRemovedService = { netService ->
+                    resolvedHostsByName.remove(netService.name)
                     pendingResolves.remove(netService.name)?.let { (oldService, _) ->
+                        oldService.stopMonitoring()
                         oldService.stop()
                         oldService.delegate = null
                     }
                     if (servicesByName.remove(netService.name) != null) {
                         emitSnapshot()
                     }
+                },
+                onSearchFailed = { errorCode ->
+                    close(
+                        IllegalStateException(
+                            formatBonjourError("Не удалось начать поиск комнат", errorCode),
+                        ),
+                    )
                 },
             )
             activeBrowser.delegate = delegate
@@ -199,7 +259,9 @@ actual class PlatformMdnsDiscovery actual constructor() {
                 browser?.delegate = null
                 browser = null
                 browserDelegate = null
+                resolvedHostsByName.clear()
                 pendingResolves.values.forEach { (service, _) ->
+                    service.stopMonitoring()
                     service.stop()
                     service.delegate = null
                 }
@@ -227,7 +289,7 @@ actual class PlatformMdnsDiscovery actual constructor() {
                     buf,
                     INET_ADDRSTRLEN.toUInt(),
                 )?.toKString()
-                if (!ip.isNullOrBlank() && !ip.startsWith("127.")) {
+                if (!ip.isNullOrBlank() && !ip.startsWith("127.") && !ip.startsWith("169.254.")) {
                     return@memScoped ip
                 }
             }
@@ -237,6 +299,10 @@ actual class PlatformMdnsDiscovery actual constructor() {
 
     private fun parseTxtRecords(service: NSNetService): Map<String, String> {
         val txtData = service.TXTRecordData() ?: return emptyMap()
+        return parseTxtData(txtData)
+    }
+
+    private fun parseTxtData(txtData: NSData): Map<String, String> {
         val dict = NSNetService.dictionaryFromTXTRecordData(txtData)
         val result = LinkedHashMap<String, String>(dict.size)
         for ((k, v) in dict) {
@@ -259,23 +325,29 @@ actual class PlatformMdnsDiscovery actual constructor() {
 
     private class PublishDelegate(
         private val onPublished: () -> Unit,
-        private val onFailed: () -> Unit,
+        private val onFailed: (Long?) -> Unit,
     ) : NSObject(), NSNetServiceDelegateProtocol {
         override fun netServiceDidPublish(sender: NSNetService) {
             onPublished()
         }
 
         override fun netService(sender: NSNetService, didNotPublish: Map<Any?, *>) {
-            onFailed()
+            val errorCode = (didNotPublish[ERROR_CODE_KEY] as? NSNumber)?.longValue
+            onFailed(errorCode)
         }
     }
 
     private class ResolveDelegate(
         private val onResolved: (NSNetService) -> Unit,
+        private val onTxtUpdated: (NSNetService, NSData) -> Unit,
         private val onFailed: (NSNetService) -> Unit,
     ) : NSObject(), NSNetServiceDelegateProtocol {
         override fun netServiceDidResolveAddress(sender: NSNetService) {
             onResolved(sender)
+        }
+
+        override fun netService(sender: NSNetService, didUpdateTXTRecordData: NSData) {
+            onTxtUpdated(sender, didUpdateTXTRecordData)
         }
 
         override fun netService(sender: NSNetService, didNotResolve: Map<Any?, *>) {
@@ -286,6 +358,7 @@ actual class PlatformMdnsDiscovery actual constructor() {
     private class BrowserDelegate(
         private val onFoundService: (NSNetService) -> Unit,
         private val onRemovedService: (NSNetService) -> Unit,
+        private val onSearchFailed: (Long?) -> Unit,
     ) : NSObject(), NSNetServiceBrowserDelegateProtocol {
         @kotlinx.cinterop.ObjCSignatureOverride
         override fun netServiceBrowser(
@@ -304,11 +377,28 @@ actual class PlatformMdnsDiscovery actual constructor() {
         ) {
             onRemovedService(didRemoveService)
         }
+
+        override fun netServiceBrowser(
+            browser: NSNetServiceBrowser,
+            didNotSearch: Map<Any?, *>,
+        ) {
+            val errorCode = (didNotSearch[ERROR_CODE_KEY] as? NSNumber)?.longValue
+            onSearchFailed(errorCode)
+        }
+    }
+
+    private fun formatBonjourError(prefix: String, errorCode: Long?): String = when (errorCode) {
+        POLICY_DENIED_ERROR_CODE ->
+            "Нет разрешения на доступ к локальной сети. Включите его в Настройках → Конфиденциальность → Локальная сеть."
+        null -> prefix
+        else -> "$prefix (код Bonjour: $errorCode)"
     }
 
     private companion object {
         const val SERVICE_TYPE = "_yawave._tcp."
         const val SERVICE_DOMAIN = "local."
         const val PUBLISH_TIMEOUT_MS = 5_000L
+        const val ERROR_CODE_KEY = "NSNetServicesErrorCode"
+        const val POLICY_DENIED_ERROR_CODE = -72008L
     }
 }

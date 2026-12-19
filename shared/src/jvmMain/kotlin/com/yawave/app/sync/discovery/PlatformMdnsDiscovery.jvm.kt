@@ -20,11 +20,15 @@ import kotlinx.coroutines.withContext
 actual class PlatformMdnsDiscovery actual constructor() {
     actual val isSupported: Boolean = true
 
+    private data class RegisteredEntry(
+        val jmdns: JmDNS,
+        val info: ServiceInfo,
+    )
+
     private val registrationMutex = Mutex()
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val closingServiceNames = ConcurrentHashMap.newKeySet<String>()
-    private var registeredJmdns: JmDNS? = null
-    private var registeredInfo: ServiceInfo? = null
+    private val closingServiceTokens = ConcurrentHashMap<String, Any>()
+    private var registeredEntries: List<RegisteredEntry> = emptyList()
 
     actual suspend fun registerService(
         serviceName: String,
@@ -34,24 +38,43 @@ actual class PlatformMdnsDiscovery actual constructor() {
         registrationMutex.withLock {
             withContext(Dispatchers.IO) {
                 unregisterLocked()
-                val lan = selectActiveLanInterface()?.second ?: return@withContext
-                val jmdns = JmDNS.create(lan, lan.hostAddress)
-                val info = ServiceInfo.create(
-                    SERVICE_TYPE,
-                    serviceName,
-                    port,
-                    0,
-                    0,
-                    txtRecords,
-                )
-                try {
-                    jmdns.registerService(info)
-                } catch (t: Throwable) {
-                    runCatching { jmdns.close() }
-                    throw t
+                closingServiceTokens.remove(serviceName)
+                val lanAddresses = selectActiveLanInterfaces().map { it.second }
+                if (lanAddresses.isEmpty()) {
+                    throw IllegalStateException("Не найден активный сетевой интерфейс Wi-Fi/LAN")
                 }
-                registeredJmdns = jmdns
-                registeredInfo = info
+
+                val created = ArrayList<RegisteredEntry>(lanAddresses.size)
+                var firstError: Throwable? = null
+                for (lan in lanAddresses) {
+                    val jmdns = runCatching { JmDNS.create(lan, lan.hostAddress) }.getOrElse { err ->
+                        if (firstError == null) firstError = err
+                        continue
+                    }
+                    val info = ServiceInfo.create(
+                        SERVICE_TYPE,
+                        serviceName,
+                        port,
+                        0,
+                        0,
+                        txtRecords,
+                    )
+                    try {
+                        jmdns.registerService(info)
+                        created += RegisteredEntry(jmdns = jmdns, info = info)
+                    } catch (t: Throwable) {
+                        if (firstError == null) firstError = t
+                        runCatching { jmdns.close() }
+                    }
+                }
+
+                if (created.isEmpty()) {
+                    throw IllegalStateException(
+                        "Не удалось опубликовать комнату в локальной сети",
+                        firstError,
+                    )
+                }
+                registeredEntries = created
             }
         }
     }
@@ -65,103 +88,125 @@ actual class PlatformMdnsDiscovery actual constructor() {
     }
 
     private fun unregisterLocked() {
-        val info = registeredInfo
-        val jmdns = registeredJmdns
-        registeredInfo = null
-        registeredJmdns = null
-        if (jmdns != null) {
-            val serviceName = info?.name
-            if (serviceName != null) {
-                closingServiceNames.add(serviceName)
+        val entries = registeredEntries
+        registeredEntries = emptyList()
+        if (entries.isEmpty()) return
+
+        val tokens = entries.mapNotNull { entry ->
+            entry.info.name?.let { name ->
+                val token = Any()
+                closingServiceTokens[name] = token
+                name to token
             }
-            cleanupScope.launch {
-                try {
-                    if (info != null) {
-                        runCatching { jmdns.unregisterService(info) }
-                    }
-                    runCatching { jmdns.close() }
-                } finally {
-                    if (serviceName != null) {
-                        closingServiceNames.remove(serviceName)
-                    }
+        }
+        cleanupScope.launch {
+            try {
+                for (entry in entries) {
+                    runCatching { entry.jmdns.unregisterService(entry.info) }
+                    runCatching { entry.jmdns.close() }
+                }
+            } finally {
+                for ((name, token) in tokens) {
+                    closingServiceTokens.remove(name, token)
                 }
             }
         }
     }
 
     actual fun discoverServices(): Flow<List<MdnsServiceInfo>> = callbackFlow {
-        val lan = selectActiveLanInterface()?.second
-        if (lan == null) {
-            trySend(emptyList())
-            awaitClose { }
+        val lanAddresses = selectActiveLanInterfaces().map { it.second }
+        if (lanAddresses.isEmpty()) {
+            close(IllegalStateException("Не найден активный сетевой интерфейс Wi-Fi/LAN"))
             return@callbackFlow
         }
 
-        val jmdns = runCatching { JmDNS.create(lan, lan.hostAddress) }.getOrNull()
-        if (jmdns == null) {
-            trySend(emptyList())
-            awaitClose { }
+        val instances = ArrayList<JmDNS>(lanAddresses.size)
+        var firstError: Throwable? = null
+        for (lan in lanAddresses) {
+            val jmdns = runCatching { JmDNS.create(lan, lan.hostAddress) }.getOrElse { err ->
+                if (firstError == null) firstError = err
+                null
+            } ?: continue
+            instances += jmdns
+        }
+        if (instances.isEmpty()) {
+            close(IllegalStateException("Не удалось запустить поиск в локальной сети", firstError))
             return@callbackFlow
         }
 
         val lock = Any()
-        val servicesByKey = LinkedHashMap<String, MdnsServiceInfo>()
+        val servicesByNameAndIface = LinkedHashMap<String, LinkedHashMap<Int, MdnsServiceInfo>>()
+        val listeners = ArrayList<Pair<JmDNS, ServiceListener>>(instances.size)
 
-        val listener = object : ServiceListener {
-            override fun serviceAdded(event: ServiceEvent) {
-                if (closingServiceNames.contains(event.name)) return
-                jmdns.requestServiceInfo(event.type, event.name, true)
-            }
+        fun buildSnapshotLocked(): List<MdnsServiceInfo> =
+            servicesByNameAndIface.values.mapNotNull { perIface -> perIface.values.firstOrNull() }
 
-            override fun serviceRemoved(event: ServiceEvent) {
-                val key = event.name
-                val snapshot = synchronized(lock) {
-                    if (servicesByKey.remove(key) != null) {
-                        servicesByKey.values.toList()
-                    } else {
-                        null
-                    }
+        instances.forEachIndexed { ifaceIndex, jmdns ->
+            val listener = object : ServiceListener {
+                override fun serviceAdded(event: ServiceEvent) {
+                    if (closingServiceTokens.containsKey(event.name)) return
+                    jmdns.requestServiceInfo(event.type, event.name, true)
                 }
-                if (snapshot != null) {
-                    trySend(snapshot)
-                }
-            }
 
-            override fun serviceResolved(event: ServiceEvent) {
-                val info = event.info ?: return
-                if (closingServiceNames.contains(info.name)) return
-                val host = extractIpv4Host(info) ?: return
-                val parsed = MdnsServiceInfo(
-                    serviceName = info.name,
-                    host = host,
-                    port = info.port,
-                    txtRecords = extractTxtRecords(info),
-                )
-                val snapshot = synchronized(lock) {
-                    if (closingServiceNames.contains(info.name)) {
-                        if (servicesByKey.remove(info.name) != null) {
-                            servicesByKey.values.toList()
+                override fun serviceRemoved(event: ServiceEvent) {
+                    val key = event.name
+                    val snapshot = synchronized(lock) {
+                        val perIface = servicesByNameAndIface[key] ?: return@synchronized null
+                        if (perIface.remove(ifaceIndex) != null) {
+                            if (perIface.isEmpty()) {
+                                servicesByNameAndIface.remove(key)
+                            }
+                            buildSnapshotLocked()
                         } else {
                             null
                         }
-                    } else {
-                        servicesByKey[info.name] = parsed
-                        servicesByKey.values.toList()
+                    }
+                    if (snapshot != null) {
+                        trySend(snapshot)
                     }
                 }
-                if (snapshot != null) {
-                    trySend(snapshot)
+
+                override fun serviceResolved(event: ServiceEvent) {
+                    val info = event.info ?: return
+                    if (closingServiceTokens.containsKey(info.name)) return
+                    if (info.port !in 1..65535) return
+                    val host = extractIpv4Host(info) ?: return
+                    val parsed = MdnsServiceInfo(
+                        serviceName = info.name,
+                        host = host,
+                        port = info.port,
+                        txtRecords = extractTxtRecords(info),
+                    )
+                    // JmDNS can emit an initial serviceResolved before TXT records arrive.
+                    if (parsed.txtValue("token").isNullOrBlank()) return
+                    val snapshot = synchronized(lock) {
+                        if (closingServiceTokens.containsKey(info.name)) {
+                            val removed = servicesByNameAndIface.remove(info.name) != null
+                            if (removed) buildSnapshotLocked() else null
+                        } else {
+                            val perIface = servicesByNameAndIface.getOrPut(info.name) { LinkedHashMap() }
+                            perIface[ifaceIndex] = parsed
+                            buildSnapshotLocked()
+                        }
+                    }
+                    if (snapshot != null) {
+                        trySend(snapshot)
+                    }
                 }
             }
+            jmdns.addServiceListener(SERVICE_TYPE, listener)
+            listeners += jmdns to listener
         }
-
-        jmdns.addServiceListener(SERVICE_TYPE, listener)
         trySend(emptyList())
 
         awaitClose {
-            runCatching { jmdns.removeServiceListener(SERVICE_TYPE, listener) }
+            for ((jmdns, listener) in listeners) {
+                runCatching { jmdns.removeServiceListener(SERVICE_TYPE, listener) }
+            }
             cleanupScope.launch {
-                runCatching { jmdns.close() }
+                for (jmdns in instances) {
+                    runCatching { jmdns.close() }
+                }
             }
         }
     }.flowOn(Dispatchers.IO)

@@ -54,6 +54,7 @@ import com.yawave.app.sync.discovery.HotspotFallbackReason
 import com.yawave.app.sync.discovery.MdnsServiceInfo
 import com.yawave.app.sync.discovery.QrCodeEncoder
 import com.yawave.app.sync.discovery.hostCapabilities
+import com.yawave.app.sync.discovery.txtValue
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
 import com.yawave.app.sync.protocol.OfflineRoomFeature
@@ -416,8 +417,8 @@ internal fun OfflineRoomJoinOverlayContent(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 syncState.nearbyHosts.forEach { service ->
-                    val platform = service.txtRecords["platform"]?.takeIf { it.isNotBlank() }
-                    val roomName = service.txtRecords["roomId"]?.takeIf { it.isNotBlank() } ?: service.serviceName
+                    val platform = service.txtValue("platform")?.takeIf { it.isNotBlank() }
+                    val roomName = service.txtValue("roomId")?.takeIf { it.isNotBlank() } ?: service.serviceName
                     val hostCaps = service.hostCapabilities()
                     val compat = OfflineRoomNegotiator.evaluatePair(OfflineRoomVersion.LOCAL_CAPABILITIES, hostCaps)
                     Row(

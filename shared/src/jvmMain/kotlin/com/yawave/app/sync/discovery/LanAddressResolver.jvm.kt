@@ -35,6 +35,14 @@ private val EXCLUDED_DISPLAY_KEYWORDS = listOf(
     "zerotier",
     "wintun",
     "tap-windows",
+    "vethernet",
+    "wsl",
+    "radmin",
+    "hamachi",
+    "npcap",
+    "bluetooth",
+    "teredo",
+    "isatap",
 )
 
 private val PREFERRED_LAN_PREFIXES = listOf(
@@ -51,8 +59,8 @@ private data class LanCandidate(
     val score: Int,
 )
 
-fun selectActiveLanInterface(): Pair<NetworkInterface, Inet4Address>? {
-    val interfaces = runCatching { NetworkInterface.getNetworkInterfaces() }.getOrNull() ?: return null
+fun selectActiveLanInterfaces(): List<Pair<NetworkInterface, Inet4Address>> {
+    val interfaces = runCatching { NetworkInterface.getNetworkInterfaces() }.getOrNull() ?: return emptyList()
     val candidates = ArrayList<LanCandidate>()
 
     while (interfaces.hasMoreElements()) {
@@ -81,8 +89,12 @@ fun selectActiveLanInterface(): Pair<NetworkInterface, Inet4Address>? {
         }
     }
 
-    val best = candidates.maxByOrNull { it.score } ?: return null
-    return best.networkInterface to best.address
+    return candidates
+        .sortedByDescending { it.score }
+        .distinctBy { it.address.hostAddress }
+        .map { it.networkInterface to it.address }
 }
+
+fun selectActiveLanInterface(): Pair<NetworkInterface, Inet4Address>? = selectActiveLanInterfaces().firstOrNull()
 
 actual fun resolveActiveLanIpAddress(): String? = selectActiveLanInterface()?.second?.hostAddress

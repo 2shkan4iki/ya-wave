@@ -31,11 +31,14 @@ data class MdnsServiceInfo(
     val txtRecords: Map<String, String> = emptyMap(),
 )
 
+fun MdnsServiceInfo.txtValue(key: String): String? =
+    txtRecords[key] ?: txtRecords.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
+
 fun MdnsServiceInfo.hostCapabilities(): OfflineRoomCapabilities =
     OfflineRoomVersion.resolvePeerCapabilities(
-        roomVersion = txtRecords["ver"]?.toIntOrNull(),
-        minCompatibleVersion = txtRecords["minVer"]?.toIntOrNull(),
-        compatibilityTag = txtRecords["compat"],
+        roomVersion = txtValue("ver")?.toIntOrNull(),
+        minCompatibleVersion = txtValue("minVer")?.toIntOrNull(),
+        compatibilityTag = txtValue("compat"),
     )
 
 expect fun resolveActiveLanIpAddress(): String?

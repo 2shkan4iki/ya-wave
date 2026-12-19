@@ -21,6 +21,7 @@ import com.yawave.app.sync.discovery.ProximityRoomCandidate
 import com.yawave.app.sync.discovery.SYNC_BLE_SERVICE_UUID
 import com.yawave.app.sync.discovery.SyncDiscoveryCoordinator
 import com.yawave.app.sync.discovery.hostCapabilities
+import com.yawave.app.sync.discovery.txtValue
 import com.yawave.app.sync.engine.IncomingGuestActionRequest
 import com.yawave.app.sync.engine.ResolvedSyncTrack
 import com.yawave.app.sync.engine.RoomQueueState
@@ -479,15 +480,24 @@ class SyncRoomController(
                         if (sessionGeneration.load() != myGen || released) return@withLock
 
                         val endpointLabel = session.endpoint?.let { "${it.hostIp}:${it.port}" }
+                        val mdnsWarning = if (
+                            session.invite.transportMode == InviteTransportMode.LAN_BONJOUR &&
+                            !session.mdnsRegistered &&
+                            !session.mdnsError.isNullOrBlank()
+                        ) {
+                            " (автопоиск недоступен: ${session.mdnsError})"
+                        } else {
+                            ""
+                        }
                         val statusMsg = when {
                             session.invite.transportMode == InviteTransportMode.BLE_ONLY ->
                                 "Комната открыта по Bluetooth LE"
                             session.usedFallbackToLan ->
-                                "Точка доступа недоступна, используется локальная сеть Wi-Fi"
+                                "Точка доступа недоступна, используется локальная сеть Wi-Fi$mdnsWarning"
                             session.hotspotInfo != null ->
                                 "Точка доступа создана: ${session.hotspotInfo.ssid}"
                             else ->
-                                "Комната открыта в локальной сети Wi-Fi"
+                                "Комната открыта в локальной сети Wi-Fi$mdnsWarning"
                         }
                         _state.update {
                             it.copy(
@@ -567,7 +577,7 @@ class SyncRoomController(
             return
         }
 
-        _state.update { it.copy(isDiscoveringHosts = true) }
+        _state.update { it.copy(isDiscoveringHosts = true, errorMessage = null) }
         discoveryJob = controllerScope.launch {
             discoveryCoordinator.observeNearbyHosts()
                 .catch { err ->
@@ -593,7 +603,7 @@ class SyncRoomController(
 
     fun joinNearbyHost(service: MdnsServiceInfo) {
         if (!featureEnabled || released) return
-        val token = service.txtRecords["token"].orEmpty()
+        val token = service.txtValue("token").orEmpty()
         if (token.isBlank()) {
             _state.update {
                 it.copy(errorMessage = "У найденного устройства отсутствует токен комнаты")
@@ -604,8 +614,8 @@ class SyncRoomController(
         if (!checkPreJoinCompatibility(hostCaps)) return
         val invite = SyncInvitePayload(
             protocolVersion = hostCaps.roomVersion,
-            roomId = service.txtRecords["roomId"]?.takeIf { it.isNotBlank() } ?: service.serviceName,
-            hostPlatform = service.txtRecords["platform"]?.takeIf { it.isNotBlank() } ?: "unknown",
+            roomId = service.txtValue("roomId")?.takeIf { it.isNotBlank() } ?: service.serviceName,
+            hostPlatform = service.txtValue("platform")?.takeIf { it.isNotBlank() } ?: "unknown",
             transportMode = InviteTransportMode.LAN_BONJOUR,
             hostIp = service.host,
             port = service.port,

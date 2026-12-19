@@ -28,6 +28,8 @@ data class HostSessionInfo(
     val endpoint: HostServerEndpoint?,
     val hotspotInfo: LocalHotspotInfo?,
     val usedFallbackToLan: Boolean,
+    val mdnsRegistered: Boolean = false,
+    val mdnsError: String? = null,
 )
 
 sealed interface GuestJoinOutcome {
@@ -182,6 +184,8 @@ class SyncDiscoveryCoordinator(
             InviteTransportMode.LAN_BONJOUR
         }
 
+        var mdnsRegistered = false
+        var mdnsError: String? = null
         if (mdnsDiscovery.isSupported) {
             val txtRecords = mapOf(
                 "roomId" to roomId,
@@ -201,6 +205,11 @@ class SyncDiscoveryCoordinator(
             }
             if (mdnsResult.isSuccess) {
                 registeredMdns = true
+                mdnsRegistered = true
+            } else {
+                mdnsError = mdnsResult.exceptionOrNull()?.message
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Ошибка публикации mDNS"
             }
         }
 
@@ -255,6 +264,8 @@ class SyncDiscoveryCoordinator(
                 endpoint = endpoint,
                 hotspotInfo = hotspotInfo,
                 usedFallbackToLan = usedFallbackToLan,
+                mdnsRegistered = mdnsRegistered,
+                mdnsError = mdnsError,
             ),
         )
     }
