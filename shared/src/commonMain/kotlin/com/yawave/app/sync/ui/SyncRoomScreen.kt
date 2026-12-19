@@ -53,9 +53,16 @@ import com.yawave.app.getPlatform
 import com.yawave.app.sync.discovery.HotspotFallbackReason
 import com.yawave.app.sync.discovery.MdnsServiceInfo
 import com.yawave.app.sync.discovery.QrCodeEncoder
+import com.yawave.app.sync.discovery.hostCapabilities
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
+import com.yawave.app.sync.protocol.OfflineRoomFeature
+import com.yawave.app.sync.protocol.OfflineRoomNegotiator
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
+import com.yawave.app.sync.protocol.OfflineRoomVersion
+import com.yawave.app.sync.protocol.RoomCompatibilityStatus
+import com.yawave.app.sync.protocol.RoomIncompatibilityReason
+import com.yawave.app.sync.protocol.RoomNegotiatedCompatibility
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.sync.transport.TransportKind
 import com.yawave.app.ui.assets.YaIconId
@@ -64,6 +71,7 @@ import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaTextField
+import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
@@ -196,15 +204,22 @@ internal fun SyncRoomControlsContent(
     )
     val clipboard = LocalClipboardManager.current
 
+    val compat = syncState.compatibility
+    val compatibilityError = if (!compat.isCompatible && compat.incompatibilityReason != null) {
+        formatIncompatibilityMessage(compat, strings)
+    } else {
+        null
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        syncState.errorMessage?.let { error ->
+        (compatibilityError ?: syncState.errorMessage)?.let { error ->
             SyncBannerCard(
                 text = error,
                 accentColor = colors.messageColorErrorTextEnabled,
-                onDismiss = controller::clearError,
+                onDismiss = if (compatibilityError == null) controller::clearError else null,
             )
         }
 
@@ -313,6 +328,7 @@ internal fun OfflineRoomJoinOverlayContent(
 ) {
     val controller = store.syncRoomController
     val syncState by controller.state.collectAsState()
+    val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     var inviteInput by rememberSaveable { mutableStateOf("") }
     var endpointInput by rememberSaveable { mutableStateOf("") }
@@ -395,6 +411,8 @@ internal fun OfflineRoomJoinOverlayContent(
                 syncState.nearbyHosts.forEach { service ->
                     val platform = service.txtRecords["platform"]?.takeIf { it.isNotBlank() }
                     val roomName = service.txtRecords["roomId"]?.takeIf { it.isNotBlank() } ?: service.serviceName
+                    val hostCaps = service.hostCapabilities()
+                    val compat = OfflineRoomNegotiator.evaluatePair(OfflineRoomVersion.LOCAL_CAPABILITIES, hostCaps)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -409,7 +427,10 @@ internal fun OfflineRoomJoinOverlayContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
                                 text = roomName,
                                 color = colors.controlsColorPrimaryTextEnabledVariant,
@@ -422,16 +443,33 @@ internal fun OfflineRoomJoinOverlayContent(
                                 text = buildString {
                                     append("${service.host}:${service.port}")
                                     if (platform != null) append(" · $platform")
+                                    append(" · v${hostCaps.roomVersion} · ${hostCaps.compatibilityTag}")
                                 },
                                 color = colors.controlsColorPrimaryTextEnabled,
                                 fontSize = 12.sp,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (!compat.isCompatible) {
+                                Text(
+                                    text = "${strings.offlineRoomCompatibilityIncompatible}: ${formatIncompatibilityMessage(compat, strings)}",
+                                    color = colors.messageColorErrorTextEnabled,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                )
+                            } else if (compat.isDowngraded) {
+                                Text(
+                                    text = "${strings.offlineRoomCompatibilityLimitedMode} (v${compat.effectiveVersion})",
+                                    color = colors.controlsColorPrimaryDefaultEnabled,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                )
+                            }
                         }
                         YaPillButton(
                             text = "Войти",
                             primary = true,
+                            enabled = compat.isCompatible,
                             height = 34.dp,
                             onClick = { controller.joinNearbyHost(service) },
                         )
@@ -698,7 +736,13 @@ private fun ActiveStatusCard(
     state: SyncRoomUiState,
     hostProximityHint: String? = null,
 ) {
+    val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
+    val compat = state.compatibility
+    val restrictedLabels = compat.restrictedFeatures
+        .sortedBy { it.ordinal }
+        .map { formatFeatureLabel(it, strings) }
+
     SyncCardContainer {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -722,11 +766,53 @@ private fun ActiveStatusCard(
         StatusMetricRow("Комната", state.roomId ?: "—")
         StatusMetricRow("Транспорт", transportLabel(state.transportKind))
         StatusMetricRow("Подключено устройств", state.connectedPeers.toString())
+        StatusMetricRow(
+            strings.offlineRoomVersionLabel,
+            "v${OfflineRoomVersion.VERSION_NAME} · ${compat.localCompatibilityTag}",
+        )
+        if (compat.status == RoomCompatibilityStatus.FULL_MATCH) {
+            StatusMetricRow(
+                strings.offlineRoomCompatibilityTagLabel,
+                "${strings.offlineRoomCompatibilityFull} · v${compat.effectiveVersion}",
+            )
+        } else if (!compat.isCompatible) {
+            StatusMetricRow(
+                strings.offlineRoomCompatibilityTagLabel,
+                strings.offlineRoomCompatibilityIncompatible,
+            )
+        }
         state.hostEndpointLabel?.let { endpoint ->
             StatusMetricRow("Адрес хоста", endpoint)
         }
         state.currentTrackTitle?.let { title ->
             StatusMetricRow("Текущий трек", title)
+        }
+        if (compat.isDowngraded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.12f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "${strings.offlineRoomCompatibilityLimitedMode} · v${compat.effectiveVersion}",
+                    color = colors.controlsColorPrimaryDefaultEnabled,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = if (restrictedLabels.isNotEmpty()) {
+                        "${strings.offlineRoomRestrictedFeaturesLabel}: ${restrictedLabels.joinToString(", ")}"
+                    } else {
+                        strings.offlineRoomDowngradedNotice
+                    },
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            }
         }
         if (!hostProximityHint.isNullOrBlank()) {
             Text(
@@ -1134,6 +1220,28 @@ private fun formatRate(rate: Float): String {
     val frac = kotlin.math.abs(hundredths % 100)
     val fracStr = if (frac < 10) "0$frac" else frac.toString()
     return "$whole.$fracStr×"
+}
+
+internal fun formatFeatureLabel(
+    feature: OfflineRoomFeature,
+    strings: AppStrings,
+): String = when (feature) {
+    OfflineRoomFeature.CORE_PLAYBACK -> strings.offlineRoomFeatureCorePlayback
+    OfflineRoomFeature.QUEUE_SYNC -> strings.offlineRoomFeatureQueueSync
+    OfflineRoomFeature.SCHEDULED_TRANSITIONS -> strings.offlineRoomFeatureTransitions
+    OfflineRoomFeature.GUEST_ACTIONS -> strings.offlineRoomFeatureGuestActions
+    OfflineRoomFeature.ONLINE_STREAM_SYNC -> strings.offlineRoomFeatureOnlineSync
+    OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC -> strings.offlineRoomFeatureDjSync
+}
+
+internal fun formatIncompatibilityMessage(
+    compat: RoomNegotiatedCompatibility,
+    strings: AppStrings,
+): String = when (compat.incompatibilityReason) {
+    RoomIncompatibilityReason.LOCAL_TOO_OLD -> strings.offlineRoomIncompatibleLocalTooOld
+    RoomIncompatibilityReason.REMOTE_TOO_OLD -> strings.offlineRoomIncompatibleRemoteTooOld
+    RoomIncompatibilityReason.MISSING_CORE_FEATURE -> strings.offlineRoomIncompatibleMissingCore
+    null -> strings.offlineRoomCompatibilityIncompatible
 }
 
 private fun parseHostPort(raw: String): Pair<String, Int>? {

@@ -13,7 +13,9 @@ import com.yawave.app.sync.discovery.BleDiscoveredPeer
 import com.yawave.app.sync.discovery.BleLinkAdapter
 import com.yawave.app.sync.discovery.BlePacket
 import com.yawave.app.sync.discovery.BleProximityBeacon
+import com.yawave.app.sync.discovery.BleRoomPreviewInfo
 import com.yawave.app.sync.discovery.HotspotFallbackReason
+import com.yawave.app.sync.discovery.MdnsServiceInfo
 import com.yawave.app.sync.discovery.PlatformHotspotController
 import com.yawave.app.sync.discovery.PlatformMdnsDiscovery
 import com.yawave.app.sync.discovery.SyncDiscoveryCoordinator
@@ -29,6 +31,11 @@ import com.yawave.app.sync.protocol.GuestPermissionMode
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.GuestRequestedTrack
 import com.yawave.app.sync.protocol.InviteTransportMode
+import com.yawave.app.sync.protocol.OfflineRoomCapabilities
+import com.yawave.app.sync.protocol.OfflineRoomFeature
+import com.yawave.app.sync.protocol.OfflineRoomVersion
+import com.yawave.app.sync.protocol.RoomCompatibilityStatus
+import com.yawave.app.sync.protocol.RoomIncompatibilityReason
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.protocol.TrackReadySource
@@ -67,6 +74,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SyncRoomControllerTest {
@@ -1262,5 +1270,226 @@ class SyncRoomControllerTest {
             hostController.release()
             guestController.release()
         }
+    }
+
+    @Test
+    fun preJoinRejectsIncompatibleInviteUriMdnsAndBleProximityCandidateBeforeConnecting() = runTest {
+        val clock = SchedulerClock(testScheduler)
+        var connectCalls = 0
+        val scanFlow = MutableSharedFlow<BleDiscoveredPeer>(extraBufferCapacity = 8)
+        val previewJson = Json.encodeToString(
+            BleRoomPreviewInfo.serializer(),
+            BleRoomPreviewInfo(
+                roomCode = "R4ROOM",
+                hostName = "Host v4",
+                inviteUri = null,
+                needsWifi = false,
+                roomVersion = 4,
+                minCompatibleVersion = 3,
+                compatibilityTag = "or4-compat3",
+            ),
+        ).encodeToByteArray()
+
+        val trackingBle = object : BleLinkAdapter {
+            override val isSupported: Boolean = true
+            override val incomingGattPackets: Flow<BlePacket> = emptyFlow()
+            override val connectedPeerCount: StateFlow<Int> = MutableStateFlow(0)
+            override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit> =
+                Result.success(Unit)
+            override suspend fun stopAdvertising() = Unit
+            override fun scanPeers(serviceUuid: String): Flow<BleDiscoveredPeer> = scanFlow.asSharedFlow()
+            override suspend fun readRoomPreviewInfo(peerId: String, serviceUuid: String): ByteArray = previewJson
+            override suspend fun connectAsCentral(serviceUuid: String): Result<ByteArray?> {
+                connectCalls++
+                return Result.failure(AssertionError("connectAsCentral must not be called for incompatible rooms"))
+            }
+            override suspend fun sendGattPacket(bytes: ByteArray, targetPeerId: String?) = Unit
+            override suspend fun close() = Unit
+        }
+
+        val controller = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "u-precheck" },
+            clock = clock,
+            bleLink = trackingBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+
+        // 1) Incompatible invite URI (v=4, minv=3, compat=or4-compat3)
+        controller.joinByInviteUri(
+            "yawave-sync://v1?v=4&minv=3&compat=or4-compat3&room=room-v4&platform=android&mode=BLE_ONLY&token=tok",
+        )
+        runCurrent()
+        assertFalse(controller.state.value.isActive)
+        assertEquals(SyncSessionPhase.ERROR, controller.state.value.phase)
+        assertEquals(RoomCompatibilityStatus.INCOMPATIBLE, controller.state.value.compatibility.status)
+        assertEquals(RoomIncompatibilityReason.LOCAL_TOO_OLD, controller.state.value.compatibility.incompatibilityReason)
+        assertEquals(4, controller.state.value.compatibility.incompatiblePeerVersion)
+        assertEquals(3, controller.state.value.compatibility.incompatiblePeerMinVersion)
+        assertNotNull(controller.state.value.errorMessage)
+        assertNull(controller.state.value.statusMessage)
+        assertEquals(0, connectCalls)
+
+        // 2) Incompatible mDNS service (ver=4, minVer=3, compat=or4-compat3)
+        controller.clearError()
+        controller.joinNearbyHost(
+            MdnsServiceInfo(
+                serviceName = "YaWave-v4",
+                host = "192.168.1.44",
+                port = 8080,
+                txtRecords = mapOf(
+                    "roomId" to "room-mdns-v4",
+                    "platform" to "android",
+                    "token" to "tok-mdns",
+                    "ver" to "4",
+                    "minVer" to "3",
+                    "compat" to "or4-compat3",
+                ),
+            ),
+        )
+        runCurrent()
+        assertFalse(controller.state.value.isActive)
+        assertEquals(SyncSessionPhase.ERROR, controller.state.value.phase)
+        assertEquals(RoomCompatibilityStatus.INCOMPATIBLE, controller.state.value.compatibility.status)
+        assertEquals(RoomIncompatibilityReason.LOCAL_TOO_OLD, controller.state.value.compatibility.incompatibilityReason)
+        assertNotNull(controller.state.value.errorMessage)
+        assertNull(controller.state.value.statusMessage)
+
+        // 3) Incompatible BLE proximity candidate
+        controller.setAppForeground(true)
+        runCurrent()
+        val beaconBytes = BleProximityBeacon(protocolVersion = 4, roomCode = "R4ROOM", flags = 0).encodeToBytes()
+        repeat(3) { idx ->
+            scanFlow.emit(
+                BleDiscoveredPeer(
+                    peerId = "peer-v4",
+                    name = "YW1:R4ROOM:0",
+                    handshakePayload = null,
+                    rssiDbm = -45,
+                    serviceData = beaconBytes,
+                ),
+            )
+            if (idx < 2) advanceTimeBy(300L)
+            runCurrent()
+        }
+        val candidate = assertNotNull(controller.proximityCandidate.value)
+        assertEquals(4, candidate.roomVersion)
+        assertEquals(3, candidate.minCompatibleVersion)
+
+        controller.acceptProximityCandidate()
+        runCurrent()
+        assertFalse(controller.state.value.isActive)
+        assertEquals(SyncSessionPhase.ERROR, controller.state.value.phase)
+        assertEquals(RoomCompatibilityStatus.INCOMPATIBLE, controller.state.value.compatibility.status)
+        assertEquals(RoomIncompatibilityReason.LOCAL_TOO_OLD, controller.state.value.compatibility.incompatibilityReason)
+        assertEquals(0, connectCalls)
+
+        // 4) Remote too old check via mDNS on a v3 client requiring minVer=2
+        val v3Controller = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "u-v3" },
+            clock = clock,
+            bleLink = trackingBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            localCapabilities = OfflineRoomCapabilities(
+                roomVersion = 3,
+                minCompatibleVersion = 2,
+                compatibilityTag = "or3-compat2",
+            ),
+        )
+        v3Controller.joinNearbyHost(
+            MdnsServiceInfo(
+                serviceName = "YaWave-v1",
+                host = "192.168.1.10",
+                port = 8080,
+                txtRecords = mapOf(
+                    "roomId" to "room-v1",
+                    "platform" to "android",
+                    "token" to "tok-v1",
+                    "ver" to "1",
+                    "minVer" to "1",
+                    "compat" to "or1-compat1",
+                ),
+            ),
+        )
+        runCurrent()
+        assertFalse(v3Controller.state.value.isActive)
+        assertEquals(SyncSessionPhase.ERROR, v3Controller.state.value.phase)
+        assertEquals(RoomCompatibilityStatus.INCOMPATIBLE, v3Controller.state.value.compatibility.status)
+        assertEquals(RoomIncompatibilityReason.REMOTE_TOO_OLD, v3Controller.state.value.compatibility.incompatibilityReason)
+
+        v3Controller.release()
+        controller.release()
+    }
+
+    @Test
+    fun requestGuestActionReturnsUnsupportedByRoomVersionWhenGuestActionsRestricted() = runTest {
+        val blePair = InMemoryBlePair()
+        val clock = SchedulerClock(testScheduler)
+        val hostController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-no-guest-act" },
+            clock = clock,
+            bleLink = blePair.hostBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            initialGuestPermissions = GuestPlaybackPermissions(
+                pausePlay = GuestPermissionMode.ALLOW,
+                seek = GuestPermissionMode.ALLOW,
+                skip = GuestPermissionMode.ALLOW,
+                queue = GuestPermissionMode.ALLOW,
+            ),
+            localCapabilities = OfflineRoomCapabilities(
+                supportedFeatures = OfflineRoomVersion.LOCAL_SUPPORTED_FEATURES - OfflineRoomFeature.GUEST_ACTIONS,
+            ),
+        )
+        val guestController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "guest-v2" },
+            clock = clock,
+            bleLink = blePair.guestBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+
+        val approvedOnHost = mutableListOf<HostApprovedGuestAction>()
+        val hostJob = backgroundScope.launch { hostController.hostApprovedActions.collect { approvedOnHost += it } }
+
+        hostController.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        guestController.joinByInviteUri(hostController.state.value.inviteUri!!)
+        runCurrent()
+
+        assertTrue(guestController.state.value.isActive)
+        assertEquals(SyncRole.GUEST, guestController.state.value.role)
+        val guestCompat = guestController.state.value.compatibility
+        assertEquals(RoomCompatibilityStatus.COMPATIBILITY_MODE, guestCompat.status)
+        assertEquals(OfflineRoomVersion.CURRENT_VERSION, guestCompat.effectiveVersion)
+        assertFalse(guestCompat.supports(OfflineRoomFeature.GUEST_ACTIONS))
+        assertTrue(OfflineRoomFeature.GUEST_ACTIONS in guestCompat.restrictedFeatures)
+
+        val submitResult = guestController.requestGuestAction(GuestActionKind.PLAY)
+        assertEquals(GuestRequestSubmitResult.UNSUPPORTED_BY_ROOM_VERSION, submitResult)
+        runCurrent()
+        assertTrue(hostController.pendingHostRequests.value.isEmpty())
+        assertTrue(approvedOnHost.isEmpty())
+
+        guestController.leaveRoom()
+        runCurrent()
+        assertEquals(RoomCompatibilityStatus.STANDALONE, guestController.state.value.compatibility.status)
+
+        hostJob.cancel()
+        hostController.release()
+        guestController.release()
     }
 }

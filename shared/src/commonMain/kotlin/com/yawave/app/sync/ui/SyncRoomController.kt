@@ -20,6 +20,7 @@ import com.yawave.app.sync.discovery.PlatformMdnsDiscovery
 import com.yawave.app.sync.discovery.ProximityRoomCandidate
 import com.yawave.app.sync.discovery.SYNC_BLE_SERVICE_UUID
 import com.yawave.app.sync.discovery.SyncDiscoveryCoordinator
+import com.yawave.app.sync.discovery.hostCapabilities
 import com.yawave.app.sync.engine.IncomingGuestActionRequest
 import com.yawave.app.sync.engine.ResolvedSyncTrack
 import com.yawave.app.sync.engine.RoomQueueState
@@ -45,6 +46,12 @@ import com.yawave.app.sync.protocol.GuestPermissionMode
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.GuestRequestedTrack
 import com.yawave.app.sync.protocol.InviteTransportMode
+import com.yawave.app.sync.protocol.OfflineRoomCapabilities
+import com.yawave.app.sync.protocol.OfflineRoomFeature
+import com.yawave.app.sync.protocol.OfflineRoomNegotiator
+import com.yawave.app.sync.protocol.OfflineRoomVersion
+import com.yawave.app.sync.protocol.RoomIncompatibilityReason
+import com.yawave.app.sync.protocol.RoomNegotiatedCompatibility
 import com.yawave.app.sync.protocol.SyncEqPresetType
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.protocol.SyncRoomDjSettings
@@ -103,6 +110,7 @@ enum class GuestRequestSubmitResult {
     SENT_FOR_APPROVAL,
     SENT_ALLOWED,
     BLOCKED_BY_POLICY,
+    UNSUPPORTED_BY_ROOM_VERSION,
     THROTTLED,
     NOT_GUEST,
 }
@@ -138,6 +146,7 @@ class SyncRoomController(
     private val onlineStreamResolver: (suspend (trackId: String) -> ResolvedSyncTrack?)? = null,
     initialDjSettings: SyncRoomDjSettings = SyncRoomDjSettings(),
     private val transferHttpClient: HttpClient? = null,
+    private val localCapabilities: OfflineRoomCapabilities = OfflineRoomVersion.LOCAL_CAPABILITIES,
 ) {
     private val controllerScope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]),
@@ -172,6 +181,7 @@ class SyncRoomController(
             canUseBle = bleLink.isSupported,
             featureEnabled = initialFeatureEnabled,
             effectiveGuestPermissions = initialGuestPermissions,
+            compatibility = OfflineRoomNegotiator.evaluateRoom(localCapabilities, emptyList()),
         ),
     )
     val state: StateFlow<SyncRoomUiState> = _state.asStateFlow()
@@ -230,6 +240,7 @@ class SyncRoomController(
     private var guestPermissionsJob: Job? = null
     private var roomDjSettingsJob: Job? = null
     private var allDevicesOnlineJob: Job? = null
+    private var compatibilityJob: Job? = null
     private var guestActionResponsesJob: Job? = null
     private var roomActionJob: Job? = null
     private var hostPlaybackJob: Job? = null
@@ -301,21 +312,26 @@ class SyncRoomController(
     fun acceptProximityCandidate() {
         if (!featureEnabled || released) return
         val candidate = proximityScanner.candidate.value ?: return
-        proximityScanner.stop()
+        if (!checkPreJoinCompatibility(candidate.hostCapabilities())) return
         val uri = candidate.inviteUri?.takeIf { it.isNotBlank() }
         if (uri != null) {
+            val parsedInvite = runCatching { SyncInvitePayload.fromUri(uri.trim()) }.getOrNull()
+            if (parsedInvite != null && !checkPreJoinCompatibility(parsedInvite.toHostCapabilities())) return
+            proximityScanner.stop()
             joinByInviteUri(uri)
         } else {
+            proximityScanner.stop()
             val fallbackInvite = SyncInvitePayload(
+                protocolVersion = candidate.roomVersion,
                 roomId = candidate.roomCode,
                 hostPlatform = "unknown",
                 transportMode = InviteTransportMode.BLE_ONLY,
                 sessionToken = "",
                 bleServiceUuid = SYNC_BLE_SERVICE_UUID,
+                minCompatibleVersion = candidate.minCompatibleVersion,
+                compatibilityTag = candidate.compatibilityTag,
             )
-            launchGuestJoin(roomIdHint = candidate.roomCode) {
-                discoveryCoordinator.joinFromInvite(invite = fallbackInvite, clock = clock)
-            }
+            connectWithInvite(fallbackInvite)
         }
     }
 
@@ -380,6 +396,7 @@ class SyncRoomController(
                         preferHotspot = preferHotspot,
                         hostServer = createdHostServer,
                         hostDisplayName = hostDisplayNameProvider(),
+                        localCapabilities = localCapabilities,
                     )
                     if (sessionGeneration.load() != myGen || released) return@withLock
 
@@ -436,6 +453,7 @@ class SyncRoomController(
                         offlineModeProvider = offlineModeProvider,
                         networkAvailableProvider = networkAvailableProvider,
                         ensureHostTrackTransferPath = { trackId -> ensureHostTrackTransferPath(trackId) },
+                        localCapabilities = localCapabilities,
                     )
                     engine = createdEngine
                     createdEngine.setBluetoothLatencyOffsetMs(_state.value.bluetoothLatencyOffsetMs)
@@ -578,17 +596,20 @@ class SyncRoomController(
             }
             return
         }
+        val hostCaps = service.hostCapabilities()
+        if (!checkPreJoinCompatibility(hostCaps)) return
         val invite = SyncInvitePayload(
+            protocolVersion = hostCaps.roomVersion,
             roomId = service.txtRecords["roomId"]?.takeIf { it.isNotBlank() } ?: service.serviceName,
             hostPlatform = service.txtRecords["platform"]?.takeIf { it.isNotBlank() } ?: "unknown",
             transportMode = InviteTransportMode.LAN_BONJOUR,
             hostIp = service.host,
             port = service.port,
             sessionToken = token,
+            minCompatibleVersion = hostCaps.minCompatibleVersion,
+            compatibilityTag = hostCaps.compatibilityTag,
         )
-        launchGuestJoin(roomIdHint = invite.roomId) {
-            discoveryCoordinator.joinFromInvite(invite = invite, clock = clock)
-        }
+        connectWithInvite(invite)
     }
 
     fun joinByInviteUri(uri: String) {
@@ -601,9 +622,7 @@ class SyncRoomController(
             maybeStartProximityScanner()
             return
         }
-        launchGuestJoin(roomIdHint = invite.roomId) {
-            discoveryCoordinator.joinFromInvite(invite = invite, clock = clock)
-        }
+        connectWithInvite(invite)
     }
 
     fun joinByManualEndpoint(hostIp: String, port: Int, token: String) {
@@ -624,15 +643,14 @@ class SyncRoomController(
             port = port,
             sessionToken = cleanToken,
         )
-        launchGuestJoin(roomIdHint = invite.roomId) {
-            discoveryCoordinator.joinFromInvite(invite = invite, clock = clock)
-        }
+        connectWithInvite(invite)
     }
 
     fun continueAfterManualWifi() {
         if (!featureEnabled || released) return
         val pending = _state.value.pendingManualWifi ?: return
         val invite = pending.invite
+        if (!checkPreJoinCompatibility(invite.toHostCapabilities())) return
         val hostIp = invite.hostIp?.takeIf { it.isNotBlank() }
         val port = invite.port?.takeIf { it in 1..65535 }
         if (hostIp == null || port == null) {
@@ -762,6 +780,9 @@ class SyncRoomController(
     ): GuestRequestSubmitResult {
         if (released || !featureEnabled || !isActiveGuest) return GuestRequestSubmitResult.NOT_GUEST
         val engine = activeEngine ?: return GuestRequestSubmitResult.NOT_GUEST
+        if (!engine.compatibility.value.supports(OfflineRoomFeature.GUEST_ACTIONS)) {
+            return GuestRequestSubmitResult.UNSUPPORTED_BY_ROOM_VERSION
+        }
         val mode = _state.value.effectiveGuestPermissions.modeFor(action)
         if (mode == GuestPermissionMode.DENY) return GuestRequestSubmitResult.BLOCKED_BY_POLICY
 
@@ -865,7 +886,7 @@ class SyncRoomController(
                 hostLocalTrackExtensions.update { it + (track.id to cleanExt) }
                 if (resolvedPath != null) {
                     hostLocalFiles.update { it + (track.id to resolvedPath) }
-                    if (!engine.allDevicesOnline.value) {
+                    if (!(engine.allDevicesOnline.value && engine.compatibility.value.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC))) {
                         fileSizeBytes = runCatching {
                             val source = openLocalAudioFileSource(filePath = resolvedPath, contentType = contentType)
                             try {
@@ -1040,6 +1061,7 @@ class SyncRoomController(
     ) {
         if (!isActiveHost || released) return
         val engine = activeEngine ?: return
+        if (!engine.compatibility.value.supports(OfflineRoomFeature.SCHEDULED_TRANSITIONS)) return
         val cleanExt = extension.trim().removePrefix(".").ifBlank { "mp3" }
         val contentType = audioContentTypeForExtension(cleanExt)
         hostPreloadJob?.cancel()
@@ -1049,7 +1071,7 @@ class SyncRoomController(
                 hostLocalTrackExtensions.update { it + (nextTrack.id to cleanExt) }
                 var fileSizeBytes = 0L
                 var transferPath: String? = null
-                if (!engine.allDevicesOnline.value) {
+                if (!(engine.allDevicesOnline.value && engine.compatibility.value.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC))) {
                     fileSizeBytes = runCatching {
                         val source = openLocalAudioFileSource(filePath = localFilePath, contentType = contentType)
                         try {
@@ -1118,6 +1140,7 @@ class SyncRoomController(
     ) {
         if (!isActiveHost || released) return
         val engine = activeEngine ?: return
+        if (!engine.compatibility.value.supports(OfflineRoomFeature.SCHEDULED_TRANSITIONS)) return
         val startHostMonoMs = clock.nowMs() + delayUntilStartMs.coerceAtLeast(0L)
         val params = SyncTransitionParams(
             fromTrackId = fromTrackId,
@@ -1153,6 +1176,7 @@ class SyncRoomController(
     fun onHostCancelTransition(reason: String = "manual") {
         if (!isActiveHost || released) return
         val engine = activeEngine ?: return
+        if (!engine.compatibility.value.supports(OfflineRoomFeature.SCHEDULED_TRANSITIONS)) return
         hostTransitionJob?.cancel()
         hostTransitionJob = null
         hostCancelJob?.cancel()
@@ -1177,6 +1201,45 @@ class SyncRoomController(
                 }
                 clientToClose?.let { runCatching { it.close() } }
             }
+        }
+    }
+
+    private fun connectWithInvite(invite: SyncInvitePayload) {
+        if (!checkPreJoinCompatibility(invite.toHostCapabilities())) {
+            maybeStartProximityScanner()
+            return
+        }
+        launchGuestJoin(roomIdHint = invite.roomId) {
+            discoveryCoordinator.joinFromInvite(invite = invite, clock = clock)
+        }
+    }
+
+    private fun checkPreJoinCompatibility(remoteCaps: OfflineRoomCapabilities): Boolean {
+        val preCheck = OfflineRoomNegotiator.evaluatePair(localCapabilities, remoteCaps)
+        if (!preCheck.isCompatible) {
+            _state.update {
+                it.copy(
+                    phase = SyncSessionPhase.ERROR,
+                    compatibility = preCheck,
+                    errorMessage = formatIncompatibilityFallbackMessage(preCheck),
+                    statusMessage = null,
+                )
+            }
+            return false
+        }
+        return true
+    }
+
+    private fun formatIncompatibilityFallbackMessage(compat: RoomNegotiatedCompatibility): String {
+        val peerVer = compat.incompatiblePeerVersion ?: compat.remoteMinVersion
+        return when (compat.incompatibilityReason) {
+            RoomIncompatibilityReason.LOCAL_TOO_OLD ->
+                "Версия комнаты хоста (${peerVer ?: "?"}) новее и не поддерживает текущую версию клиента (${compat.localVersion})"
+            RoomIncompatibilityReason.REMOTE_TOO_OLD ->
+                "Версия комнаты хоста (${peerVer ?: "?"}) устарела (требуется >= ${compat.localMinCompatibleVersion})"
+            RoomIncompatibilityReason.MISSING_CORE_FEATURE ->
+                "Устройства не поддерживают базовый протокол воспроизведения"
+            null -> "Несовместимая версия комнаты"
         }
     }
 
@@ -1244,6 +1307,7 @@ class SyncRoomController(
                                 parentScope = controllerScope,
                                 offlineModeProvider = offlineModeProvider,
                                 networkAvailableProvider = networkAvailableProvider,
+                                localCapabilities = localCapabilities,
                             )
                             engine = createdEngine
                             createdEngine.setBluetoothLatencyOffsetMs(_state.value.bluetoothLatencyOffsetMs)
@@ -1423,6 +1487,14 @@ class SyncRoomController(
                 }
             }
         }
+        compatibilityJob?.cancel()
+        compatibilityJob = controllerScope.launch {
+            engine.compatibility.collect { compat ->
+                _state.update { cur ->
+                    if (!cur.isActive && compat.isCompatible) cur else cur.copy(compatibility = compat)
+                }
+            }
+        }
         guestActionResponsesJob?.cancel()
         guestActionResponsesJob = controllerScope.launch {
             engine.guestActionResponses.collect { resp ->
@@ -1505,6 +1577,7 @@ class SyncRoomController(
                 driftMs = rs.lastDriftMs,
                 playbackRate = rs.currentPlaybackRate,
                 isTransitionActive = rs.isTransitionActive,
+                compatibility = rs.compatibility,
                 currentTrack = mergedTrack,
                 currentTrackTitle = trackTitle,
                 playbackDurationMs = if (cur.playbackDurationMs > 0L) {
@@ -1585,6 +1658,7 @@ class SyncRoomController(
             currentTrackArtist = artist,
             inviteUri = inviteUri,
             needsWifi = needsWifi,
+            localCapabilities = localCapabilities,
         )
     }
 
@@ -1713,6 +1787,8 @@ class SyncRoomController(
         roomDjSettingsJob = null
         allDevicesOnlineJob?.cancel()
         allDevicesOnlineJob = null
+        compatibilityJob?.cancel()
+        compatibilityJob = null
         guestActionResponsesJob?.cancel()
         guestActionResponsesJob = null
         clearPendingHostRequests()
@@ -1779,6 +1855,7 @@ class SyncRoomController(
                 effectiveGuestPermissions = hostGuestPermissions,
                 activeRoomDjSettings = null,
                 allDevicesOnline = false,
+                compatibility = OfflineRoomNegotiator.evaluateRoom(localCapabilities, emptyList()),
                 statusMessage = if (clearStatus) null else cur.statusMessage,
                 errorMessage = if (clearStatus) null else cur.errorMessage,
             )
@@ -2031,6 +2108,9 @@ class SyncRoomController(
             offlineModeProvider = offlineModeProvider,
             networkAvailableProvider = networkAvailableProvider,
             onlineStreamResolver = onlineStreamResolver,
+            allowOnlineStreamProvider = {
+                activeEngine?.compatibility?.value?.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC) == true
+            },
             onDownloadProgress = { _, progress ->
                 _state.update {
                     it.copy(

@@ -93,6 +93,7 @@ import com.yawave.app.sync.protocol.GuestActionKind
 import com.yawave.app.sync.protocol.GuestPermissionMode
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.GuestRequestedTrack
+import com.yawave.app.sync.protocol.OfflineRoomFeature
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.protocol.TrackReadySource
@@ -4027,6 +4028,8 @@ class AppStore(
             }
             GuestRequestSubmitResult.SENT_ALLOWED -> Unit
             GuestRequestSubmitResult.BLOCKED_BY_POLICY -> showToast(strings.guestActionDeniedByPolicy)
+            GuestRequestSubmitResult.UNSUPPORTED_BY_ROOM_VERSION ->
+                showToast(strings.offlineRoomGuestActionsUnsupportedToast)
             GuestRequestSubmitResult.THROTTLED -> Unit
         }
         return true
@@ -4293,10 +4296,10 @@ class AppStore(
                 if (syncState.isActive && syncState.role == SyncRole.GUEST) {
                     isProjectingGuestQueue = true
                     val roomDj = syncState.activeRoomDjSettings
-                    var djChangedForGuest = false
-                    var appliedCleanDj = _state.value.djSettings
-                    var appliedDjMix = _state.value.djMix
-                    if (roomDj != null) {
+                    if (syncState.compatibility.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC) && roomDj != null) {
+                        var djChangedForGuest = false
+                        var appliedCleanDj = _state.value.djSettings
+                        var appliedDjMix = _state.value.djMix
                         if (savedGuestLocalDjSettings == null) {
                             val curSt = _state.value
                             savedGuestLocalDjSettings = SyncRoomDjSettings(
@@ -4331,6 +4334,8 @@ class AppStore(
                             audioPlayer?.setDjSettings(appliedCleanDj, appliedDjMix)
                             settingsController.syncBeatCaptureEnabled(_state.value)
                         }
+                    } else {
+                        restoreGuestLocalDjSettingsIfNeeded()
                     }
                     val accountUid = _state.value.uid
                     val guestQueue = buildList {

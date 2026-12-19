@@ -16,9 +16,14 @@ import com.yawave.app.sync.protocol.GuestActionKind
 import com.yawave.app.sync.protocol.GuestPermissionMode
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.GuestRequestedTrack
+import com.yawave.app.sync.protocol.OfflineRoomCapabilities
+import com.yawave.app.sync.protocol.OfflineRoomFeature
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
+import com.yawave.app.sync.protocol.OfflineRoomVersion
+import com.yawave.app.sync.protocol.RoomCompatibilityStatus
 import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.ui.HostApprovedGuestAction
+import com.yawave.app.sync.ui.SyncRoomController
 import com.yawave.app.ui.i18n.EnStrings
 import com.yawave.app.ui.i18n.RuStrings
 import io.ktor.client.HttpClient
@@ -42,6 +47,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -939,6 +945,237 @@ class OfflineRoomStoreIntegrationTest {
             assertEquals(PlaybackStatus.Loading, hostPlayer.state.value.status)
         } finally {
             store.release()
+        }
+    }
+
+    @Test
+    fun guestInV1RoomWithoutDjSyncDoesNotOverrideLocalDjSettings() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val guestInitialDj = DjMixSettings(durationSec = 6f).sanitized()
+        val guestStorage = FakeSettingsStorage(
+            PersistedSettings(
+                offlineRoomEnabled = true,
+                djMix = false,
+                crossfade = true,
+                crossfadeSecs = 3,
+                djSettings = guestInitialDj,
+            ),
+        )
+        val hostPlayer = FakeAudioPlayer()
+        val guestPlayer = FakeAudioPlayer()
+        val v1HostController = SyncRoomController(
+            audioPlayer = hostPlayer,
+            parentScope = backgroundScope,
+            accountUidProvider = { "v1-host" },
+            initialFeatureEnabled = true,
+            initialDjSettings = SyncRoomDjSettings(
+                djMix = true,
+                djSettings = DjMixSettings(durationSec = 11f).sanitized(),
+                crossfade = false,
+                crossfadeSecs = 8,
+            ),
+            localCapabilities = OfflineRoomVersion.legacyCapabilities(1),
+        )
+        val guestStore = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            audioPlayer = guestPlayer,
+            settingsStorage = guestStorage,
+            initialNetworkAvailable = true,
+        )
+        val djCallsBeforeJoin = guestPlayer.setDjSettingsCalls
+        try {
+            v1HostController.startHostRoom(preferBleOnly = false)
+            awaitUntil {
+                runCurrent()
+                v1HostController.state.value.let {
+                    it.isActive && it.role == SyncRole.HOST && !it.inviteUri.isNullOrBlank()
+                }
+            }
+            guestStore.syncRoomController.joinByInviteUri(v1HostController.state.value.inviteUri!!)
+            awaitUntil {
+                runCurrent()
+                guestStore.syncRoomController.state.value.let {
+                    it.isActive &&
+                        it.role == SyncRole.GUEST &&
+                        it.connectedPeers >= 1 &&
+                        it.compatibility.effectiveVersion == 1
+                }
+            }
+
+            v1HostController.setHostDjSettings(
+                SyncRoomDjSettings(
+                    djMix = true,
+                    djSettings = DjMixSettings(durationSec = 12f).sanitized(),
+                    crossfade = false,
+                    crossfadeSecs = 9,
+                ),
+            )
+            runCurrent()
+
+            assertFalse(guestStore.syncRoomController.state.value.compatibility.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC))
+            assertFalse(guestStore.state.value.djMix)
+            assertTrue(guestStore.state.value.crossfade)
+            assertEquals(3, guestStore.state.value.crossfadeSecs)
+            assertEquals(guestInitialDj, guestStore.state.value.djSettings)
+            assertEquals(djCallsBeforeJoin, guestPlayer.setDjSettingsCalls)
+        } finally {
+            guestStore.release()
+            v1HostController.release()
+        }
+    }
+
+    @Test
+    fun guestRestoresLocalDjSettingsImmediatelyWhenRoomDowngradesToV1() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val guestInitialDj = DjMixSettings(durationSec = 6f).sanitized()
+        val guestStorage = FakeSettingsStorage(
+            PersistedSettings(
+                offlineRoomEnabled = true,
+                djMix = false,
+                crossfade = true,
+                crossfadeSecs = 3,
+                djSettings = guestInitialDj,
+            ),
+        )
+        val hostStorage = FakeSettingsStorage(
+            PersistedSettings(
+                offlineRoomEnabled = true,
+                djMix = true,
+                crossfade = false,
+                crossfadeSecs = 8,
+                djSettings = DjMixSettings(durationSec = 11f).sanitized(),
+            ),
+        )
+        val hostPlayer = FakeAudioPlayer()
+        val guestPlayer = FakeAudioPlayer()
+        val hostStore = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            audioPlayer = hostPlayer,
+            settingsStorage = hostStorage,
+            initialNetworkAvailable = true,
+        )
+        val guestStore = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            audioPlayer = guestPlayer,
+            settingsStorage = guestStorage,
+            initialNetworkAvailable = true,
+        )
+        val v1PeerController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "v1-peer" },
+            initialFeatureEnabled = true,
+            localCapabilities = OfflineRoomVersion.legacyCapabilities(1),
+        )
+        try {
+            hostStore.syncRoomController.startHostRoom(preferBleOnly = false)
+            awaitUntil {
+                runCurrent()
+                hostStore.syncRoomController.state.value.let {
+                    it.isActive && it.role == SyncRole.HOST && !it.inviteUri.isNullOrBlank()
+                }
+            }
+            val inviteUri = hostStore.syncRoomController.state.value.inviteUri!!
+            guestStore.syncRoomController.joinByInviteUri(inviteUri)
+            awaitUntil {
+                runCurrent()
+                guestStore.syncRoomController.state.value.let {
+                    it.isActive &&
+                        it.role == SyncRole.GUEST &&
+                        it.compatibility.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC) &&
+                        it.activeRoomDjSettings?.djMix == true
+                } && guestStore.state.value.djMix
+            }
+
+            // A v1 peer joins -> room downgrades to v1 and removes ROOM_DJ_SETTINGS_SYNC
+            v1PeerController.joinByInviteUri(inviteUri)
+            awaitUntil {
+                runCurrent()
+                !guestStore.syncRoomController.state.value.compatibility.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC) &&
+                    !guestStore.state.value.djMix
+            }
+
+            assertTrue(guestStore.syncRoomController.state.value.isActive)
+            assertEquals(1, guestStore.syncRoomController.state.value.compatibility.effectiveVersion)
+            assertEquals(
+                RoomCompatibilityStatus.COMPATIBILITY_MODE,
+                guestStore.syncRoomController.state.value.compatibility.status,
+            )
+            assertFalse(guestStore.state.value.djMix)
+            assertTrue(guestStore.state.value.crossfade)
+            assertEquals(3, guestStore.state.value.crossfadeSecs)
+            assertEquals(guestInitialDj, guestStore.state.value.djSettings)
+            assertEquals(false, guestPlayer.lastDjMixEnabled)
+            assertEquals(guestInitialDj, guestPlayer.lastDjSettings)
+        } finally {
+            v1PeerController.release()
+            guestStore.release()
+            hostStore.release()
+        }
+    }
+
+    @Test
+    fun guestPlaybackInterceptionShowsUnsupportedToastWhenGuestActionsUnsupported() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val guestStorage = FakeSettingsStorage(PersistedSettings(offlineRoomEnabled = true))
+        val restrictedHostController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-no-guest-actions" },
+            initialFeatureEnabled = true,
+            initialGuestPermissions = GuestPlaybackPermissions(
+                pausePlay = GuestPermissionMode.ALLOW,
+                seek = GuestPermissionMode.ALLOW,
+                skip = GuestPermissionMode.ALLOW,
+                queue = GuestPermissionMode.ALLOW,
+            ),
+            localCapabilities = OfflineRoomCapabilities(
+                supportedFeatures = OfflineRoomVersion.LOCAL_SUPPORTED_FEATURES - OfflineRoomFeature.GUEST_ACTIONS,
+            ),
+        )
+        val guestStore = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            audioPlayer = FakeAudioPlayer(),
+            settingsStorage = guestStorage,
+            initialNetworkAvailable = true,
+        )
+        val approvedActions = mutableListOf<HostApprovedGuestAction>()
+        val hostJob = backgroundScope.launch {
+            restrictedHostController.hostApprovedActions.collect { approvedActions += it }
+        }
+        try {
+            restrictedHostController.startHostRoom(preferBleOnly = false)
+            awaitUntil {
+                runCurrent()
+                restrictedHostController.state.value.let {
+                    it.isActive && it.role == SyncRole.HOST && !it.inviteUri.isNullOrBlank()
+                }
+            }
+            guestStore.syncRoomController.joinByInviteUri(restrictedHostController.state.value.inviteUri!!)
+            awaitUntil {
+                runCurrent()
+                guestStore.syncRoomController.state.value.let {
+                    it.isActive &&
+                        it.role == SyncRole.GUEST &&
+                        it.connectedPeers >= 1 &&
+                        !it.compatibility.supports(OfflineRoomFeature.GUEST_ACTIONS)
+                }
+            }
+
+            guestStore.togglePlayPause()
+            runCurrent()
+
+            assertEquals(guestStore.strings.offlineRoomGuestActionsUnsupportedToast, guestStore.state.value.toast)
+            assertTrue(restrictedHostController.pendingHostRequests.value.isEmpty())
+            assertTrue(approvedActions.isEmpty())
+        } finally {
+            hostJob.cancel()
+            guestStore.release()
+            restrictedHostController.release()
         }
     }
 }

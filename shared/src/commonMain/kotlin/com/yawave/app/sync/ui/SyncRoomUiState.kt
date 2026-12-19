@@ -11,6 +11,7 @@ import com.yawave.app.sync.protocol.GuestActionDecision
 import com.yawave.app.sync.protocol.GuestActionKind
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.GuestRequestedTrack
+import com.yawave.app.sync.protocol.RoomNegotiatedCompatibility
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.transport.TransportKind
@@ -91,6 +92,7 @@ data class SyncRoomUiState(
     val effectiveGuestPermissions: GuestPlaybackPermissions = GuestPlaybackPermissions(),
     val activeRoomDjSettings: SyncRoomDjSettings? = null,
     val allDevicesOnline: Boolean = false,
+    val compatibility: RoomNegotiatedCompatibility = RoomNegotiatedCompatibility(),
     val errorMessage: String? = null,
     val statusMessage: String? = null,
 )

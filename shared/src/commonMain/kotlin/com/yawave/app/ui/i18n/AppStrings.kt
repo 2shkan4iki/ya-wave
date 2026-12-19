@@ -764,6 +764,23 @@ interface AppStrings {
     val guestActionLabelPlayNext: String
     val guestActionLabelAppendQueue: String
     val guestActionLabelSelectQueue: String
+    val offlineRoomVersionLabel: String
+    val offlineRoomCompatibilityTagLabel: String
+    val offlineRoomCompatibilityFull: String
+    val offlineRoomCompatibilityLimitedMode: String
+    val offlineRoomCompatibilityIncompatible: String
+    val offlineRoomRestrictedFeaturesLabel: String
+    val offlineRoomFeatureOnlineSync: String
+    val offlineRoomFeatureDjSync: String
+    val offlineRoomFeatureQueueSync: String
+    val offlineRoomFeatureTransitions: String
+    val offlineRoomFeatureGuestActions: String
+    val offlineRoomFeatureCorePlayback: String
+    val offlineRoomIncompatibleLocalTooOld: String
+    val offlineRoomIncompatibleRemoteTooOld: String
+    val offlineRoomIncompatibleMissingCore: String
+    val offlineRoomGuestActionsUnsupportedToast: String
+    val offlineRoomDowngradedNotice: String
 }
 
 fun stringsForLang(lang: String): AppStrings =
