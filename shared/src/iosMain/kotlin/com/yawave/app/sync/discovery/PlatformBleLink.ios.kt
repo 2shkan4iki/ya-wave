@@ -55,6 +55,7 @@ import platform.CoreBluetooth.CBService
 import platform.CoreBluetooth.CBUUID
 import platform.Foundation.NSData
 import platform.Foundation.NSError
+import platform.Foundation.NSLock
 import platform.Foundation.NSNumber
 import platform.Foundation.NSUUID
 import platform.Foundation.create
@@ -87,7 +88,17 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     private class HandshakeResult(val bytes: ByteArray?)
 
     // Host (Peripheral) state
+    private val subscribedCentralsLock = NSLock()
     private val subscribedCentrals = LinkedHashMap<String, CBCentral>()
+
+    private inline fun <T> withSubscribedCentralsLock(block: () -> T): T {
+        subscribedCentralsLock.lock()
+        return try {
+            block()
+        } finally {
+            subscribedCentralsLock.unlock()
+        }
+    }
     @Volatile
     private var peripheralManager: CBPeripheralManager? = null
     @Volatile
@@ -167,9 +178,11 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             didSubscribeToCharacteristic: CBCharacteristic,
         ) {
             val peerId = central.identifier.UUIDString
-            subscribedCentrals[peerId] = central
-            _connectedPeerCount.value = subscribedCentrals.size
-            _connectedPeerIds.value = subscribedCentrals.keys.toSet()
+            withSubscribedCentralsLock {
+                subscribedCentrals[peerId] = central
+                _connectedPeerCount.value = subscribedCentrals.size
+                _connectedPeerIds.value = subscribedCentrals.keys.toSet()
+            }
         }
 
         @ObjCSignatureOverride
@@ -179,10 +192,12 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             didUnsubscribeFromCharacteristic: CBCharacteristic,
         ) {
             val peerId = central.identifier.UUIDString
-            subscribedCentrals.remove(peerId)
             framer.clearPeer(peerId)
-            _connectedPeerCount.value = subscribedCentrals.size
-            _connectedPeerIds.value = subscribedCentrals.keys.toSet()
+            withSubscribedCentralsLock {
+                subscribedCentrals.remove(peerId)
+                _connectedPeerCount.value = subscribedCentrals.size
+                _connectedPeerIds.value = subscribedCentrals.keys.toSet()
+            }
         }
 
         override fun peripheralManager(peripheral: CBPeripheralManager, didReceiveReadRequest: CBATTRequest) {
@@ -691,10 +706,12 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             val pm = peripheralManager
             val txChar = serverTxChar
             if (pm != null && txChar != null) {
-                val targets = if (targetPeerId != null) {
-                    listOfNotNull(subscribedCentrals[targetPeerId])
-                } else {
-                    subscribedCentrals.values.toList()
+                val targets = withSubscribedCentralsLock {
+                    if (targetPeerId != null) {
+                        listOfNotNull(subscribedCentrals[targetPeerId])
+                    } else {
+                        subscribedCentrals.values.toList()
+                    }
                 }
                 for (central in targets) {
                     val chunkSize = central.maximumUpdateValueLength.toInt()
@@ -809,7 +826,6 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
 
     private fun stopAdvertisingLocked() {
         val pm = peripheralManager
-        subscribedCentrals.clear()
         serverTxChar = null
         if (pm != null) {
             dispatch_async(bleQueue) {
@@ -819,8 +835,11 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
                 pm.removeAllServices()
             }
         }
-        _connectedPeerCount.value = if (connectedPeripheral != null) 1 else 0
-        _connectedPeerIds.value = if (connectedPeripheral != null) setOf(HOST_PEER_ID) else emptySet()
+        withSubscribedCentralsLock {
+            subscribedCentrals.clear()
+            _connectedPeerCount.value = if (connectedPeripheral != null) 1 else 0
+            _connectedPeerIds.value = if (connectedPeripheral != null) setOf(HOST_PEER_ID) else emptySet()
+        }
     }
 
     private fun closeClientLocked() {

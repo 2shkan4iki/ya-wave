@@ -219,7 +219,7 @@ internal fun SyncRoomControlsContent(
             SyncBannerCard(
                 text = error,
                 accentColor = colors.messageColorErrorTextEnabled,
-                onDismiss = if (compatibilityError == null) controller::clearError else null,
+                onDismiss = if (!syncState.isActive || compatibilityError == null) controller::clearError else null,
             )
         }
 
@@ -349,11 +349,19 @@ internal fun OfflineRoomJoinOverlayContent(
         }
     }
 
+    val compat = syncState.compatibility
+    val compatibilityError = if (!compat.isCompatible && compat.incompatibilityReason != null) {
+        formatIncompatibilityMessage(compat, strings)
+    } else {
+        null
+    }
+    val bannerError = compatibilityError ?: syncState.errorMessage
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        syncState.errorMessage?.let { error ->
+        bannerError?.let { error ->
             SyncBannerCard(
                 text = error,
                 accentColor = colors.messageColorErrorTextEnabled,

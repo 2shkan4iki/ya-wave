@@ -547,6 +547,48 @@ class SyncProtocolTest {
         assertEquals(RoomCompatibilityStatus.COMPATIBILITY_MODE, restrictedByHost.status)
         assertEquals(1, restrictedByHost.effectiveVersion)
         assertFalse(restrictedByHost.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC))
+
+        // applyHostRoomRestriction rejects when roomEffectiveVersion < local.minCompatibleVersion
+        val restrictedBelowLocalMin = OfflineRoomNegotiator.applyHostRoomRestriction(
+            local = v3WithAllV2, // roomVersion=3, minCompatibleVersion=2
+            host = OfflineRoomCapabilities(
+                roomVersion = 3,
+                minCompatibleVersion = 1,
+                compatibilityTag = "or3-compat1",
+                supportedFeatures = OfflineRoomFeature.entries.toSet(),
+            ),
+            roomEffectiveVersion = 1,
+            roomActiveFeatureCodes = OfflineRoomFeature.encodeWireCodes(OfflineRoomFeature.defaultFeaturesForVersion(1)),
+        )
+        assertEquals(RoomCompatibilityStatus.INCOMPATIBLE, restrictedBelowLocalMin.status)
+        assertFalse(restrictedBelowLocalMin.isCompatible)
+        assertEquals(RoomIncompatibilityReason.REMOTE_TOO_OLD, restrictedBelowLocalMin.incompatibilityReason)
+        assertEquals(1, restrictedBelowLocalMin.incompatiblePeerVersion)
+        assertEquals(1, restrictedBelowLocalMin.incompatiblePeerMinVersion)
+
+        // evaluateRoom rejects mixed peers when effectiveVersion < peer.minCompatibleVersion
+        val hostV3Compat1 = OfflineRoomCapabilities(
+            roomVersion = 3,
+            minCompatibleVersion = 1,
+            compatibilityTag = "or3-compat1",
+            supportedFeatures = OfflineRoomFeature.entries.toSet(),
+        )
+        val guestAV3Compat2 = OfflineRoomCapabilities(
+            roomVersion = 3,
+            minCompatibleVersion = 2,
+            compatibilityTag = "or3-compat2",
+            supportedFeatures = OfflineRoomFeature.entries.toSet(),
+        )
+        val guestBV1Compat1 = OfflineRoomVersion.legacyCapabilities(1)
+        val mixedRoomCompat = OfflineRoomNegotiator.evaluateRoom(
+            hostV3Compat1,
+            listOf(guestAV3Compat2, guestBV1Compat1),
+        )
+        assertEquals(RoomCompatibilityStatus.INCOMPATIBLE, mixedRoomCompat.status)
+        assertFalse(mixedRoomCompat.isCompatible)
+        assertEquals(RoomIncompatibilityReason.REMOTE_TOO_OLD, mixedRoomCompat.incompatibilityReason)
+        assertEquals(1, mixedRoomCompat.incompatiblePeerVersion)
+        assertEquals(2, mixedRoomCompat.incompatiblePeerMinVersion)
     }
 
     @Test

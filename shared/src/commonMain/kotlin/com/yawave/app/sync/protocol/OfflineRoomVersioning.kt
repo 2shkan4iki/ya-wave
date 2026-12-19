@@ -227,6 +227,24 @@ object OfflineRoomNegotiator {
         }
 
         val effectiveVersion = minOf(local.roomVersion, remoteMinVer)
+        val incompatibleRestrictedPeer = peers.firstOrNull { effectiveVersion < it.minCompatibleVersion }
+        if (incompatibleRestrictedPeer != null) {
+            return RoomNegotiatedCompatibility(
+                localVersion = local.roomVersion,
+                localMinCompatibleVersion = local.minCompatibleVersion,
+                localCompatibilityTag = local.compatibilityTag,
+                effectiveVersion = effectiveVersion,
+                remoteMinVersion = remoteMinVer,
+                remoteMaxVersion = remoteMaxVer,
+                remoteCompatibilityTag = incompatibleRestrictedPeer.compatibilityTag,
+                activeFeatures = emptySet(),
+                restrictedFeatures = local.supportedFeatures,
+                status = RoomCompatibilityStatus.INCOMPATIBLE,
+                incompatibilityReason = RoomIncompatibilityReason.REMOTE_TOO_OLD,
+                incompatiblePeerVersion = effectiveVersion,
+                incompatiblePeerMinVersion = incompatibleRestrictedPeer.minCompatibleVersion,
+            )
+        }
         var commonFeatures: Set<OfflineRoomFeature> = local.supportedFeatures
         for (peer in peers) {
             commonFeatures = commonFeatures intersect peer.supportedFeatures
@@ -291,6 +309,17 @@ object OfflineRoomNegotiator {
             minOf(pair.effectiveVersion, roomEffectiveVersion)
         } else {
             pair.effectiveVersion
+        }
+        if (effVer < local.minCompatibleVersion) {
+            return pair.copy(
+                effectiveVersion = effVer,
+                activeFeatures = emptySet(),
+                restrictedFeatures = local.supportedFeatures,
+                status = RoomCompatibilityStatus.INCOMPATIBLE,
+                incompatibilityReason = RoomIncompatibilityReason.REMOTE_TOO_OLD,
+                incompatiblePeerVersion = effVer,
+                incompatiblePeerMinVersion = host.minCompatibleVersion,
+            )
         }
         val roomFeatures = if (roomActiveFeatureCodes != null) {
             OfflineRoomFeature.decodeWireCodes(roomActiveFeatureCodes)

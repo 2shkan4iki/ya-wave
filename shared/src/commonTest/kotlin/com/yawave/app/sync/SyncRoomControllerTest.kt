@@ -166,6 +166,8 @@ class SyncRoomControllerTest {
 
         var activeScanCollectors = 0
             private set
+        var guestCloseCalls = 0
+            private set
 
         val hostBle: BleLinkAdapter = object : BleLinkAdapter {
             override val isSupported: Boolean = true
@@ -231,6 +233,7 @@ class SyncRoomControllerTest {
             }
 
             override suspend fun close() {
+                guestCloseCalls++
                 guestPeers.value = 0
                 hostPeers.value = 0
             }
@@ -1491,5 +1494,277 @@ class SyncRoomControllerTest {
         hostJob.cancel()
         hostController.release()
         guestController.release()
+    }
+
+    @Test
+    fun guestHandshakeIncompatibilityTearsDownGuestSessionAndRestartsScanner() = runTest {
+        val blePair = InMemoryBlePair()
+        val clock = SchedulerClock(testScheduler)
+
+        val hostController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-v4" },
+            clock = clock,
+            bleLink = blePair.hostBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            localCapabilities = OfflineRoomCapabilities(
+                roomVersion = 4,
+                minCompatibleVersion = 3,
+                compatibilityTag = "or4-compat3",
+            ),
+        )
+        val guestController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "guest-v2" },
+            clock = clock,
+            bleLink = blePair.guestBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+        guestController.setAppForeground(true)
+        runCurrent()
+        assertEquals(1, blePair.activeScanCollectors)
+
+        hostController.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        assertTrue(hostController.state.value.isActive)
+
+        // Invite claims v2/min1 so pre-join passes, then Ping/Pong reveals host is v4/min3.
+        val misleadingInvite = SyncInvitePayload(
+            protocolVersion = 2,
+            roomId = hostController.state.value.roomId ?: "room-v4",
+            hostPlatform = "android",
+            transportMode = InviteTransportMode.BLE_ONLY,
+            sessionToken = "tok",
+            minCompatibleVersion = 1,
+            compatibilityTag = "or2-compat1",
+        )
+        guestController.joinByInviteUri(misleadingInvite.toUri())
+        runCurrent()
+
+        val state = guestController.state.value
+        assertFalse(state.isActive)
+        assertNull(state.role)
+        assertNull(state.statusMessage)
+        assertEquals(SyncSessionPhase.ERROR, state.phase)
+        assertFalse(state.compatibility.isCompatible)
+        assertEquals(RoomCompatibilityStatus.INCOMPATIBLE, state.compatibility.status)
+        assertEquals(RoomIncompatibilityReason.LOCAL_TOO_OLD, state.compatibility.incompatibilityReason)
+        assertNotNull(state.errorMessage)
+        assertEquals(0, state.connectedPeers)
+        assertNull(state.currentTrack)
+        assertTrue(state.upcomingTracks.isEmpty())
+        assertNull(state.activeRoomDjSettings)
+        assertTrue(blePair.guestCloseCalls > 0)
+        assertEquals(1, blePair.activeScanCollectors)
+        assertEquals(GuestRequestSubmitResult.NOT_GUEST, guestController.requestGuestAction(GuestActionKind.PLAY))
+
+        hostController.release()
+        guestController.release()
+    }
+
+    @Test
+    fun clearErrorAfterIncompatibilityResetsCompatibilityAndPhaseToIdle() = runTest {
+        val blePair = InMemoryBlePair()
+        val clock = SchedulerClock(testScheduler)
+        val controller = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "u-clear-err" },
+            clock = clock,
+            bleLink = blePair.guestBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+
+        // 1) Pre-join incompatibility
+        controller.joinByInviteUri(
+            "yawave-sync://v1?v=4&minv=3&compat=or4-compat3&room=room-v4&platform=android&mode=BLE_ONLY&token=tok",
+        )
+        runCurrent()
+        assertFalse(controller.state.value.compatibility.isCompatible)
+        assertEquals(SyncSessionPhase.ERROR, controller.state.value.phase)
+        assertNotNull(controller.state.value.errorMessage)
+
+        controller.clearError()
+        assertNull(controller.state.value.errorMessage)
+        assertEquals(SyncSessionPhase.IDLE, controller.state.value.phase)
+        assertEquals(RoomCompatibilityStatus.STANDALONE, controller.state.value.compatibility.status)
+        assertTrue(controller.state.value.compatibility.isCompatible)
+
+        // 2) Handshake incompatibility via Ping/Pong
+        val hostController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-clear-v4" },
+            clock = clock,
+            bleLink = blePair.hostBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            localCapabilities = OfflineRoomCapabilities(
+                roomVersion = 4,
+                minCompatibleVersion = 3,
+                compatibilityTag = "or4-compat3",
+            ),
+        )
+        hostController.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        val misleadingInvite = SyncInvitePayload(
+            protocolVersion = 2,
+            roomId = "room-v4",
+            hostPlatform = "android",
+            transportMode = InviteTransportMode.BLE_ONLY,
+            sessionToken = "tok",
+            minCompatibleVersion = 1,
+            compatibilityTag = "or2-compat1",
+        )
+        controller.joinByInviteUri(misleadingInvite.toUri())
+        runCurrent()
+        assertFalse(controller.state.value.isActive)
+        assertFalse(controller.state.value.compatibility.isCompatible)
+        assertEquals(SyncSessionPhase.ERROR, controller.state.value.phase)
+        assertNotNull(controller.state.value.errorMessage)
+
+        controller.clearError()
+        assertNull(controller.state.value.errorMessage)
+        assertEquals(SyncSessionPhase.IDLE, controller.state.value.phase)
+        assertEquals(RoomCompatibilityStatus.STANDALONE, controller.state.value.compatibility.status)
+        assertTrue(controller.state.value.compatibility.isCompatible)
+
+        hostController.release()
+        controller.release()
+    }
+
+    @Test
+    fun joinByManualEndpointSkipsPreJoinCheckAndNegotiatesViaPingPong() = runTest {
+        val clock = SchedulerClock(testScheduler)
+        val v3Caps = OfflineRoomCapabilities(
+            roomVersion = OfflineRoomVersion.CURRENT_VERSION + 1,
+            minCompatibleVersion = OfflineRoomVersion.CURRENT_VERSION + 1,
+            compatibilityTag = "or3-compat3",
+        )
+
+        // 1) Compatible v3 host + v3 guest (minCompatibleVersion > CURRENT_VERSION) connects via manual endpoint
+        val compatibleHost = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-manual-v3" },
+            clock = clock,
+            bleLink = UnsupportedBleLink(),
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            localCapabilities = v3Caps,
+        )
+        val v3Guest = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "guest-manual-v3" },
+            clock = clock,
+            bleLink = UnsupportedBleLink(),
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            localCapabilities = v3Caps,
+        )
+
+        try {
+            compatibleHost.startHostRoom(preferBleOnly = false)
+            repeat(200) {
+                runCurrent()
+                if (compatibleHost.state.value.inviteUri != null) return@repeat
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    delay(10L)
+                }
+            }
+            val hostInvite = SyncInvitePayload.fromUri(compatibleHost.state.value.inviteUri!!)
+            val hostIp = assertNotNull(hostInvite.hostIp)
+            val hostPort = assertNotNull(hostInvite.port)
+
+            v3Guest.joinByManualEndpoint(hostIp, hostPort, hostInvite.sessionToken)
+            repeat(200) {
+                runCurrent()
+                val st = v3Guest.state.value
+                if (st.isActive && st.compatibility.status == RoomCompatibilityStatus.FULL_MATCH) return@repeat
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    delay(10L)
+                }
+            }
+
+            assertTrue(v3Guest.state.value.isActive)
+            assertEquals(SyncRole.GUEST, v3Guest.state.value.role)
+            assertEquals(RoomCompatibilityStatus.FULL_MATCH, v3Guest.state.value.compatibility.status)
+            assertEquals(v3Caps.roomVersion, v3Guest.state.value.compatibility.effectiveVersion)
+            assertNull(v3Guest.state.value.errorMessage)
+        } finally {
+            v3Guest.release()
+            compatibleHost.release()
+        }
+
+        // 2) Incompatible v2 host + v3 guest connects past pre-join and tears down on Ping/Pong
+        val olderHost = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-manual-v2" },
+            clock = clock,
+            bleLink = UnsupportedBleLink(),
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+        val strictGuest = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "guest-manual-strict" },
+            clock = clock,
+            bleLink = UnsupportedBleLink(),
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            localCapabilities = v3Caps,
+        )
+
+        try {
+            olderHost.startHostRoom(preferBleOnly = false)
+            repeat(200) {
+                runCurrent()
+                if (olderHost.state.value.inviteUri != null) return@repeat
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    delay(10L)
+                }
+            }
+            val hostInvite = SyncInvitePayload.fromUri(olderHost.state.value.inviteUri!!)
+            val hostIp = assertNotNull(hostInvite.hostIp)
+            val hostPort = assertNotNull(hostInvite.port)
+
+            strictGuest.joinByManualEndpoint(hostIp, hostPort, hostInvite.sessionToken)
+            repeat(200) {
+                runCurrent()
+                val st = strictGuest.state.value
+                if (!st.isActive && st.phase == SyncSessionPhase.ERROR && !st.compatibility.isCompatible) return@repeat
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    delay(10L)
+                }
+            }
+
+            val st = strictGuest.state.value
+            assertFalse(st.isActive)
+            assertNull(st.role)
+            assertNull(st.statusMessage)
+            assertEquals(SyncSessionPhase.ERROR, st.phase)
+            assertFalse(st.compatibility.isCompatible)
+            assertEquals(RoomIncompatibilityReason.REMOTE_TOO_OLD, st.compatibility.incompatibilityReason)
+            assertNotNull(st.errorMessage)
+        } finally {
+            strictGuest.release()
+            olderHost.release()
+        }
     }
 }

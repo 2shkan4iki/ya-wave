@@ -394,6 +394,21 @@ class LocalSyncHostServer(
         }
     }
 
+    suspend fun disconnectPeer(peerId: String, reason: String) {
+        val session = peersMutex.withLock {
+            val removed = peers.remove(peerId)
+            if (removed != null && server != null) {
+                updateConnectedStateLocked()
+            }
+            removed
+        }
+        if (session != null) {
+            runCatching {
+                session.close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, reason.take(120)))
+            }
+        }
+    }
+
     fun asRoomTransport(): RoomTransport = HostInProcessRoomTransport(this)
 
     private fun updateConnectedStateLocked() {
@@ -420,6 +435,10 @@ class HostInProcessRoomTransport(
 
     override suspend fun send(message: SyncMessage, targetPeerId: String?) {
         server.sendToPeers(message, targetPeerId)
+    }
+
+    override suspend fun disconnectPeer(peerId: String, reason: String) {
+        server.disconnectPeer(peerId, reason)
     }
 
     override suspend fun stop() {

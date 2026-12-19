@@ -50,6 +50,7 @@ import com.yawave.app.sync.protocol.OfflineRoomCapabilities
 import com.yawave.app.sync.protocol.OfflineRoomFeature
 import com.yawave.app.sync.protocol.OfflineRoomNegotiator
 import com.yawave.app.sync.protocol.OfflineRoomVersion
+import com.yawave.app.sync.protocol.RoomCompatibilityStatus
 import com.yawave.app.sync.protocol.RoomIncompatibilityReason
 import com.yawave.app.sync.protocol.RoomNegotiatedCompatibility
 import com.yawave.app.sync.protocol.SyncEqPresetType
@@ -643,7 +644,7 @@ class SyncRoomController(
             port = port,
             sessionToken = cleanToken,
         )
-        connectWithInvite(invite)
+        connectWithInvite(invite, skipPreJoinCompatibilityCheck = true)
     }
 
     fun continueAfterManualWifi() {
@@ -839,7 +840,17 @@ class SyncRoomController(
     }
 
     fun clearError() {
-        _state.update { it.copy(errorMessage = null) }
+        _state.update { cur ->
+            if (!cur.isActive && !cur.compatibility.isCompatible) {
+                cur.copy(
+                    errorMessage = null,
+                    compatibility = OfflineRoomNegotiator.evaluateRoom(localCapabilities, emptyList()),
+                    phase = if (cur.phase == SyncSessionPhase.ERROR) SyncSessionPhase.IDLE else cur.phase,
+                )
+            } else {
+                cur.copy(errorMessage = null)
+            }
+        }
     }
 
     fun onHostTrackPrepared(
@@ -1204,8 +1215,11 @@ class SyncRoomController(
         }
     }
 
-    private fun connectWithInvite(invite: SyncInvitePayload) {
-        if (!checkPreJoinCompatibility(invite.toHostCapabilities())) {
+    private fun connectWithInvite(
+        invite: SyncInvitePayload,
+        skipPreJoinCompatibilityCheck: Boolean = false,
+    ) {
+        if (!skipPreJoinCompatibilityCheck && !checkPreJoinCompatibility(invite.toHostCapabilities())) {
             maybeStartProximityScanner()
             return
         }
@@ -1329,6 +1343,16 @@ class SyncRoomController(
                             try {
                                 createdEngine.start(SyncRole.GUEST)
                                 if (sessionGeneration.load() != myGen || released) return@withLock
+                                val postStartCompat = createdEngine.compatibility.value
+                                if (!postStartCompat.isCompatible) {
+                                    handled = true
+                                    handleGuestIncompatibleSession(
+                                        compat = postStartCompat,
+                                        expectedEngine = createdEngine,
+                                        holdsLifecycleLock = true,
+                                    )
+                                    return@withLock
+                                }
                                 _state.update {
                                     it.copy(
                                         isActive = true,
@@ -1493,6 +1517,17 @@ class SyncRoomController(
                 _state.update { cur ->
                     if (!cur.isActive && compat.isCompatible) cur else cur.copy(compatibility = compat)
                 }
+                if (!compat.isCompatible &&
+                    activeEngine === engine &&
+                    (_state.value.role == SyncRole.GUEST || engine.state.value.role == SyncRole.GUEST)
+                ) {
+                    controllerScope.launch {
+                        handleGuestIncompatibleSession(
+                            compat = compat,
+                            expectedEngine = engine,
+                        )
+                    }
+                }
             }
         }
         guestActionResponsesJob?.cancel()
@@ -1560,8 +1595,9 @@ class SyncRoomController(
         }
         val transportError = (rs.transportState as? TransportConnectionState.Failed)?.message
         val resolvedEngineTrack = rs.currentTrack?.let { resolveTrackCoverForUi(it, rs.role) }
+        val guestIncompatible = !rs.compatibility.isCompatible && rs.role == SyncRole.GUEST
         _state.update { cur ->
-            if (!cur.isActive && rs.role == null) return@update cur
+            if (!cur.isActive) return@update cur
             val mergedTrack = mergeCurrentTrack(
                 primary = resolvedEngineTrack,
                 fallback = cur.currentTrack,
@@ -1590,9 +1626,12 @@ class SyncRoomController(
                 } else {
                     null
                 },
+                statusMessage = if (guestIncompatible) null else cur.statusMessage,
                 errorMessage = rs.errorMessage
                     ?: transportError
-                    ?: if (rs.phase == SyncSessionPhase.LOADING_TRACK ||
+                    ?: if (guestIncompatible) {
+                        cur.errorMessage ?: formatIncompatibilityFallbackMessage(rs.compatibility)
+                    } else if (rs.phase == SyncSessionPhase.LOADING_TRACK ||
                         rs.phase == SyncSessionPhase.READY ||
                         rs.phase == SyncSessionPhase.PLAYING
                     ) {
@@ -1862,6 +1901,85 @@ class SyncRoomController(
         }
     }
 
+    private suspend fun handleGuestIncompatibleSession(
+        compat: RoomNegotiatedCompatibility,
+        expectedEngine: RoomSyncEngine? = null,
+        holdsLifecycleLock: Boolean = false,
+    ) {
+        if (holdsLifecycleLock) {
+            handleGuestIncompatibleSessionLocked(
+                compat = compat,
+                expectedEngine = expectedEngine,
+                cancelRoomActionJob = false,
+            )
+        } else {
+            lifecycleMutex.withLock {
+                handleGuestIncompatibleSessionLocked(
+                    compat = compat,
+                    expectedEngine = expectedEngine,
+                    cancelRoomActionJob = true,
+                )
+            }
+        }
+    }
+
+    private suspend fun handleGuestIncompatibleSessionLocked(
+        compat: RoomNegotiatedCompatibility,
+        expectedEngine: RoomSyncEngine?,
+        cancelRoomActionJob: Boolean,
+    ) {
+        if (released) return
+        val engine = activeEngine ?: return
+        if (expectedEngine != null && engine !== expectedEngine) return
+
+        val gen = sessionGeneration.incrementAndFetch()
+        if (cancelRoomActionJob) {
+            roomActionJob?.cancel()
+        }
+        roomActionJob = null
+        cancelSessionJobsAndBookkeeping()
+
+        activeEngine = null
+        val hostServer = activeHostServer
+        activeHostServer = null
+        val resolver = activeTrackResolver
+        activeTrackResolver = null
+        val roomId = activeRoomId
+        activeRoomId = null
+        activeGuestEndpoint = null
+
+        resetUiStateToIdle(clearStatus = true)
+        _state.update {
+            it.copy(
+                isActive = false,
+                role = null,
+                roomId = null,
+                phase = SyncSessionPhase.ERROR,
+                compatibility = compat,
+                errorMessage = formatIncompatibilityFallbackMessage(compat),
+                statusMessage = null,
+                connectedPeers = 0,
+                currentTrack = null,
+                upcomingTracks = emptyList(),
+                activeRoomDjSettings = null,
+            )
+        }
+
+        val detached = DetachedSyncSession(
+            generation = gen,
+            engine = engine,
+            hostServer = hostServer,
+            trackResolver = resolver,
+            roomId = roomId,
+        )
+        withContext(ioDispatcher + NonCancellable) {
+            teardownDetachedResourcesLocked(detached, stopDiscovery = true)
+        }
+        if (sessionGeneration.load() == gen && !released && !_state.value.isActive) {
+            maybeStartProximityScanner()
+        }
+    }
+
     private suspend fun teardownDetachedResourcesLocked(
         detached: DetachedSyncSession,
         stopDiscovery: Boolean,
@@ -2109,7 +2227,10 @@ class SyncRoomController(
             networkAvailableProvider = networkAvailableProvider,
             onlineStreamResolver = onlineStreamResolver,
             allowOnlineStreamProvider = {
-                activeEngine?.compatibility?.value?.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC) == true
+                val compat = activeEngine?.compatibility?.value
+                compat != null &&
+                    compat.status != RoomCompatibilityStatus.STANDALONE &&
+                    compat.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC)
             },
             onDownloadProgress = { _, progress ->
                 _state.update {

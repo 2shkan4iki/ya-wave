@@ -235,6 +235,8 @@ class RoomSyncEngine(
                             var prevCompat: RoomNegotiatedCompatibility
                             var newCompat: RoomNegotiatedCompatibility
                             var peersToNotifyCompat: List<String> = emptyList()
+                            var peersToNotifyQueue: List<String> = emptyList()
+                            var peersToNotifyPerms: List<String> = emptyList()
                             var snapshotToResend: RoomQueueState? = null
                             var permsToResend: GuestPlaybackPermissions? = null
                             var djToResend: SyncRoomDjSettings? = null
@@ -258,28 +260,32 @@ class RoomSyncEngine(
                                 recomputeAllDevicesOnlineLocked()
 
                                 if (newCompat != prevCompat) {
-                                    peersToNotifyCompat = peerCapabilities.entries
-                                        .filter { (_, caps) -> caps.roomVersion >= 2 }
-                                        .map { it.key }
+                                    val remainingPeers = peerCapabilities.keys.toList()
+                                    peersToNotifyCompat = remainingPeers
                                     if (!prevCompat.supports(OfflineRoomFeature.QUEUE_SYNC) &&
                                         newCompat.supports(OfflineRoomFeature.QUEUE_SYNC) &&
-                                        hasQueueContent(_queueState.value)
+                                        hasQueueContent(_queueState.value) &&
+                                        remainingPeers.isNotEmpty()
                                     ) {
                                         snapshotToResend = _queueState.value
-                                        peersToNotifyCompat.forEach { peerSyncedQueueVersion[it] = queueSnapshotVersion }
+                                        peersToNotifyQueue = remainingPeers
+                                        remainingPeers.forEach { peerSyncedQueueVersion[it] = queueSnapshotVersion }
                                     }
                                     if (!prevCompat.supports(OfflineRoomFeature.GUEST_ACTIONS) &&
-                                        newCompat.supports(OfflineRoomFeature.GUEST_ACTIONS)
+                                        newCompat.supports(OfflineRoomFeature.GUEST_ACTIONS) &&
+                                        remainingPeers.isNotEmpty()
                                     ) {
                                         permsToResend = _guestPermissions.value
-                                        peersToNotifyCompat.forEach { peerSyncedPermissionsVersion[it] = permissionsVersion }
+                                        peersToNotifyPerms = remainingPeers
+                                        remainingPeers.forEach { peerSyncedPermissionsVersion[it] = permissionsVersion }
                                     }
                                     if (!prevCompat.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC) &&
-                                        newCompat.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC)
+                                        newCompat.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC) &&
+                                        remainingPeers.isNotEmpty()
                                     ) {
                                         djToResend = _roomDjSettings.value
                                         if (djToResend != null) {
-                                            peersToNotifyCompat.forEach { peerSyncedDjSettingsVersion[it] = djSettingsVersion }
+                                            remainingPeers.forEach { peerSyncedDjSettingsVersion[it] = djSettingsVersion }
                                         }
                                     }
                                 }
@@ -297,26 +303,6 @@ class RoomSyncEngine(
                                 for (peerId in peersToNotifyCompat) {
                                     transport.send(compatMsg, targetPeerId = peerId)
                                 }
-                                snapshotToResend?.let { snapshot ->
-                                    val msg = SyncMessage.QueueSync(
-                                        protocolVersion = localCapabilities.roomVersion,
-                                        seq = nextSeq(),
-                                        queueState = snapshot,
-                                    )
-                                    for (peerId in peersToNotifyCompat) {
-                                        transport.send(msg, targetPeerId = peerId)
-                                    }
-                                }
-                                permsToResend?.let { perms ->
-                                    val msg = SyncMessage.GuestPermissionsSync(
-                                        protocolVersion = localCapabilities.roomVersion,
-                                        seq = nextSeq(),
-                                        permissions = perms,
-                                    )
-                                    for (peerId in peersToNotifyCompat) {
-                                        transport.send(msg, targetPeerId = peerId)
-                                    }
-                                }
                                 djToResend?.let { dj ->
                                     val msg = SyncMessage.DjSettingsSync(
                                         protocolVersion = localCapabilities.roomVersion,
@@ -328,6 +314,26 @@ class RoomSyncEngine(
                                     }
                                 }
                             }
+                            snapshotToResend?.let { snapshot ->
+                                val msg = SyncMessage.QueueSync(
+                                    protocolVersion = localCapabilities.roomVersion,
+                                    seq = nextSeq(),
+                                    queueState = snapshot,
+                                )
+                                for (peerId in peersToNotifyQueue) {
+                                    transport.send(msg, targetPeerId = peerId)
+                                }
+                            }
+                            permsToResend?.let { perms ->
+                                val msg = SyncMessage.GuestPermissionsSync(
+                                    protocolVersion = localCapabilities.roomVersion,
+                                    seq = nextSeq(),
+                                    permissions = perms,
+                                )
+                                for (peerId in peersToNotifyPerms) {
+                                    transport.send(msg, targetPeerId = peerId)
+                                }
+                            }
                         }
                     }
                     val hasVerifiedPeers = syncMapMutex.withLock { peerCapabilities.isNotEmpty() }
@@ -335,7 +341,7 @@ class RoomSyncEngine(
                         val compat = _compatibility.value
                         val snapshot = _queueState.value
                         if (compat.supports(OfflineRoomFeature.QUEUE_SYNC) && hasQueueContent(snapshot)) {
-                            transport.send(
+                            sendHostBroadcast(
                                 SyncMessage.QueueSync(
                                     protocolVersion = localCapabilities.roomVersion,
                                     seq = nextSeq(),
@@ -344,7 +350,7 @@ class RoomSyncEngine(
                             )
                         }
                         if (compat.supports(OfflineRoomFeature.GUEST_ACTIONS)) {
-                            transport.send(
+                            sendHostBroadcast(
                                 SyncMessage.GuestPermissionsSync(
                                     protocolVersion = localCapabilities.roomVersion,
                                     seq = nextSeq(),
@@ -491,7 +497,7 @@ class RoomSyncEngine(
         if (_state.value.role == SyncRole.HOST &&
             _compatibility.value.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC)
         ) {
-            transport.send(
+            sendHostBroadcast(
                 SyncMessage.DjSettingsSync(
                     protocolVersion = localCapabilities.roomVersion,
                     seq = nextSeq(),
@@ -553,7 +559,7 @@ class RoomSyncEngine(
 
         val peerCount = (transport.connectionState.value as? TransportConnectionState.Connected)?.peerCount ?: 0
         if (peerCount > 0) {
-            transport.send(loadMessage)
+            sendHostBroadcast(loadMessage)
         }
         if (isPlaying) {
             startHeartbeatLoop(track.trackId)
@@ -603,7 +609,7 @@ class RoomSyncEngine(
         activeLoadExpectedPeers = 0
         activeLoadReadyDeferred = null
 
-        transport.send(loadMessage)
+        sendHostBroadcast(loadMessage)
 
         _state.update {
             it.copy(
@@ -692,17 +698,24 @@ class RoomSyncEngine(
             track = track,
             startPositionMs = clampedStartMs,
         )
-        val expectedPeers = (transport.connectionState.value as? TransportConnectionState.Connected)?.peerCount ?: 0
+        val connState = transport.connectionState.value as? TransportConnectionState.Connected
+        val expectedPeers = syncMapMutex.withLock {
+            lastLoadTrackMessage = loadMessage
+            if (connState == null) {
+                0
+            } else if (connState.connectedPeerIds.isNotEmpty()) {
+                (connState.connectedPeerIds - incompatiblePeerIds).size
+            } else {
+                (connState.peerCount - incompatiblePeerIds.size).coerceAtLeast(0)
+            }
+        }
         val readyDeferred = CompletableDeferred<Unit>()
         activeLoadCommandId = commandId
         activeLoadTrackId = track.trackId
         activeLoadExpectedPeers = expectedPeers
         activeLoadReadyDeferred = readyDeferred
 
-        syncMapMutex.withLock {
-            lastLoadTrackMessage = loadMessage
-        }
-        transport.send(loadMessage)
+        sendHostBroadcast(loadMessage)
 
         if (expectedPeers > 0) {
             withTimeoutOrNull(readyTimeoutMs) {
@@ -724,7 +737,7 @@ class RoomSyncEngine(
             peerSyncedQueueVersion.clear()
         }
         if (_compatibility.value.supports(OfflineRoomFeature.QUEUE_SYNC)) {
-            transport.send(
+            sendHostBroadcast(
                 SyncMessage.QueueSync(
                     protocolVersion = localCapabilities.roomVersion,
                     seq = nextSeq(),
@@ -743,7 +756,7 @@ class RoomSyncEngine(
         if (_state.value.role == SyncRole.HOST &&
             _compatibility.value.supports(OfflineRoomFeature.GUEST_ACTIONS)
         ) {
-            transport.send(
+            sendHostBroadcast(
                 SyncMessage.GuestPermissionsSync(
                     protocolVersion = localCapabilities.roomVersion,
                     seq = nextSeq(),
@@ -838,7 +851,7 @@ class RoomSyncEngine(
         }
 
         if (_compatibility.value.supports(OfflineRoomFeature.SCHEDULED_TRANSITIONS)) {
-            transport.send(
+            sendHostBroadcast(
                 SyncMessage.PreloadNextTrack(
                     protocolVersion = localCapabilities.roomVersion,
                     seq = nextSeq(),
@@ -860,7 +873,7 @@ class RoomSyncEngine(
         transitionJob = null
 
         if (_compatibility.value.supports(OfflineRoomFeature.SCHEDULED_TRANSITIONS)) {
-            transport.send(
+            sendHostBroadcast(
                 SyncMessage.ScheduleTransition(
                     protocolVersion = localCapabilities.roomVersion,
                     seq = nextSeq(),
@@ -899,7 +912,7 @@ class RoomSyncEngine(
         audioPlayer.cancelSyncTransition(keepIncoming = false)
         _state.update { it.copy(isTransitionActive = false) }
         if (_compatibility.value.supports(OfflineRoomFeature.SCHEDULED_TRANSITIONS)) {
-            transport.send(
+            sendHostBroadcast(
                 SyncMessage.CancelTransition(
                     protocolVersion = localCapabilities.roomVersion,
                     seq = nextSeq(),
@@ -921,7 +934,7 @@ class RoomSyncEngine(
         val targetHostMonoMs = clock.nowMs() + leadTimeMs.coerceAtLeast(0L)
         val commandId = "play-${nextSeq()}"
 
-        transport.send(
+        sendHostBroadcast(
             SyncMessage.ScheduledPlay(
                 protocolVersion = localCapabilities.roomVersion,
                 seq = nextSeq(),
@@ -958,7 +971,7 @@ class RoomSyncEngine(
         pendingStartPositionMs = positionMs
         _state.update { it.copy(phase = SyncSessionPhase.PAUSED) }
 
-        transport.send(
+        sendHostBroadcast(
             SyncMessage.Pause(
                 protocolVersion = localCapabilities.roomVersion,
                 seq = nextSeq(),
@@ -986,7 +999,7 @@ class RoomSyncEngine(
         heartbeatJob = null
 
         val targetHostMonoMs = clock.nowMs() + leadTimeMs.coerceAtLeast(0L)
-        transport.send(
+        sendHostBroadcast(
             SyncMessage.Seek(
                 protocolVersion = localCapabilities.roomVersion,
                 seq = nextSeq(),
@@ -1148,35 +1161,10 @@ class RoomSyncEngine(
                     supportedFeatureCodes = msg.supportedFeatures,
                 )
                 val pairResult = OfflineRoomNegotiator.evaluatePair(localCapabilities, peerCaps)
-                if (!pairResult.isCompatible) {
-                    syncMapMutex.withLock {
-                        incompatiblePeerIds += envelope.senderPeerId
-                        peerCapabilities.remove(envelope.senderPeerId)
-                        peerOnlineStatus.remove(envelope.senderPeerId)
-                        peerSyncedTrackCommandId.remove(envelope.senderPeerId)
-                        peerSyncedQueueVersion.remove(envelope.senderPeerId)
-                        peerSyncedPermissionsVersion.remove(envelope.senderPeerId)
-                        peerSyncedDjSettingsVersion.remove(envelope.senderPeerId)
-                        peerSentLoadHasTransferPath.remove(envelope.senderPeerId)
-                        catchupCommandIds.entries.removeAll { it.value == envelope.senderPeerId }
-                        updateCompatibility(OfflineRoomNegotiator.evaluateRoom(localCapabilities, peerCapabilities.values))
-                        recomputeAllDevicesOnlineLocked()
-                    }
-                    transport.send(
-                        SyncMessage.Pong(
-                            protocolVersion = localCapabilities.roomVersion,
-                            seq = msg.seq,
-                            clientSendMonoMs = msg.clientSendMonoMs,
-                            hostRecvMonoMs = envelope.receivedLocalMonoMs,
-                            hostSendMonoMs = clock.nowMs(),
-                            minCompatibleVersion = localCapabilities.minCompatibleVersion,
-                            compatibilityTag = localCapabilities.compatibilityTag,
-                            supportedFeatures = localCapabilities.wireFeatureCodes(),
-                            incompatibleReason = pairResult.incompatibilityReason?.name,
-                        ),
-                        targetPeerId = envelope.senderPeerId,
-                    )
-                    return
+                var rejectionReason: RoomIncompatibilityReason? = if (!pairResult.isCompatible) {
+                    pairResult.incompatibilityReason ?: RoomIncompatibilityReason.REMOTE_TOO_OLD
+                } else {
+                    null
                 }
 
                 var queueSyncToSend: SyncMessage.QueueSync? = null
@@ -1188,94 +1176,138 @@ class RoomSyncEngine(
                 var newCompat = _compatibility.value
                 var peersToNotifyCompat: List<String> = emptyList()
                 syncMapMutex.withLock {
-                    val prevCompat = _compatibility.value
-                    incompatiblePeerIds.remove(envelope.senderPeerId)
-                    peerCapabilities[envelope.senderPeerId] = peerCaps
-                    if (!peerCaps.supportedFeatures.contains(OfflineRoomFeature.ONLINE_STREAM_SYNC)) {
-                        peerOnlineStatus[envelope.senderPeerId] = false
-                    } else if (msg.offlineMode != null && msg.networkAvailable != null) {
-                        peerOnlineStatus[envelope.senderPeerId] = !msg.offlineMode && msg.networkAvailable
+                    if (rejectionReason == null) {
+                        val candidateRoomCompat = OfflineRoomNegotiator.evaluateRoom(
+                            localCapabilities,
+                            (peerCapabilities + (envelope.senderPeerId to peerCaps)).values,
+                        )
+                        if (!candidateRoomCompat.isCompatible) {
+                            rejectionReason = candidateRoomCompat.incompatibilityReason ?: RoomIncompatibilityReason.REMOTE_TOO_OLD
+                        }
                     }
-                    newCompat = OfflineRoomNegotiator.evaluateRoom(localCapabilities, peerCapabilities.values)
-                    updateCompatibility(newCompat)
-                    recomputeAllDevicesOnlineLocked()
-                    if (newCompat != prevCompat) {
-                        peersToNotifyCompat = peerCapabilities.entries
-                            .filter { (peerId, caps) -> peerId != envelope.senderPeerId && caps.roomVersion >= 2 }
-                            .map { it.key }
-                    }
-                    if (msg.seq == 1L) {
+                    if (rejectionReason != null) {
+                        incompatiblePeerIds += envelope.senderPeerId
+                        peerCapabilities.remove(envelope.senderPeerId)
+                        peerOnlineStatus.remove(envelope.senderPeerId)
+                        peerSyncedTrackCommandId.remove(envelope.senderPeerId)
                         peerSyncedQueueVersion.remove(envelope.senderPeerId)
                         peerSyncedPermissionsVersion.remove(envelope.senderPeerId)
                         peerSyncedDjSettingsVersion.remove(envelope.senderPeerId)
-                        peerSyncedTrackCommandId.remove(envelope.senderPeerId)
                         peerSentLoadHasTransferPath.remove(envelope.senderPeerId)
-                    }
-                    val snapshot = _queueState.value
-                    if (newCompat.supports(OfflineRoomFeature.QUEUE_SYNC) &&
-                        hasQueueContent(snapshot) &&
-                        peerSyncedQueueVersion[envelope.senderPeerId] != queueSnapshotVersion
-                    ) {
-                        peerSyncedQueueVersion[envelope.senderPeerId] = queueSnapshotVersion
-                        queueSyncToSend = SyncMessage.QueueSync(
-                            protocolVersion = localCapabilities.roomVersion,
-                            seq = nextSeq(),
-                            queueState = snapshot,
-                        )
-                    }
-                    if (newCompat.supports(OfflineRoomFeature.GUEST_ACTIONS) &&
-                        peerSyncedPermissionsVersion[envelope.senderPeerId] != permissionsVersion
-                    ) {
-                        peerSyncedPermissionsVersion[envelope.senderPeerId] = permissionsVersion
-                        permissionsSyncToSend = SyncMessage.GuestPermissionsSync(
-                            protocolVersion = localCapabilities.roomVersion,
-                            seq = nextSeq(),
-                            permissions = _guestPermissions.value,
-                        )
-                    }
-                    val activeDj = _roomDjSettings.value
-                    if (newCompat.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC) &&
-                        activeDj != null &&
-                        peerSyncedDjSettingsVersion[envelope.senderPeerId] != djSettingsVersion
-                    ) {
-                        peerSyncedDjSettingsVersion[envelope.senderPeerId] = djSettingsVersion
-                        djSettingsSyncToSend = SyncMessage.DjSettingsSync(
-                            protocolVersion = localCapabilities.roomVersion,
-                            seq = nextSeq(),
-                            djSettings = activeDj,
-                        )
-                    }
-                    val activeTrackMsg = lastLoadTrackMessage
-                    if (activeTrackMsg != null && peerSyncedTrackCommandId[envelope.senderPeerId] != activeTrackMsg.commandId) {
-                        val peerCanStreamOnline = peerOnlineStatus[envelope.senderPeerId] ?: _allDevicesOnline.value
-                        val allOnline = _allDevicesOnline.value &&
-                            newCompat.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC)
-                        if ((!peerCanStreamOnline || !allOnline) && activeTrackMsg.transferPath.isNullOrBlank()) {
-                            needsLazyTransferTrackId = activeTrackMsg.trackId
-                            expectedCatchupCmdId = activeTrackMsg.commandId
-                        } else {
-                            peerSyncedTrackCommandId[envelope.senderPeerId] = activeTrackMsg.commandId
-                            val catchupCmdId = "catchup-${activeTrackMsg.commandId}-${envelope.senderPeerId}"
-                            catchupCommandIds[catchupCmdId] = envelope.senderPeerId
-                            val currentPosMs = (pendingStartPositionMs ?: audioPlayer.exactPositionMs()).coerceAtLeast(0L)
-                            val stripTransfer = peerCanStreamOnline && allOnline
-                            val effectiveTransferPath = if (stripTransfer) null else activeTrackMsg.transferPath
-                            val effectiveFileSize = if (stripTransfer) 0L else activeTrackMsg.fileSizeBytes
-                            peerSentLoadHasTransferPath[envelope.senderPeerId] = !effectiveTransferPath.isNullOrBlank()
-                            catchupLoadToSend = activeTrackMsg.copy(
+                        catchupCommandIds.entries.removeAll { it.value == envelope.senderPeerId }
+                        updateCompatibility(OfflineRoomNegotiator.evaluateRoom(localCapabilities, peerCapabilities.values))
+                        recomputeAllDevicesOnlineLocked()
+                    } else {
+                        val prevCompat = _compatibility.value
+                        incompatiblePeerIds.remove(envelope.senderPeerId)
+                        peerCapabilities[envelope.senderPeerId] = peerCaps
+                        if (!peerCaps.supportedFeatures.contains(OfflineRoomFeature.ONLINE_STREAM_SYNC)) {
+                            peerOnlineStatus[envelope.senderPeerId] = false
+                        } else if (msg.offlineMode != null && msg.networkAvailable != null) {
+                            peerOnlineStatus[envelope.senderPeerId] = !msg.offlineMode && msg.networkAvailable
+                        }
+                        newCompat = OfflineRoomNegotiator.evaluateRoom(localCapabilities, peerCapabilities.values)
+                        updateCompatibility(newCompat)
+                        recomputeAllDevicesOnlineLocked()
+                        if (newCompat != prevCompat) {
+                            peersToNotifyCompat = peerCapabilities.keys
+                                .filter { peerId -> peerId != envelope.senderPeerId }
+                        }
+                        if (msg.seq == 1L) {
+                            peerSyncedQueueVersion.remove(envelope.senderPeerId)
+                            peerSyncedPermissionsVersion.remove(envelope.senderPeerId)
+                            peerSyncedDjSettingsVersion.remove(envelope.senderPeerId)
+                            peerSyncedTrackCommandId.remove(envelope.senderPeerId)
+                            peerSentLoadHasTransferPath.remove(envelope.senderPeerId)
+                        }
+                        val snapshot = _queueState.value
+                        if (newCompat.supports(OfflineRoomFeature.QUEUE_SYNC) &&
+                            hasQueueContent(snapshot) &&
+                            peerSyncedQueueVersion[envelope.senderPeerId] != queueSnapshotVersion
+                        ) {
+                            peerSyncedQueueVersion[envelope.senderPeerId] = queueSnapshotVersion
+                            queueSyncToSend = SyncMessage.QueueSync(
                                 protocolVersion = localCapabilities.roomVersion,
                                 seq = nextSeq(),
-                                commandId = catchupCmdId,
-                                startPositionMs = currentPosMs,
-                                transferPath = effectiveTransferPath,
-                                fileSizeBytes = effectiveFileSize,
-                                isTransition = false,
-                                transitionDurationMs = 0L,
-                                transitionDjMode = false,
-                                autoPlayOnReady = false,
+                                queueState = snapshot,
                             )
                         }
+                        if (newCompat.supports(OfflineRoomFeature.GUEST_ACTIONS) &&
+                            peerSyncedPermissionsVersion[envelope.senderPeerId] != permissionsVersion
+                        ) {
+                            peerSyncedPermissionsVersion[envelope.senderPeerId] = permissionsVersion
+                            permissionsSyncToSend = SyncMessage.GuestPermissionsSync(
+                                protocolVersion = localCapabilities.roomVersion,
+                                seq = nextSeq(),
+                                permissions = _guestPermissions.value,
+                            )
+                        }
+                        val activeDj = _roomDjSettings.value
+                        if (newCompat.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC) &&
+                            activeDj != null &&
+                            peerSyncedDjSettingsVersion[envelope.senderPeerId] != djSettingsVersion
+                        ) {
+                            peerSyncedDjSettingsVersion[envelope.senderPeerId] = djSettingsVersion
+                            djSettingsSyncToSend = SyncMessage.DjSettingsSync(
+                                protocolVersion = localCapabilities.roomVersion,
+                                seq = nextSeq(),
+                                djSettings = activeDj,
+                            )
+                        }
+                        val activeTrackMsg = lastLoadTrackMessage
+                        if (activeTrackMsg != null && peerSyncedTrackCommandId[envelope.senderPeerId] != activeTrackMsg.commandId) {
+                            val peerCanStreamOnline = peerOnlineStatus[envelope.senderPeerId] ?: _allDevicesOnline.value
+                            val allOnline = _allDevicesOnline.value &&
+                                newCompat.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC)
+                            if ((!peerCanStreamOnline || !allOnline) && activeTrackMsg.transferPath.isNullOrBlank()) {
+                                needsLazyTransferTrackId = activeTrackMsg.trackId
+                                expectedCatchupCmdId = activeTrackMsg.commandId
+                            } else {
+                                peerSyncedTrackCommandId[envelope.senderPeerId] = activeTrackMsg.commandId
+                                val catchupCmdId = "catchup-${activeTrackMsg.commandId}-${envelope.senderPeerId}"
+                                catchupCommandIds[catchupCmdId] = envelope.senderPeerId
+                                val currentPosMs = (pendingStartPositionMs ?: audioPlayer.exactPositionMs()).coerceAtLeast(0L)
+                                val stripTransfer = peerCanStreamOnline && allOnline
+                                val effectiveTransferPath = if (stripTransfer) null else activeTrackMsg.transferPath
+                                val effectiveFileSize = if (stripTransfer) 0L else activeTrackMsg.fileSizeBytes
+                                peerSentLoadHasTransferPath[envelope.senderPeerId] = !effectiveTransferPath.isNullOrBlank()
+                                catchupLoadToSend = activeTrackMsg.copy(
+                                    protocolVersion = localCapabilities.roomVersion,
+                                    seq = nextSeq(),
+                                    commandId = catchupCmdId,
+                                    startPositionMs = currentPosMs,
+                                    transferPath = effectiveTransferPath,
+                                    fileSizeBytes = effectiveFileSize,
+                                    isTransition = false,
+                                    transitionDurationMs = 0L,
+                                    transitionDjMode = false,
+                                    autoPlayOnReady = false,
+                                )
+                            }
+                        }
                     }
+                }
+                val rejectedReason = rejectionReason
+                if (rejectedReason != null) {
+                    transport.send(
+                        SyncMessage.Pong(
+                            protocolVersion = localCapabilities.roomVersion,
+                            seq = msg.seq,
+                            clientSendMonoMs = msg.clientSendMonoMs,
+                            hostRecvMonoMs = envelope.receivedLocalMonoMs,
+                            hostSendMonoMs = clock.nowMs(),
+                            minCompatibleVersion = localCapabilities.minCompatibleVersion,
+                            compatibilityTag = localCapabilities.compatibilityTag,
+                            supportedFeatures = localCapabilities.wireFeatureCodes(),
+                            incompatibleReason = rejectedReason.name,
+                        ),
+                        targetPeerId = envelope.senderPeerId,
+                    )
+                    transport.disconnectPeer(
+                        peerId = envelope.senderPeerId,
+                        reason = "Incompatible room version (${rejectedReason.name})",
+                    )
+                    return
                 }
                 transport.send(
                     SyncMessage.Pong(
@@ -1638,8 +1670,11 @@ class RoomSyncEngine(
             supportedFeatureCodes = msg.supportedFeatures,
         )
         val pairResult = OfflineRoomNegotiator.evaluatePair(localCapabilities, hostCaps)
-        val explicitReason = msg.incompatibleReason?.let { raw ->
-            RoomIncompatibilityReason.entries.firstOrNull { it.name == raw }
+        val explicitReason = when (msg.incompatibleReason) {
+            RoomIncompatibilityReason.LOCAL_TOO_OLD.name -> RoomIncompatibilityReason.REMOTE_TOO_OLD
+            RoomIncompatibilityReason.REMOTE_TOO_OLD.name -> RoomIncompatibilityReason.LOCAL_TOO_OLD
+            RoomIncompatibilityReason.MISSING_CORE_FEATURE.name -> RoomIncompatibilityReason.MISSING_CORE_FEATURE
+            else -> null
         }
         if (explicitReason != null || !pairResult.isCompatible) {
             val reason = explicitReason ?: pairResult.incompatibilityReason ?: RoomIncompatibilityReason.REMOTE_TOO_OLD
@@ -2298,14 +2333,34 @@ class RoomSyncEngine(
         _state.update { it.copy(compatibility = newCompat) }
     }
 
-    private fun sanitizeReadySourceForWire(source: TrackReadySource): TrackReadySource =
-        if (!_compatibility.value.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC) &&
-            source == TrackReadySource.ONLINE_STREAM
-        ) {
-            TrackReadySource.LOCAL_CACHE
+    private fun sanitizeReadySourceForWire(source: TrackReadySource): TrackReadySource {
+        if (source != TrackReadySource.ONLINE_STREAM) return source
+        val compat = _compatibility.value
+        val allowed = if (_state.value.role == SyncRole.GUEST) {
+            compat.status != RoomCompatibilityStatus.STANDALONE &&
+                compat.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC)
         } else {
-            source
+            compat.supports(OfflineRoomFeature.ONLINE_STREAM_SYNC)
         }
+        return if (allowed) TrackReadySource.ONLINE_STREAM else TrackReadySource.LOCAL_CACHE
+    }
+
+    private suspend fun sendHostBroadcast(message: SyncMessage) {
+        val targetPeerIds: List<String>? = syncMapMutex.withLock {
+            if (incompatiblePeerIds.isEmpty()) {
+                null
+            } else {
+                peerCapabilities.keys.toList()
+            }
+        }
+        if (targetPeerIds == null) {
+            transport.send(message)
+        } else {
+            for (peerId in targetPeerIds) {
+                transport.send(message, targetPeerId = peerId)
+            }
+        }
+    }
 
     private fun buildIncompatibilityErrorMessage(compat: RoomNegotiatedCompatibility): String {
         val peerVer = compat.incompatiblePeerVersion ?: compat.remoteMinVersion
@@ -2397,7 +2452,7 @@ class RoomSyncEngine(
             while (isActive && _state.value.phase == SyncSessionPhase.PLAYING) {
                 delay(heartbeatIntervalMs)
                 if (!isActive || _state.value.phase != SyncSessionPhase.PLAYING) break
-                transport.send(
+                sendHostBroadcast(
                     SyncMessage.Heartbeat(
                         protocolVersion = localCapabilities.roomVersion,
                         seq = nextSeq(),

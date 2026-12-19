@@ -2648,4 +2648,451 @@ class RoomSyncEngineTest {
         strictV3Host.stop()
         v2Guest.stop()
     }
+
+    @Test
+    fun hostRejectsJoiningV1PeerWhenExistingPeerRequiresMinCompat2WithoutBreakingSessionOrStallingLoadTrack() = runTest {
+        val hostClock = SchedulerSyncClock(testScheduler, offsetMs = 1_000L)
+        val guestAClock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+        val guestBClock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+
+        val hostIncoming = MutableSharedFlow<IncomingSyncEnvelope>(extraBufferCapacity = 64)
+        val guestIncomingByPeer = mapOf(
+            "guest-a" to MutableSharedFlow<IncomingSyncEnvelope>(extraBufferCapacity = 64),
+            "guest-b" to MutableSharedFlow<IncomingSyncEnvelope>(extraBufferCapacity = 64),
+        )
+        val sentByPeer = mapOf(
+            "guest-a" to mutableListOf<SyncMessage>(),
+            "guest-b" to mutableListOf<SyncMessage>(),
+        )
+        val disconnectPeerCalls = mutableListOf<Pair<String, String>>()
+        val hostState = MutableStateFlow<TransportConnectionState>(TransportConnectionState.Disconnected)
+        val guestStates = mapOf(
+            "guest-a" to MutableStateFlow<TransportConnectionState>(TransportConnectionState.Disconnected),
+            "guest-b" to MutableStateFlow<TransportConnectionState>(TransportConnectionState.Disconnected),
+        )
+        val connectedPeers = linkedSetOf<String>()
+
+        val hostTransport = object : RoomTransport {
+            override val kind: TransportKind = TransportKind.LOCAL_WIFI_WEBSOCKET
+            override val connectionState: StateFlow<TransportConnectionState> = hostState.asStateFlow()
+            override val incoming: Flow<IncomingSyncEnvelope> = hostIncoming.asSharedFlow()
+
+            override suspend fun start() {
+                hostState.value = TransportConnectionState.Connected(
+                    peerCount = connectedPeers.size,
+                    transportKind = kind,
+                    connectedPeerIds = connectedPeers.toSet(),
+                )
+            }
+
+            override suspend fun send(message: SyncMessage, targetPeerId: String?) {
+                if (targetPeerId != null) {
+                    val c = if (targetPeerId == "guest-a") guestAClock else guestBClock
+                    sentByPeer[targetPeerId]?.add(message)
+                    guestIncomingByPeer[targetPeerId]?.emit(IncomingSyncEnvelope("host", c.nowMs(), message))
+                } else {
+                    for (peer in connectedPeers) {
+                        val c = if (peer == "guest-a") guestAClock else guestBClock
+                        sentByPeer[peer]?.add(message)
+                        guestIncomingByPeer[peer]?.emit(IncomingSyncEnvelope("host", c.nowMs(), message))
+                    }
+                }
+            }
+
+            override suspend fun disconnectPeer(peerId: String, reason: String) {
+                disconnectPeerCalls += peerId to reason
+                // Intentionally keep peerId in connectedPeers briefly to verify hostLoadTrack does not stall
+                // on a not-yet-disconnected rejected peer in incompatiblePeerIds.
+            }
+
+            override suspend fun stop() {
+                connectedPeers.clear()
+                hostState.value = TransportConnectionState.Disconnected
+            }
+        }
+
+        fun guestTransport(peerId: String): RoomTransport = object : RoomTransport {
+            override val kind: TransportKind = TransportKind.LOCAL_WIFI_WEBSOCKET
+            override val connectionState: StateFlow<TransportConnectionState> = guestStates[peerId]!!.asStateFlow()
+            override val incoming: Flow<IncomingSyncEnvelope> = guestIncomingByPeer[peerId]!!.asSharedFlow()
+
+            override suspend fun start() {
+                connectedPeers += peerId
+                guestStates[peerId]!!.value = TransportConnectionState.Connected(peerCount = 1, transportKind = kind)
+                hostState.value = TransportConnectionState.Connected(
+                    peerCount = connectedPeers.size,
+                    transportKind = kind,
+                    connectedPeerIds = connectedPeers.toSet(),
+                )
+            }
+
+            override suspend fun send(message: SyncMessage, targetPeerId: String?) {
+                hostIncoming.emit(IncomingSyncEnvelope(peerId, hostClock.nowMs(), message))
+            }
+
+            override suspend fun stop() {
+                connectedPeers -= peerId
+                guestStates[peerId]!!.value = TransportConnectionState.Disconnected
+                hostState.value = TransportConnectionState.Connected(
+                    peerCount = connectedPeers.size,
+                    transportKind = kind,
+                    connectedPeerIds = connectedPeers.toSet(),
+                )
+            }
+        }
+
+        val resolver = object : SyncTrackResolver {
+            override suspend fun resolveTrack(track: SyncTrackMetadata, role: SyncRole): ResolvedSyncTrack =
+                ResolvedSyncTrack("file:///cache/${track.trackId}.mp3", TrackReadySource.LOCAL_CACHE)
+        }
+
+        val hostEngine = RoomSyncEngine(
+            transport = hostTransport,
+            audioPlayer = SyncTestAudioPlayer(clock = hostClock),
+            trackResolver = resolver,
+            clock = hostClock,
+            localPeerId = "host-v3",
+            parentScope = backgroundScope,
+            localCapabilities = OfflineRoomCapabilities(
+                roomVersion = 3,
+                minCompatibleVersion = 1,
+                compatibilityTag = "or3-compat1",
+                supportedFeatures = OfflineRoomVersion.LOCAL_SUPPORTED_FEATURES,
+            ),
+        )
+        val gATransport = guestTransport("guest-a")
+        val gBTransport = guestTransport("guest-b")
+        val guestAEngine = RoomSyncEngine(
+            transport = gATransport,
+            audioPlayer = SyncTestAudioPlayer(clock = guestAClock),
+            trackResolver = resolver,
+            clock = guestAClock,
+            clockSynchronizer = NtpClockSynchronizer(gATransport, guestAClock, interPingDelayMs = 0L),
+            localPeerId = "guest-a",
+            parentScope = backgroundScope,
+            localCapabilities = OfflineRoomCapabilities(
+                roomVersion = 3,
+                minCompatibleVersion = 2,
+                compatibilityTag = "or3-compat2",
+                supportedFeatures = OfflineRoomVersion.LOCAL_SUPPORTED_FEATURES,
+            ),
+        )
+        val guestBEngine = RoomSyncEngine(
+            transport = gBTransport,
+            audioPlayer = SyncTestAudioPlayer(clock = guestBClock),
+            trackResolver = resolver,
+            clock = guestBClock,
+            clockSynchronizer = NtpClockSynchronizer(gBTransport, guestBClock, interPingDelayMs = 0L),
+            localPeerId = "guest-b",
+            parentScope = backgroundScope,
+            localCapabilities = OfflineRoomVersion.legacyCapabilities(1),
+        )
+
+        hostEngine.start(SyncRole.HOST)
+        guestAEngine.start(SyncRole.GUEST)
+        runCurrent()
+
+        assertEquals(RoomCompatibilityStatus.FULL_MATCH, hostEngine.compatibility.value.status)
+        assertEquals(RoomCompatibilityStatus.FULL_MATCH, guestAEngine.compatibility.value.status)
+
+        // Joining v1 guest-b conflicts with guest-a's minCompatibleVersion=2 -> host rejects guest-b cleanly
+        guestBEngine.start(SyncRole.GUEST)
+        runCurrent()
+
+        // Existing guest-a session and host room compatibility remain intact
+        assertEquals(RoomCompatibilityStatus.FULL_MATCH, hostEngine.compatibility.value.status)
+        assertEquals(3, hostEngine.compatibility.value.effectiveVersion)
+        assertEquals(RoomCompatibilityStatus.FULL_MATCH, guestAEngine.compatibility.value.status)
+        assertFalse(sentByPeer["guest-a"]!!.any { it is SyncMessage.RoomCompatibilitySync })
+
+        // Guest-b got rejection Pong + disconnectPeer + ERROR state
+        val rejectedPong = sentByPeer["guest-b"]!!.filterIsInstance<SyncMessage.Pong>().first()
+        assertEquals(RoomIncompatibilityReason.REMOTE_TOO_OLD.name, rejectedPong.incompatibleReason)
+        assertTrue(disconnectPeerCalls.any { it.first == "guest-b" })
+        assertEquals(SyncSessionPhase.ERROR, guestBEngine.state.value.phase)
+        assertEquals(RoomCompatibilityStatus.INCOMPATIBLE, guestBEngine.compatibility.value.status)
+        assertEquals(RoomIncompatibilityReason.LOCAL_TOO_OLD, guestBEngine.compatibility.value.incompatibilityReason)
+
+        // Even while guest-b is still in connectedPeers, hostLoadTrack must NOT stall for 10s or broadcast to guest-b
+        sentByPeer["guest-a"]!!.clear()
+        sentByPeer["guest-b"]!!.clear()
+        val loadJob = launch {
+            hostEngine.hostLoadTrack(
+                track = SyncTrackMetadata("t-mixed", "Mixed", "Art", 120_000L, 1_000L, "mp3"),
+                readyTimeoutMs = 10_000L,
+            )
+        }
+        advanceTimeBy(100L)
+        runCurrent()
+
+        assertTrue(loadJob.isCompleted, "hostLoadTrack should not stall waiting on rejected peer")
+        assertEquals(SyncSessionPhase.READY, hostEngine.state.value.phase)
+        assertTrue(sentByPeer["guest-a"]!!.any { it is SyncMessage.LoadTrack && it.trackId == "t-mixed" })
+        assertFalse(sentByPeer["guest-b"]!!.any { it is SyncMessage.LoadTrack })
+
+        hostEngine.stop()
+        guestAEngine.stop()
+        guestBEngine.stop()
+    }
+
+    @Test
+    fun handleGuestPongInvertsHostPerspectiveIncompatibleReasonAndMapsStandaloneReadySource() = runTest {
+        val hostClock = SchedulerSyncClock(testScheduler, offsetMs = 1_000L)
+        val guestClock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+        val resolver = object : SyncTrackResolver {
+            override suspend fun resolveTrack(track: SyncTrackMetadata, role: SyncRole): ResolvedSyncTrack =
+                ResolvedSyncTrack("https://stream.test/${track.trackId}.mp3", TrackReadySource.ONLINE_STREAM)
+        }
+
+        // 1. Host sends Pong(incompatibleReason = "LOCAL_TOO_OLD") -> Guest sees REMOTE_TOO_OLD
+        val bus1 = InMemoryRoomBus(hostClock = hostClock, guestClock = guestClock)
+        val guest1 = RoomSyncEngine(
+            transport = bus1.guestTransport,
+            audioPlayer = SyncTestAudioPlayer(clock = guestClock),
+            trackResolver = resolver,
+            clock = guestClock,
+            clockSynchronizer = NtpClockSynchronizer(bus1.guestTransport, guestClock, pingTimeoutMs = 50L, interPingDelayMs = 0L),
+            localPeerId = "guest-inv-1",
+            parentScope = backgroundScope,
+        )
+        guest1.start(SyncRole.GUEST)
+        runCurrent()
+        val firstPing1 = bus1.sentToHost.filterIsInstance<SyncMessage.Ping>().first()
+        bus1.hostTransport.send(
+            SyncMessage.Pong(
+                protocolVersion = 2,
+                seq = firstPing1.seq,
+                clientSendMonoMs = firstPing1.clientSendMonoMs,
+                hostRecvMonoMs = hostClock.nowMs(),
+                hostSendMonoMs = hostClock.nowMs(),
+                incompatibleReason = RoomIncompatibilityReason.LOCAL_TOO_OLD.name,
+            ),
+        )
+        runCurrent()
+        assertEquals(SyncSessionPhase.ERROR, guest1.state.value.phase)
+        assertEquals(RoomIncompatibilityReason.REMOTE_TOO_OLD, guest1.compatibility.value.incompatibilityReason)
+        guest1.stop()
+
+        // 2. Host sends Pong(incompatibleReason = "REMOTE_TOO_OLD") -> Guest sees LOCAL_TOO_OLD
+        val bus2 = InMemoryRoomBus(hostClock = hostClock, guestClock = guestClock)
+        val guest2 = RoomSyncEngine(
+            transport = bus2.guestTransport,
+            audioPlayer = SyncTestAudioPlayer(clock = guestClock),
+            trackResolver = resolver,
+            clock = guestClock,
+            clockSynchronizer = NtpClockSynchronizer(bus2.guestTransport, guestClock, pingTimeoutMs = 50L, interPingDelayMs = 0L),
+            localPeerId = "guest-inv-2",
+            parentScope = backgroundScope,
+        )
+        guest2.start(SyncRole.GUEST)
+        runCurrent()
+        val firstPing2 = bus2.sentToHost.filterIsInstance<SyncMessage.Ping>().first()
+        bus2.hostTransport.send(
+            SyncMessage.Pong(
+                protocolVersion = 2,
+                seq = firstPing2.seq,
+                clientSendMonoMs = firstPing2.clientSendMonoMs,
+                hostRecvMonoMs = hostClock.nowMs(),
+                hostSendMonoMs = hostClock.nowMs(),
+                incompatibleReason = RoomIncompatibilityReason.REMOTE_TOO_OLD.name,
+            ),
+        )
+        runCurrent()
+        assertEquals(SyncSessionPhase.ERROR, guest2.state.value.phase)
+        assertEquals(RoomIncompatibilityReason.LOCAL_TOO_OLD, guest2.compatibility.value.incompatibilityReason)
+        guest2.stop()
+
+        // 3. Before Pong arrives (STANDALONE), guest maps ONLINE_STREAM -> LOCAL_CACHE on Ready
+        val bus3 = InMemoryRoomBus(hostClock = hostClock, guestClock = guestClock)
+        val guest3 = RoomSyncEngine(
+            transport = bus3.guestTransport,
+            audioPlayer = SyncTestAudioPlayer(clock = guestClock),
+            trackResolver = resolver,
+            clock = guestClock,
+            clockSynchronizer = NtpClockSynchronizer(bus3.guestTransport, guestClock, pingTimeoutMs = 50L, interPingDelayMs = 0L),
+            localPeerId = "guest-standalone",
+            parentScope = backgroundScope,
+        )
+        guest3.start(SyncRole.GUEST)
+        runCurrent()
+        assertEquals(RoomCompatibilityStatus.STANDALONE, guest3.compatibility.value.status)
+
+        bus3.hostTransport.send(
+            SyncMessage.LoadTrack(
+                protocolVersion = 1,
+                seq = 10L,
+                commandId = "cmd-pre-pong",
+                trackId = "t-pre-pong",
+                title = "Pre Pong",
+                artists = "Art",
+                durationMs = 120_000L,
+                fileSizeBytes = 100L,
+                audioExtension = "mp3",
+                transferPath = "/sync/t-pre-pong",
+            ),
+        )
+        advanceTimeBy(3_500L)
+        runCurrent()
+
+        val ready = bus3.sentToHost.filterIsInstance<SyncMessage.Ready>().single()
+        assertEquals(TrackReadySource.LOCAL_CACHE, ready.source)
+        guest3.stop()
+    }
+
+    @Test
+    fun hostUpgradeResyncSendsQueueAndPermissionsToRemainingV1Peers() = runTest {
+        val hostClock = SchedulerSyncClock(testScheduler, offsetMs = 1_000L)
+        val g1Clock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+        val g2Clock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+
+        val hostIncoming = MutableSharedFlow<IncomingSyncEnvelope>(extraBufferCapacity = 64)
+        val guestIncomingByPeer = mapOf(
+            "guest-v1" to MutableSharedFlow<IncomingSyncEnvelope>(extraBufferCapacity = 64),
+            "guest-restricted" to MutableSharedFlow<IncomingSyncEnvelope>(extraBufferCapacity = 64),
+        )
+        val hostState = MutableStateFlow<TransportConnectionState>(TransportConnectionState.Disconnected)
+        val guestStates = mapOf(
+            "guest-v1" to MutableStateFlow<TransportConnectionState>(TransportConnectionState.Disconnected),
+            "guest-restricted" to MutableStateFlow<TransportConnectionState>(TransportConnectionState.Disconnected),
+        )
+        val connectedPeers = linkedSetOf<String>()
+
+        val hostTransport = object : RoomTransport {
+            override val kind: TransportKind = TransportKind.LOCAL_BLE
+            override val connectionState: StateFlow<TransportConnectionState> = hostState.asStateFlow()
+            override val incoming: Flow<IncomingSyncEnvelope> = hostIncoming.asSharedFlow()
+
+            override suspend fun start() {
+                hostState.value = TransportConnectionState.Connected(
+                    peerCount = connectedPeers.size,
+                    transportKind = kind,
+                    connectedPeerIds = connectedPeers.toSet(),
+                )
+            }
+
+            override suspend fun send(message: SyncMessage, targetPeerId: String?) {
+                if (targetPeerId != null) {
+                    val c = if (targetPeerId == "guest-v1") g1Clock else g2Clock
+                    guestIncomingByPeer[targetPeerId]?.emit(IncomingSyncEnvelope("host", c.nowMs(), message))
+                } else {
+                    for (peer in connectedPeers) {
+                        val c = if (peer == "guest-v1") g1Clock else g2Clock
+                        guestIncomingByPeer[peer]?.emit(IncomingSyncEnvelope("host", c.nowMs(), message))
+                    }
+                }
+            }
+
+            override suspend fun stop() {
+                connectedPeers.clear()
+                hostState.value = TransportConnectionState.Disconnected
+            }
+        }
+
+        fun guestTransport(peerId: String): RoomTransport = object : RoomTransport {
+            override val kind: TransportKind = TransportKind.LOCAL_BLE
+            override val connectionState: StateFlow<TransportConnectionState> = guestStates[peerId]!!.asStateFlow()
+            override val incoming: Flow<IncomingSyncEnvelope> = guestIncomingByPeer[peerId]!!.asSharedFlow()
+
+            override suspend fun start() {
+                connectedPeers += peerId
+                guestStates[peerId]!!.value = TransportConnectionState.Connected(peerCount = 1, transportKind = kind)
+                hostState.value = TransportConnectionState.Connected(
+                    peerCount = connectedPeers.size,
+                    transportKind = kind,
+                    connectedPeerIds = connectedPeers.toSet(),
+                )
+            }
+
+            override suspend fun send(message: SyncMessage, targetPeerId: String?) {
+                hostIncoming.emit(IncomingSyncEnvelope(peerId, hostClock.nowMs(), message))
+            }
+
+            override suspend fun stop() {
+                connectedPeers -= peerId
+                guestStates[peerId]!!.value = TransportConnectionState.Disconnected
+                hostState.value = TransportConnectionState.Connected(
+                    peerCount = connectedPeers.size,
+                    transportKind = kind,
+                    connectedPeerIds = connectedPeers.toSet(),
+                )
+            }
+        }
+
+        val resolver = object : SyncTrackResolver {
+            override suspend fun resolveTrack(track: SyncTrackMetadata, role: SyncRole): ResolvedSyncTrack =
+                ResolvedSyncTrack("file:///cache/${track.trackId}.mp3", TrackReadySource.LOCAL_CACHE)
+        }
+        val hostEngine = RoomSyncEngine(
+            transport = hostTransport,
+            audioPlayer = SyncTestAudioPlayer(clock = hostClock),
+            trackResolver = resolver,
+            clock = hostClock,
+            localPeerId = "host",
+            parentScope = backgroundScope,
+        )
+        val g1Transport = guestTransport("guest-v1")
+        val g2Transport = guestTransport("guest-restricted")
+        val guestV1Engine = RoomSyncEngine(
+            transport = g1Transport,
+            audioPlayer = SyncTestAudioPlayer(clock = g1Clock),
+            trackResolver = resolver,
+            clock = g1Clock,
+            clockSynchronizer = NtpClockSynchronizer(g1Transport, g1Clock, interPingDelayMs = 0L),
+            localPeerId = "guest-v1",
+            parentScope = backgroundScope,
+            localCapabilities = OfflineRoomVersion.legacyCapabilities(1),
+        )
+        val guestRestrictedEngine = RoomSyncEngine(
+            transport = g2Transport,
+            audioPlayer = SyncTestAudioPlayer(clock = g2Clock),
+            trackResolver = resolver,
+            clock = g2Clock,
+            clockSynchronizer = NtpClockSynchronizer(g2Transport, g2Clock, interPingDelayMs = 0L),
+            localPeerId = "guest-restricted",
+            parentScope = backgroundScope,
+            localCapabilities = OfflineRoomCapabilities(
+                roomVersion = 2,
+                minCompatibleVersion = 1,
+                compatibilityTag = "or2-compat1",
+                supportedFeatures = setOf(OfflineRoomFeature.CORE_PLAYBACK),
+            ),
+        )
+
+        hostEngine.start(SyncRole.HOST)
+        guestRestrictedEngine.start(SyncRole.GUEST)
+        guestV1Engine.start(SyncRole.GUEST)
+        runCurrent()
+
+        assertFalse(hostEngine.compatibility.value.supports(OfflineRoomFeature.QUEUE_SYNC))
+        assertFalse(hostEngine.compatibility.value.supports(OfflineRoomFeature.GUEST_ACTIONS))
+
+        val queue = RoomQueueState(
+            currentTrack = SyncTrackMetadata("q-1", "Queued", "Artist", 180_000L, 1_000L, "mp3"),
+        )
+        val perms = GuestPlaybackPermissions(
+            pausePlay = GuestPermissionMode.ALLOW,
+            seek = GuestPermissionMode.ALLOW,
+            skip = GuestPermissionMode.DENY,
+            queue = GuestPermissionMode.ALLOW,
+        )
+        hostEngine.hostUpdateQueueState(queue)
+        hostEngine.hostUpdateGuestPermissions(perms)
+        runCurrent()
+
+        // Neither queue nor permissions were synced while restricted peer was in the room
+        assertNull(guestV1Engine.queueState.value.currentTrack)
+        assertEquals(GuestPlaybackPermissions(), guestV1Engine.guestPermissions.value)
+
+        // Restricted peer disconnects -> remaining v1 peer re-enables QUEUE_SYNC and GUEST_ACTIONS
+        guestRestrictedEngine.stop()
+        runCurrent()
+
+        assertTrue(hostEngine.compatibility.value.supports(OfflineRoomFeature.QUEUE_SYNC))
+        assertTrue(hostEngine.compatibility.value.supports(OfflineRoomFeature.GUEST_ACTIONS))
+        assertEquals(queue, guestV1Engine.queueState.value)
+        assertEquals(perms, guestV1Engine.guestPermissions.value)
+
+        hostEngine.stop()
+        guestV1Engine.stop()
+    }
 }
