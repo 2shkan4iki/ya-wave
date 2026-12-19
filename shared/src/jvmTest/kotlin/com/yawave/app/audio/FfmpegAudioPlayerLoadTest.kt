@@ -38,11 +38,11 @@ class FfmpegAudioPlayerLoadTest {
             assertEquals(PlaybackStatus.Paused, loaded.status)
             assertFalse(loaded.buffering)
 
-            val prevGen = loaded.playbackInstanceId
+            val initialInstanceId = loaded.playbackInstanceId
             player.seekTo(0.2f)
             val seeked = withTimeoutOrNull(5_000L) {
                 player.state.first { s ->
-                    s.playbackInstanceId > prevGen &&
+                    s.positionSec >= 0.19f &&
                         (s.status == PlaybackStatus.Error ||
                             (s.status != PlaybackStatus.Loading && s.status != PlaybackStatus.Idle && !s.buffering))
                 }
@@ -51,11 +51,23 @@ class FfmpegAudioPlayerLoadTest {
             assertEquals(PlaybackStatus.Paused, seeked.status)
             assertFalse(seeked.buffering)
             assertEquals(0.2f, seeked.positionSec, 0.01f)
+            assertEquals(initialInstanceId, seeked.playbackInstanceId, "seekTo must preserve playbackInstanceId so AppStore keeps observing the track")
             assertEquals(350L, player.recommendedFallbackHardSeekThresholdMs)
             assertTrue(
                 kotlin.math.abs(player.exactPositionMs() - 200L) <= 20L,
                 "Expected exactPositionMs near 200ms after paused seek, got ${player.exactPositionMs()}",
             )
+
+            player.load(url = wav.toAbsolutePath().toString(), userAgent = "", autoPlay = false, expectFlac = false)
+            val reloaded = withTimeoutOrNull(5_000L) {
+                player.state.first { s ->
+                    s.playbackInstanceId > initialInstanceId &&
+                        (s.status == PlaybackStatus.Error ||
+                            (s.status != PlaybackStatus.Loading && s.status != PlaybackStatus.Idle && !s.buffering))
+                }
+            }
+            assertNotNull(reloaded, "Loading a new track must increment playbackInstanceId (was ${player.state.value})")
+            assertTrue(reloaded.playbackInstanceId > initialInstanceId)
         } finally {
             player.release()
             Files.deleteIfExists(wav)

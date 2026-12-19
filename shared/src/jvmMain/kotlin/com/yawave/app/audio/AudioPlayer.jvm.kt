@@ -2646,6 +2646,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
     override val recommendedFallbackHardSeekThresholdMs: Long = 350L
 
     private val generation = AtomicLong(0L)
+    private val playbackInstance = AtomicLong(0L)
     private val exactPosMs = AtomicLong(0L)
     private val released = AtomicBoolean(false)
     private val pauseLock = ReentrantLock()
@@ -2750,8 +2751,9 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         currentUrl = url
         currentUserAgent = userAgent
         paused = !autoPlay
+        val instanceId = playbackInstance.incrementAndGet()
         DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
-        startStream(url, userAgent, startSec = 0f, autoPlay = autoPlay)
+        startStream(url, userAgent, startSec = 0f, autoPlay = autoPlay, instanceId = instanceId)
     }
 
     override fun crossfadeTo(
@@ -2846,6 +2848,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         }
 
         val gen = generation.incrementAndGet()
+        val instanceId = playbackInstance.incrementAndGet()
         val prevWorker = workerThread
         val detachedDeck = synchronized(deckLock) {
             closeOutgoingDeckLocked()
@@ -2878,12 +2881,13 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             status = PlaybackStatus.Loading,
             positionSec = cleanStartSec,
             buffering = true,
-            playbackInstanceId = gen,
+            playbackInstanceId = instanceId,
         )
 
         val thread = Thread({
             runStream(
                 gen = gen,
+                instanceId = instanceId,
                 url = url,
                 userAgent = userAgent,
                 startSec = cleanStartSec,
@@ -2941,7 +2945,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         exactPosMs.set(0L)
         DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
         teardownActive()
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = generation.get())
+        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = playbackInstance.get())
     }
 
     override fun seekTo(positionSec: Float) {
@@ -3012,6 +3016,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         startSec: Float,
         autoPlay: Boolean,
         catchUpStartupDelay: Boolean = false,
+        instanceId: Long = playbackInstance.get(),
     ) {
         val gen = generation.incrementAndGet()
         val streamStartNano = System.nanoTime()
@@ -3022,12 +3027,13 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             status = PlaybackStatus.Loading,
             positionSec = startSec,
             buffering = autoPlay,
-            playbackInstanceId = gen,
+            playbackInstanceId = instanceId,
         )
 
         val thread = Thread({
             runStream(
                 gen = gen,
+                instanceId = instanceId,
                 url = url,
                 userAgent = userAgent,
                 startSec = startSec,
@@ -3043,6 +3049,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
 
     private fun runStream(
         gen: Long,
+        instanceId: Long,
         url: String,
         userAgent: String,
         startSec: Float,
@@ -3330,7 +3337,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                     started = true
                     pauseLock.withLock {
                         _state.update {
-                            if (it.playbackInstanceId != gen) it else it.copy(
+                            if (generation.get() != gen || it.playbackInstanceId != instanceId) it else it.copy(
                                 status = if (paused) PlaybackStatus.Paused else PlaybackStatus.Playing,
                                 buffering = false,
                             )
@@ -3508,7 +3515,12 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                     lastPosEmit = now
                     val playedFrames = (line.longFramePosition - lineBaseFrame).coerceIn(0L, totalFramesWritten)
                     val pos = startSec + ((skippedFrames + playedFrames).toFloat() / sampleRate)
-                    _state.update { if (it.playbackInstanceId != gen) it else it.copy(positionSec = pos, bufferedPositionSec = pos) }
+                    _state.update {
+                        if (generation.get() != gen || it.playbackInstanceId != instanceId) it else it.copy(
+                            positionSec = pos,
+                            bufferedPositionSec = pos,
+                        )
+                    }
                 }
             }
 
@@ -3519,15 +3531,33 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                 BassMeterBus.reset()
                 val exitCode = runCatching { streamHandle.process.waitFor() }.getOrDefault(0)
                 if (totalBytesWritten == 0L && exitCode != 0) {
-                    _state.update { if (it.playbackInstanceId != gen) it else it.copy(status = PlaybackStatus.Error, error = "Ошибка декодирования аудио", buffering = false) }
+                    _state.update {
+                        if (generation.get() != gen || it.playbackInstanceId != instanceId) it else it.copy(
+                            status = PlaybackStatus.Error,
+                            error = "Ошибка декодирования аудио",
+                            buffering = false,
+                        )
+                    }
                 } else {
-                    val endPos = startSec + (totalBytesWritten.toFloat() / (sampleRate * bytesPerFrame))
-                    _state.update { if (it.playbackInstanceId != gen) it else it.copy(status = PlaybackStatus.Ended, positionSec = endPos, buffering = false) }
+                    val endPos = startSec + ((skippedFrames + totalFramesWritten).toFloat() / sampleRate)
+                    _state.update {
+                        if (generation.get() != gen || it.playbackInstanceId != instanceId) it else it.copy(
+                            status = PlaybackStatus.Ended,
+                            positionSec = endPos,
+                            buffering = false,
+                        )
+                    }
                 }
             }
         } catch (e: Exception) {
             if (generation.get() == gen && !released.get()) {
-                _state.update { if (it.playbackInstanceId != gen) it else it.copy(status = PlaybackStatus.Error, error = e.message ?: "Ошибка аудиоплеера", buffering = false) }
+                _state.update {
+                    if (generation.get() != gen || it.playbackInstanceId != instanceId) it else it.copy(
+                        status = PlaybackStatus.Error,
+                        error = e.message ?: "Ошибка аудиоплеера",
+                        buffering = false,
+                    )
+                }
             }
         } finally {
             primer?.cancel()
