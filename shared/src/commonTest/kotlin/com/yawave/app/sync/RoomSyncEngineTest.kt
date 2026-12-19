@@ -603,6 +603,17 @@ class RoomSyncEngineTest {
         val heartbeatsAfter = bus.sentToGuest.filterIsInstance<SyncMessage.Heartbeat>().filter { it.trackId == "t-b" }
         assertTrue(heartbeatsAfter.size > heartbeatsForB.size)
 
+        // Transition promotion assigns a fresh "transition-..." commandId distinct from outgoing LoadTrack's commandId,
+        // so a subsequent Ping with seq > 1 triggers catch-up LoadTrack for track B rather than skipping it.
+        val outgoingLoadCmdId = bus.sentToGuest.filterIsInstance<SyncMessage.LoadTrack>().first { it.trackId == "t-a" }.commandId
+        bus.sentToGuest.clear()
+        bus.guestTransport.send(SyncMessage.Ping(seq = 99L, clientSendMonoMs = guestClock.nowMs()))
+        runCurrent()
+        val catchupForB = bus.sentToGuest.filterIsInstance<SyncMessage.LoadTrack>().lastOrNull { it.trackId == "t-b" }
+        assertTrue(catchupForB != null, "Expected catch-up LoadTrack for promoted track t-b")
+        assertTrue(catchupForB.commandId.startsWith("catchup-transition-"))
+        assertFalse(catchupForB.commandId.contains(outgoingLoadCmdId))
+
         hostEngine.stop()
         guestEngine.stop()
     }

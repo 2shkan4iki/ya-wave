@@ -13,7 +13,10 @@ import com.yawave.app.sync.discovery.BleProximityBeacon
 import com.yawave.app.sync.discovery.HotspotFallbackReason
 import com.yawave.app.sync.discovery.PlatformHotspotController
 import com.yawave.app.sync.discovery.PlatformMdnsDiscovery
+import com.yawave.app.sync.discovery.SyncDiscoveryCoordinator
 import com.yawave.app.sync.engine.SyncRole
+import com.yawave.app.sync.engine.SyncSessionPhase
+import com.yawave.app.sync.host.LocalSyncHostServer
 import com.yawave.app.sync.protocol.GuestActionDecision
 import com.yawave.app.sync.protocol.GuestActionKind
 import com.yawave.app.sync.protocol.GuestPermissionMode
@@ -467,5 +470,102 @@ class SyncRoomControllerTest {
         guestJob.cancel()
         hostController.release()
         guestController.release()
+    }
+
+    @Test
+    fun proximityScannerRestartsAfterFailedHostStartAndFailedGuestJoin() = runTest {
+        val clock = SchedulerClock(testScheduler)
+        var scanCollectors = 0
+        val scanFlow = MutableSharedFlow<BleDiscoveredPeer>(extraBufferCapacity = 4)
+        val failingHostBle = object : BleLinkAdapter {
+            override val isSupported: Boolean = true
+            override val incomingGattPackets: Flow<BlePacket> = emptyFlow()
+            override val connectedPeerCount: StateFlow<Int> = MutableStateFlow(0)
+            override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit> =
+                Result.failure(IllegalStateException("BLE advertise failed"))
+            override suspend fun stopAdvertising() = Unit
+            override fun scanPeers(serviceUuid: String): Flow<BleDiscoveredPeer> = kotlinx.coroutines.flow.flow {
+                scanCollectors++
+                try {
+                    scanFlow.collect { emit(it) }
+                } finally {
+                    scanCollectors--
+                }
+            }
+            override suspend fun connectAsCentral(serviceUuid: String): Result<ByteArray?> =
+                Result.failure(IllegalStateException("BLE connect failed"))
+            override suspend fun sendGattPacket(bytes: ByteArray, targetPeerId: String?) = Unit
+            override suspend fun close() = Unit
+        }
+
+        val controller = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "u1" },
+            clock = clock,
+            bleLink = failingHostBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+        controller.setAppForeground(true)
+        runCurrent()
+        assertEquals(1, scanCollectors)
+
+        // Failed host start must transition to ERROR and restart proximity scanner
+        controller.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        assertFalse(controller.state.value.isActive)
+        assertEquals(SyncSessionPhase.ERROR, controller.state.value.phase)
+        assertEquals(1, scanCollectors)
+
+        // Failed guest join (e.g. BLE_ONLY when host not found / invalid invite) must restart scanner
+        controller.joinByInviteUri("invalid-invite")
+        runCurrent()
+        assertEquals(1, scanCollectors)
+
+        // Failed guest join via unsupported hotspot / missing IP must also restart scanner
+        val badHotspotInvite = SyncInvitePayload(
+            roomId = "room-bad",
+            hostPlatform = "android",
+            transportMode = InviteTransportMode.LAN_BONJOUR,
+            hostIp = null,
+            port = null,
+            sessionToken = "tok",
+        )
+        controller.joinByInviteUri(badHotspotInvite.toUri())
+        runCurrent()
+        assertFalse(controller.state.value.isActive)
+        assertEquals(SyncSessionPhase.ERROR, controller.state.value.phase)
+        assertEquals(1, scanCollectors)
+
+        controller.release()
+    }
+
+    @Test
+    fun syncDiscoveryCoordinatorFallsBackSafelyWhenNoLanIpAndHotspotUnsupported() = runTest {
+        val coordinatorNoLan = SyncDiscoveryCoordinator(
+            bleLink = UnsupportedBleLink(),
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            lanIpProvider = { null },
+            clock = fixedClock,
+            parentScope = backgroundScope,
+        )
+        val server = LocalSyncHostServer(clock = fixedClock)
+        val result = coordinatorNoLan.startHost(
+            roomId = "room-hs",
+            hostPlatform = "desktop",
+            preferBleOnly = false,
+            preferHotspot = false,
+            hostServer = server,
+        )
+        assertTrue(result.isSuccess)
+        val session = result.getOrThrow()
+        assertEquals(InviteTransportMode.LAN_BONJOUR, session.invite.transportMode)
+        assertEquals("127.0.0.1", session.invite.hostIp)
+        assertNull(session.hotspotInfo)
+        assertFalse(session.usedFallbackToLan)
+        coordinatorNoLan.stopAll()
     }
 }

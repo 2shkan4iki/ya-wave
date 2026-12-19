@@ -116,9 +116,13 @@ class GuestActionApprovalDialogRenderTest {
                 driver.assertHasText("Midnight Drive")
                 driver.assertHasText("Neon Pulse")
                 driver.assertHasText("${RuStrings.hostApprovalQueueCounter}: 1 / 3")
+                assertEquals("Да", RuStrings.hostApprovalYes)
+                assertEquals("Нет", RuStrings.hostApprovalNo)
+                driver.assertHasText("Да")
+                driver.assertHasText("Нет")
 
-                driver.clickText(RuStrings.hostApprovalYes)
-                driver.clickText(RuStrings.hostApprovalNo)
+                driver.clickText("Да")
+                driver.clickText("Нет")
                 driver.click(Offset(8f, 8f))
             }
         }
@@ -158,6 +162,10 @@ class GuestActionApprovalDialogRenderTest {
         scene.use { driver ->
             driver.settle()
             driver.assertHasText(EnStrings.hostApprovalTitle)
+            assertEquals("Yes", EnStrings.hostApprovalYes)
+            assertEquals("No", EnStrings.hostApprovalNo)
+            driver.assertHasText("Yes")
+            driver.assertHasText("No")
             driver.assertHasText("Bob")
             driver.assertHasText(
                 formatGuestActionDescription(

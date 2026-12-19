@@ -285,6 +285,40 @@ class OfflineRoomStoreIntegrationTest {
             )
             assertEquals("3", store.state.value.player.currentTrack?.id)
 
+            // Select queue index targeting the already-current playing track must NOT pause playback
+            assertNull(
+                executor(
+                    HostApprovedGuestAction(
+                        requestId = "r4b",
+                        senderPeerId = "g1",
+                        requesterName = "Guest",
+                        action = GuestActionKind.SELECT_QUEUE_INDEX,
+                        targetQueueIndex = 0,
+                        targetTrack = GuestRequestedTrack(trackId = "3", title = "Three", artists = "Artist 3"),
+                    ),
+                ),
+            )
+            assertEquals("3", store.state.value.player.currentTrack?.id)
+            assertTrue(store.state.value.player.isPlaying)
+
+            // Select queue index targeting the already-current paused track resumes playback
+            store.pause()
+            assertFalse(store.state.value.player.isPlaying)
+            assertNull(
+                executor(
+                    HostApprovedGuestAction(
+                        requestId = "r4c",
+                        senderPeerId = "g1",
+                        requesterName = "Guest",
+                        action = GuestActionKind.SELECT_QUEUE_INDEX,
+                        targetQueueIndex = 0,
+                        targetTrack = GuestRequestedTrack(trackId = "3", title = "Three", artists = "Artist 3"),
+                    ),
+                ),
+            )
+            assertEquals("3", store.state.value.player.currentTrack?.id)
+            assertTrue(store.state.value.player.isPlaying)
+
             // Play next & append queue
             assertNull(
                 executor(

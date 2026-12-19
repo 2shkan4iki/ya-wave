@@ -747,6 +747,7 @@ interface AppStrings {
     val guestActionFailed: String
     val guestActionApproved: String
     val guestActionSingleTrackOnly: String
+    val guestPlaybackControlledByHost: String
     val hostApprovalTitle: String
     val hostApprovalQueueCounter: String
     val hostApprovalYes: String

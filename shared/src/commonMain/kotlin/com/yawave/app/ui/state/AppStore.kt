@@ -87,6 +87,7 @@ import com.yawave.app.offline.reactions.OfflineReactions
 import com.yawave.app.offline.reactions.createOfflineReactionStorage
 import com.yawave.app.getPlatform
 import com.yawave.app.sync.engine.SyncRole
+import com.yawave.app.sync.engine.SyncSessionPhase
 import com.yawave.app.sync.engine.SyncTrackMetadata
 import com.yawave.app.sync.engine.SyncTransitionMode
 import com.yawave.app.sync.protocol.GuestActionDecision
@@ -505,10 +506,16 @@ class AppStore(
         syncRoomController.onExecuteHostGuestAction = ::executeHostApprovedGuestAction
         scope.launch {
             syncRoomController.state
-                .map { it.isActive && it.role == SyncRole.HOST && it.transportKind != null }
+                .map {
+                    if (it.isActive && it.role == SyncRole.HOST && it.transportKind != null) {
+                        it.roomId to it.transportKind
+                    } else {
+                        null
+                    }
+                }
                 .distinctUntilChanged()
-                .collect { hostReady ->
-                    if (hostReady) {
+                .collect { hostKey ->
+                    if (hostKey != null) {
                         syncHostQueueToRoom()
                         prepareCurrentTrackForHostRoom()
                     }
@@ -1617,7 +1624,10 @@ class AppStore(
         if (wasGuest) {
             navigate(AppRoute.SyncRoom)
             scope.launch {
-                syncRoomController.state.first { !it.isActive || it.role != SyncRole.GUEST }
+                syncRoomController.state.first {
+                    (!it.isActive && it.phase == SyncSessionPhase.ERROR) ||
+                        (it.isActive && it.role == SyncRole.HOST && it.transportKind != null)
+                }
                 if (!released) {
                     playQueue(listOf(track), 0)
                 }
@@ -2396,9 +2406,18 @@ class AppStore(
 
     fun seekToPosition(sec: Float) {
         if (!sec.isFinite()) return
+        val st = _state.value
+        val p = st.player
+        val maxSec = if (p.trailerMode) {
+            val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
+            if (p.durationSec > 0f) minOf(p.durationSec, trailerLimitSec) else trailerLimitSec
+        } else {
+            p.durationSec
+        }
+        val clamped = if (maxSec > 0f) sec.coerceIn(0f, maxSec) else sec.coerceAtLeast(0f)
         if (interceptGuestPlaybackAction(
                 action = GuestActionKind.SEEK,
-                targetPositionMs = (sec * 1000f).toLong().coerceAtLeast(0L),
+                targetPositionMs = (clamped * 1000f).toLong().coerceAtLeast(0L),
             )
         ) {
             return
@@ -2412,15 +2431,6 @@ class AppStore(
         }
         updateListenedTime(false)
         playbackWatchdog?.cancel()
-        val st = _state.value
-        val p = st.player
-        val maxSec = if (p.trailerMode) {
-            val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
-            if (p.durationSec > 0f) minOf(p.durationSec, trailerLimitSec) else trailerLimitSec
-        } else {
-            p.durationSec
-        }
-        val clamped = if (maxSec > 0f) sec.coerceIn(0f, maxSec) else sec.coerceAtLeast(0f)
         val mixOutSec = activePlannedMixOutSec(st, p)
         if (mixOutSec != null) {
             if (clamped >= mixOutSec - 0.5f) {
@@ -3758,12 +3768,18 @@ class AppStore(
     ) {
         val player = audioPlayer ?: return
         val shouldPlay = _state.value.player.isPlaying
-        val mirrorFile = if (syncRoomController.isActiveHost) {
-            localFilePath ?: OfflineMusicStore.localFilePath(track.id, _state.value.uid)
+        val isHost = syncRoomController.isActiveHost
+        val mirrorFile = if (isHost) {
+            localFilePath
+                ?: OfflineMusicStore.localFilePath(track.id, _state.value.uid)
+                ?: com.yawave.app.network.FckCensorService.localReplacementPath(
+                    track.id,
+                    allowWhenDisabled = _state.value.uncensoredTracks,
+                )
         } else {
             null
         }
-        if (syncRoomController.isActiveHost && mirrorFile != null) {
+        if (isHost && mirrorFile != null) {
             activeAudioGen = gen
             expectedAudioInstance = 0L
             playbackWatchdog?.cancel()
@@ -3807,14 +3823,6 @@ class AppStore(
             )
         }
         expectedAudioInstance = player.state.value.playbackInstanceId
-        if (syncRoomController.isActiveHost) {
-            syncRoomController.onHostTrackPrepared(
-                track = track,
-                localFilePath = null,
-                extension = extension,
-            )
-            syncHostQueueToRoom()
-        }
     }
 
     private fun fallbackFromFlacToMp3(gen: Long) {
@@ -3850,7 +3858,7 @@ class AppStore(
 
     private fun guardGuestPlaybackControl(): Boolean {
         if (!syncRoomController.isActiveGuest) return false
-        showToast("Воспроизведением управляет хост комнаты")
+        showToast(strings.guestPlaybackControlledByHost)
         return true
     }
 
@@ -3921,12 +3929,21 @@ class AppStore(
         val p = st.player
         val currentTrack = p.currentTrack ?: return
         if (syncRoomController.hasLoadedHostTrack(currentTrack.id)) return
-        val localPath = OfflineMusicStore.localFilePath(currentTrack.id, st.uid) ?: return
-        val ext = OfflineMusicStore.trackMeta(currentTrack.id, st.uid)
-            ?.fileName
-            ?.substringAfterLast('.', "")
-            ?.takeIf { it.isNotBlank() }
-            ?: localPath.substringAfterLast('.', "mp3")
+        val offlinePath = OfflineMusicStore.localFilePath(currentTrack.id, st.uid)
+        val localPath = offlinePath
+            ?: com.yawave.app.network.FckCensorService.localReplacementPath(
+                currentTrack.id,
+                allowWhenDisabled = st.uncensoredTracks,
+            )
+            ?: return
+        val ext = (if (offlinePath != null) {
+            OfflineMusicStore.trackMeta(currentTrack.id, st.uid)
+                ?.fileName
+                ?.substringAfterLast('.', "")
+                ?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }) ?: localPath.substringAfterLast('.', "mp3")
         val gen = playbackGeneration
         val livePosSec = if (activeAudioGen == gen) {
             audioPlayer?.state?.value?.positionSec?.takeIf { it.isFinite() && it >= 0f } ?: p.positionSec
@@ -4027,7 +4044,11 @@ class AppStore(
                     } ?: (p.index + offset)
                 }
                 if (resolvedIdx !in p.queue.indices) return strings.guestActionFailed
-                selectQueueIndex(resolvedIdx)
+                if (resolvedIdx == p.index) {
+                    if (!p.isPlaying) play()
+                } else {
+                    selectQueueIndex(resolvedIdx)
+                }
                 null
             }
             GuestActionKind.PLAY_TRACK -> {

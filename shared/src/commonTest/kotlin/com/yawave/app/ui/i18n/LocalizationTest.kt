@@ -51,6 +51,17 @@ class LocalizationTest {
             assertTrue(en.isNotBlank())
             assertFalse(cyrillic.containsMatchIn(en), "English EQ preset contains Cyrillic: $en")
         }
+
+        assertEquals("Да", RuStrings.hostApprovalYes)
+        assertEquals("Нет", RuStrings.hostApprovalNo)
+        assertEquals("Yes", EnStrings.hostApprovalYes)
+        assertEquals("No", EnStrings.hostApprovalNo)
+        assertTrue(RuStrings.guestPlaybackControlledByHost.isNotBlank())
+        assertTrue(EnStrings.guestPlaybackControlledByHost.isNotBlank())
+        assertFalse(
+            cyrillic.containsMatchIn(EnStrings.guestPlaybackControlledByHost),
+            "English guestPlaybackControlledByHost contains Cyrillic: ${EnStrings.guestPlaybackControlledByHost}",
+        )
     }
 
     @Test

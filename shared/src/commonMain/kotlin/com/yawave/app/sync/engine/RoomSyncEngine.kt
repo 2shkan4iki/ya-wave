@@ -15,6 +15,10 @@ import com.yawave.app.sync.transport.IncomingSyncEnvelope
 import com.yawave.app.sync.transport.RoomTransport
 import com.yawave.app.sync.transport.TransportConnectionState
 import com.yawave.app.sync.transport.TransportKind
+import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -37,6 +41,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 data class IncomingGuestActionRequest(
@@ -47,6 +53,7 @@ data class IncomingGuestActionRequest(
 /**
  * Coordinates synchronized offline/online multi-device playback for both [SyncRole.HOST] and [SyncRole.GUEST].
  */
+@OptIn(ExperimentalAtomicApi::class)
 class RoomSyncEngine(
     private val transport: RoomTransport,
     private val audioPlayer: AudioPlayer,
@@ -71,11 +78,13 @@ class RoomSyncEngine(
     private val _guestActionResponses = MutableSharedFlow<SyncMessage.GuestActionResponse>(extraBufferCapacity = 32)
     val guestActionResponses: SharedFlow<SyncMessage.GuestActionResponse> = _guestActionResponses.asSharedFlow()
 
-    private var seqCounter = 1L
+    private val seqCounter = AtomicLong(0L)
+    private val syncMapMutex = Mutex()
     private var queueSnapshotVersion = 0L
     private val peerSyncedQueueVersion = HashMap<String, Long>()
     private var permissionsVersion = 1L
     private val peerSyncedPermissionsVersion = HashMap<String, Long>()
+    @Volatile
     private var lastLoadTrackMessage: SyncMessage.LoadTrack? = null
     private val peerSyncedTrackCommandId = HashMap<String, String>()
     private val catchupCommandIds = HashMap<String, String>()
@@ -106,14 +115,16 @@ class RoomSyncEngine(
         stopInternal(stopTransport = false)
         driftController.reset()
         _queueState.value = RoomQueueState()
-        queueSnapshotVersion = 0L
-        peerSyncedQueueVersion.clear()
         _guestPermissions.value = GuestPlaybackPermissions()
-        permissionsVersion = 1L
-        peerSyncedPermissionsVersion.clear()
-        lastLoadTrackMessage = null
-        peerSyncedTrackCommandId.clear()
-        catchupCommandIds.clear()
+        syncMapMutex.withLock {
+            queueSnapshotVersion = 0L
+            peerSyncedQueueVersion.clear()
+            permissionsVersion = 1L
+            peerSyncedPermissionsVersion.clear()
+            lastLoadTrackMessage = null
+            peerSyncedTrackCommandId.clear()
+            catchupCommandIds.clear()
+        }
         _state.value = RoomSyncState(
             role = role,
             phase = SyncSessionPhase.CONNECTING,
@@ -143,10 +154,12 @@ class RoomSyncEngine(
                     val prevPeerCount = lastConnectedPeerCount
                     lastConnectedPeerCount = connState.peerCount
                     if (role == SyncRole.HOST && connState.peerCount == 0 && prevPeerCount > 0) {
-                        peerSyncedTrackCommandId.clear()
-                        catchupCommandIds.clear()
-                        peerSyncedQueueVersion.clear()
-                        peerSyncedPermissionsVersion.clear()
+                        syncMapMutex.withLock {
+                            peerSyncedTrackCommandId.clear()
+                            catchupCommandIds.clear()
+                            peerSyncedQueueVersion.clear()
+                            peerSyncedPermissionsVersion.clear()
+                        }
                     }
                     if (role == SyncRole.HOST && connState.peerCount > prevPeerCount) {
                         val snapshot = _queueState.value
@@ -174,10 +187,12 @@ class RoomSyncEngine(
                 } else {
                     hadConnectedBefore = false
                     lastConnectedPeerCount = 0
-                    peerSyncedTrackCommandId.clear()
-                    catchupCommandIds.clear()
-                    peerSyncedQueueVersion.clear()
-                    peerSyncedPermissionsVersion.clear()
+                    syncMapMutex.withLock {
+                        peerSyncedTrackCommandId.clear()
+                        catchupCommandIds.clear()
+                        peerSyncedQueueVersion.clear()
+                        peerSyncedPermissionsVersion.clear()
+                    }
                 }
             }
         }
@@ -241,9 +256,11 @@ class RoomSyncEngine(
 
         val clampedStartMs = startPositionMs.coerceAtLeast(0L)
         pendingStartPositionMs = clampedStartMs
-        lastLoadTrackMessage = null
-        peerSyncedTrackCommandId.clear()
-        catchupCommandIds.clear()
+        syncMapMutex.withLock {
+            lastLoadTrackMessage = null
+            peerSyncedTrackCommandId.clear()
+            catchupCommandIds.clear()
+        }
 
         _state.update {
             it.copy(
@@ -299,7 +316,9 @@ class RoomSyncEngine(
             startPositionMs = clampedStartMs,
             coverPath = track.coverUrlOrLocalPath,
         )
-        lastLoadTrackMessage = loadMessage
+        syncMapMutex.withLock {
+            lastLoadTrackMessage = loadMessage
+        }
         transport.send(loadMessage)
 
         if (expectedPeers > 0) {
@@ -317,8 +336,10 @@ class RoomSyncEngine(
     suspend fun hostUpdateQueueState(queueState: RoomQueueState) {
         require(_state.value.role == SyncRole.HOST) { "hostUpdateQueueState can only be called in HOST role" }
         _queueState.value = queueState
-        queueSnapshotVersion++
-        peerSyncedQueueVersion.clear()
+        syncMapMutex.withLock {
+            queueSnapshotVersion++
+            peerSyncedQueueVersion.clear()
+        }
         transport.send(
             SyncMessage.QueueSync(
                 seq = nextSeq(),
@@ -329,8 +350,10 @@ class RoomSyncEngine(
 
     suspend fun hostUpdateGuestPermissions(permissions: GuestPlaybackPermissions) {
         _guestPermissions.value = permissions
-        permissionsVersion++
-        peerSyncedPermissionsVersion.clear()
+        syncMapMutex.withLock {
+            permissionsVersion++
+            peerSyncedPermissionsVersion.clear()
+        }
         if (_state.value.role == SyncRole.HOST) {
             transport.send(
                 SyncMessage.GuestPermissionsSync(
@@ -613,18 +636,22 @@ class RoomSyncEngine(
         activeLoadCommandId = null
         activeLoadTrackId = null
         pendingStartPositionMs = null
-        lastLoadTrackMessage = null
-        peerSyncedTrackCommandId.clear()
-        catchupCommandIds.clear()
-        peerSyncedPermissionsVersion.clear()
+        syncMapMutex.withLock {
+            lastLoadTrackMessage = null
+            peerSyncedTrackCommandId.clear()
+            catchupCommandIds.clear()
+            peerSyncedPermissionsVersion.clear()
+        }
         driftController.reset()
         if (stopTransport) {
             transport.stop()
             _queueState.value = RoomQueueState()
-            queueSnapshotVersion = 0L
-            peerSyncedQueueVersion.clear()
+            syncMapMutex.withLock {
+                queueSnapshotVersion = 0L
+                peerSyncedQueueVersion.clear()
+                permissionsVersion = 1L
+            }
             _guestPermissions.value = GuestPlaybackPermissions()
-            permissionsVersion = 1L
             _state.update {
                 it.copy(
                     phase = SyncSessionPhase.IDLE,
@@ -665,10 +692,42 @@ class RoomSyncEngine(
     private suspend fun handleHostIncoming(envelope: IncomingSyncEnvelope) {
         when (val msg = envelope.message) {
             is SyncMessage.Ping -> {
-                if (msg.seq == 1L) {
-                    peerSyncedQueueVersion.remove(envelope.senderPeerId)
-                    peerSyncedPermissionsVersion.remove(envelope.senderPeerId)
-                    peerSyncedTrackCommandId.remove(envelope.senderPeerId)
+                var queueSyncToSend: SyncMessage.QueueSync? = null
+                var permissionsSyncToSend: SyncMessage.GuestPermissionsSync? = null
+                var catchupLoadToSend: SyncMessage.LoadTrack? = null
+                syncMapMutex.withLock {
+                    if (msg.seq == 1L) {
+                        peerSyncedQueueVersion.remove(envelope.senderPeerId)
+                        peerSyncedPermissionsVersion.remove(envelope.senderPeerId)
+                        peerSyncedTrackCommandId.remove(envelope.senderPeerId)
+                    }
+                    val snapshot = _queueState.value
+                    if (hasQueueContent(snapshot) && peerSyncedQueueVersion[envelope.senderPeerId] != queueSnapshotVersion) {
+                        peerSyncedQueueVersion[envelope.senderPeerId] = queueSnapshotVersion
+                        queueSyncToSend = SyncMessage.QueueSync(
+                            seq = nextSeq(),
+                            queueState = snapshot,
+                        )
+                    }
+                    if (peerSyncedPermissionsVersion[envelope.senderPeerId] != permissionsVersion) {
+                        peerSyncedPermissionsVersion[envelope.senderPeerId] = permissionsVersion
+                        permissionsSyncToSend = SyncMessage.GuestPermissionsSync(
+                            seq = nextSeq(),
+                            permissions = _guestPermissions.value,
+                        )
+                    }
+                    val activeTrackMsg = lastLoadTrackMessage
+                    if (activeTrackMsg != null && peerSyncedTrackCommandId[envelope.senderPeerId] != activeTrackMsg.commandId) {
+                        peerSyncedTrackCommandId[envelope.senderPeerId] = activeTrackMsg.commandId
+                        val catchupCmdId = "catchup-${activeTrackMsg.commandId}-${envelope.senderPeerId}"
+                        catchupCommandIds[catchupCmdId] = envelope.senderPeerId
+                        val currentPosMs = (pendingStartPositionMs ?: audioPlayer.exactPositionMs()).coerceAtLeast(0L)
+                        catchupLoadToSend = activeTrackMsg.copy(
+                            seq = nextSeq(),
+                            commandId = catchupCmdId,
+                            startPositionMs = currentPosMs,
+                        )
+                    }
                 }
                 transport.send(
                     SyncMessage.Pong(
@@ -679,47 +738,31 @@ class RoomSyncEngine(
                     ),
                     targetPeerId = envelope.senderPeerId,
                 )
-                val snapshot = _queueState.value
-                if (hasQueueContent(snapshot) && peerSyncedQueueVersion[envelope.senderPeerId] != queueSnapshotVersion) {
-                    peerSyncedQueueVersion[envelope.senderPeerId] = queueSnapshotVersion
-                    transport.send(
-                        SyncMessage.QueueSync(
-                            seq = nextSeq(),
-                            queueState = snapshot,
-                        ),
-                        targetPeerId = envelope.senderPeerId,
-                    )
-                }
-                if (peerSyncedPermissionsVersion[envelope.senderPeerId] != permissionsVersion) {
-                    peerSyncedPermissionsVersion[envelope.senderPeerId] = permissionsVersion
-                    transport.send(
-                        SyncMessage.GuestPermissionsSync(
-                            seq = nextSeq(),
-                            permissions = _guestPermissions.value,
-                        ),
-                        targetPeerId = envelope.senderPeerId,
-                    )
-                }
-                val activeTrackMsg = lastLoadTrackMessage
-                if (activeTrackMsg != null && peerSyncedTrackCommandId[envelope.senderPeerId] != activeTrackMsg.commandId) {
-                    peerSyncedTrackCommandId[envelope.senderPeerId] = activeTrackMsg.commandId
-                    val catchupCmdId = "catchup-${activeTrackMsg.commandId}-${envelope.senderPeerId}"
-                    catchupCommandIds[catchupCmdId] = envelope.senderPeerId
-                    val currentPosMs = (pendingStartPositionMs ?: audioPlayer.exactPositionMs()).coerceAtLeast(0L)
-                    transport.send(
-                        activeTrackMsg.copy(
-                            seq = nextSeq(),
-                            commandId = catchupCmdId,
-                            startPositionMs = currentPosMs,
-                        ),
-                        targetPeerId = envelope.senderPeerId,
-                    )
-                }
+                queueSyncToSend?.let { transport.send(it, targetPeerId = envelope.senderPeerId) }
+                permissionsSyncToSend?.let { transport.send(it, targetPeerId = envelope.senderPeerId) }
+                catchupLoadToSend?.let { transport.send(it, targetPeerId = envelope.senderPeerId) }
             }
             is SyncMessage.Ready -> {
-                val catchupPeerId = catchupCommandIds.remove(msg.commandId)
-                if (catchupPeerId != null) {
-                    if (lastLoadTrackMessage?.trackId == msg.trackId) {
+                var catchupPeerId: String? = null
+                var catchupTrackMatches = false
+                var matchedActiveLoad = false
+                syncMapMutex.withLock {
+                    val removedPeer = catchupCommandIds.remove(msg.commandId)
+                    if (removedPeer != null) {
+                        catchupPeerId = removedPeer
+                        catchupTrackMatches = lastLoadTrackMessage?.trackId == msg.trackId
+                    } else if (msg.commandId == activeLoadCommandId && msg.trackId == activeLoadTrackId) {
+                        peerSyncedTrackCommandId[envelope.senderPeerId] = msg.commandId
+                        matchedActiveLoad = true
+                    } else if (msg.commandId == lastLoadTrackMessage?.commandId &&
+                        msg.trackId == lastLoadTrackMessage?.trackId
+                    ) {
+                        peerSyncedTrackCommandId[envelope.senderPeerId] = msg.commandId
+                    }
+                }
+                val resolvedCatchupPeer = catchupPeerId
+                if (resolvedCatchupPeer != null) {
+                    if (catchupTrackMatches) {
                         val isHostPlaying = _state.value.phase == SyncSessionPhase.PLAYING ||
                             audioPlayer.state.value.status == PlaybackStatus.Playing
                         if (isHostPlaying) {
@@ -733,7 +776,7 @@ class RoomSyncEngine(
                                     targetHostMonoMs = hostNowMs + CATCHUP_PLAY_LEAD_TIME_MS,
                                     startPositionMs = posNowMs + CATCHUP_PLAY_LEAD_TIME_MS,
                                 ),
-                                targetPeerId = catchupPeerId,
+                                targetPeerId = resolvedCatchupPeer,
                             )
                         } else {
                             val posMs = (pendingStartPositionMs ?: audioPlayer.exactPositionMs()).coerceAtLeast(0L)
@@ -744,21 +787,16 @@ class RoomSyncEngine(
                                     positionMs = posMs,
                                     hostMonoMs = clock.nowMs(),
                                 ),
-                                targetPeerId = catchupPeerId,
+                                targetPeerId = resolvedCatchupPeer,
                             )
                         }
                     }
-                } else if (msg.commandId == activeLoadCommandId && msg.trackId == activeLoadTrackId) {
-                    peerSyncedTrackCommandId[envelope.senderPeerId] = msg.commandId
+                } else if (matchedActiveLoad) {
                     val updated = _state.value.readyPeerIds + msg.peerId
                     _state.update { it.copy(readyPeerIds = updated) }
                     if (activeLoadExpectedPeers > 0 && updated.size >= activeLoadExpectedPeers) {
                         activeLoadReadyDeferred?.complete(Unit)
                     }
-                } else if (msg.commandId == lastLoadTrackMessage?.commandId &&
-                    msg.trackId == lastLoadTrackMessage?.trackId
-                ) {
-                    peerSyncedTrackCommandId[envelope.senderPeerId] = msg.commandId
                 }
             }
             is SyncMessage.NextTrackReady -> {
@@ -1232,21 +1270,24 @@ class RoomSyncEngine(
                     )
                 }
                 if (_state.value.role == SyncRole.HOST) {
-                    val prevCommandId = lastLoadTrackMessage?.commandId ?: "load-${nextSeq()}"
-                    lastLoadTrackMessage = SyncMessage.LoadTrack(
-                        seq = nextSeq(),
-                        commandId = prevCommandId,
-                        trackId = promotedTrack.trackId,
-                        title = promotedTrack.title,
-                        artists = promotedTrack.artists,
-                        durationMs = promotedTrack.durationMs,
-                        fileSizeBytes = promotedTrack.fileSizeBytes,
-                        audioExtension = promotedTrack.audioExtension,
-                        contentSha256Prefix = promotedTrack.contentSha256Prefix,
-                        transferPath = promotedTrack.transferPath,
-                        startPositionMs = params.deckBCueInMs.coerceAtLeast(0L),
-                        coverPath = promotedTrack.coverUrlOrLocalPath,
-                    )
+                    val transitionCommandId = "transition-${params.commandId.ifBlank { nextSeq().toString() }}"
+                    syncMapMutex.withLock {
+                        catchupCommandIds.clear()
+                        lastLoadTrackMessage = SyncMessage.LoadTrack(
+                            seq = nextSeq(),
+                            commandId = transitionCommandId,
+                            trackId = promotedTrack.trackId,
+                            title = promotedTrack.title,
+                            artists = promotedTrack.artists,
+                            durationMs = promotedTrack.durationMs,
+                            fileSizeBytes = promotedTrack.fileSizeBytes,
+                            audioExtension = promotedTrack.audioExtension,
+                            contentSha256Prefix = promotedTrack.contentSha256Prefix,
+                            transferPath = promotedTrack.transferPath,
+                            startPositionMs = params.deckBCueInMs.coerceAtLeast(0L),
+                            coverPath = promotedTrack.coverUrlOrLocalPath,
+                        )
+                    }
                     startHeartbeatLoop(params.toTrackId)
                 }
             }
@@ -1302,7 +1343,7 @@ class RoomSyncEngine(
     private fun hasQueueContent(queueState: RoomQueueState): Boolean =
         queueState.currentTrack != null || queueState.upcomingTracks.isNotEmpty()
 
-    private fun nextSeq(): Long = seqCounter++
+    private fun nextSeq(): Long = seqCounter.incrementAndFetch()
 
     companion object {
         const val DEFAULT_PLAY_LEAD_TIME_MS: Long = 400L

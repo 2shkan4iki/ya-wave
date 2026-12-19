@@ -56,6 +56,9 @@ import com.yawave.app.sync.transport.TransportConnectionState
 import com.yawave.app.sync.transport.TransportKind
 import io.ktor.http.encodeURLPathPart
 import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -71,6 +74,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -92,6 +96,7 @@ fun currentSyncPlatformName(): String = with(getPlatform()) {
     }
 }
 
+@OptIn(ExperimentalAtomicApi::class)
 class SyncRoomController(
     private val audioPlayer: AudioPlayer?,
     parentScope: CoroutineScope,
@@ -152,17 +157,21 @@ class SyncRoomController(
 
     var onExecuteHostGuestAction: (suspend (HostApprovedGuestAction) -> String?)? = null
 
+    @Volatile
     private var activeEngine: RoomSyncEngine? = null
+    @Volatile
     private var activeHostServer: LocalSyncHostServer? = null
     private var activeTrackResolver: OfflineSyncTrackResolver? = null
+    @Volatile
     private var activeGuestEndpoint: HostServerEndpoint? = null
     private var activeRoomId: String? = null
+    @Volatile
     private var activeHostLoadedTrackId: String? = null
-    private val hostLocalFiles = HashMap<String, String>()
-    private val requestExpiryJobs = HashMap<String, Job>()
-    private val pendingGuestTrackTitles = HashMap<String, String>()
-    private val lastGuestRequestAtByAction = HashMap<GuestActionKind, Long>()
-    private var guestRequestSeq = 0L
+    private val hostLocalFiles = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val requestExpiryJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
+    private val pendingGuestTrackTitles = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val lastGuestRequestAtByAction = MutableStateFlow<Map<GuestActionKind, Long>>(emptyMap())
+    private val guestRequestSeq = AtomicLong(0L)
 
     private var discoveryJob: Job? = null
     private var stateCollectorJob: Job? = null
@@ -190,7 +199,9 @@ class SyncRoomController(
     private var lastHostBlePreviewKey: String? = null
 
     internal val isActiveHost: Boolean
-        get() = _state.value.let { it.isActive && it.role == SyncRole.HOST }
+        get() = _state.value.let {
+            it.isActive && it.role == SyncRole.HOST && it.transportKind != null && activeEngine != null
+        }
 
     internal val isActiveGuest: Boolean
         get() = _state.value.let { it.isActive && it.role == SyncRole.GUEST }
@@ -216,19 +227,23 @@ class SyncRoomController(
                 leaveRoom()
             }
         } else {
-            if (isAppForeground && !_state.value.isActive && bleLink.isSupported) {
-                proximityScanner.start(controllerScope)
-            }
+            maybeStartProximityScanner()
         }
     }
 
     fun setAppForeground(isForeground: Boolean) {
         if (released) return
         isAppForeground = isForeground
-        if (featureEnabled && isForeground && !_state.value.isActive && bleLink.isSupported) {
-            proximityScanner.start(controllerScope)
+        if (isForeground) {
+            maybeStartProximityScanner()
         } else {
             proximityScanner.stop()
+        }
+    }
+
+    private fun maybeStartProximityScanner() {
+        if (featureEnabled && isAppForeground && !_state.value.isActive && bleLink.isSupported && !released) {
+            proximityScanner.start(controllerScope)
         }
     }
 
@@ -266,6 +281,7 @@ class SyncRoomController(
         proximityScanner.stop()
         val player = audioPlayer ?: run {
             _state.update { it.copy(errorMessage = "Аудиоплеер недоступен") }
+            maybeStartProximityScanner()
             return
         }
 
@@ -313,6 +329,7 @@ class SyncRoomController(
                             errorMessage = err.message ?: "Не удалось создать офлайн-комнату",
                         )
                     }
+                    maybeStartProximityScanner()
                     return@withLock
                 }
 
@@ -390,6 +407,7 @@ class SyncRoomController(
                             errorMessage = err.message ?: "Не удалось запустить транспорт комнаты",
                         )
                     }
+                    maybeStartProximityScanner()
                 }
             }
         }
@@ -456,6 +474,7 @@ class SyncRoomController(
             _state.update {
                 it.copy(errorMessage = err.message ?: "Некорректная ссылка приглашения")
             }
+            maybeStartProximityScanner()
             return
         }
         launchGuestJoin(roomIdHint = invite.roomId) {
@@ -520,10 +539,7 @@ class SyncRoomController(
         roomActionJob?.cancel()
         roomActionJob = controllerScope.launch {
             lifecycleMutex.withLock {
-                leaveRoomLocked(clearStatus = true)
-            }
-            if (featureEnabled && isAppForeground && bleLink.isSupported && !released) {
-                proximityScanner.start(controllerScope)
+                leaveRoomLocked(clearStatus = true, restartProximityScanner = true)
             }
         }
     }
@@ -556,7 +572,7 @@ class SyncRoomController(
     fun approveGuestAction(requestId: String) {
         if (released) return
         val removed = popPendingHostRequest(requestId) ?: return
-        requestExpiryJobs.remove(requestId)?.cancel()
+        cancelAndRemoveExpiryJob(requestId)
         val engine = activeEngine ?: return
         val approved = HostApprovedGuestAction(
             requestId = removed.requestId,
@@ -575,7 +591,7 @@ class SyncRoomController(
     fun denyGuestAction(requestId: String) {
         if (released) return
         val removed = popPendingHostRequest(requestId) ?: return
-        requestExpiryJobs.remove(requestId)?.cancel()
+        cancelAndRemoveExpiryJob(requestId)
         val engine = activeEngine ?: return
         controllerScope.launch {
             runCatching {
@@ -601,15 +617,24 @@ class SyncRoomController(
         if (mode == GuestPermissionMode.DENY) return GuestRequestSubmitResult.BLOCKED_BY_POLICY
 
         val nowMs = clock.nowMs()
-        val lastAt = lastGuestRequestAtByAction[action]
-        if (lastAt != null && (nowMs - lastAt) < guestRequestThrottleMs) {
+        var throttled = false
+        lastGuestRequestAtByAction.update { current ->
+            val lastAt = current[action]
+            if (lastAt != null && (nowMs - lastAt) < guestRequestThrottleMs) {
+                throttled = true
+                current
+            } else {
+                throttled = false
+                current + (action to nowMs)
+            }
+        }
+        if (throttled) {
             return GuestRequestSubmitResult.THROTTLED
         }
-        lastGuestRequestAtByAction[action] = nowMs
 
-        val requestId = "greq-${++guestRequestSeq}-${clock.nowNanos()}"
+        val requestId = "greq-${guestRequestSeq.incrementAndFetch()}-${clock.nowNanos()}"
         if (targetTrack != null) {
-            pendingGuestTrackTitles[requestId] = targetTrack.title
+            pendingGuestTrackTitles.update { it + (requestId to targetTrack.title) }
         }
         val requesterName = guestDisplayNameProvider().ifBlank { "Гость" }
 
@@ -623,7 +648,7 @@ class SyncRoomController(
                 targetTrack = targetTrack,
             )
             if (!sent) {
-                val title = pendingGuestTrackTitles.remove(requestId)
+                val title = pendingGuestTrackTitles.getAndUpdate { it - requestId }[requestId]
                 _guestActionFeedback.emit(
                     GuestActionFeedback(
                         requestId = requestId,
@@ -692,7 +717,7 @@ class SyncRoomController(
                     filePath = resolvedPath,
                     contentType = contentType,
                 )
-                hostLocalFiles[track.id] = resolvedPath
+                hostLocalFiles.update { it + (track.id to resolvedPath) }
                 val localCover = localCoverPath(track.id)
                 if (localCover != null) {
                     activeHostServer?.registerCoverForTransfer(track.id, localCover)
@@ -833,7 +858,7 @@ class SyncRoomController(
                     filePath = localFilePath,
                     contentType = contentType,
                 )
-                hostLocalFiles[nextTrack.id] = localFilePath
+                hostLocalFiles.update { it + (nextTrack.id to localFilePath) }
                 val localCover = localCoverPath(nextTrack.id)
                 if (localCover != null) {
                     activeHostServer?.registerCoverForTransfer(nextTrack.id, localCover)
@@ -960,8 +985,8 @@ class SyncRoomController(
         guestActionResponsesJob?.cancel()
         guestActionResponsesJob = null
         clearPendingHostRequests()
-        pendingGuestTrackTitles.clear()
-        lastGuestRequestAtByAction.clear()
+        pendingGuestTrackTitles.value = emptyMap()
+        lastGuestRequestAtByAction.value = emptyMap()
 
         PlatformSyncSessionKeeper.setLifecycleListener(null)
         PlatformSyncSessionKeeper.releaseSession()
@@ -985,7 +1010,7 @@ class SyncRoomController(
         activeGuestEndpoint = null
         activeHostLoadedTrackId = null
         lastHostBlePreviewKey = null
-        hostLocalFiles.clear()
+        hostLocalFiles.value = emptyMap()
 
         CoroutineScope(Dispatchers.Default).launch {
             runCatching { discoveryCoordinator.stopAll() }
@@ -1002,6 +1027,7 @@ class SyncRoomController(
         proximityScanner.stop()
         val player = audioPlayer ?: run {
             _state.update { it.copy(errorMessage = "Аудиоплеер недоступен") }
+            maybeStartProximityScanner()
             return
         }
 
@@ -1074,6 +1100,7 @@ class SyncRoomController(
                                     errorMessage = err.message ?: "Не удалось подключиться к комнате",
                                 )
                             }
+                            maybeStartProximityScanner()
                         }
                     }
 
@@ -1108,6 +1135,7 @@ class SyncRoomController(
                                 errorMessage = outcome.message,
                             )
                         }
+                        maybeStartProximityScanner()
                     }
                 }
             }
@@ -1146,7 +1174,7 @@ class SyncRoomController(
         guestActionResponsesJob?.cancel()
         guestActionResponsesJob = controllerScope.launch {
             engine.guestActionResponses.collect { resp ->
-                val title = pendingGuestTrackTitles.remove(resp.requestId)
+                val title = pendingGuestTrackTitles.getAndUpdate { it - resp.requestId }[resp.requestId]
                 _guestActionFeedback.emit(
                     GuestActionFeedback(
                         requestId = resp.requestId,
@@ -1371,7 +1399,10 @@ class SyncRoomController(
     private fun formatTrackTitle(track: SyncTrackMetadata): String =
         if (track.artists.isNotBlank()) "${track.artists} — ${track.title}" else track.title
 
-    private suspend fun leaveRoomLocked(clearStatus: Boolean) {
+    private suspend fun leaveRoomLocked(
+        clearStatus: Boolean,
+        restartProximityScanner: Boolean = false,
+    ) {
         hostPlaybackJob?.cancel()
         hostPlaybackJob = null
         hostPreloadJob?.cancel()
@@ -1396,8 +1427,8 @@ class SyncRoomController(
         guestActionResponsesJob?.cancel()
         guestActionResponsesJob = null
         clearPendingHostRequests()
-        pendingGuestTrackTitles.clear()
-        lastGuestRequestAtByAction.clear()
+        pendingGuestTrackTitles.value = emptyMap()
+        lastGuestRequestAtByAction.value = emptyMap()
 
         PlatformSyncSessionKeeper.setLifecycleListener(null)
         PlatformSyncSessionKeeper.releaseSession()
@@ -1418,7 +1449,7 @@ class SyncRoomController(
         activeGuestEndpoint = null
         activeHostLoadedTrackId = null
         lastHostBlePreviewKey = null
-        hostLocalFiles.clear()
+        hostLocalFiles.value = emptyMap()
 
         runCatching { discoveryCoordinator.stopAll() }
         activeHostServer?.let { server ->
@@ -1456,6 +1487,9 @@ class SyncRoomController(
                 effectiveGuestPermissions = hostGuestPermissions,
                 statusMessage = if (clearStatus) null else cur.statusMessage,
             )
+        }
+        if (restartProximityScanner) {
+            maybeStartProximityScanner()
         }
     }
 
@@ -1495,7 +1529,7 @@ class SyncRoomController(
                     it.senderPeerId == incoming.senderPeerId && it.action == req.action
                 }
                 for (old in replaced) {
-                    requestExpiryJobs.remove(old.requestId)?.cancel()
+                    cancelAndRemoveExpiryJob(old.requestId)
                     runCatching {
                         engine.hostRespondToGuestAction(
                             targetPeerId = old.senderPeerId,
@@ -1531,10 +1565,12 @@ class SyncRoomController(
                 )
                 _pendingHostRequests.update { it + uiReq }
 
-                requestExpiryJobs.remove(req.requestId)?.cancel()
-                requestExpiryJobs[req.requestId] = controllerScope.launch {
+                val expiryJob = controllerScope.launch {
                     delay(requestExpiryMs)
-                    requestExpiryJobs.remove(req.requestId)
+                    val selfJob = coroutineContext[Job]
+                    requestExpiryJobs.update { map ->
+                        if (selfJob == null || map[req.requestId] === selfJob) map - req.requestId else map
+                    }
                     val expired = popPendingHostRequest(req.requestId) ?: return@launch
                     runCatching {
                         engine.hostRespondToGuestAction(
@@ -1545,6 +1581,7 @@ class SyncRoomController(
                         )
                     }
                 }
+                setExpiryJob(req.requestId, expiryJob)
             }
         }
     }
@@ -1565,7 +1602,7 @@ class SyncRoomController(
         }
         val engine = activeEngine
         for (item in toApprove) {
-            requestExpiryJobs.remove(item.requestId)?.cancel()
+            cancelAndRemoveExpiryJob(item.requestId)
             if (engine != null) {
                 val approved = HostApprovedGuestAction(
                     requestId = item.requestId,
@@ -1582,7 +1619,7 @@ class SyncRoomController(
             }
         }
         for (item in toDeny) {
-            requestExpiryJobs.remove(item.requestId)?.cancel()
+            cancelAndRemoveExpiryJob(item.requestId)
             if (engine != null) {
                 controllerScope.launch {
                     runCatching {
@@ -1652,11 +1689,23 @@ class SyncRoomController(
         return removed
     }
 
+    private fun cancelAndRemoveExpiryJob(requestId: String) {
+        val prev = requestExpiryJobs.getAndUpdate { it - requestId }
+        prev[requestId]?.cancel()
+    }
+
+    private fun setExpiryJob(requestId: String, job: Job) {
+        val prev = requestExpiryJobs.getAndUpdate { it + (requestId to job) }
+        prev[requestId]?.let { old ->
+            if (old !== job) old.cancel()
+        }
+    }
+
     private fun clearPendingHostRequests() {
-        for (job in requestExpiryJobs.values) {
+        val prev = requestExpiryJobs.getAndUpdate { emptyMap() }
+        for (job in prev.values) {
             job.cancel()
         }
-        requestExpiryJobs.clear()
         _pendingHostRequests.value = emptyList()
     }
 
@@ -1680,7 +1729,7 @@ class SyncRoomController(
                 val delegated = runCatching { delegate.resolveTrack(track, role) }
                 if (delegated.isSuccess) return delegated.getOrThrow()
                 if (role == SyncRole.HOST) {
-                    val overridePath = hostLocalFiles[track.trackId]
+                    val overridePath = hostLocalFiles.value[track.trackId]
                     if (!overridePath.isNullOrBlank()) {
                         return ResolvedSyncTrack(
                             localUrlOrPath = overridePath,

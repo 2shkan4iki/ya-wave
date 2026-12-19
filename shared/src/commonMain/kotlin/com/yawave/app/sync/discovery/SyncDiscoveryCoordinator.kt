@@ -13,7 +13,6 @@ import com.yawave.app.sync.transport.LocalWebSocketRoomTransport
 import com.yawave.app.sync.transport.RoomTransport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
@@ -127,6 +126,7 @@ class SyncDiscoveryCoordinator(
 
         var hotspotInfo: LocalHotspotInfo? = null
         var usedFallbackToLan = false
+        var lanIp: String? = null
         if (preferHotspot) {
             if (hotspotController.canStartProgrammaticHotspot) {
                 val hotspotResult = hotspotController.startLocalOnlyHotspot()
@@ -139,10 +139,22 @@ class SyncDiscoveryCoordinator(
             } else {
                 usedFallbackToLan = true
             }
+            if (hotspotInfo == null) {
+                lanIp = lanIpProvider()?.takeIf { it.isNotBlank() }
+            }
+        } else {
+            lanIp = lanIpProvider()?.takeIf { it.isNotBlank() }
+            if (lanIp == null && hotspotController.canStartProgrammaticHotspot) {
+                val hotspotResult = hotspotController.startLocalOnlyHotspot()
+                hotspotInfo = hotspotResult.getOrNull()
+                if (hotspotInfo != null) {
+                    startedHotspot = true
+                }
+            }
         }
 
         val resolvedIp = hotspotInfo?.hostIp
-            ?: lanIpProvider()?.takeIf { it.isNotBlank() }
+            ?: lanIp
             ?: DEFAULT_FALLBACK_HOST_IP
 
         val endpoint = try {
