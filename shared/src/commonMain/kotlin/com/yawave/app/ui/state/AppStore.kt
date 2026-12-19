@@ -21,11 +21,13 @@ import com.yawave.app.network.LandingParser
 import com.yawave.app.network.OfflineAlbumMeta
 import com.yawave.app.network.OfflineArtistMeta
 import com.yawave.app.network.OfflineArtwork
+import com.yawave.app.network.OfflineCollectionsIndex
 import com.yawave.app.network.OfflineCollectionsStore
 import com.yawave.app.network.OfflineDownloadBridge
 import com.yawave.app.network.OfflineIndexCodec
 import com.yawave.app.network.OfflineLyricsData
 import com.yawave.app.network.OfflineMusicStore
+import com.yawave.app.network.OfflinePendingTrack
 import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
@@ -658,12 +660,55 @@ class AppStore(
         }
     }
 
+    private data class BootstrapOfflineSnapshot(
+        val entries: List<OfflineTrackMeta>,
+        val collections: OfflineCollectionsIndex,
+        val persistedPending: List<OfflinePendingTrack>,
+        val downloadedPendingIds: Set<String>,
+    )
+
     fun bootstrap() {
         if (released) return
-        OfflineMusicStore.bindLegacy(_state.value.uid)
-        OfflineCollectionsStore.bindLegacy(_state.value.uid)
-        refreshOfflineDownloads()
-        resumePendingOfflineDownloads()
+        val uid = _state.value.uid
+        val retryableCandidateIds = retryableFailedRequests.values.map { it.track.id }
+        scope.launch {
+            val offlineSnapshot = withContext(ioDispatcher) {
+                OfflineMusicStore.bindLegacy(uid)
+                OfflineCollectionsStore.bindLegacy(uid)
+                val entries = OfflineMusicStore.loadIndex(uid)
+                val allCollections = OfflineCollectionsStore.load()
+                val collections = allCollections.copy(
+                    playlists = allCollections.playlists.filter { it.accountUid == uid },
+                    albums = allCollections.albums.filter { it.accountUid == uid },
+                    artists = allCollections.artists.filter { it.accountUid == uid },
+                )
+                val candidateIds = buildSet {
+                    for (t in allCollections.pendingTracks) {
+                        if (t.id.isNotBlank()) add(t.id)
+                    }
+                    for (id in retryableCandidateIds) {
+                        if (id.isNotBlank()) add(id)
+                    }
+                }
+                val downloadedPendingIds = if (uid.isBlank() || candidateIds.isEmpty()) {
+                    emptySet()
+                } else {
+                    candidateIds.filterTo(HashSet()) { OfflineMusicStore.isDownloaded(it, uid) }
+                }
+                BootstrapOfflineSnapshot(
+                    entries = entries,
+                    collections = collections,
+                    persistedPending = allCollections.pendingTracks,
+                    downloadedPendingIds = downloadedPendingIds,
+                )
+            }
+            if (released) return@launch
+            applyOfflineDownloads(offlineSnapshot.entries, offlineSnapshot.collections)
+            resumePendingOfflineDownloads(
+                persisted = offlineSnapshot.persistedPending,
+                downloadedIds = offlineSnapshot.downloadedPendingIds,
+            )
+        }
         offlineReserve?.start()
         val restoreReactionGeneration = reactionEditGeneration
         scope.launch {
@@ -671,11 +716,18 @@ class AppStore(
                 if (restoreReactionGeneration == reactionEditGeneration) {
                     _state.update { it.copy(likedTrackIds = snapshot.likedIds, dislikedTrackIds = snapshot.dislikedIds, dislikedArtistIds = snapshot.dislikedArtistIds) }
                 }
-                rebuildDownloadedPlaylistsForLikes()
+                val savedPlaylists = if (_state.value.downloadedTrackMetas.isEmpty()) {
+                    null
+                } else {
+                    withContext(ioDispatcher) { OfflineCollectionsStore.load(uid).playlists }
+                }
+                if (savedPlaylists != null) {
+                    rebuildDownloadedPlaylistsForLikes(savedPlaylists)
+                }
             }
         }
         if (_state.value.offlineMode || !_state.value.networkAvailable) {
-            loadWave()
+            _state.update { it.copy(wave = it.wave.copy(loading = false, settingsLoading = false, error = null)) }
             return
         }
         scope.launch {
@@ -693,7 +745,6 @@ class AppStore(
                 _state.update { it.copy(pins = pins) }
             }
         }
-        val uid = _state.value.uid
         if (uid.isNotEmpty()) {
             scope.launch {
                 val (likes, dislikes) = coroutineScope {
@@ -707,7 +758,14 @@ class AppStore(
                     likedTrackIds = merged?.likedIds ?: likes ?: st.likedTrackIds,
                     dislikedTrackIds = merged?.dislikedIds ?: dislikes ?: st.dislikedTrackIds,
                 ) }
-                rebuildDownloadedPlaylistsForLikes()
+                val savedPlaylists = if (_state.value.downloadedTrackMetas.isEmpty()) {
+                    null
+                } else {
+                    withContext(ioDispatcher) { OfflineCollectionsStore.load(uid).playlists }
+                }
+                if (savedPlaylists != null) {
+                    rebuildDownloadedPlaylistsForLikes(savedPlaylists)
+                }
                 offlineReserve?.offerLikes(_state.value.likedTrackIds)
                 offlineReactions?.sync(api)
             }
@@ -4490,8 +4548,17 @@ class AppStore(
     // ---------- Offline Downloads ----------
 
     fun refreshOfflineDownloads() {
-        val entries = OfflineMusicStore.loadIndex(_state.value.uid)
-        val collections = OfflineCollectionsStore.load(_state.value.uid)
+        val uid = _state.value.uid
+        applyOfflineDownloads(
+            entries = OfflineMusicStore.loadIndex(uid),
+            collections = OfflineCollectionsStore.load(uid),
+        )
+    }
+
+    private fun applyOfflineDownloads(
+        entries: List<OfflineTrackMeta>,
+        collections: OfflineCollectionsIndex,
+    ) {
         val tracks = entries.map(OfflineTrackMeta::toTrack)
         val ids = entries.mapTo(LinkedHashSet()) { it.id }
         val totalBytes = entries.sumOf { it.sizeBytes.coerceAtLeast(0L) }
@@ -4536,10 +4603,12 @@ class AppStore(
         }
     }
 
-    internal fun rebuildDownloadedPlaylistsForLikes() {
+    internal fun rebuildDownloadedPlaylistsForLikes(
+        preloadedPlaylists: List<OfflinePlaylistMeta>? = null,
+    ) {
         val current = _state.value
         if (current.downloadedTrackMetas.isEmpty()) return
-        val savedPlaylists = OfflineCollectionsStore.load(_state.value.uid).playlists
+        val savedPlaylists = preloadedPlaylists ?: OfflineCollectionsStore.load(current.uid).playlists
         val likesTitle = strings.likesTitle
         _state.update { st ->
             if (st.downloadedTrackMetas.isEmpty()) return@update st
@@ -4766,10 +4835,27 @@ class AppStore(
     fun resumePendingOfflineDownloads() {
         val st = _state.value
         if (st.offlineMode || !st.networkAvailable || st.uid.isBlank()) return
+        resumePendingOfflineDownloads(
+            persisted = OfflineCollectionsStore.load().pendingTracks,
+            downloadedIds = null,
+        )
+    }
+
+    private fun resumePendingOfflineDownloads(
+        persisted: List<OfflinePendingTrack>,
+        downloadedIds: Set<String>?,
+    ) {
+        val st = _state.value
+        if (st.offlineMode || !st.networkAvailable || st.uid.isBlank()) return
         val alreadyQueued = offlineDownloadQueue.mapTo(HashSet()) { it.track.id }
         val retryableToResume = retryableFailedRequests.values.filter { req ->
+            val alreadyDownloaded = if (downloadedIds != null) {
+                req.track.id in downloadedIds
+            } else {
+                OfflineMusicStore.isDownloaded(req.track.id, st.uid)
+            }
             req.track.id.isNotBlank() &&
-                !OfflineMusicStore.isDownloaded(req.track.id, st.uid) &&
+                !alreadyDownloaded &&
                 req.track.id !in activeDownloadJobs &&
                 req.track.id !in alreadyQueued
         }
@@ -4778,7 +4864,6 @@ class AppStore(
             offlineDownloadQueue.addLast(req)
             alreadyQueued += req.track.id
         }
-        val persisted = OfflineCollectionsStore.load().pendingTracks
         if (persisted.isEmpty() && retryableToResume.isEmpty()) {
             if (offlineDownloadQueue.isNotEmpty() && activeDownloadJobs.size < maxConcurrentDownloads()) {
                 pumpOfflineDownloads()
@@ -4786,8 +4871,13 @@ class AppStore(
             return
         }
         val toResume = persisted.filter { t ->
+            val alreadyDownloaded = if (downloadedIds != null) {
+                t.id in downloadedIds
+            } else {
+                OfflineMusicStore.isDownloaded(t.id, st.uid)
+            }
             t.id.isNotBlank() &&
-                !OfflineMusicStore.isDownloaded(t.id, st.uid) &&
+                !alreadyDownloaded &&
                 t.id !in activeDownloadJobs &&
                 t.id !in alreadyQueued
         }.distinctBy { it.id }

@@ -454,7 +454,8 @@ fun App(
         mutableStateOf(isAndroid && AndroidProcessRuntime.isInitialized() && AndroidProcessRuntime.error451Detected)
     }
     var bypass451DialogDismissed by remember { mutableStateOf(false) }
-    var activeAppStore by remember { mutableStateOf<AppStore?>(null) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
+    val activeAppStoreState = remember { mutableStateOf<AppStore?>(null) }
 
     var androidReady by remember(isAndroid) {
         mutableStateOf(isAndroid && AndroidProcessRuntime.isInitialized())
@@ -601,6 +602,31 @@ fun App(
     val screenLockMonitor = if (isAndroid) null else desktopRuntime?.screenLockMonitor
     val windowControlsHeight = if (windowControls == null) 0.dp else WINDOW_CONTROLS_HEIGHT
 
+    if (api != null && audioPlayer != null && assetStore != null && authController != null) {
+        setSingletonImageLoaderFactory { context ->
+            createYaWaveImageLoader(context, api.client)
+        }
+        AppStoreLifecycle(
+            isAndroid = isAndroid,
+            api = api,
+            audioPlayer = audioPlayer,
+            authController = authController,
+            settingsStorage = settingsStorage,
+            scope = scope,
+            connectivityMonitor = connectivityMonitor,
+            screenLockMonitor = screenLockMonitor,
+            reloadNonce = reloadNonce,
+            onReloadApp = { reloadNonce++ },
+            onActiveStoreSet = { activeAppStoreState.value = it },
+            onActiveStoreCleared = { disposed ->
+                if (activeAppStoreState.value === disposed) {
+                    activeAppStoreState.value = null
+                }
+            },
+            onStoreChanged = onStoreChanged,
+        )
+    }
+
     SplashScreenHost(
         dark = initialDark,
         smoothMotion = initialSettings.smoothMotion,
@@ -615,13 +641,10 @@ fun App(
             return@SplashScreenHost
         }
 
-        setSingletonImageLoaderFactory { context ->
-            createYaWaveImageLoader(context, api.client)
-        }
-
         val sprite by assetStore.sprite.collectAsState()
         val fonts by assetStore.fonts.collectAsState()
         val authState by authController.state.collectAsState()
+        val activeAppStore = activeAppStoreState.value
 
         CompositionLocalProvider(
             LocalSpriteSheet provides sprite,
@@ -666,187 +689,147 @@ fun App(
                 }
 
                 is AuthUiState.Authenticated -> {
-                    var reloadNonce by remember { mutableIntStateOf(0) }
-                    val handleLogout: () -> Unit = if (isAndroid) {
-                        AndroidProcessRuntime::onLogout
-                    } else {
-                        authController::logout
-                    }
-
-                    key(state.accountStatus.account?.uid, reloadNonce) {
-                    val appStore = if (isAndroid) {
-                        remember(state.accountStatus.account?.uid, reloadNonce) {
-                            AndroidProcessRuntime.getOrCreateStore(
-                                accountStatus = state.accountStatus,
-                                reloadNonce = reloadNonce,
-                                onReloadApp = { reloadNonce++ },
-                            )
-                        }
-                    } else {
-                        remember(state.accountStatus.account?.uid, reloadNonce) {
-                            AppStore(
-                                api = api,
-                                scope = scope,
-                                initialAccount = state.accountStatus,
-                                audioPlayer = audioPlayer,
-                                settingsStorage = settingsStorage,
-                                initialNetworkAvailable = connectivityMonitor?.networkAvailable?.value ?: true,
-                                initialScreenLocked = screenLockMonitor?.isCurrentlyScreenLocked() ?: false,
-                                isScreenLockedProvider = { screenLockMonitor?.isCurrentlyScreenLocked() ?: false },
-                                onReloadApp = { reloadNonce++ },
-                            )
-                        }
-                    }
-                    DisposableEffect(appStore) {
-                        activeAppStore = appStore
-                        if (!isAndroid) {
-                            onStoreChanged(appStore)
-                        }
-                        onDispose {
-                            if (activeAppStore === appStore) {
-                                activeAppStore = null
-                            }
-                            if (!isAndroid) {
-                                onStoreChanged(null)
-                                appStore.release()
-                            }
-                        }
-                    }
-                    if (!isAndroid) {
-                        LaunchedEffect(appStore, connectivityMonitor) {
-                            connectivityMonitor?.networkAvailable?.collect(appStore::updateNetworkAvailability)
-                        }
-                        LaunchedEffect(appStore, screenLockMonitor) {
-                            screenLockMonitor?.isScreenLocked?.collect(appStore::updateScreenLocked)
-                        }
-                        LaunchedEffect(appStore) {
-                            appStore.bootstrap()
-                        }
-                    }
-                    val lifecycleOwner = LocalLifecycleOwner.current
-                    DisposableEffect(appStore, lifecycleOwner) {
-                        val observer = LifecycleEventObserver { _, event ->
-                            if (event == Lifecycle.Event.ON_RESUME) {
-                                appStore.refreshOfflineDownloads()
-                                com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
-                            }
-                        }
-                        lifecycleOwner.lifecycle.addObserver(observer)
-                        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-                    }
-                    val uiState by appStore.state.collectAsState()
-                    LaunchedEffect(assetStore, uiState.offlineMode) {
-                        if (!uiState.offlineMode) {
-                            launch { assetStore.loadSprite() }
-                            launch { assetStore.loadFonts() }
-                        }
-                    }
-                    val pendingDeepLink by DeepLinkBus.pendingUrl.collectAsState()
-                    LaunchedEffect(appStore, pendingDeepLink) {
-                        val url = pendingDeepLink ?: return@LaunchedEffect
-                        if (DeepLinkBus.consume(url) != null) {
-                            appStore.openTarget(url)
-                        }
-                    }
-                    LaunchedEffect(api, uiState.offlineMode, uiState.networkAvailable) {
-                        if (!uiState.offlineMode && uiState.networkAvailable) {
-                            AppUpdateManager.checkForUpdatesIfIdle(api.client)
-                        }
-                    }
-
-                    val effectiveDark = when (uiState.themeMode) {
-                        ThemeMode.Dark -> true
-                        ThemeMode.Light -> false
-                        ThemeMode.System -> systemDark
-                    }
-                    SideEffect {
-                        applyPlatformTheme(uiState.themeMode)
-                    }
-
-                    val strings = remember(uiState.lang) { stringsForLang(uiState.lang) }
-                    val (effectiveCustomAccent, effectiveAccent) = remember(
-                        uiState.trackColorAccent,
-                        uiState.accentColorHex,
-                        uiState.player.currentTrack?.color,
-                    ) {
-                        ColorExtractor.resolveEffectiveAccent(
-                            trackColorAccent = uiState.trackColorAccent,
-                            accentColorHex = uiState.accentColorHex,
-                            trackColor = uiState.player.currentTrack?.color,
-                        )
-                    }
-
-                    val scrollRegistry = remember { RouteScrollRegistry() }
-
-                    CompositionLocalProvider(
-                        LocalStrings provides strings,
-                        LocalSloplessAiTrackIds provides if (uiState.sloplessEnabled) uiState.sloplessAiTrackIds else emptySet(),
-                        LocalRouteScrollRegistry provides scrollRegistry,
-                    ) {
-                    YaWaveTheme(
-                        dark = effectiveDark,
-                        customAccent = effectiveCustomAccent,
-                        accent = effectiveAccent,
-                        bodyFontFamily = fonts.body,
-                        headlineFontFamily = fonts.headline,
-                    ) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            AppShell(
-                                state = uiState,
-                                store = appStore,
-                                onLogout = handleLogout,
-                                pageContent = { narrow ->
-                                    AppRouteTransition(
-                                        targetRoute = uiState.route,
-                                        direction = uiState.navDirection,
-                                        skipAnimation = uiState.skipNextRouteAnimation,
-                                    ) { route ->
-                                        val routeState = if (route == uiState.route) uiState else uiState.stateForRoute(route)
-                                        CompositionLocalProvider(LocalRouteScrollReadOnly provides (route != uiState.route)) {
-                                            RenderRoute(
-                                                route = route,
-                                                uiState = routeState,
-                                                appStore = appStore,
-                                                onLogout = handleLogout,
-                                                narrow = narrow,
-                                            )
-                                        }
-                                    }
-                                },
-                                previousPageContent = uiState.previousRoute?.let { prev ->
-                                    {
-                                        CompositionLocalProvider(LocalRouteScrollReadOnly provides true) {
-                                            RenderRoute(
-                                                route = prev,
-                                                uiState = uiState.stateForRoute(prev),
-                                                appStore = appStore,
-                                                onLogout = handleLogout,
-                                                narrow = true,
-                                            )
-                                        }
-                                    }
-                                },
-                                modalOverlay = { modal, logout ->
-                                    ModalOverlay(modal = modal, state = uiState, store = appStore, onLogout = logout)
-                                },
-                            )
-                            AnimatedVisibility(
-                                visible = uiState.showOnboarding,
-                                enter = fadeIn(tween(durationMillis = 220)),
-                                exit = fadeOut(tween(durationMillis = 180)),
+                    val appStore = activeAppStore
+                    if (appStore == null) {
+                        YaWaveTheme(
+                            dark = initialDark,
+                            customAccent = initialSettings.customAccent,
+                            bodyFontFamily = fonts.body,
+                            headlineFontFamily = fonts.headline,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledBasic),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                OnboardingOverlay(
-                                    state = uiState,
-                                    store = appStore,
+                                YaSpinner(color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled)
+                            }
+                            windowControls?.invoke(false, initialDark)
+                        }
+                    } else {
+                        val handleLogout: () -> Unit = if (isAndroid) {
+                            AndroidProcessRuntime::onLogout
+                        } else {
+                            authController::logout
+                        }
+                        val lifecycleOwner = LocalLifecycleOwner.current
+                        DisposableEffect(appStore, lifecycleOwner) {
+                            val observer = LifecycleEventObserver { _, event ->
+                                if (event == Lifecycle.Event.ON_RESUME) {
+                                    appStore.refreshOfflineDownloads()
+                                    com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
+                                }
+                            }
+                            lifecycleOwner.lifecycle.addObserver(observer)
+                            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                        }
+                        val uiState by appStore.state.collectAsState()
+                        LaunchedEffect(assetStore, uiState.offlineMode) {
+                            if (!uiState.offlineMode) {
+                                launch { assetStore.loadSprite() }
+                                launch { assetStore.loadFonts() }
+                            }
+                        }
+                        LaunchedEffect(api, uiState.offlineMode, uiState.networkAvailable) {
+                            if (!uiState.offlineMode && uiState.networkAvailable) {
+                                AppUpdateManager.checkForUpdatesIfIdle(api.client)
+                            }
+                        }
+
+                        val effectiveDark = when (uiState.themeMode) {
+                            ThemeMode.Dark -> true
+                            ThemeMode.Light -> false
+                            ThemeMode.System -> systemDark
+                        }
+                        SideEffect {
+                            applyPlatformTheme(uiState.themeMode)
+                        }
+
+                        val strings = remember(uiState.lang) { stringsForLang(uiState.lang) }
+                        val (effectiveCustomAccent, effectiveAccent) = remember(
+                            uiState.trackColorAccent,
+                            uiState.accentColorHex,
+                            uiState.player.currentTrack?.color,
+                        ) {
+                            ColorExtractor.resolveEffectiveAccent(
+                                trackColorAccent = uiState.trackColorAccent,
+                                accentColorHex = uiState.accentColorHex,
+                                trackColor = uiState.player.currentTrack?.color,
+                            )
+                        }
+
+                        val scrollRegistry = remember { RouteScrollRegistry() }
+
+                        CompositionLocalProvider(
+                            LocalStrings provides strings,
+                            LocalSloplessAiTrackIds provides if (uiState.sloplessEnabled) uiState.sloplessAiTrackIds else emptySet(),
+                            LocalRouteScrollRegistry provides scrollRegistry,
+                        ) {
+                            YaWaveTheme(
+                                dark = effectiveDark,
+                                customAccent = effectiveCustomAccent,
+                                accent = effectiveAccent,
+                                bodyFontFamily = fonts.body,
+                                headlineFontFamily = fonts.headline,
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    AppShell(
+                                        state = uiState,
+                                        store = appStore,
+                                        onLogout = handleLogout,
+                                        pageContent = { narrow ->
+                                            AppRouteTransition(
+                                                targetRoute = uiState.route,
+                                                direction = uiState.navDirection,
+                                                skipAnimation = uiState.skipNextRouteAnimation,
+                                            ) { route ->
+                                                val routeState = if (route == uiState.route) uiState else uiState.stateForRoute(route)
+                                                CompositionLocalProvider(LocalRouteScrollReadOnly provides (route != uiState.route)) {
+                                                    RenderRoute(
+                                                        route = route,
+                                                        uiState = routeState,
+                                                        appStore = appStore,
+                                                        onLogout = handleLogout,
+                                                        narrow = narrow,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        previousPageContent = uiState.previousRoute?.let { prev ->
+                                            {
+                                                CompositionLocalProvider(LocalRouteScrollReadOnly provides true) {
+                                                    RenderRoute(
+                                                        route = prev,
+                                                        uiState = uiState.stateForRoute(prev),
+                                                        appStore = appStore,
+                                                        onLogout = handleLogout,
+                                                        narrow = true,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        modalOverlay = { modal, logout ->
+                                            ModalOverlay(modal = modal, state = uiState, store = appStore, onLogout = logout)
+                                        },
+                                    )
+                                    AnimatedVisibility(
+                                        visible = uiState.showOnboarding,
+                                        enter = fadeIn(tween(durationMillis = 220)),
+                                        exit = fadeOut(tween(durationMillis = 180)),
+                                    ) {
+                                        OnboardingOverlay(
+                                            state = uiState,
+                                            store = appStore,
+                                        )
+                                    }
+                                }
+                                windowControls?.invoke(
+                                    !uiState.player.fullscreenOpen && !uiState.showOnboarding,
+                                    effectiveDark || (uiState.player.fullscreenOpen && !uiState.showOnboarding),
                                 )
                             }
                         }
-                        windowControls?.invoke(
-                            !uiState.player.fullscreenOpen && !uiState.showOnboarding,
-                            effectiveDark || (uiState.player.fullscreenOpen && !uiState.showOnboarding),
-                        )
-                    }
-                    }
                     }
                 }
             }
@@ -940,6 +923,86 @@ fun App(
                             },
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Owns [AppStore] creation, bootstrap, and platform bindings independently of [SplashScreenHost]
+ * UI gating so app data loads during the splash animation without triggering UI composition.
+ */
+@Composable
+private fun AppStoreLifecycle(
+    isAndroid: Boolean,
+    api: YaMusicApi,
+    audioPlayer: AudioPlayer,
+    authController: AuthController,
+    settingsStorage: AppSettingsStorage,
+    scope: CoroutineScope,
+    connectivityMonitor: PlatformConnectivityMonitor?,
+    screenLockMonitor: PlatformScreenLockMonitor?,
+    reloadNonce: Int,
+    onReloadApp: () -> Unit,
+    onActiveStoreSet: (AppStore) -> Unit,
+    onActiveStoreCleared: (AppStore) -> Unit,
+    onStoreChanged: (AppStore?) -> Unit,
+) {
+    val authState by authController.state.collectAsState()
+    val state = authState as? AuthUiState.Authenticated ?: return
+    key(state.accountStatus.account?.uid, reloadNonce) {
+        val appStore = if (isAndroid) {
+            remember(state.accountStatus.account?.uid, reloadNonce) {
+                AndroidProcessRuntime.getOrCreateStore(
+                    accountStatus = state.accountStatus,
+                    reloadNonce = reloadNonce,
+                    onReloadApp = onReloadApp,
+                )
+            }
+        } else {
+            remember(state.accountStatus.account?.uid, reloadNonce) {
+                AppStore(
+                    api = api,
+                    scope = scope,
+                    initialAccount = state.accountStatus,
+                    audioPlayer = audioPlayer,
+                    settingsStorage = settingsStorage,
+                    initialNetworkAvailable = connectivityMonitor?.networkAvailable?.value ?: true,
+                    initialScreenLocked = screenLockMonitor?.isCurrentlyScreenLocked() ?: false,
+                    isScreenLockedProvider = { screenLockMonitor?.isCurrentlyScreenLocked() ?: false },
+                    onReloadApp = onReloadApp,
+                )
+            }
+        }
+        DisposableEffect(appStore) {
+            onActiveStoreSet(appStore)
+            if (!isAndroid) {
+                onStoreChanged(appStore)
+            }
+            onDispose {
+                onActiveStoreCleared(appStore)
+                if (!isAndroid) {
+                    onStoreChanged(null)
+                    appStore.release()
+                }
+            }
+        }
+        if (!isAndroid) {
+            LaunchedEffect(appStore, connectivityMonitor) {
+                connectivityMonitor?.networkAvailable?.collect(appStore::updateNetworkAvailability)
+            }
+            LaunchedEffect(appStore, screenLockMonitor) {
+                screenLockMonitor?.isScreenLocked?.collect(appStore::updateScreenLocked)
+            }
+            LaunchedEffect(appStore) {
+                appStore.bootstrap()
+            }
+        }
+        LaunchedEffect(appStore) {
+            DeepLinkBus.pendingUrl.collect { url ->
+                if (url != null && DeepLinkBus.consume(url) != null) {
+                    appStore.openTarget(url)
                 }
             }
         }
