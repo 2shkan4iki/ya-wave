@@ -72,6 +72,7 @@ import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
@@ -83,21 +84,13 @@ fun SyncRoomScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val controller = store.syncRoomController
-    val syncState by controller.state.collectAsState()
     val uiState by store.state.collectAsState()
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val isMobile = LocalIsMobileLayout.current
-    val isMobilePlatform = remember { getPlatform().isMobile }
-    val effectiveTransport = effectiveOfflineRoomTransport(
-        mode = uiState.offlineRoomTransportMode,
-        isMobile = isMobilePlatform,
-    )
     val topOverlay = if (isMobile) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (isMobile) LocalMobileBottomOverlayPadding.current else 0.dp
-    val clipboard = LocalClipboardManager.current
 
     if (isMobile) {
         RegisterMobileTopBar(
@@ -122,20 +115,6 @@ fun SyncRoomScreen(
                 }
             },
         )
-    }
-
-    LaunchedEffect(syncState.isActive, uiState.offlineRoomEnabled) {
-        if (!syncState.isActive && uiState.offlineRoomEnabled) {
-            controller.startNearbyDiscovery()
-        } else {
-            controller.stopNearbyDiscovery()
-        }
-    }
-
-    DisposableEffect(controller) {
-        onDispose {
-            controller.stopNearbyDiscovery()
-        }
     }
 
     Column(
@@ -186,39 +165,121 @@ fun SyncRoomScreen(
             Spacer(Modifier.height(24.dp))
         }
 
-        Column(
-            modifier = Modifier
-                .then(if (isMobile) Modifier else Modifier.widthIn(max = 680.dp))
-                .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            syncState.errorMessage?.let { error ->
-                SyncBannerCard(
-                    text = error,
-                    accentColor = colors.messageColorErrorTextEnabled,
-                    onDismiss = controller::clearError,
+        SyncRoomControlsContent(
+            store = store,
+            uiState = uiState,
+            enableDiscovery = true,
+            showSettingsButton = true,
+            showBluetoothSliderInTelemetry = true,
+            modifier = Modifier.then(if (isMobile) Modifier else Modifier.widthIn(max = 680.dp)),
+        )
+    }
+}
+
+@Composable
+internal fun SyncRoomControlsContent(
+    store: AppStore,
+    modifier: Modifier = Modifier,
+    uiState: AppUiState? = null,
+    enableDiscovery: Boolean = true,
+    showSettingsButton: Boolean = true,
+    showBluetoothSliderInTelemetry: Boolean = true,
+    showDisabledCard: Boolean = showSettingsButton,
+) {
+    val controller = store.syncRoomController
+    val syncState by controller.state.collectAsState()
+    val collectedUiState by store.state.collectAsState()
+    val resolvedUiState = uiState ?: collectedUiState
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val isMobilePlatform = remember { getPlatform().isMobile }
+    val effectiveTransport = effectiveOfflineRoomTransport(
+        mode = resolvedUiState.offlineRoomTransportMode,
+        isMobile = isMobilePlatform,
+    )
+    val clipboard = LocalClipboardManager.current
+
+    if (enableDiscovery) {
+        LaunchedEffect(syncState.isActive, resolvedUiState.offlineRoomEnabled) {
+            if (!syncState.isActive && resolvedUiState.offlineRoomEnabled) {
+                controller.startNearbyDiscovery()
+            } else {
+                controller.stopNearbyDiscovery()
+            }
+        }
+
+        DisposableEffect(controller) {
+            onDispose {
+                controller.stopNearbyDiscovery()
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        syncState.errorMessage?.let { error ->
+            SyncBannerCard(
+                text = error,
+                accentColor = colors.messageColorErrorTextEnabled,
+                onDismiss = controller::clearError,
+            )
+        }
+
+        syncState.statusMessage?.let { status ->
+            SyncBannerCard(
+                text = status,
+                accentColor = colors.controlsColorPrimaryDefaultEnabled,
+            )
+        }
+
+        when {
+            syncState.pendingManualWifi != null -> {
+                val pending = syncState.pendingManualWifi!!
+                ManualWifiFallbackCard(
+                    pending = pending,
+                    onCopyText = { value -> clipboard.setText(AnnotatedString(value)) },
+                    onContinue = controller::continueAfterManualWifi,
+                    onCancel = controller::leaveRoom,
                 )
             }
 
-            syncState.statusMessage?.let { status ->
-                SyncBannerCard(
-                    text = status,
-                    accentColor = colors.controlsColorPrimaryDefaultEnabled,
+            syncState.isActive -> {
+                ActiveStatusCard(
+                    state = syncState,
+                    hostProximityHint = if (syncState.role == SyncRole.HOST && isMobilePlatform) {
+                        strings.offlineRoomProximityHostHint
+                    } else {
+                        null
+                    },
                 )
-            }
 
-            when {
-                syncState.pendingManualWifi != null -> {
-                    val pending = syncState.pendingManualWifi!!
-                    ManualWifiFallbackCard(
-                        pending = pending,
-                        onCopyText = { value -> clipboard.setText(AnnotatedString(value)) },
-                        onContinue = controller::continueAfterManualWifi,
-                        onCancel = controller::leaveRoom,
+                if (syncState.role == SyncRole.HOST && syncState.inviteUri != null) {
+                    HostQrInviteCard(
+                        inviteUri = syncState.inviteUri!!,
+                        wifiQrPayload = syncState.wifiQrPayload,
+                        onCopyLink = { clipboard.setText(AnnotatedString(syncState.inviteUri!!)) },
                     )
                 }
 
-                !uiState.offlineRoomEnabled && !syncState.isActive -> {
+                TelemetryCalibrationCard(
+                    state = syncState,
+                    onBluetoothOffsetChange = store::setOfflineRoomBluetoothOffsetMs,
+                    showBluetoothOffsetSlider = showBluetoothSliderInTelemetry,
+                )
+
+                YaPillButton(
+                    text = "Выйти из комнаты",
+                    icon = YaIconId.CloseSmall,
+                    onClick = controller::leaveRoom,
+                    height = 44.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            !resolvedUiState.offlineRoomEnabled -> {
+                if (showDisabledCard) {
                     OfflineRoomDisabledCard(
                         hint = strings.offlineRoomDisabledHint,
                         description = strings.settingsOfflineRoomDesc,
@@ -228,78 +289,48 @@ fun SyncRoomScreen(
                         },
                     )
                 }
+            }
 
-                syncState.isActive -> {
-                    ActiveStatusCard(
-                        state = syncState,
-                        hostProximityHint = if (syncState.role == SyncRole.HOST && isMobilePlatform) {
-                            strings.offlineRoomProximityHostHint
-                        } else {
-                            null
-                        },
-                    )
+            else -> {
+                IdleHostCard(
+                    effectiveTransport = effectiveTransport,
+                    canStartHotspot = syncState.canStartHotspot,
+                    canUseBle = syncState.canUseBle && isMobilePlatform,
+                    settingsActionLabel = strings.offlineRoomOpenSettingsButton,
+                    onStartLan = {
+                        controller.startHostRoom(preferBleOnly = false, preferHotspot = false)
+                    },
+                    onStartHotspot = {
+                        controller.startHostRoom(preferBleOnly = false, preferHotspot = true)
+                    },
+                    onStartBle = {
+                        controller.startHostRoom(preferBleOnly = true, preferHotspot = false)
+                    },
+                    onOpenSettings = if (showSettingsButton) {
+                        { store.navigate(AppRoute.SettingsDetail(SettingsSection.OfflineRoom)) }
+                    } else {
+                        null
+                    },
+                )
 
-                    if (syncState.role == SyncRole.HOST && syncState.inviteUri != null) {
-                        HostQrInviteCard(
-                            inviteUri = syncState.inviteUri!!,
-                            wifiQrPayload = syncState.wifiQrPayload,
-                            onCopyLink = { clipboard.setText(AnnotatedString(syncState.inviteUri!!)) },
-                        )
-                    }
-
-                    TelemetryCalibrationCard(
-                        state = syncState,
-                        onBluetoothOffsetChange = store::setOfflineRoomBluetoothOffsetMs,
-                    )
-
-                    YaPillButton(
-                        text = "Выйти из комнаты",
-                        icon = YaIconId.CloseSmall,
-                        onClick = controller::leaveRoom,
-                        height = 44.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-
-                else -> {
-                    IdleHostCard(
-                        effectiveTransport = effectiveTransport,
-                        canStartHotspot = syncState.canStartHotspot,
-                        canUseBle = syncState.canUseBle && isMobilePlatform,
-                        settingsActionLabel = strings.offlineRoomOpenSettingsButton,
-                        onStartLan = {
-                            controller.startHostRoom(preferBleOnly = false, preferHotspot = false)
-                        },
-                        onStartHotspot = {
-                            controller.startHostRoom(preferBleOnly = false, preferHotspot = true)
-                        },
-                        onStartBle = {
-                            controller.startHostRoom(preferBleOnly = true, preferHotspot = false)
-                        },
-                        onOpenSettings = {
-                            store.navigate(AppRoute.SettingsDetail(SettingsSection.OfflineRoom))
-                        },
-                    )
-
-                    IdleGuestCard(
-                        nearbyHosts = syncState.nearbyHosts,
-                        isDiscovering = syncState.isDiscoveringHosts,
-                        onToggleDiscovery = {
-                            if (syncState.isDiscoveringHosts) {
-                                controller.stopNearbyDiscovery()
-                            } else {
-                                controller.startNearbyDiscovery()
-                            }
-                        },
-                        onRefreshDiscovery = {
+                IdleGuestCard(
+                    nearbyHosts = syncState.nearbyHosts,
+                    isDiscovering = syncState.isDiscoveringHosts,
+                    onToggleDiscovery = {
+                        if (syncState.isDiscoveringHosts) {
                             controller.stopNearbyDiscovery()
+                        } else {
                             controller.startNearbyDiscovery()
-                        },
-                        onJoinNearby = controller::joinNearbyHost,
-                        onJoinInviteUri = controller::joinByInviteUri,
-                        onJoinManualEndpoint = controller::joinByManualEndpoint,
-                    )
-                }
+                        }
+                    },
+                    onRefreshDiscovery = {
+                        controller.stopNearbyDiscovery()
+                        controller.startNearbyDiscovery()
+                    },
+                    onJoinNearby = controller::joinNearbyHost,
+                    onJoinInviteUri = controller::joinByInviteUri,
+                    onJoinManualEndpoint = controller::joinByManualEndpoint,
+                )
             }
         }
     }
@@ -395,11 +426,11 @@ private fun IdleHostCard(
     effectiveTransport: OfflineRoomTransportMode,
     canStartHotspot: Boolean,
     canUseBle: Boolean,
-    settingsActionLabel: String,
+    settingsActionLabel: String = "",
     onStartLan: () -> Unit,
     onStartHotspot: () -> Unit,
     onStartBle: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     val colors = YaWaveTheme.colors
     SyncCardContainer {
@@ -441,11 +472,13 @@ private fun IdleHostCard(
                     )
                 }
             }
-            YaPillButton(
-                text = settingsActionLabel,
-                icon = YaIconId.Settings,
-                onClick = onOpenSettings,
-            )
+            if (onOpenSettings != null) {
+                YaPillButton(
+                    text = settingsActionLabel,
+                    icon = YaIconId.Settings,
+                    onClick = onOpenSettings,
+                )
+            }
         }
     }
 }
@@ -836,6 +869,7 @@ private fun HostQrInviteCard(
 private fun TelemetryCalibrationCard(
     state: SyncRoomUiState,
     onBluetoothOffsetChange: (Long) -> Unit,
+    showBluetoothOffsetSlider: Boolean = true,
 ) {
     val colors = YaWaveTheme.colors
     SyncCardContainer {
@@ -908,61 +942,63 @@ private fun TelemetryCalibrationCard(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Смещение Bluetooth: ${state.bluetoothLatencyOffsetMs} мс",
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                if (state.bluetoothLatencyOffsetMs != 0L) {
+        if (showBluetoothOffsetSlider) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        text = "Сброс",
-                        color = colors.controlsColorPrimaryDefaultEnabled,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { onBluetoothOffsetChange(0L) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        text = "Смещение Bluetooth: ${state.bluetoothLatencyOffsetMs} мс",
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    if (state.bluetoothLatencyOffsetMs != 0L) {
+                        Text(
+                            text = "Сброс",
+                            color = colors.controlsColorPrimaryDefaultEnabled,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { onBluetoothOffsetChange(0L) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                Slider(
+                    value = state.bluetoothLatencyOffsetMs.toFloat().coerceIn(-300f, 300f),
+                    onValueChange = { onBluetoothOffsetChange(it.roundToLong()) },
+                    valueRange = -300f..300f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = colors.controlsColorPrimaryDefaultEnabled,
+                        activeTrackColor = colors.controlsColorPrimaryDefaultEnabled,
+                        inactiveTrackColor = colors.sliderColorPrimaryProgress,
+                    ),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "-300 мс",
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                    )
+                    Text(
+                        text = "0 мс",
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                    )
+                    Text(
+                        text = "+300 мс",
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
                     )
                 }
-            }
-            Slider(
-                value = state.bluetoothLatencyOffsetMs.toFloat().coerceIn(-300f, 300f),
-                onValueChange = { onBluetoothOffsetChange(it.roundToLong()) },
-                valueRange = -300f..300f,
-                colors = SliderDefaults.colors(
-                    thumbColor = colors.controlsColorPrimaryDefaultEnabled,
-                    activeTrackColor = colors.controlsColorPrimaryDefaultEnabled,
-                    inactiveTrackColor = colors.sliderColorPrimaryProgress,
-                ),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "-300 мс",
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = 12.sp,
-                )
-                Text(
-                    text = "0 мс",
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = 12.sp,
-                )
-                Text(
-                    text = "+300 мс",
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = 12.sp,
-                )
             }
         }
     }

@@ -64,10 +64,10 @@ import com.yawave.app.Platform
 import com.yawave.app.getPlatform
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.offline.OFFLINE_RESERVE_UNLIMITED
-import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.protocol.GuestPermissionMode
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
+import com.yawave.app.sync.ui.SyncRoomControlsContent
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.YaCircleButton
@@ -197,7 +197,6 @@ fun SettingsPage(
         SettingItemRow(
             title = strings.settingsOfflineRoom,
             description = offlineRoomSummary,
-            leadingIcon = YaIconId.Users,
             onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.OfflineRoom)) },
         )
 
@@ -259,7 +258,7 @@ fun SettingsDetailPage(
             if (state.canBack) store.back() else store.navigate(AppRoute.Settings)
         },
         narrow = narrow,
-        maxContentWidth = if (section == SettingsSection.DjMix) 560.dp else 482.dp,
+        maxContentWidth = if (section == SettingsSection.DjMix || section == SettingsSection.OfflineRoom) 560.dp else 482.dp,
         modifier = modifier,
     ) {
         when (section) {
@@ -945,7 +944,17 @@ internal fun OfflineRoomSettingsContent(
         enter = expandVertically(tween(220)) + fadeIn(tween(220)),
         exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
     ) {
+        val showActiveRoomFirst = syncState.isActive || syncState.pendingManualWifi != null
         Column(verticalArrangement = Arrangement.spacedBy(32.dp)) {
+            if (showActiveRoomFirst) {
+                SyncRoomControlsContent(
+                    store = store,
+                    uiState = state,
+                    showSettingsButton = false,
+                    showBluetoothSliderInTelemetry = false,
+                )
+            }
+
             SettingSectionGroup(title = strings.offlineRoomTransportTitle) {
                 SettingChipRow(
                     title = "",
@@ -972,6 +981,15 @@ internal fun OfflineRoomSettingsContent(
                         }
                         store.setOfflineRoomTransportMode(mode)
                     },
+                )
+            }
+
+            if (!showActiveRoomFirst) {
+                SyncRoomControlsContent(
+                    store = store,
+                    uiState = state,
+                    showSettingsButton = false,
+                    showBluetoothSliderInTelemetry = false,
                 )
             }
 
@@ -1026,34 +1044,13 @@ internal fun OfflineRoomSettingsContent(
                 }
             }
 
-            SettingSectionGroup(title = strings.offlineRoomOpenRoomTitle) {
-                OfflineRoomBluetoothOffsetSlider(
-                    title = strings.offlineRoomBluetoothOffsetTitle,
-                    description = strings.offlineRoomBluetoothOffsetDesc,
-                    valueMs = state.offlineRoomBluetoothOffsetMs,
-                    lang = state.lang,
-                    onValueChange = store::setOfflineRoomBluetoothOffsetMs,
-                )
-
-                val roomDescription = if (syncState.isActive) {
-                    val roleLabel = if (syncState.role == SyncRole.HOST) {
-                        if (state.lang == "en") "Host" else "Хост"
-                    } else {
-                        if (state.lang == "en") "Guest" else "Гость"
-                    }
-                    val roomId = syncState.roomId?.takeIf { it.isNotBlank() }
-                    if (roomId != null) "$roleLabel · $roomId" else roleLabel
-                } else {
-                    strings.offlineRoomOpenRoomDesc
-                }
-
-                SettingItemRow(
-                    title = strings.offlineRoomOpenRoomTitle,
-                    description = roomDescription,
-                    leadingIcon = YaIconId.Users,
-                    onClick = { store.navigate(AppRoute.SyncRoom) },
-                )
-            }
+            OfflineRoomBluetoothOffsetSlider(
+                title = strings.offlineRoomBluetoothOffsetTitle,
+                description = strings.offlineRoomBluetoothOffsetDesc,
+                valueMs = state.offlineRoomBluetoothOffsetMs,
+                lang = state.lang,
+                onValueChange = store::setOfflineRoomBluetoothOffsetMs,
+            )
         }
     }
 }
