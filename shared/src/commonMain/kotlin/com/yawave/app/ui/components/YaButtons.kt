@@ -46,6 +46,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -282,6 +283,7 @@ fun YaPillButton(
                 indication = null,
                 onClick = onClick,
             ),
+        contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier
@@ -300,6 +302,7 @@ fun YaPillButton(
                 color = fg,
                 fontSize = typo.fontSizeLabelM,
                 fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

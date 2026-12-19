@@ -7,6 +7,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -39,6 +40,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -175,6 +177,85 @@ class GuestActionApprovalDialogRenderTest {
                 ),
             )
             assertNull(driver.findTextOrNull("${EnStrings.hostApprovalQueueCounter}: 1 / 1"))
+        }
+    }
+
+    @Test
+    fun guestActionApprovalDialogCentersApproveAndDenyButtonText() {
+        val sprite = loadRealSprite()
+        val request = PendingGuestActionRequestUi(
+            requestId = "req-center",
+            senderPeerId = "peer-3",
+            requesterName = "Алиса",
+            action = GuestActionKind.PLAY_NEXT,
+            targetTrack = GuestRequestedTrack(
+                trackId = "track-8",
+                title = "Midnight Drive",
+                artists = "Neon Pulse",
+                durationMs = 195_000L,
+            ),
+            receivedAtMs = 3_000L,
+        )
+
+        val scene = SceneDriver(width = 420, height = 840) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    LocalStrings provides RuStrings,
+                ) {
+                    GuestActionApprovalDialog(
+                        request = request,
+                        pendingCount = 1,
+                        onApprove = {},
+                        onDeny = {},
+                    )
+                }
+            }
+        }
+        scene.use { driver ->
+            driver.settle()
+
+            val noText = assertNotNull(driver.findTextOrNull("Нет"), "Expected 'Нет' text node")
+            val yesText = assertNotNull(driver.findTextOrNull("Да"), "Expected 'Да' text node")
+            val noButton = driver.findClickableContainerForText("Нет")
+            val yesButton = driver.findClickableContainerForText("Да")
+
+            val noTextBounds = noText.boundsInWindow
+            val yesTextBounds = yesText.boundsInWindow
+            val noButtonBounds = noButton.boundsInWindow
+            val yesButtonBounds = yesButton.boundsInWindow
+
+            assertTrue(
+                noButtonBounds.right < yesButtonBounds.left,
+                "Expected 'Нет' button ($noButtonBounds) to be left of 'Да' button ($yesButtonBounds)",
+            )
+            assertTrue(
+                abs(noButtonBounds.width - yesButtonBounds.width) <= 2f,
+                "Expected equal button widths, got left=${noButtonBounds.width}, right=${yesButtonBounds.width}",
+            )
+            assertTrue(
+                abs(noTextBounds.center.x - noButtonBounds.center.x) <= 2f,
+                "Expected 'Нет' text center x (${noTextBounds.center.x}) to match button center x (${noButtonBounds.center.x})",
+            )
+            assertTrue(
+                abs(yesTextBounds.center.x - yesButtonBounds.center.x) <= 2f,
+                "Expected 'Да' text center x (${yesTextBounds.center.x}) to match button center x (${yesButtonBounds.center.x})",
+            )
+            assertTrue(
+                abs(noTextBounds.center.y - noButtonBounds.center.y) <= 2f &&
+                    abs(yesTextBounds.center.y - yesButtonBounds.center.y) <= 2f,
+                "Expected button labels to be vertically centered",
+            )
+            assertTrue(
+                noTextBounds.left - noButtonBounds.left > 20f &&
+                    noButtonBounds.right - noTextBounds.right > 20f,
+                "Expected 'Нет' text ($noTextBounds) to be centered with symmetric margins inside button ($noButtonBounds)",
+            )
+            assertTrue(
+                yesTextBounds.left - yesButtonBounds.left > 20f &&
+                    yesButtonBounds.right - yesTextBounds.right > 20f,
+                "Expected 'Да' text ($yesTextBounds) to be centered with symmetric margins inside button ($yesButtonBounds)",
+            )
         }
     }
 
@@ -361,6 +442,18 @@ class GuestActionApprovalDialogRenderTest {
 
         fun findTextOrNull(text: String): SemanticsNode? = allSemanticsNodes().firstOrNull { node ->
             node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } == text
+        }
+
+        fun findClickableContainerForText(text: String): SemanticsNode {
+            val textNode = assertNotNull(findTextOrNull(text), "Text '$text' not found")
+            var current = textNode.parent
+            while (current != null) {
+                if (current.config.getOrNull(SemanticsActions.OnClick) != null) {
+                    return current
+                }
+                current = current.parent
+            }
+            error("Clickable container for text '$text' not found")
         }
 
         fun clickText(text: String) {

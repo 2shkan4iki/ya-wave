@@ -1149,7 +1149,6 @@ private fun TrackShareOptionRow(
             .fillMaxWidth()
             .clip(shape)
             .background(colors.controlsColorSecondaryCardEnabled)
-            .border(1.dp, colors.outlineColorPrimaryDisabled.copy(alpha = 0.5f), shape)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
