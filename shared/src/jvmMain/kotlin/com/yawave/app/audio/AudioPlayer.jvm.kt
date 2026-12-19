@@ -3129,7 +3129,9 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                 labelWindowsAudioSession()
             }
 
-            val lineBaseFrame = line.longFramePosition
+            var lineBaseFrame = line.longFramePosition
+            val prePrimeBaseFrame = lineBaseFrame
+            var totalPrimingFramesWritten = 0L
             activeLineBaseFrame = lineBaseFrame
             activeStreamStartMs = (startSec * 1000.0).toLong().coerceAtLeast(0L)
             activeStreamSkippedFrames = 0L
@@ -3220,6 +3222,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                         )
                     }
                     line.write(buffer, 0, buffer.size)
+                    totalPrimingFramesWritten += buffer.size / bytesPerFrame
                 }
 
                 while (generation.get() == gen && !released.get() && !p.isReady) {
@@ -3228,6 +3231,10 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                     p.await(minOf(100L, remaining))
                 }
                 if (generation.get() != gen || released.get()) return
+                if (totalPrimingFramesWritten > 0L) {
+                    lineBaseFrame = prePrimeBaseFrame + totalPrimingFramesWritten
+                    activeLineBaseFrame = lineBaseFrame
+                }
 
                 val primed = p.consumeResult()
                     ?: throw IllegalStateException("Превышено время ожидания запуска аудиопотока")
@@ -3480,7 +3487,12 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                                 synchronized(deckLock) {
                                     if (outgoingDeck === deckToClose) outgoingDeck = null
                                 }
-                                deckToClose.closeAndDestroy()
+                                Thread({
+                                    deckToClose.closeAndDestroy()
+                                }, "yawave-ffmpeg-close-$gen").apply {
+                                    isDaemon = true
+                                    start()
+                                }
                             }
                             activeOutgoing = null
                             if (generation.get() == gen) {
