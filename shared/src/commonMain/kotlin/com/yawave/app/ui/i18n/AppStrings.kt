@@ -731,6 +731,9 @@ interface AppStrings {
     val offlineRoomBluetoothOffsetDesc: String
     val offlineRoomOpenRoomTitle: String
     val offlineRoomOpenRoomDesc: String
+    val offlineRoomCreateButton: String
+    val offlineRoomJoinButton: String
+    val offlineRoomJoinOverlayTitle: String
     val offlineRoomDisabledHint: String
     val offlineRoomOpenSettingsButton: String
     val offlineRoomProximityHostHint: String

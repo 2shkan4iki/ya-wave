@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,6 +60,7 @@ import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.sync.transport.TransportKind
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.YaCircleButton
+import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaTextField
@@ -70,6 +69,7 @@ import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
@@ -168,9 +168,8 @@ fun SyncRoomScreen(
         SyncRoomControlsContent(
             store = store,
             uiState = uiState,
-            enableDiscovery = true,
-            showSettingsButton = true,
             showBluetoothSliderInTelemetry = true,
+            showDisabledCard = true,
             modifier = Modifier.then(if (isMobile) Modifier else Modifier.widthIn(max = 680.dp)),
         )
     }
@@ -181,10 +180,8 @@ internal fun SyncRoomControlsContent(
     store: AppStore,
     modifier: Modifier = Modifier,
     uiState: AppUiState? = null,
-    enableDiscovery: Boolean = true,
-    showSettingsButton: Boolean = true,
     showBluetoothSliderInTelemetry: Boolean = true,
-    showDisabledCard: Boolean = showSettingsButton,
+    showDisabledCard: Boolean = false,
 ) {
     val controller = store.syncRoomController
     val syncState by controller.state.collectAsState()
@@ -198,22 +195,6 @@ internal fun SyncRoomControlsContent(
         isMobile = isMobilePlatform,
     )
     val clipboard = LocalClipboardManager.current
-
-    if (enableDiscovery) {
-        LaunchedEffect(syncState.isActive, resolvedUiState.offlineRoomEnabled) {
-            if (!syncState.isActive && resolvedUiState.offlineRoomEnabled) {
-                controller.startNearbyDiscovery()
-            } else {
-                controller.stopNearbyDiscovery()
-            }
-        }
-
-        DisposableEffect(controller) {
-            onDispose {
-                controller.stopNearbyDiscovery()
-            }
-        }
-    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -292,47 +273,260 @@ internal fun SyncRoomControlsContent(
             }
 
             else -> {
-                IdleHostCard(
-                    effectiveTransport = effectiveTransport,
-                    canStartHotspot = syncState.canStartHotspot,
-                    canUseBle = syncState.canUseBle && isMobilePlatform,
-                    settingsActionLabel = strings.offlineRoomOpenSettingsButton,
-                    onStartLan = {
-                        controller.startHostRoom(preferBleOnly = false, preferHotspot = false)
-                    },
-                    onStartHotspot = {
-                        controller.startHostRoom(preferBleOnly = false, preferHotspot = true)
-                    },
-                    onStartBle = {
-                        controller.startHostRoom(preferBleOnly = true, preferHotspot = false)
-                    },
-                    onOpenSettings = if (showSettingsButton) {
-                        { store.navigate(AppRoute.SettingsDetail(SettingsSection.OfflineRoom)) }
-                    } else {
-                        null
-                    },
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    YaPillButton(
+                        text = strings.offlineRoomCreateButton,
+                        primary = true,
+                        height = 42.dp,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            val useBle = effectiveTransport == OfflineRoomTransportMode.BLE &&
+                                syncState.canUseBle &&
+                                isMobilePlatform
+                            controller.startHostRoom(
+                                preferBleOnly = useBle,
+                                preferHotspot = false,
+                            )
+                        },
+                    )
+                    YaPillButton(
+                        text = strings.offlineRoomJoinButton,
+                        primary = false,
+                        height = 42.dp,
+                        modifier = Modifier.weight(1f),
+                        onClick = { store.openModal(ActiveModal.OfflineRoomJoin) },
+                    )
+                }
+            }
+        }
+    }
+}
 
-                IdleGuestCard(
-                    nearbyHosts = syncState.nearbyHosts,
-                    isDiscovering = syncState.isDiscoveringHosts,
-                    onToggleDiscovery = {
+@Composable
+internal fun OfflineRoomJoinOverlayContent(
+    store: AppStore,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val controller = store.syncRoomController
+    val syncState by controller.state.collectAsState()
+    val colors = YaWaveTheme.colors
+    var inviteInput by rememberSaveable { mutableStateOf("") }
+    var endpointInput by rememberSaveable { mutableStateOf("") }
+    var tokenInput by rememberSaveable { mutableStateOf("") }
+    var inputError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(controller) {
+        controller.startNearbyDiscovery()
+    }
+    DisposableEffect(controller) {
+        onDispose {
+            controller.stopNearbyDiscovery()
+        }
+    }
+    LaunchedEffect(syncState.isActive, syncState.pendingManualWifi) {
+        if (syncState.isActive || syncState.pendingManualWifi != null) {
+            onDismiss()
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        syncState.errorMessage?.let { error ->
+            SyncBannerCard(
+                text = error,
+                accentColor = colors.messageColorErrorTextEnabled,
+                onDismiss = controller::clearError,
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Доступные комнаты в сети",
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                YaPillButton(
+                    text = if (syncState.isDiscoveringHosts) "Пауза" else "Сканировать",
+                    onClick = {
                         if (syncState.isDiscoveringHosts) {
                             controller.stopNearbyDiscovery()
                         } else {
                             controller.startNearbyDiscovery()
                         }
                     },
-                    onRefreshDiscovery = {
+                    height = 32.dp,
+                )
+                YaPillButton(
+                    text = "Обновить",
+                    onClick = {
                         controller.stopNearbyDiscovery()
                         controller.startNearbyDiscovery()
                     },
-                    onJoinNearby = controller::joinNearbyHost,
-                    onJoinInviteUri = controller::joinByInviteUri,
-                    onJoinManualEndpoint = controller::joinByManualEndpoint,
+                    height = 32.dp,
                 )
             }
         }
+
+        if (syncState.nearbyHosts.isEmpty()) {
+            Text(
+                text = if (syncState.isDiscoveringHosts) {
+                    "Идёт поиск комнат в локальной сети…"
+                } else {
+                    "Доступные комнаты в сети не найдены."
+                },
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 13.sp,
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                syncState.nearbyHosts.forEach { service ->
+                    val platform = service.txtRecords["platform"]?.takeIf { it.isNotBlank() }
+                    val roomName = service.txtRecords["roomId"]?.takeIf { it.isNotBlank() } ?: service.serviceName
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.controlsColorSecondaryCardEnabled)
+                            .border(
+                                1.dp,
+                                colors.outlineColorPrimaryDisabled.copy(alpha = 0.5f),
+                                RoundedCornerShape(12.dp),
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = roomName,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = buildString {
+                                    append("${service.host}:${service.port}")
+                                    if (platform != null) append(" · $platform")
+                                },
+                                color = colors.controlsColorPrimaryTextEnabled,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        YaPillButton(
+                            text = "Войти",
+                            primary = true,
+                            height = 34.dp,
+                            onClick = { controller.joinNearbyHost(service) },
+                        )
+                    }
+                }
+            }
+        }
+
+        YaDivider(color = colors.outlineColorPrimaryDisabled)
+
+        Text(
+            text = "По ссылке-приглашению",
+            color = colors.controlsColorPrimaryTextEnabledVariant,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            YaTextField(
+                value = inviteInput,
+                onValueChange = {
+                    inviteInput = it
+                    inputError = null
+                },
+                placeholder = "yawave-sync://v1?...",
+                leadingIcon = YaIconId.Link,
+                modifier = Modifier.weight(1f),
+            )
+            YaPillButton(
+                text = "Войти",
+                primary = true,
+                enabled = inviteInput.isNotBlank(),
+                onClick = { controller.joinByInviteUri(inviteInput) },
+            )
+        }
+
+        YaDivider(color = colors.outlineColorPrimaryDisabled)
+
+        Text(
+            text = "Или вручную (IP:порт и токен)",
+            color = colors.controlsColorPrimaryTextEnabledVariant,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            YaTextField(
+                value = endpointInput,
+                onValueChange = {
+                    endpointInput = it
+                    inputError = null
+                },
+                placeholder = "192.168.1.10:8080",
+                leadingIcon = null,
+                modifier = Modifier.weight(1f),
+            )
+            YaTextField(
+                value = tokenInput,
+                onValueChange = {
+                    tokenInput = it
+                    inputError = null
+                },
+                placeholder = "Токен",
+                leadingIcon = null,
+                modifier = Modifier.weight(0.8f),
+            )
+        }
+        inputError?.let { msg ->
+            Text(
+                text = msg,
+                color = colors.messageColorErrorTextEnabled,
+                fontSize = 13.sp,
+            )
+        }
+        YaPillButton(
+            text = "Подключиться",
+            primary = true,
+            enabled = endpointInput.isNotBlank() && tokenInput.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                val parsed = parseHostPort(endpointInput)
+                if (parsed == null) {
+                    inputError = "Введите адрес в формате IP:порт (например, 192.168.1.10:8080)"
+                } else {
+                    inputError = null
+                    controller.joinByManualEndpoint(parsed.first, parsed.second, tokenInput)
+                }
+            },
+        )
     }
 }
 
@@ -416,261 +610,6 @@ private fun OfflineRoomDisabledCard(
             icon = YaIconId.Settings,
             primary = true,
             onClick = onOpenSettings,
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun IdleHostCard(
-    effectiveTransport: OfflineRoomTransportMode,
-    canStartHotspot: Boolean,
-    canUseBle: Boolean,
-    settingsActionLabel: String = "",
-    onStartLan: () -> Unit,
-    onStartHotspot: () -> Unit,
-    onStartBle: () -> Unit,
-    onOpenSettings: (() -> Unit)? = null,
-) {
-    val colors = YaWaveTheme.colors
-    SyncCardContainer {
-        Text(
-            text = "Создать комнату (Хост)",
-            color = colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            text = "Делитесь скачанными треками с устройствами рядом с миллисекундной синхронизацией.",
-            color = colors.controlsColorPrimaryTextEnabled,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (effectiveTransport == OfflineRoomTransportMode.BLE && canUseBle) {
-                YaPillButton(
-                    text = "Bluetooth LE",
-                    icon = YaIconId.Users,
-                    primary = true,
-                    onClick = onStartBle,
-                )
-            } else {
-                YaPillButton(
-                    text = "Локальный Wi-Fi / LAN",
-                    icon = YaIconId.Vibe,
-                    primary = true,
-                    onClick = onStartLan,
-                )
-                if (canStartHotspot) {
-                    YaPillButton(
-                        text = "Точка доступа (Hotspot)",
-                        icon = YaIconId.Users,
-                        onClick = onStartHotspot,
-                    )
-                }
-            }
-            if (onOpenSettings != null) {
-                YaPillButton(
-                    text = settingsActionLabel,
-                    icon = YaIconId.Settings,
-                    onClick = onOpenSettings,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun IdleGuestCard(
-    nearbyHosts: List<MdnsServiceInfo>,
-    isDiscovering: Boolean,
-    onToggleDiscovery: () -> Unit,
-    onRefreshDiscovery: () -> Unit,
-    onJoinNearby: (MdnsServiceInfo) -> Unit,
-    onJoinInviteUri: (String) -> Unit,
-    onJoinManualEndpoint: (hostIp: String, port: Int, token: String) -> Unit,
-) {
-    val colors = YaWaveTheme.colors
-    var inviteInput by rememberSaveable { mutableStateOf("") }
-    var endpointInput by rememberSaveable { mutableStateOf("") }
-    var tokenInput by rememberSaveable { mutableStateOf("") }
-    var inputError by rememberSaveable { mutableStateOf<String?>(null) }
-
-    SyncCardContainer {
-        Text(
-            text = "Подключиться (Гость)",
-            color = colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "Устройства рядом (mDNS / Bonjour)",
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                YaPillButton(
-                    text = if (isDiscovering) "Пауза" else "Сканировать",
-                    onClick = onToggleDiscovery,
-                    height = 34.dp,
-                )
-                YaPillButton(
-                    text = "Обновить",
-                    onClick = onRefreshDiscovery,
-                    height = 34.dp,
-                )
-            }
-        }
-
-        if (nearbyHosts.isEmpty()) {
-            Text(
-                text = if (isDiscovering) {
-                    "Идёт поиск хостов в локальной сети…"
-                } else {
-                    "Устройства рядом не найдены."
-                },
-                color = colors.controlsColorPrimaryTextEnabled,
-                fontSize = 13.sp,
-            )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                nearbyHosts.forEach { service ->
-                    val platform = service.txtRecords["platform"]?.takeIf { it.isNotBlank() }
-                    val roomName = service.txtRecords["roomId"]?.takeIf { it.isNotBlank() } ?: service.serviceName
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colors.backgroundColorPrimaryEnabledContent.copy(alpha = 0.65f))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = roomName,
-                                color = colors.controlsColorPrimaryTextEnabledVariant,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = buildString {
-                                    append("${service.host}:${service.port}")
-                                    if (platform != null) append(" · $platform")
-                                },
-                                color = colors.controlsColorPrimaryTextEnabled,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        YaPillButton(
-                            text = "Войти",
-                            primary = true,
-                            height = 34.dp,
-                            onClick = { onJoinNearby(service) },
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "По ссылке-приглашению",
-            color = colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            YaTextField(
-                value = inviteInput,
-                onValueChange = {
-                    inviteInput = it
-                    inputError = null
-                },
-                placeholder = "yawave-sync://v1?...",
-                leadingIcon = YaIconId.Link,
-                modifier = Modifier.weight(1f),
-            )
-            YaPillButton(
-                text = "Войти",
-                primary = true,
-                enabled = inviteInput.isNotBlank(),
-                onClick = { onJoinInviteUri(inviteInput) },
-            )
-        }
-
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "Или вручную (IP:порт и токен)",
-            color = colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            YaTextField(
-                value = endpointInput,
-                onValueChange = {
-                    endpointInput = it
-                    inputError = null
-                },
-                placeholder = "192.168.1.10:8080",
-                leadingIcon = null,
-                modifier = Modifier.weight(1f),
-            )
-            YaTextField(
-                value = tokenInput,
-                onValueChange = {
-                    tokenInput = it
-                    inputError = null
-                },
-                placeholder = "Токен",
-                leadingIcon = null,
-                modifier = Modifier.weight(0.8f),
-            )
-        }
-        inputError?.let { msg ->
-            Text(
-                text = msg,
-                color = colors.messageColorErrorTextEnabled,
-                fontSize = 13.sp,
-            )
-        }
-        YaPillButton(
-            text = "Подключиться",
-            primary = false,
-            enabled = endpointInput.isNotBlank() && tokenInput.isNotBlank(),
-            onClick = {
-                val parsed = parseHostPort(endpointInput)
-                if (parsed == null) {
-                    inputError = "Введите адрес в формате IP:порт (например, 192.168.1.10:8080)"
-                } else {
-                    inputError = null
-                    onJoinManualEndpoint(parsed.first, parsed.second, tokenInput)
-                }
-            },
         )
     }
 }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -58,6 +59,7 @@ import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.model.Track
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
+import com.yawave.app.sync.ui.OfflineRoomJoinOverlayContent
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AppUpdateSection
 import com.yawave.app.ui.components.CoverImage
@@ -115,6 +117,13 @@ fun ModalOverlay(
             track = modal.track,
             expanded = state.activeModal is ActiveModal.TrackShareMenu,
             state = state,
+            store = store,
+        )
+        return
+    }
+    if (modal is ActiveModal.OfflineRoomJoin && isMobile) {
+        MobileOfflineRoomJoinModalSheet(
+            expanded = state.activeModal is ActiveModal.OfflineRoomJoin,
             store = store,
         )
         return
@@ -748,6 +757,52 @@ fun ModalOverlay(
                     }
                 }
                 is ActiveModal.TrackShareMenu -> Unit
+                ActiveModal.OfflineRoomJoin -> {
+                    val dismissJoin = {
+                        if (store.state.value.activeModal is ActiveModal.OfflineRoomJoin) {
+                            store.closeModal()
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 580.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = strings.offlineRoomJoinOverlayTitle,
+                                fontFamily = typo.headlineFontFamily,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            YaCircleButton(
+                                icon = YaIconId.CloseSmall,
+                                onClick = dismissJoin,
+                                size = 30.dp,
+                                iconSize = 14.dp,
+                                contentDescription = strings.close,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            OfflineRoomJoinOverlayContent(
+                                store = store,
+                                onDismiss = dismissJoin,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -890,6 +945,70 @@ private fun MobileTrackMenuModalSheet(
             onReplaceTrackAudio = { (menuCallbacks?.onReplaceTrackAudio ?: store::replaceTrackAudio)(track) },
             onRemoveLocalAudio = { (menuCallbacks?.onRemoveLocalAudio ?: store::removeLocalTrackAudio)(track) },
         )
+    }
+}
+
+@Composable
+internal fun MobileOfflineRoomJoinModalSheet(
+    expanded: Boolean,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val dismissJoin = {
+        if (store.state.value.activeModal is ActiveModal.OfflineRoomJoin) {
+            store.closeModal()
+        }
+    }
+
+    YaMobileBottomSheetOverlay(
+        expanded = expanded,
+        onDismissRequest = dismissJoin,
+        backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
+        maxHeightFraction = 0.85f,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 6.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = strings.offlineRoomJoinOverlayTitle,
+                    fontFamily = typo.headlineFontFamily,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                YaCircleButton(
+                    icon = YaIconId.CloseSmall,
+                    onClick = dismissJoin,
+                    size = 30.dp,
+                    iconSize = 14.dp,
+                    contentDescription = strings.close,
+                )
+            }
+            YaDivider(color = colors.outlineColorPrimaryDisabled)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                OfflineRoomJoinOverlayContent(
+                    store = store,
+                    onDismiss = dismissJoin,
+                )
+            }
+        }
     }
 }
 

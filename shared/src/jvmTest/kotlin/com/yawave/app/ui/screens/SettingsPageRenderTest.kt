@@ -1123,12 +1123,20 @@ class SettingsPageRenderTest {
                 if (uiState.offlineRoomEnabled) {
                     val texts = collectSemanticsTexts(scene)
                     assertTrue(
-                        texts.contains("Создать комнату (Хост)"),
-                        "Expected inline Create Room card inside Offline Room settings",
+                        texts.contains("Создать комнату"),
+                        "Expected inline 'Создать комнату' button inside Offline Room settings",
                     )
                     assertTrue(
+                        texts.contains("Подключиться"),
+                        "Expected inline 'Подключиться' button inside Offline Room settings",
+                    )
+                    assertFalse(
+                        texts.contains("Создать комнату (Хост)"),
+                        "Old 'Создать комнату (Хост)' card must be replaced with a simple button",
+                    )
+                    assertFalse(
                         texts.contains("Подключиться (Гость)"),
-                        "Expected inline Join Room card inside Offline Room settings",
+                        "Old 'Подключиться (Гость)' card must be replaced with a join overlay button",
                     )
                     assertFalse(
                         texts.contains("Открыть офлайн-комнату"),
@@ -1141,6 +1149,50 @@ class SettingsPageRenderTest {
                 }
             } finally {
                 scene.close()
+            }
+        }
+
+        // Render OfflineRoomJoin modal overlay on both desktop and mobile
+        for ((dims, mobile) in listOf((1024 to 768) to false, (390 to 844) to true)) {
+            store.setOfflineRoomEnabled(true)
+            store.openModal(com.yawave.app.ui.state.ActiveModal.OfflineRoomJoin)
+            val scene = ImageComposeScene(width = dims.first, height = dims.second, density = Density(1f)) {
+                YaWaveTheme(dark = true) {
+                    CompositionLocalProvider(
+                        LocalSpriteSheet provides sprite,
+                        com.yawave.app.ui.shell.LocalIsMobileLayout provides mobile,
+                    ) {
+                        ModalOverlay(
+                            modal = com.yawave.app.ui.state.ActiveModal.OfflineRoomJoin,
+                            state = store.state.value,
+                            store = store,
+                            onLogout = {},
+                        )
+                    }
+                }
+            }
+            try {
+                scene.render()
+                val texts = collectSemanticsTexts(scene)
+                assertTrue(
+                    texts.contains("Подключиться к комнате"),
+                    "Expected join overlay title (mobile=$mobile)",
+                )
+                assertTrue(
+                    texts.contains("Доступные комнаты в сети"),
+                    "Expected nearby rooms section in join overlay (mobile=$mobile)",
+                )
+                assertTrue(
+                    texts.contains("По ссылке-приглашению"),
+                    "Expected invite link section in join overlay (mobile=$mobile)",
+                )
+                assertTrue(
+                    texts.contains("Или вручную (IP:порт и токен)"),
+                    "Expected manual IP:port/token section in join overlay (mobile=$mobile)",
+                )
+            } finally {
+                scene.close()
+                store.closeModal()
             }
         }
 

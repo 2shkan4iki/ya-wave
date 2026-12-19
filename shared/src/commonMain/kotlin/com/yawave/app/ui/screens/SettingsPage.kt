@@ -950,7 +950,6 @@ internal fun OfflineRoomSettingsContent(
                 SyncRoomControlsContent(
                     store = store,
                     uiState = state,
-                    showSettingsButton = false,
                     showBluetoothSliderInTelemetry = false,
                 )
             }
@@ -988,7 +987,6 @@ internal fun OfflineRoomSettingsContent(
                 SyncRoomControlsContent(
                     store = store,
                     uiState = state,
-                    showSettingsButton = false,
                     showBluetoothSliderInTelemetry = false,
                 )
             }

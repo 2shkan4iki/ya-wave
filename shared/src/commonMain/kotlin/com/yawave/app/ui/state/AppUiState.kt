@@ -237,6 +237,7 @@ sealed interface ActiveModal {
     data class EditPlaylist(val playlist: Playlist) : ActiveModal
     data class ConfirmLanguageChange(val targetLang: String) : ActiveModal
     data class TrackShareMenu(val track: Track) : ActiveModal
+    data object OfflineRoomJoin : ActiveModal
 }
 
 enum class NavDirection {
