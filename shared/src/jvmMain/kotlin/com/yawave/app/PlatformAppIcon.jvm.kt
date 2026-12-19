@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.asStateFlow
 actual object PlatformAppIcon {
     actual val isSupported: Boolean = true
 
+    @Volatile
+    private var appliedVariant: AppIconVariant? = null
     private val _current = MutableStateFlow(AppIconVariant.Default)
     val current: StateFlow<AppIconVariant> = _current.asStateFlow()
     private val imageCache = ConcurrentHashMap<AppIconVariant, BufferedImage>()
@@ -28,15 +30,18 @@ actual object PlatformAppIcon {
     }
 
     actual fun apply(variant: AppIconVariant) {
+        if (appliedVariant == variant) return
         _current.value = variant
-        if (GraphicsEnvironment.isHeadless()) return
-        runCatching {
-            if (Taskbar.isTaskbarSupported()) {
-                val taskbar = Taskbar.getTaskbar()
-                if (taskbar.isSupported(Taskbar.Feature.ICON_IMAGE)) {
-                    loadBufferedImage(variant)?.let { taskbar.iconImage = it }
+        if (!GraphicsEnvironment.isHeadless()) {
+            runCatching {
+                if (Taskbar.isTaskbarSupported()) {
+                    val taskbar = Taskbar.getTaskbar()
+                    if (taskbar.isSupported(Taskbar.Feature.ICON_IMAGE)) {
+                        loadBufferedImage(variant)?.let { taskbar.iconImage = it }
+                    }
                 }
             }
         }
+        appliedVariant = variant
     }
 }

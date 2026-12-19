@@ -449,6 +449,7 @@ fun App(
         applyPlatformTheme(initialSettings.parsedThemeMode())
     }
 
+    var mountContent by remember { mutableStateOf(false) }
     var splashFinished by remember { mutableStateOf(false) }
     var error451Detected by remember {
         mutableStateOf(isAndroid && AndroidProcessRuntime.isInitialized() && AndroidProcessRuntime.error451Detected)
@@ -482,8 +483,6 @@ fun App(
     } else {
         DisposableEffect(desktopRuntime) {
             val rt = desktopRuntime ?: return@DisposableEffect onDispose {}
-            rt.connectivityMonitor.start()
-            rt.screenLockMonitor.start()
             onDispose {
                 rt.connectivityMonitor.stop()
                 rt.screenLockMonitor.stop()
@@ -493,6 +492,10 @@ fun App(
         }
         LaunchedEffect(desktopRuntime) {
             val rt = desktopRuntime ?: return@LaunchedEffect
+            withContext(offlineIoDispatcher) {
+                rt.connectivityMonitor.start()
+                rt.screenLockMonitor.start()
+            }
             launch { rt.assetStore.loadSprite() }
             launch { rt.assetStore.loadFonts() }
             rt.connectivityMonitor.networkAvailable.collect { available ->
@@ -630,9 +633,10 @@ fun App(
     SplashScreenHost(
         dark = initialDark,
         smoothMotion = initialSettings.smoothMotion,
+        onReadyToMountContent = { mountContent = true },
         onFinished = { splashFinished = true },
     ) {
-        if (!splashFinished || api == null || audioPlayer == null || assetStore == null || authController == null) {
+        if (!mountContent || api == null || audioPlayer == null || assetStore == null || authController == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -951,58 +955,76 @@ private fun AppStoreLifecycle(
 ) {
     val authState by authController.state.collectAsState()
     val state = authState as? AuthUiState.Authenticated ?: return
-    key(state.accountStatus.account?.uid, reloadNonce) {
-        val appStore = if (isAndroid) {
-            remember(state.accountStatus.account?.uid, reloadNonce) {
+    val uid = state.accountStatus.account?.uid
+    key(uid, reloadNonce) {
+        if (isAndroid) {
+            val appStore = remember(uid, reloadNonce) {
                 AndroidProcessRuntime.getOrCreateStore(
                     accountStatus = state.accountStatus,
                     reloadNonce = reloadNonce,
                     onReloadApp = onReloadApp,
                 )
             }
-        } else {
-            remember(state.accountStatus.account?.uid, reloadNonce) {
-                AppStore(
-                    api = api,
-                    scope = scope,
-                    initialAccount = state.accountStatus,
-                    audioPlayer = audioPlayer,
-                    settingsStorage = settingsStorage,
-                    initialNetworkAvailable = connectivityMonitor?.networkAvailable?.value ?: true,
-                    initialScreenLocked = screenLockMonitor?.isCurrentlyScreenLocked() ?: false,
-                    isScreenLockedProvider = { screenLockMonitor?.isCurrentlyScreenLocked() ?: false },
-                    onReloadApp = onReloadApp,
-                )
-            }
-        }
-        DisposableEffect(appStore) {
-            onActiveStoreSet(appStore)
-            if (!isAndroid) {
-                onStoreChanged(appStore)
-            }
-            onDispose {
-                onActiveStoreCleared(appStore)
-                if (!isAndroid) {
-                    onStoreChanged(null)
-                    appStore.release()
+            DisposableEffect(appStore) {
+                onActiveStoreSet(appStore)
+                onDispose {
+                    onActiveStoreCleared(appStore)
                 }
             }
-        }
-        if (!isAndroid) {
-            LaunchedEffect(appStore, connectivityMonitor) {
-                connectivityMonitor?.networkAvailable?.collect(appStore::updateNetworkAvailability)
-            }
-            LaunchedEffect(appStore, screenLockMonitor) {
-                screenLockMonitor?.isScreenLocked?.collect(appStore::updateScreenLocked)
-            }
             LaunchedEffect(appStore) {
-                appStore.bootstrap()
+                DeepLinkBus.pendingUrl.collect { url ->
+                    if (url != null && DeepLinkBus.consume(url) != null) {
+                        appStore.openTarget(url)
+                    }
+                }
             }
-        }
-        LaunchedEffect(appStore) {
-            DeepLinkBus.pendingUrl.collect { url ->
-                if (url != null && DeepLinkBus.consume(url) != null) {
-                    appStore.openTarget(url)
+        } else {
+            var desktopStore by remember(uid, reloadNonce) { mutableStateOf<AppStore?>(null) }
+            LaunchedEffect(uid, reloadNonce) {
+                val createdStore = withContext(NonCancellable + offlineIoDispatcher) {
+                    AppStore(
+                        api = api,
+                        scope = scope,
+                        initialAccount = state.accountStatus,
+                        audioPlayer = audioPlayer,
+                        settingsStorage = settingsStorage,
+                        initialNetworkAvailable = connectivityMonitor?.networkAvailable?.value ?: true,
+                        initialScreenLocked = screenLockMonitor?.isCurrentlyScreenLocked() ?: false,
+                        isScreenLockedProvider = { screenLockMonitor?.isCurrentlyScreenLocked() ?: false },
+                        onReloadApp = onReloadApp,
+                    )
+                }
+                if (!isActive) {
+                    createdStore.release()
+                    throw CancellationException("AppStore creation cancelled")
+                }
+                desktopStore = createdStore
+                onActiveStoreSet(createdStore)
+                onStoreChanged(createdStore)
+                createdStore.bootstrap()
+            }
+            DisposableEffect(desktopStore) {
+                val store = desktopStore ?: return@DisposableEffect onDispose {}
+                onDispose {
+                    onActiveStoreCleared(store)
+                    onStoreChanged(null)
+                    store.release()
+                }
+            }
+            LaunchedEffect(desktopStore, connectivityMonitor) {
+                val store = desktopStore ?: return@LaunchedEffect
+                connectivityMonitor?.networkAvailable?.collect(store::updateNetworkAvailability)
+            }
+            LaunchedEffect(desktopStore, screenLockMonitor) {
+                val store = desktopStore ?: return@LaunchedEffect
+                screenLockMonitor?.isScreenLocked?.collect(store::updateScreenLocked)
+            }
+            LaunchedEffect(desktopStore) {
+                val store = desktopStore ?: return@LaunchedEffect
+                DeepLinkBus.pendingUrl.collect { url ->
+                    if (url != null && DeepLinkBus.consume(url) != null) {
+                        store.openTarget(url)
+                    }
                 }
             }
         }

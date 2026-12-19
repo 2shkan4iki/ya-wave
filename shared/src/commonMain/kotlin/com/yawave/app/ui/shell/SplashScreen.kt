@@ -48,8 +48,7 @@ import kotlin.math.sin
 val LocalSplashVisible = compositionLocalOf { false }
 
 internal const val SPLASH_VIDEO_DURATION_MS = 3000
-internal const val SPLASH_FADE_OUT_DURATION_MS = 200
-internal const val SPLASH_MAX_FRAME_DELTA_MS = 50f
+internal const val SPLASH_MAX_FRAME_DELTA_MS = 24f
 internal const val SPLASH_INITIAL_PROGRESS = 0.015f
 
 /**
@@ -60,7 +59,7 @@ internal const val SPLASH_INITIAL_PROGRESS = 0.015f
  *    from center with lilac aura, harmonic ghost echo trails, and expanding acoustic rings.
  * 2. `0.34..0.58`: Crystallize — expanded wave contracts smoothly into the crisp 1x YaWave mark.
  * 3. `0.58..0.92`: Hold — crisp mark holds with subtle breath settle, landing ring, and specular sheen.
- * 4. `0.92..1.00`: Dissolve — soft scale-down and fade-out before the 200ms overlay fade.
+ * 4. `0.92..1.00`: Dissolve — soft scale-down and simultaneous overlay crossfade to reveal content.
  */
 internal data class SplashFrameState(
     val logoScale: Float,
@@ -260,15 +259,16 @@ private val YaWaveSplashPath: PreSampledWave = run {
 
 /**
  * Full-screen startup splash screen:
- * - Renders `content` immediately underneath so session restore, asset loading, and bootstrap run in parallel.
+ * - Runs `content` underneath so session restore, asset loading, and bootstrap proceed in parallel.
  * - Overlays a `#000000` (dark) or `#FFFFFF` (light) layer with the 3.0s YaWave soundwave animation.
- * - Fades out over `200ms` (`0ms` when `smoothMotion` is disabled) and unmounts cleanly.
+ * - Signals `onReadyToMountContent` during Hold (`0.72f`) and crossfades simultaneously with Dissolve (`0.92..1.00`).
  */
 @Composable
 fun SplashScreenHost(
     dark: Boolean,
     smoothMotion: Boolean = true,
     enabled: Boolean = true,
+    onReadyToMountContent: () -> Unit = {},
     onFinished: () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
@@ -278,7 +278,9 @@ fun SplashScreenHost(
 
     LaunchedEffect(enabled, smoothMotion) {
         if (!enabled) {
+            onReadyToMountContent()
             finished = true
+            onFinished()
             return@LaunchedEffect
         }
         progress = SPLASH_INITIAL_PROGRESS
@@ -286,6 +288,7 @@ fun SplashScreenHost(
 
         // Anchor the timeline on the first frame so animation advances immediately from frame 1.
         var lastFrameNanos = withFrameNanos { it }
+        var contentMountSignaled = false
 
         val videoDurationMs = SPLASH_VIDEO_DURATION_MS.toFloat()
         var elapsedMs = SPLASH_INITIAL_PROGRESS * videoDurationMs
@@ -297,23 +300,19 @@ fun SplashScreenHost(
             lastFrameNanos = nowNanos
             elapsedMs = (elapsedMs + dtMs).coerceAtMost(videoDurationMs)
             progress = (elapsedMs / videoDurationMs).coerceIn(0f, 1f)
-        }
-
-        if (smoothMotion) {
-            var fadeElapsedMs = 0f
-            val fadeDurationMs = SPLASH_FADE_OUT_DURATION_MS.toFloat()
-            while (fadeElapsedMs < fadeDurationMs) {
-                val nowNanos = withFrameNanos { it }
-                val dtMs = ((nowNanos - lastFrameNanos) / 1_000_000f)
-                    .coerceIn(0f, SPLASH_MAX_FRAME_DELTA_MS)
-                lastFrameNanos = nowNanos
-                fadeElapsedMs = (fadeElapsedMs + dtMs).coerceAtMost(fadeDurationMs)
-                overlayAlpha = (1f - fadeElapsedMs / fadeDurationMs).coerceIn(0f, 1f)
+            if (progress >= 0.72f && !contentMountSignaled) {
+                contentMountSignaled = true
+                onReadyToMountContent()
             }
-        } else {
-            overlayAlpha = 0f
+            if (smoothMotion && progress >= 0.92f) {
+                overlayAlpha = (1f - ((progress - 0.92f) / 0.08f)).coerceIn(0f, 1f)
+            }
         }
 
+        if (!contentMountSignaled) {
+            onReadyToMountContent()
+        }
+        overlayAlpha = 0f
         finished = true
         onFinished()
     }
