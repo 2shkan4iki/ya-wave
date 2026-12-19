@@ -12,6 +12,9 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.AutoDjPlanner
@@ -1047,6 +1050,194 @@ class SettingsPageRenderTest {
 
         scope.cancel()
         api.close()
+    }
+
+    @Test
+    fun offlineRoomSettingsDetailAndSyncRoomScreenRenderInEnabledAndDisabledStates() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+
+        val states = listOf(
+            AppUiState(
+                route = AppRoute.SettingsDetail(SettingsSection.OfflineRoom),
+                canBack = true,
+                darkTheme = true,
+                offlineRoomEnabled = false,
+            ) to (1024 to 768),
+            AppUiState(
+                route = AppRoute.SettingsDetail(SettingsSection.OfflineRoom),
+                canBack = true,
+                darkTheme = false,
+                offlineRoomEnabled = true,
+                offlineRoomTransportMode = com.yawave.app.sync.protocol.OfflineRoomTransportMode.WIFI,
+                offlineRoomGuestPermissions = com.yawave.app.sync.protocol.GuestPlaybackPermissions(
+                    pausePlay = com.yawave.app.sync.protocol.GuestPermissionMode.ALLOW,
+                    seek = com.yawave.app.sync.protocol.GuestPermissionMode.ASK,
+                    skip = com.yawave.app.sync.protocol.GuestPermissionMode.DENY,
+                    queue = com.yawave.app.sync.protocol.GuestPermissionMode.ASK,
+                ),
+                offlineRoomBluetoothOffsetMs = 40L,
+            ) to (390 to 844),
+        )
+
+        // Verify SettingsPage renders Offline Room row without throwing
+        run {
+            val scene = ImageComposeScene(width = 1024, height = 768, density = Density(1f)) {
+                YaWaveTheme(dark = true) {
+                    CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                        SettingsPage(
+                            state = AppUiState(route = AppRoute.Settings, canBack = true, darkTheme = true),
+                            store = store,
+                            narrow = false,
+                            onLogout = {},
+                        )
+                    }
+                }
+            }
+            try {
+                scene.render()
+                val texts = collectSemanticsTexts(scene)
+                assertTrue(texts.contains("Офлайн-комната"), "Expected Offline Room row in SettingsPage")
+            } finally {
+                scene.close()
+            }
+        }
+
+        for ((uiState, dims) in states) {
+            val narrow = dims.first < 600
+            val scene = ImageComposeScene(width = dims.first, height = dims.second, density = Density(1f)) {
+                YaWaveTheme(dark = uiState.darkTheme) {
+                    CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                        SettingsDetailPage(
+                            section = SettingsSection.OfflineRoom,
+                            state = uiState,
+                            store = store,
+                            narrow = narrow,
+                        )
+                    }
+                }
+            }
+            try {
+                val img = scene.render()
+                assertEquals(dims.first, img.width)
+                assertEquals(dims.second, img.height)
+                if (uiState.offlineRoomEnabled) {
+                    val texts = collectSemanticsTexts(scene)
+                    assertTrue(
+                        texts.contains("Создать комнату"),
+                        "Expected inline 'Создать комнату' button inside Offline Room settings",
+                    )
+                    assertTrue(
+                        texts.contains("Подключиться"),
+                        "Expected inline 'Подключиться' button inside Offline Room settings",
+                    )
+                    assertFalse(
+                        texts.contains("Создать комнату (Хост)"),
+                        "Old 'Создать комнату (Хост)' card must be replaced with a simple button",
+                    )
+                    assertFalse(
+                        texts.contains("Подключиться (Гость)"),
+                        "Old 'Подключиться (Гость)' card must be replaced with a join overlay button",
+                    )
+                    assertFalse(
+                        texts.contains("Открыть офлайн-комнату"),
+                        "Nested 'Открыть офлайн-комнату' entry must be removed from Offline Room settings",
+                    )
+                    assertFalse(
+                        texts.contains("Открыть настройки"),
+                        "Redundant 'Открыть настройки' button must not appear inside Offline Room settings",
+                    )
+                }
+            } finally {
+                scene.close()
+            }
+        }
+
+        // Render OfflineRoomJoin modal overlay on both desktop and mobile
+        for ((dims, mobile) in listOf((1024 to 768) to false, (390 to 844) to true)) {
+            store.setOfflineRoomEnabled(true)
+            store.openModal(com.yawave.app.ui.state.ActiveModal.OfflineRoomJoin)
+            val scene = ImageComposeScene(width = dims.first, height = dims.second, density = Density(1f)) {
+                YaWaveTheme(dark = true) {
+                    CompositionLocalProvider(
+                        LocalSpriteSheet provides sprite,
+                        com.yawave.app.ui.shell.LocalIsMobileLayout provides mobile,
+                    ) {
+                        ModalOverlay(
+                            modal = com.yawave.app.ui.state.ActiveModal.OfflineRoomJoin,
+                            state = store.state.value,
+                            store = store,
+                            onLogout = {},
+                        )
+                    }
+                }
+            }
+            try {
+                scene.render()
+                val texts = collectSemanticsTexts(scene)
+                assertTrue(
+                    texts.contains("Подключиться к комнате"),
+                    "Expected join overlay title (mobile=$mobile)",
+                )
+                assertTrue(
+                    texts.contains("Доступные комнаты в сети"),
+                    "Expected nearby rooms section in join overlay (mobile=$mobile)",
+                )
+                assertTrue(
+                    texts.contains("По ссылке-приглашению"),
+                    "Expected invite link section in join overlay (mobile=$mobile)",
+                )
+                assertTrue(
+                    texts.contains("Или вручную (IP:порт и токен)"),
+                    "Expected manual IP:port/token section in join overlay (mobile=$mobile)",
+                )
+            } finally {
+                scene.close()
+                store.closeModal()
+            }
+        }
+
+        // Render SyncRoomScreen in disabled guard and enabled idle states
+        for (enabled in listOf(false, true)) {
+            store.setOfflineRoomEnabled(enabled)
+            val scene = ImageComposeScene(width = 1024, height = 768, density = Density(1f)) {
+                YaWaveTheme(dark = true) {
+                    CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                        com.yawave.app.sync.ui.SyncRoomScreen(
+                            store = store,
+                            onBack = {},
+                        )
+                    }
+                }
+            }
+            try {
+                val img = scene.render()
+                assertEquals(1024, img.width)
+                assertEquals(768, img.height)
+            } finally {
+                scene.close()
+            }
+        }
+
+        store.release()
+        scope.cancel()
+        api.close()
+    }
+
+    private fun collectSemanticsTexts(scene: ImageComposeScene): List<String> {
+        fun descendants(node: SemanticsNode): Sequence<SemanticsNode> = sequence {
+            yield(node)
+            node.children.forEach { yieldAll(descendants(it)) }
+        }
+        return scene.semanticsOwners
+            .asSequence()
+            .flatMap { descendants(it.unmergedRootSemanticsNode) }
+            .mapNotNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+            }
+            .toList()
     }
 
     private fun org.jetbrains.skia.Image.toBitmap(): org.jetbrains.skia.Bitmap {

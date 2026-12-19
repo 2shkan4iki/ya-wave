@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -56,6 +57,9 @@ import com.yawave.app.AppBuildInfo
 import com.yawave.app.network.ApiLinks
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.model.Track
+import com.yawave.app.sync.protocol.OfflineRoomTransportMode
+import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
+import com.yawave.app.sync.ui.OfflineRoomJoinOverlayContent
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AppUpdateSection
 import com.yawave.app.ui.components.CoverImage
@@ -75,6 +79,8 @@ import com.yawave.app.ui.i18n.localizeWaveText
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileTopBarController
 import com.yawave.app.ui.shell.LocalWindowControlsHeight
+import com.yawave.app.ui.shell.rememberPlatformShare
+import com.yawave.app.ui.shell.shareOrCopyLink
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -102,6 +108,22 @@ fun ModalOverlay(
             track = modal.track,
             expanded = state.activeModal is ActiveModal.TrackMenu,
             state = state,
+            store = store,
+        )
+        return
+    }
+    if (modal is ActiveModal.TrackShareMenu) {
+        MobileTrackShareModalSheet(
+            track = modal.track,
+            expanded = state.activeModal is ActiveModal.TrackShareMenu,
+            state = state,
+            store = store,
+        )
+        return
+    }
+    if (modal is ActiveModal.OfflineRoomJoin && isMobile) {
+        MobileOfflineRoomJoinModalSheet(
+            expanded = state.activeModal is ActiveModal.OfflineRoomJoin,
             store = store,
         )
         return
@@ -360,6 +382,10 @@ fun ModalOverlay(
                 }
 
                 ActiveModal.WaveTune -> {
+                    LaunchedEffect(state.isSyncRoomGuest) {
+                        if (state.isSyncRoomGuest) store.closeModal()
+                    }
+                    val waveTuneEnabled = !state.isSyncRoomGuest
                     Column(
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -393,8 +419,8 @@ fun ModalOverlay(
                                                         if (active) colors.controlsColorPrimaryDefaultEnabled
                                                         else colors.controlsColorSecondaryDefaultEnabled,
                                                     )
-                                                    .pointerHoverIcon(PointerIcon.Hand)
-                                                    .clickable { store.toggleWaveSetting(opt.seed) }
+                                                    .then(if (waveTuneEnabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                                                    .clickable(enabled = waveTuneEnabled) { store.toggleWaveSetting(opt.seed) }
                                                     .padding(horizontal = 14.dp, vertical = 8.dp),
                                             ) {
                                                 Text(
@@ -413,12 +439,23 @@ fun ModalOverlay(
                             YaPillButton(
                                 text = strings.apply,
                                 primary = true,
+                                enabled = waveTuneEnabled,
                                 onClick = {
-                                    store.closeModal()
-                                    store.playWave()
+                                    if (waveTuneEnabled) {
+                                        store.closeModal()
+                                        store.playWave()
+                                    }
                                 },
                             )
-                            YaPillButton(text = strings.reset, onClick = store::clearWaveSettings)
+                            YaPillButton(
+                                text = strings.reset,
+                                enabled = waveTuneEnabled,
+                                onClick = {
+                                    if (waveTuneEnabled) {
+                                        store.clearWaveSettings()
+                                    }
+                                },
+                            )
                         }
                     }
                 }
@@ -734,6 +771,53 @@ fun ModalOverlay(
                         }
                     }
                 }
+                is ActiveModal.TrackShareMenu -> Unit
+                ActiveModal.OfflineRoomJoin -> {
+                    val dismissJoin = {
+                        if (store.state.value.activeModal is ActiveModal.OfflineRoomJoin) {
+                            store.closeModal()
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 580.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = strings.offlineRoomJoinOverlayTitle,
+                                fontFamily = typo.headlineFontFamily,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            YaCircleButton(
+                                icon = YaIconId.CloseSmall,
+                                onClick = dismissJoin,
+                                size = 30.dp,
+                                iconSize = 14.dp,
+                                contentDescription = strings.close,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            OfflineRoomJoinOverlayContent(
+                                store = store,
+                                onDismiss = dismissJoin,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -780,6 +864,7 @@ private fun MobileTrackMenuModalSheet(
     val colors = YaWaveTheme.colors
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    val platformShare = rememberPlatformShare()
     val menuCallbacks = LocalTrackMenuCallbacks.current
     val ownPlaylists = menuCallbacks?.ownPlaylists ?: remember(state.userPlaylists, state.collection.data, state.uid) {
         (state.userPlaylists + state.collection.data?.playlistTabs.orEmpty().flatMap { it.second })
@@ -789,10 +874,15 @@ private fun MobileTrackMenuModalSheet(
     val liked = track.id in (menuCallbacks?.likedTrackIds ?: state.likedTrackIds)
     val disliked = track.id in (menuCallbacks?.dislikedTrackIds ?: state.dislikedTrackIds)
     val isCurrent = (menuCallbacks?.currentTrackId ?: state.player.currentTrack?.id) == track.id
+    val dismissTrackMenu = {
+        if (store.state.value.activeModal is ActiveModal.TrackMenu) {
+            store.closeModal()
+        }
+    }
 
     YaMobileBottomSheetOverlay(
         expanded = expanded,
-        onDismissRequest = store::closeModal,
+        onDismissRequest = dismissTrackMenu,
         backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
         maxHeightFraction = 0.90f,
     ) {
@@ -803,7 +893,7 @@ private fun MobileTrackMenuModalSheet(
             disliked = disliked,
             isCurrent = isCurrent,
             ownPlaylists = ownPlaylists,
-            onDismiss = store::closeModal,
+            onDismiss = dismissTrackMenu,
             onToggleLike = { (menuCallbacks?.onToggleLike ?: store::toggleLike)(track) },
             onToggleDislike = { (menuCallbacks?.onToggleDislike ?: store::toggleDislike)(track) },
             onStartWave = { (menuCallbacks?.onStartTrackWave ?: store::startTrackWave)(track) },
@@ -822,12 +912,19 @@ private fun MobileTrackMenuModalSheet(
             onAddToPlaylist = { pl -> (menuCallbacks?.onAddToPlaylist ?: store::addTrackToPlaylist)(track, pl) },
             onCreatePlaylist = { menuCallbacks?.onCreatePlaylist?.invoke() ?: store.openModal(ActiveModal.CreatePlaylist) },
             onShare = {
-                val link = ApiLinks.trackLink(track)
-                if (menuCallbacks != null) {
-                    menuCallbacks.onCopyLink(link)
+                val shareAction = menuCallbacks?.onShareTrack
+                if (shareAction != null) {
+                    shareAction(track)
                 } else {
-                    clipboard.setText(AnnotatedString(link))
-                    store.showToast(strings.linkCopied)
+                    val link = ApiLinks.trackLink(track)
+                    shareOrCopyLink(
+                        url = link,
+                        title = track.title,
+                        useSystemShare = com.yawave.app.getPlatform().isMobile,
+                        platformShare = platformShare,
+                        copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                        showCopiedToast = { store.showToast(strings.linkCopied) },
+                    )
                 }
             },
             onOpenAlbum = if (!track.albumId.isNullOrBlank()) {
@@ -862,6 +959,255 @@ private fun MobileTrackMenuModalSheet(
             },
             onReplaceTrackAudio = { (menuCallbacks?.onReplaceTrackAudio ?: store::replaceTrackAudio)(track) },
             onRemoveLocalAudio = { (menuCallbacks?.onRemoveLocalAudio ?: store::removeLocalTrackAudio)(track) },
+        )
+    }
+}
+
+@Composable
+internal fun MobileOfflineRoomJoinModalSheet(
+    expanded: Boolean,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    val dismissJoin = {
+        if (store.state.value.activeModal is ActiveModal.OfflineRoomJoin) {
+            store.closeModal()
+        }
+    }
+
+    YaMobileBottomSheetOverlay(
+        expanded = expanded,
+        onDismissRequest = dismissJoin,
+        backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
+        maxHeightFraction = 0.85f,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 6.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = strings.offlineRoomJoinOverlayTitle,
+                    fontFamily = typo.headlineFontFamily,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                YaCircleButton(
+                    icon = YaIconId.CloseSmall,
+                    onClick = dismissJoin,
+                    size = 30.dp,
+                    iconSize = 14.dp,
+                    contentDescription = strings.close,
+                )
+            }
+            YaDivider(color = colors.outlineColorPrimaryDisabled)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                OfflineRoomJoinOverlayContent(
+                    store = store,
+                    onDismiss = dismissJoin,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MobileTrackShareModalSheet(
+    track: Track,
+    expanded: Boolean,
+    state: AppUiState,
+    store: AppStore,
+    isMobilePlatform: Boolean = remember { com.yawave.app.getPlatform().isMobile },
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val typo = YaWaveTheme.typography
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    val platformShare = rememberPlatformShare()
+    val dismissShareMenu = {
+        if (store.state.value.activeModal is ActiveModal.TrackShareMenu) {
+            store.closeModal()
+        }
+    }
+    val artistText = track.artists.ifBlank { track.artistList.joinToString(", ") { it.name } }
+    val isBleTransport = effectiveOfflineRoomTransport(
+        mode = state.offlineRoomTransportMode,
+        isMobile = isMobilePlatform,
+    ) == OfflineRoomTransportMode.BLE
+    val offlineRoomSubtitle = if (isBleTransport) {
+        strings.shareOfflineRoomSubtitleBle
+    } else {
+        strings.shareOfflineRoomSubtitleWifi
+    }
+
+    YaMobileBottomSheetOverlay(
+        expanded = expanded,
+        onDismissRequest = dismissShareMenu,
+        backgroundColor = colors.backgroundColorPrimaryEnabledPopover,
+        maxHeightFraction = 0.72f,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 6.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CoverImage(
+                    url = track.cover,
+                    size = 52.dp,
+                    cornerRadius = 10.dp,
+                    requestPx = 180,
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = track.title,
+                        fontFamily = typo.headlineFontFamily,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (artistText.isNotBlank()) {
+                        Text(
+                            text = artistText,
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            YaDivider(color = colors.outlineColorPrimaryDisabled)
+
+            TrackShareOptionRow(
+                icon = YaIconId.Users,
+                title = strings.shareOfflineRoomTitle,
+                subtitle = offlineRoomSubtitle,
+                accented = true,
+                onClick = { store.startOfflineRoomFromShare(track) },
+            )
+
+            TrackShareOptionRow(
+                icon = YaIconId.Share,
+                title = strings.shareLinkOptionTitle,
+                subtitle = strings.shareLinkOptionSubtitle,
+                accented = false,
+                onClick = {
+                    dismissShareMenu()
+                    shareOrCopyLink(
+                        url = ApiLinks.trackLink(track),
+                        title = track.title,
+                        useSystemShare = isMobilePlatform,
+                        platformShare = platformShare,
+                        copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                        showCopiedToast = { store.showToast(strings.linkCopied) },
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrackShareOptionRow(
+    icon: YaIconId,
+    title: String,
+    subtitle: String,
+    accented: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    val badgeBg = if (accented) {
+        colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.16f)
+    } else {
+        colors.controlsColorSecondaryDefaultEnabled
+    }
+    val iconTint = if (accented) {
+        colors.controlsColorPrimaryDefaultEnabled
+    } else {
+        colors.controlsColorPrimaryTextEnabledVariant
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.controlsColorSecondaryCardEnabled)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(badgeBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            YaIcon(
+                icon = icon,
+                size = 20.dp,
+                tint = iconTint,
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        YaIcon(
+            icon = YaIconId.ArrowRightSmall,
+            size = 16.dp,
+            tint = colors.controlsColorPrimaryTextEnabled,
         )
     }
 }

@@ -10,6 +10,7 @@ enum class SettingsSection {
     Censorship,
     SidebarSections,
     Network,
+    OfflineRoom,
 }
 
 enum class OfflineSection {
@@ -39,6 +40,7 @@ sealed interface AppRoute {
     data class ArtistFamiliar(val artistId: String, val artistName: String) : AppRoute
     data class Landing(val skeletonId: String, val title: String = "") : AppRoute
     data class Offline(val section: OfflineSection = OfflineSection.Hub) : AppRoute
+    data object SyncRoom : AppRoute
 }
 
 internal fun AppRoute.isSettingsDestination(): Boolean =
@@ -112,6 +114,7 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
                 t == "history" -> AppRoute.History
                 t == "settings" -> AppRoute.Settings
                 t == "offline" -> AppRoute.Offline(OfflineSection.Hub)
+                t == "sync-room" -> AppRoute.SyncRoom
                 t.startsWith("artist:") -> AppRoute.Artist(t.removePrefix("artist:"))
                 t.startsWith("landing:") -> AppRoute.Landing(t.removePrefix("landing:"), title)
                 t.startsWith("tag:") -> AppRoute.Landing(t, title)

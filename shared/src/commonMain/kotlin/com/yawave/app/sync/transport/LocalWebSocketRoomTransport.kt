@@ -1,0 +1,243 @@
+package com.yawave.app.sync.transport
+
+import com.yawave.app.network.offlineIoDispatcher
+import com.yawave.app.sync.clock.SyncClock
+import com.yawave.app.sync.clock.SystemMonotonicSyncClock
+import com.yawave.app.sync.protocol.SyncMessage
+import com.yawave.app.sync.protocol.SyncProtocolCodec
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.Frame
+import io.ktor.websocket.close
+import io.ktor.websocket.readText
+import kotlin.coroutines.ContinuationInterceptor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+class LocalWebSocketRoomTransport(
+    private val hostIp: String,
+    private val port: Int,
+    private val sessionToken: String,
+    private val wsPath: String = "/sync/ws",
+    private val clock: SyncClock = SystemMonotonicSyncClock,
+    private val httpClient: HttpClient? = null,
+    private val maxReconnectAttempts: Int = DEFAULT_MAX_RECONNECT_ATTEMPTS,
+    private val initialBackoffMs: Long = DEFAULT_INITIAL_BACKOFF_MS,
+    private val maxBackoffMs: Long = DEFAULT_MAX_BACKOFF_MS,
+    parentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+) : RoomTransport {
+    override val kind: TransportKind = TransportKind.LOCAL_WIFI_WEBSOCKET
+
+    private val transportScope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
+    private val lifecycleMutex = Mutex()
+    private val sendMutex = Mutex()
+
+    private val _connectionState = MutableStateFlow<TransportConnectionState>(TransportConnectionState.Disconnected)
+    override val connectionState: StateFlow<TransportConnectionState> = _connectionState.asStateFlow()
+
+    private val _incoming = MutableSharedFlow<IncomingSyncEnvelope>(extraBufferCapacity = 256)
+    override val incoming: Flow<IncomingSyncEnvelope> = _incoming.asSharedFlow()
+
+    private var ownedClient: HttpClient? = null
+    private var connectionJob: Job? = null
+    private var activeSession: DefaultClientWebSocketSession? = null
+    private var stopping = false
+
+    override suspend fun start() {
+        val ready = CompletableDeferred<Unit>()
+        lifecycleMutex.withLock {
+            if (connectionJob?.isActive == true) {
+                if (_connectionState.value is TransportConnectionState.Connected) {
+                    ready.complete(Unit)
+                }
+                return@withLock
+            }
+            stopping = false
+            _connectionState.value = TransportConnectionState.Connecting
+            val client = httpClient ?: HttpClient {
+                install(WebSockets)
+            }.also { ownedClient = it }
+
+            connectionJob = transportScope.launch {
+                runConnectionLoop(client, ready)
+            }
+        }
+        ready.await()
+    }
+
+    override suspend fun send(message: SyncMessage, targetPeerId: String?) {
+        val payload = SyncProtocolCodec.encode(message)
+        sendMutex.withLock {
+            val session = activeSession
+                ?: throw IllegalStateException("LocalWebSocketRoomTransport is not connected")
+            session.send(Frame.Text(payload))
+        }
+    }
+
+    override suspend fun stop() {
+        val jobToCancel: Job?
+        val sessionToClose: DefaultClientWebSocketSession?
+        val clientToClose: HttpClient?
+        lifecycleMutex.withLock {
+            stopping = true
+            jobToCancel = connectionJob
+            connectionJob = null
+            sessionToClose = activeSession
+            activeSession = null
+            clientToClose = ownedClient
+            ownedClient = null
+        }
+        if (sessionToClose != null) {
+            withTimeoutOrNull(250L) {
+                runCatching {
+                    sessionToClose.close(CloseReason(CloseReason.Codes.NORMAL, "Client stopped"))
+                }
+            }
+        }
+        jobToCancel?.cancel()
+        if (clientToClose != null) {
+            val isTestDispatcher =
+                currentCoroutineContext()[ContinuationInterceptor]?.toString()?.contains("TestDispatcher") == true
+            if (isTestDispatcher) {
+                runCatching { clientToClose.close() }
+            } else {
+                withContext(offlineIoDispatcher) {
+                    runCatching { clientToClose.close() }
+                }
+            }
+        }
+        _connectionState.value = TransportConnectionState.Disconnected
+    }
+
+    private suspend fun runConnectionLoop(
+        client: HttpClient,
+        initialReady: CompletableDeferred<Unit>,
+    ) {
+        val wsUrl = buildWsUrl()
+        var attempt = 0
+        var backoffMs = initialBackoffMs.coerceAtLeast(50L)
+
+        while (transportScope.isActive && !stopping) {
+            var rejectedByPolicy = false
+            var dropReason = "Connection closed"
+            try {
+                client.webSocket(urlString = wsUrl) {
+                    activeSession = this
+                    attempt = 0
+                    backoffMs = initialBackoffMs.coerceAtLeast(50L)
+                    _connectionState.value = TransportConnectionState.Connected(
+                        peerCount = 1,
+                        transportKind = kind,
+                    )
+                    if (!initialReady.isCompleted) {
+                        initialReady.complete(Unit)
+                    }
+
+                    try {
+                        for (frame in incoming) {
+                            if (frame is Frame.Text) {
+                                val decoded = runCatching { SyncProtocolCodec.decode(frame.readText()) }.getOrNull()
+                                    ?: continue
+                                _incoming.emit(
+                                    IncomingSyncEnvelope(
+                                        senderPeerId = HOST_PEER_ID,
+                                        receivedLocalMonoMs = clock.nowMs(),
+                                        message = decoded,
+                                    ),
+                                )
+                            }
+                        }
+                    } finally {
+                        if (activeSession === this) {
+                            activeSession = null
+                        }
+                    }
+
+                    val reason = runCatching { closeReason.await() }.getOrNull()
+                    if (reason?.code == CloseReason.Codes.VIOLATED_POLICY.code) {
+                        rejectedByPolicy = true
+                        dropReason = reason.message.ifBlank { "Rejected by host policy" }
+                    } else if (reason != null && reason.message.isNotBlank()) {
+                        dropReason = reason.message
+                    }
+                }
+            } catch (ce: CancellationException) {
+                if (!initialReady.isCompleted) {
+                    initialReady.cancel(ce)
+                }
+                throw ce
+            } catch (err: Throwable) {
+                activeSession = null
+                dropReason = err.message ?: err::class.simpleName ?: "WebSocket error"
+            }
+
+            if (stopping) break
+
+            if (rejectedByPolicy) {
+                val failure = IllegalStateException("WebSocket rejected by host: $dropReason")
+                _connectionState.value = TransportConnectionState.Failed(
+                    message = dropReason,
+                    recoverable = false,
+                )
+                if (!initialReady.isCompleted) {
+                    initialReady.completeExceptionally(failure)
+                }
+                break
+            }
+
+            attempt++
+            if (attempt > maxReconnectAttempts) {
+                val failure = IllegalStateException("WebSocket reconnect failed after $maxReconnectAttempts attempts: $dropReason")
+                _connectionState.value = TransportConnectionState.Failed(
+                    message = dropReason,
+                    recoverable = true,
+                )
+                if (!initialReady.isCompleted) {
+                    initialReady.completeExceptionally(failure)
+                }
+                break
+            }
+
+            _connectionState.value = TransportConnectionState.Reconnecting(
+                attempt = attempt,
+                reason = dropReason,
+            )
+            delay(backoffMs)
+            backoffMs = (backoffMs * 2L).coerceAtMost(maxBackoffMs.coerceAtLeast(backoffMs))
+        }
+    }
+
+    private fun buildWsUrl(): String {
+        val normalizedPath = if (wsPath.startsWith('/')) wsPath else "/$wsPath"
+        val formattedHost = if (hostIp.contains(':') && !hostIp.startsWith('[')) "[$hostIp]" else hostIp
+        return "ws://$formattedHost:$port$normalizedPath?token=$sessionToken"
+    }
+
+    companion object {
+        const val HOST_PEER_ID: String = "host"
+        const val DEFAULT_MAX_RECONNECT_ATTEMPTS: Int = 5
+        const val DEFAULT_INITIAL_BACKOFF_MS: Long = 500L
+        const val DEFAULT_MAX_BACKOFF_MS: Long = 4_000L
+    }
+}

@@ -5,6 +5,9 @@ import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
+import com.yawave.app.sync.protocol.GuestPlaybackPermissions
+import com.yawave.app.sync.protocol.OfflineRoomTransportMode
+import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -140,6 +143,10 @@ data class PersistedSettings(
     val lastQueue: List<PersistedTrack> = emptyList(),
     val lastQueueIndex: Int = 0,
     val hotkeys: Map<String, List<String>> = emptyMap(),
+    val offlineRoomEnabled: Boolean = false,
+    val offlineRoomTransportMode: String = OfflineRoomTransportMode.WIFI.name,
+    val offlineRoomGuestPermissions: GuestPlaybackPermissions = GuestPlaybackPermissions(),
+    val offlineRoomBluetoothOffsetMs: Long = 0L,
 ) {
     fun normalized(): PersistedSettings = copy(
         volume = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0.8f,
@@ -172,6 +179,8 @@ data class PersistedSettings(
         lastPlayedAtMs = lastPlayedAtMs.coerceAtLeast(0L),
         lastQueueIndex = lastQueueIndex.coerceAtLeast(0),
         hotkeys = serializeHotkeyBindings(resolveHotkeyBindings(hotkeys)),
+        offlineRoomTransportMode = parsedOfflineRoomTransportMode().name,
+        offlineRoomBluetoothOffsetMs = offlineRoomBluetoothOffsetMs.coerceIn(-300L, 300L),
     )
 
     fun parsedRepeatMode(): RepeatMode =
@@ -192,6 +201,12 @@ data class PersistedSettings(
 
     fun parsedBypass451Mode(): Bypass451Mode =
         Bypass451Mode.entries.firstOrNull { it.name == bypass451Mode } ?: Bypass451Mode.BuiltIn
+
+    fun parsedOfflineRoomTransportMode(isMobile: Boolean = true): OfflineRoomTransportMode {
+        val parsed = OfflineRoomTransportMode.entries.firstOrNull { it.name == offlineRoomTransportMode }
+            ?: OfflineRoomTransportMode.WIFI
+        return effectiveOfflineRoomTransport(parsed, isMobile = isMobile)
+    }
 
     companion object {
         val json = Json {

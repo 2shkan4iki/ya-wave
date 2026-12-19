@@ -362,4 +362,102 @@ class TransitionMarkerTest {
         assertNotNull(updated)
         assertTrue(abs(updated - (234f / 240f)) < 0.001f, "Expected ~0.975, got $updated")
     }
+
+    @Test
+    fun guestUsesSyncedTransitionStartSecAndFallsBackGracefullyInDjV2Auto() {
+        val t1 = track("g1", durationMs = 200_000L)
+        val t2 = track("g2", durationMs = 200_000L)
+        val djAuto = DjMixSettings(
+            engineVersion = DjEngineVersion.V2,
+            v2Mode = DjV2Mode.Auto,
+            durationSec = 10f,
+            minTrackLengthSec = 45,
+        )
+
+        // Uses host's synced transitionStartSec even with single-track guest queue or no activeDjPlan
+        val synced = computeTransitionStartSec(
+            AppUiState(
+                djMix = true,
+                djSettings = djAuto,
+                isSyncRoomGuest = true,
+                syncRoomTransitionStartSec = 140f,
+                activeDjPlan = null,
+                player = PlayerUiState(queue = listOf(t1), index = 0, isWaveQueue = false),
+            ),
+        )
+        assertEquals(140f, synced)
+        val syncedFrac = computeTransitionStartFraction(
+            AppUiState(
+                djMix = true,
+                djSettings = djAuto,
+                isSyncRoomGuest = true,
+                syncRoomTransitionStartSec = 140f,
+                activeDjPlan = null,
+                player = PlayerUiState(queue = listOf(t1), index = 0, isWaveQueue = false),
+            ),
+        )
+        assertNotNull(syncedFrac)
+        assertTrue(abs(syncedFrac - 0.70f) < 0.001f)
+
+        // Out-of-bounds synced transitionStartSec returns null
+        assertNull(
+            computeTransitionStartSec(
+                AppUiState(
+                    crossfade = true,
+                    crossfadeSecs = 5,
+                    isSyncRoomGuest = true,
+                    syncRoomTransitionStartSec = 250f,
+                    player = PlayerUiState(queue = listOf(t1, t2), index = 0),
+                ),
+            ),
+        )
+
+        // Older host (syncRoomTransitionStartSec == null) in DJ V2 Auto falls back to dur - fadeSec
+        val fallbackSec = computeTransitionStartSec(
+            AppUiState(
+                djMix = true,
+                djSettings = djAuto,
+                isSyncRoomGuest = true,
+                syncRoomTransitionStartSec = null,
+                activeDjPlan = null,
+                player = PlayerUiState(queue = listOf(t1, t2), index = 0),
+            ),
+        )
+        assertEquals(190f, fallbackSec)
+    }
+
+    @Test
+    fun guestDoesNotFabricateFallbackMarkerWhenHostTransitionStartIsAuthoritativeNull() {
+        val t1 = track("g1", durationMs = 200_000L)
+        val t2 = track("g2", durationMs = 200_000L)
+        val djAuto = DjMixSettings(
+            engineVersion = DjEngineVersion.V2,
+            v2Mode = DjV2Mode.Auto,
+            durationSec = 10f,
+            minTrackLengthSec = 45,
+        )
+
+        val crossfadeState = AppUiState(
+            crossfade = true,
+            crossfadeSecs = 5,
+            isSyncRoomGuest = true,
+            syncRoomTransitionStartAuthoritative = true,
+            syncRoomTransitionStartSec = null,
+            player = PlayerUiState(queue = listOf(t1, t2), index = 0),
+        )
+        assertNull(computeTransitionStartSec(crossfadeState))
+        assertNull(computeTransitionStartFraction(crossfadeState))
+
+        val djAutoState = AppUiState(
+            djMix = true,
+            djSettings = djAuto,
+            isSyncRoomGuest = true,
+            syncRoomTransitionStartAuthoritative = true,
+            syncRoomTransitionStartSec = null,
+            activeDjPlan = null,
+            player = PlayerUiState(queue = listOf(t1, t2), index = 0),
+        )
+        assertNull(computeTransitionStartSec(djAutoState))
+        assertNull(computeTransitionStartFraction(djAutoState))
+    }
 }

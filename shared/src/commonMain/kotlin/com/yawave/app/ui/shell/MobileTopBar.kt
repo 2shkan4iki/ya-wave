@@ -93,6 +93,7 @@ private fun defaultMobileRouteTitle(
         SettingsSection.Censorship -> strings.settingsCensorship
         SettingsSection.SidebarSections -> strings.settingsNavigationBar
         SettingsSection.Network -> strings.settingsNetwork
+        SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
     }
     is AppRoute.Grid -> route.title
     AppRoute.Chart -> strings.chart
@@ -106,6 +107,7 @@ private fun defaultMobileRouteTitle(
         OfflineSection.Albums -> strings.offlineAlbumsTitle
         OfflineSection.Artists -> strings.offlineArtistsTitle
     }
+    AppRoute.SyncRoom -> strings.settingsOfflineRoom
 }
 
 @Composable

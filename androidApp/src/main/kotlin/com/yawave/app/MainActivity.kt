@@ -17,6 +17,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.yawave.app.audio.AndroidAudioVisualizerPermission
 import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.network.OfflineDownloadBridge
+import com.yawave.app.sync.lifecycle.PlatformSyncSessionKeeper
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.OnboardingLaunchConfig
@@ -39,6 +40,9 @@ class MainActivity : AppCompatActivity() {
                 MediaPlaybackBridge.latestSnapshot
                     ?.takeIf { it.isPlaying }
                     ?.let { MediaPlaybackService.sync(appCtx, it) }
+                PlatformSyncSessionKeeper.activeRoomTitle?.let { roomTitle ->
+                    SyncForegroundService.start(appCtx, roomTitle, PlatformSyncSessionKeeper.isHostSession)
+                }
             }
         }
 
@@ -76,6 +80,15 @@ class MainActivity : AppCompatActivity() {
             },
             onStop = {
                 OfflineDownloadService.stop(appCtx)
+            },
+        )
+        PlatformSyncSessionKeeper.registerServiceHooks(
+            onStart = { roomTitle, isHost ->
+                notificationPermissionRequester?.invoke()
+                SyncForegroundService.start(appCtx, roomTitle, isHost)
+            },
+            onStop = {
+                SyncForegroundService.stop(appCtx)
             },
         )
         AndroidAudioVisualizerPermission.registerRequester {

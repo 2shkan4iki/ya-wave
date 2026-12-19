@@ -165,6 +165,41 @@ interface AudioPlayer {
 
     /** Release underlying system audio resources. */
     fun release()
+
+    /** Whether this player engine supports pitch-preserved playback rate adjustments for smooth drift control. */
+    val supportsPlaybackRateControl: Boolean get() = false
+
+    /** Adjusts playback speed (e.g. 0.98f..1.02f) for sync drift control, preserving pitch when requested. */
+    fun setPlaybackRate(rate: Float, preservePitch: Boolean = true) {}
+
+    /** Synchronous high-precision current playback position in milliseconds (bypassing 250ms StateFlow polling). */
+    fun exactPositionMs(): Long = (state.value.positionSec * 1000f).toLong()
+
+    /** Estimated hardware audio output latency in milliseconds, if reported by the OS. */
+    fun estimatedOutputLatencyMs(): Long = 0L
+
+    /** Whether this player engine supports synchronized dual-deck (A/B) playback for DJ room transitions. */
+    val supportsSyncDualDeck: Boolean get() = false
+
+    fun prepareSyncDeckB(
+        url: String,
+        cueInSec: Float = 0f,
+        expectFlac: Boolean = false,
+    ) {}
+
+    fun startSyncDeckB() {}
+
+    fun applySyncTransitionFrame(
+        outgoing: DjDeckDspFrame,
+        incoming: DjDeckDspFrame,
+        outgoingRateMultiplier: Float = 1.0f,
+        incomingRateMultiplier: Float = 1.0f,
+        incomingGainTrim: Float = 1.0f,
+    ) {}
+
+    fun completeSyncTransition() {}
+
+    fun cancelSyncTransition(keepIncoming: Boolean = false) {}
 }
 
 internal data class DetectedAudioFormat(

@@ -574,6 +574,53 @@ fun buildDownloadedPlaylists(
 fun OfflineMusicStore.localTrackCoverUri(trackId: String): String? =
     trackId.takeIf { it.isNotBlank() }?.let { artworkUri(OfflineArtwork.trackKey(it)) }
 
+fun OfflineMusicStore.localTrackCoverPath(trackId: String): String? =
+    localTrackCoverUri(trackId)?.let(::fileUriToLocalPath)
+
+internal fun fileUriToLocalPath(uri: String): String? {
+    val trimmed = uri.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+        return null
+    }
+    val rawPath = when {
+        trimmed.startsWith("file://localhost/", ignoreCase = true) -> trimmed.substring("file://localhost".length)
+        trimmed.startsWith("file://", ignoreCase = true) -> trimmed.substring("file://".length)
+        trimmed.startsWith("file:/", ignoreCase = true) -> "/" + trimmed.substring("file:/".length).trimStart('/')
+        else -> trimmed
+    }
+    val decoded = decodePercentEncodedUtf8(rawPath)
+    val normalized = if (decoded.length >= 3 && decoded[0] == '/' && decoded[1].isLetter() && decoded[2] == ':') {
+        decoded.substring(1)
+    } else {
+        decoded
+    }
+    return normalized.takeIf { it.isNotBlank() }
+}
+
+private fun decodePercentEncodedUtf8(input: String): String {
+    if ('%' !in input) return input
+    val bytes = ArrayList<Byte>(input.length)
+    var i = 0
+    while (i < input.length) {
+        val ch = input[i]
+        if (ch == '%' && i + 2 < input.length) {
+            val hi = input[i + 1].digitToIntOrNull(16)
+            val lo = input[i + 2].digitToIntOrNull(16)
+            if (hi != null && lo != null) {
+                bytes.add(((hi shl 4) or lo).toByte())
+                i += 3
+                continue
+            }
+        }
+        for (b in ch.toString().encodeToByteArray()) {
+            bytes.add(b)
+        }
+        i++
+    }
+    return bytes.toByteArray().decodeToString()
+}
+
 fun OfflineMusicStore.localArtistCoverUri(artistId: String): String? =
     artistId.takeIf { it.isNotBlank() }?.let { artworkUri(OfflineArtwork.artistKey(it)) }
 

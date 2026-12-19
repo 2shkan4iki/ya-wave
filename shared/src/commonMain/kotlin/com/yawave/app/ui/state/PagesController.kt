@@ -169,7 +169,7 @@ internal class PagesController(
             AppRoute.History -> loadHistory()
             is AppRoute.Landing -> loadLanding(route.skeletonId, forceRefresh = true)
             is AppRoute.Offline -> store.refreshOfflineDownloads()
-            AppRoute.Settings, is AppRoute.SettingsDetail, is AppRoute.Grid -> Unit
+            AppRoute.Settings, is AppRoute.SettingsDetail, is AppRoute.Grid, AppRoute.SyncRoom -> Unit
         }
     }
 

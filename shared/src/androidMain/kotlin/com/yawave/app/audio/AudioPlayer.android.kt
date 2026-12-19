@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import com.yawave.app.ui.assets.PlatformAssetStorage
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
@@ -37,6 +38,8 @@ internal class AndroidAudioPlayer(
 ) : AudioPlayer {
     private val _state = MutableStateFlow(AudioPlaybackState())
     override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
+    override val supportsPlaybackRateControl: Boolean = true
+    override val supportsSyncDualDeck: Boolean = true
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var positionJob: Job? = null
@@ -66,11 +69,32 @@ internal class AndroidAudioPlayer(
     private var lastOutgoingPreservePitch: Boolean = true
     private var lastOutgoingPlaybackParamsMs: Long = 0L
     private var needsPlaybackParamsReset: Boolean = false
+    private var syncPlaybackRate: Float = 1f
+    private var syncPreservePitch: Boolean = true
+    private data class PendingSeekState(
+        val seq: Long,
+        val targetMs: Long,
+        val untilMonoMs: Long,
+    )
+
+    @Volatile
+    private var pendingSeek: PendingSeekState? = null
+    private val pendingSeekSeqGen = AtomicLong(0L)
     private var incomingGain = 1f
     private var outgoingGain = 1f
     private var activeEqualizer: CachedEqualizer? = null
     private var incomingEqualizer: CachedEqualizer? = null
     private var outgoingEqualizer: CachedEqualizer? = null
+    @Volatile
+    private var syncDeckBPlayer: MediaPlayer? = null
+    private var syncDeckBEqualizer: CachedEqualizer? = null
+    @Volatile
+    private var syncDeckBPrepared: Boolean = false
+    @Volatile
+    private var syncDeckBPendingStart: Boolean = false
+    private var syncDeckBGen: Long = 0L
+    @Volatile
+    private var syncTransitionActive: Boolean = false
     private var visualizer: Visualizer? = null
     private var bassMeter: BassMeter? = null
     private var bassMeterSampleRate: Float = 0f
@@ -186,6 +210,10 @@ internal class AndroidAudioPlayer(
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
         pendingCueInSec = 0f
+        pendingSeekSeqGen.incrementAndGet()
+        pendingSeek = null
+        syncPlaybackRate = 1f
+        syncPreservePitch = true
         restorePlaybackParams(mediaPlayer)
         lastIncomingRate = 1f
         lastIncomingPreservePitch = true
@@ -193,6 +221,8 @@ internal class AndroidAudioPlayer(
         lastOutgoingRate = 1f
         lastOutgoingPreservePitch = true
         lastOutgoingPlaybackParamsMs = 0L
+        releaseSyncDeckBOnly()
+        syncTransitionActive = false
         releasePlayerOnly()
         preparePlayer(url, autoPlay)
     }
@@ -260,6 +290,8 @@ internal class AndroidAudioPlayer(
             return
         }
         finishCrossfade()
+        releaseSyncDeckBOnly()
+        syncTransitionActive = false
         positionJob?.cancel()
         positionJob = null
         releaseVisualizer()
@@ -504,6 +536,16 @@ internal class AndroidAudioPlayer(
                             isIncoming = true,
                             beforeStart = true,
                         )
+                    } else if (outgoingPlayer == null && (abs(syncPlaybackRate - 1f) >= 0.001f || !syncPreservePitch)) {
+                        applyPlaybackParams(
+                            mp = player,
+                            rate = syncPlaybackRate,
+                            preservePitch = syncPreservePitch,
+                            isIncoming = true,
+                            beforeStart = true,
+                            minDelta = 0.001f,
+                            minIntervalMs = 0L,
+                        )
                     }
                     player.start()
                     startCrossfade()
@@ -631,12 +673,25 @@ internal class AndroidAudioPlayer(
             AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
                 desiredPlaying = true
                 outgoingPlayer?.let { runCatching { it.start() } }
+                if (syncTransitionActive && syncDeckBPrepared) {
+                    syncDeckBPlayer?.let { deckB -> runCatching { if (!deckB.isPlaying) deckB.start() } }
+                }
                 runCatching {
                     if (_state.value.status == PlaybackStatus.Ended) {
                         mp.seekTo(0)
                     }
                     mp.start()
-                    if (needsPlaybackParamsReset && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    if (outgoingPlayer == null && (abs(syncPlaybackRate - 1f) >= 0.001f || !syncPreservePitch)) {
+                        applyPlaybackParams(
+                            mp = mp,
+                            rate = syncPlaybackRate,
+                            preservePitch = syncPreservePitch,
+                            isIncoming = true,
+                            beforeStart = false,
+                            minDelta = 0.001f,
+                            minIntervalMs = 0L,
+                        )
+                    } else if (needsPlaybackParamsReset && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         runCatching {
                             mp.playbackParams = mp.playbackParams.setSpeed(1f).setPitch(1f)
                         }
@@ -683,6 +738,9 @@ internal class AndroidAudioPlayer(
         fadeJob?.cancel()
         fadeJob = null
         outgoingPlayer?.let { player -> runCatching { if (player.isPlaying) player.pause() } }
+        if (syncTransitionActive && syncDeckBPrepared) {
+            syncDeckBPlayer?.let { deckB -> runCatching { if (deckB.isPlaying) deckB.pause() } }
+        }
         val mp = mediaPlayer ?: return
         if (!prepared) {
             _state.update { it.copy(status = PlaybackStatus.Paused, buffering = false) }
@@ -703,7 +761,13 @@ internal class AndroidAudioPlayer(
         desiredPlaying = false
         resumeOnFocusGain = false
         pendingCueInSec = 0f
+        pendingSeekSeqGen.incrementAndGet()
+        pendingSeek = null
+        syncPlaybackRate = 1f
+        syncPreservePitch = true
         clearPreload()
+        releaseSyncDeckBOnly()
+        syncTransitionActive = false
         releasePlayerOnly()
         DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
         abandonAudioFocus()
@@ -713,8 +777,13 @@ internal class AndroidAudioPlayer(
     override fun seekTo(positionSec: Float) {
         finishCrossfade()
         val clamped = positionSec.coerceAtLeast(0f)
+        val targetMs = (clamped * 1000f).toLong()
         _state.update { it.copy(positionSec = clamped) }
-        val mp = mediaPlayer ?: return
+        val mp = mediaPlayer ?: run {
+            pendingSeekSeqGen.incrementAndGet()
+            pendingSeek = null
+            return
+        }
         val cancellingCueSeek = pendingCueSeekInstanceId == playbackInstanceId
         if (cancellingCueSeek) {
             pendingCueSeekInstanceId = -1L
@@ -723,32 +792,112 @@ internal class AndroidAudioPlayer(
         if (!prepared) {
             if (cancellingCueSeek) {
                 val dur = runCatching { (mp.duration.coerceAtLeast(0)) / 1000f }.getOrDefault(0f)
-                runCatching { mp.seekTo((clamped * 1000f).toInt()) }
+                val seq = pendingSeekSeqGen.incrementAndGet()
+                pendingSeek = PendingSeekState(seq, targetMs, SystemClock.elapsedRealtime() + 600L)
+                runCatching {
+                    mp.setOnSeekCompleteListener {
+                        if (pendingSeek?.seq == seq) {
+                            pendingSeek = null
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        mp.seekTo(targetMs, MediaPlayer.SEEK_CLOSEST)
+                    } else {
+                        mp.seekTo(targetMs.toInt())
+                    }
+                }.onFailure {
+                    if (pendingSeek?.seq == seq) {
+                        pendingSeek = null
+                    }
+                }
                 completePlayerPreparedStart(mp, playbackInstanceId, dur, clamped)
             }
             return
         }
+        val seq = pendingSeekSeqGen.incrementAndGet()
+        pendingSeek = PendingSeekState(seq, targetMs, SystemClock.elapsedRealtime() + 600L)
         runCatching {
-            mp.seekTo((clamped * 1000f).toInt())
+            mp.setOnSeekCompleteListener {
+                if (pendingSeek?.seq == seq) {
+                    pendingSeek = null
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                mp.seekTo(targetMs, MediaPlayer.SEEK_CLOSEST)
+            } else {
+                mp.seekTo(targetMs.toInt())
+            }
+        }.onFailure {
+            if (pendingSeek?.seq == seq) {
+                pendingSeek = null
+            }
         }
     }
 
     override fun setVolume(volume: Float) {
         this.volume = volume.coerceIn(0f, 1f)
-        mediaPlayer?.let(::applyVolume)
-        outgoingPlayer?.let(::applyVolume)
+        if (!syncTransitionActive) {
+            mediaPlayer?.let(::applyVolume)
+            outgoingPlayer?.let(::applyVolume)
+        }
     }
 
     override fun setLoudness(loudness: AudioLoudness) {
         this.loudness = loudness
-        mediaPlayer?.let(::applyVolume)
-        outgoingPlayer?.let(::applyVolume)
+        if (!syncTransitionActive) {
+            mediaPlayer?.let(::applyVolume)
+            outgoingPlayer?.let(::applyVolume)
+        }
     }
 
     override fun setMuted(muted: Boolean) {
         this.muted = muted
-        mediaPlayer?.let(::applyVolume)
-        outgoingPlayer?.let(::applyVolume)
+        if (syncTransitionActive) {
+            if (muted) {
+                mediaPlayer?.let { runCatching { it.setVolume(0f, 0f) } }
+                syncDeckBPlayer?.let { runCatching { it.setVolume(0f, 0f) } }
+            }
+        } else {
+            mediaPlayer?.let(::applyVolume)
+            outgoingPlayer?.let(::applyVolume)
+        }
+    }
+
+    override fun setPlaybackRate(rate: Float, preservePitch: Boolean) {
+        if (released) return
+        val clamped = if (rate.isFinite()) rate.coerceIn(0.5f, 2.0f) else 1f
+        syncPlaybackRate = clamped
+        syncPreservePitch = preservePitch
+        if (outgoingPlayer != null || fadeJob?.isActive == true) return
+        val mp = mediaPlayer ?: return
+        if (!prepared) return
+        val isPlaying = runCatching { mp.isPlaying }.getOrDefault(false)
+        if (!isPlaying) return
+        val isResetToNormal = abs(clamped - 1.0f) < 0.0005f
+        val effectiveMinDelta = if (isResetToNormal) 0.0005f else 0.002f
+        if (abs(clamped - lastIncomingRate) < effectiveMinDelta && preservePitch == lastIncomingPreservePitch) return
+        applyPlaybackParams(
+            mp = mp,
+            rate = clamped,
+            preservePitch = preservePitch,
+            isIncoming = true,
+            beforeStart = false,
+            minDelta = effectiveMinDelta,
+            minIntervalMs = 0L,
+        )
+    }
+
+    override fun exactPositionMs(): Long {
+        val pending = pendingSeek
+        if (pending != null && SystemClock.elapsedRealtime() < pending.untilMonoMs) {
+            return pending.targetMs
+        }
+        val mp = mediaPlayer
+        if (mp != null && prepared) {
+            val pos = runCatching { mp.currentPosition.toLong() }.getOrNull()
+            if (pos != null && pos >= 0L) return pos
+        }
+        return (state.value.positionSec * 1000f).toLong()
     }
 
     override fun release() {
@@ -756,6 +905,8 @@ internal class AndroidAudioPlayer(
         desiredPlaying = false
         resumeOnFocusGain = false
         clearPreload()
+        releaseSyncDeckBOnly()
+        syncTransitionActive = false
         releasePlayerOnly()
         abandonAudioFocus()
         mainHandler.removeCallbacksAndMessages(null)
@@ -1057,15 +1208,17 @@ internal class AndroidAudioPlayer(
         preservePitch: Boolean,
         isIncoming: Boolean,
         beforeStart: Boolean = false,
+        minDelta: Float = 0.015f,
+        minIntervalMs: Long = 100L,
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        val speed = rate.coerceIn(0.25f, 1.5f)
+        val speed = rate.coerceIn(0.25f, 2.0f)
         val prevRate = if (isIncoming) lastIncomingRate else lastOutgoingRate
         val prevPreserve = if (isIncoming) lastIncomingPreservePitch else lastOutgoingPreservePitch
-        if (abs(speed - prevRate) < 0.015f && preservePitch == prevPreserve) return
+        if (abs(speed - prevRate) < minDelta && preservePitch == prevPreserve) return
         val nowMs = SystemClock.elapsedRealtime()
         val prevMs = if (isIncoming) lastIncomingPlaybackParamsMs else lastOutgoingPlaybackParamsMs
-        if (!beforeStart && prevMs != 0L && nowMs - prevMs < 100L) return
+        if (!beforeStart && minIntervalMs > 0L && prevMs != 0L && nowMs - prevMs < minIntervalMs) return
         runCatching {
             if (!beforeStart && !mp.isPlaying) return
             val pitch = if (preservePitch) 1f else speed
@@ -1074,7 +1227,7 @@ internal class AndroidAudioPlayer(
                 lastIncomingRate = speed
                 lastIncomingPreservePitch = preservePitch
                 lastIncomingPlaybackParamsMs = nowMs
-                needsPlaybackParamsReset = abs(speed - 1f) >= 0.015f || abs(pitch - 1f) >= 0.015f
+                needsPlaybackParamsReset = abs(speed - 1f) >= 0.001f || abs(pitch - 1f) >= 0.001f
             } else {
                 lastOutgoingRate = speed
                 lastOutgoingPreservePitch = preservePitch
@@ -1091,6 +1244,8 @@ internal class AndroidAudioPlayer(
             runCatching {
                 mp.playbackParams = mp.playbackParams.setSpeed(1f).setPitch(1f)
                 needsPlaybackParamsReset = false
+                lastIncomingRate = 1f
+                lastIncomingPreservePitch = true
             }
         } else {
             needsPlaybackParamsReset = true
@@ -1125,13 +1280,28 @@ internal class AndroidAudioPlayer(
             keptIncoming?.release()
         }
         outgoing?.let(::releaseMediaPlayer)
-        restorePlaybackParams(mediaPlayer)
         lastIncomingRate = 1f
         lastIncomingPreservePitch = true
         lastIncomingPlaybackParamsMs = 0L
         lastOutgoingRate = 1f
         lastOutgoingPreservePitch = true
         lastOutgoingPlaybackParamsMs = 0L
+        val current = mediaPlayer
+        if (current != null && (abs(syncPlaybackRate - 1f) >= 0.001f || !syncPreservePitch)) {
+            if (prepared && runCatching { current.isPlaying }.getOrDefault(false)) {
+                applyPlaybackParams(
+                    mp = current,
+                    rate = syncPlaybackRate,
+                    preservePitch = syncPreservePitch,
+                    isIncoming = true,
+                    beforeStart = false,
+                    minDelta = 0.001f,
+                    minIntervalMs = 0L,
+                )
+            }
+        } else {
+            restorePlaybackParams(current)
+        }
         fadeIncomingBpm = null
         incomingGain = 1f
         outgoingGain = 1f
@@ -1256,6 +1426,345 @@ internal class AndroidAudioPlayer(
         }
     }
 
+    override fun prepareSyncDeckB(url: String, cueInSec: Float, expectFlac: Boolean) {
+        if (released || url.isBlank()) return
+        releaseSyncDeckBOnly()
+        syncTransitionActive = false
+        val deckBGen = ++syncDeckBGen
+        syncDeckBPrepared = false
+        syncDeckBPendingStart = false
+        lastIncomingRate = 1f
+        lastIncomingPreservePitch = true
+        lastIncomingPlaybackParamsMs = 0L
+        lastOutgoingRate = 1f
+        lastOutgoingPreservePitch = true
+        lastOutgoingPlaybackParamsMs = 0L
+
+        if (activeEqualizer == null) {
+            mediaPlayer?.let { deckA ->
+                activeEqualizer = createTransitionEqualizer(deckA)
+            }
+        }
+
+        val mp = mediaPlayerFactory()
+        syncDeckBPlayer = mp
+        try {
+            PlatformAssetStorage.contextOrNull()?.let { ctx ->
+                runCatching { mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK) }
+            }
+            mp.setAudioAttributes(audioAttributes)
+            mp.setDataSource(url)
+            mp.setVolume(0f, 0f)
+            mp.setOnErrorListener { player, _, _ ->
+                if (syncDeckBPlayer === player && syncDeckBGen == deckBGen) {
+                    releaseSyncDeckBOnly()
+                }
+                true
+            }
+            mp.setOnPreparedListener { player ->
+                val handlePrepared = {
+                    if (!released && syncDeckBPlayer === player && syncDeckBGen == deckBGen) {
+                        onSyncDeckBPrepared(player, deckBGen, cueInSec)
+                    }
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    handlePrepared()
+                } else {
+                    mainHandler.post(handlePrepared)
+                }
+            }
+            mp.prepareAsync()
+        } catch (_: Exception) {
+            if (syncDeckBPlayer === mp) {
+                releaseSyncDeckBOnly()
+            } else {
+                releaseMediaPlayer(mp)
+            }
+        }
+    }
+
+    private fun onSyncDeckBPrepared(player: MediaPlayer, deckBGen: Long, cueInSec: Float) {
+        if (released || syncDeckBPlayer !== player || syncDeckBGen != deckBGen) return
+        runCatching { player.setVolume(0f, 0f) }
+        if (syncDeckBEqualizer == null) {
+            syncDeckBEqualizer = createTransitionEqualizer(player)
+        }
+        if (activeEqualizer == null) {
+            mediaPlayer?.let { deckA ->
+                activeEqualizer = createTransitionEqualizer(deckA)
+            }
+        }
+        val dur = (player.duration.coerceAtLeast(0)) / 1000f
+        val clampedCue = if (cueInSec.isFinite() && cueInSec > 0.05f) {
+            if (dur > 0f) {
+                cueInSec.coerceIn(0f, (dur - 1f).coerceAtLeast(0f))
+            } else {
+                cueInSec.coerceIn(0f, 360f)
+            }
+        } else {
+            0f
+        }
+        if (clampedCue > 0.05f) {
+            var seekHandled = false
+            fun completeSeek() {
+                if (seekHandled || released || syncDeckBPlayer !== player || syncDeckBGen != deckBGen) return
+                seekHandled = true
+                runCatching { player.setOnSeekCompleteListener(null) }
+                syncDeckBPrepared = true
+                if (syncDeckBPendingStart) {
+                    startSyncDeckBNow(player, deckBGen)
+                }
+            }
+            player.setOnSeekCompleteListener {
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    completeSeek()
+                } else {
+                    mainHandler.post { completeSeek() }
+                }
+            }
+            scope.launch {
+                delay(1_500L)
+                completeSeek()
+            }
+            val seekStarted = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    player.seekTo((clampedCue * 1000f).toLong(), MediaPlayer.SEEK_CLOSEST)
+                } else {
+                    player.seekTo((clampedCue * 1000f).toInt())
+                }
+                true
+            }.getOrDefault(false)
+            if (!seekStarted) {
+                completeSeek()
+            }
+            return
+        }
+        syncDeckBPrepared = true
+        if (syncDeckBPendingStart) {
+            startSyncDeckBNow(player, deckBGen)
+        }
+    }
+
+    override fun startSyncDeckB() {
+        if (released) return
+        val deckB = syncDeckBPlayer ?: return
+        syncDeckBPendingStart = true
+        syncTransitionActive = true
+        if (syncDeckBPrepared) {
+            startSyncDeckBNow(deckB, syncDeckBGen)
+        }
+    }
+
+    private fun startSyncDeckBNow(deckB: MediaPlayer, deckBGen: Long) {
+        if (released || syncDeckBPlayer !== deckB || syncDeckBGen != deckBGen || !syncDeckBPrepared) return
+        syncDeckBPendingStart = false
+        syncTransitionActive = true
+        runCatching {
+            deckB.setVolume(0f, 0f)
+            if (!deckB.isPlaying) {
+                deckB.start()
+            }
+        }
+    }
+
+    override fun applySyncTransitionFrame(
+        outgoing: DjDeckDspFrame,
+        incoming: DjDeckDspFrame,
+        outgoingRateMultiplier: Float,
+        incomingRateMultiplier: Float,
+        incomingGainTrim: Float,
+    ) {
+        if (released) return
+        syncTransitionActive = true
+        val safeTrim = if (incomingGainTrim.isFinite()) incomingGainTrim.coerceIn(0.5f, 2.0f) else 1f
+        val headroom = crossfadePairHeadroom(outgoing.weightedScalarGain(), incoming.weightedScalarGain() * safeTrim)
+        val baseGain = if (muted) 0f else loudness.gainFor(volume) * duckGain
+
+        val deckA = mediaPlayer
+        if (deckA != null) {
+            val outEq = activeEqualizer
+            val outScalar = if (outEq != null) {
+                val eqHeadroom = applyDjBandsToEqualizer(outEq, outgoing)
+                outgoing.volume * eqHeadroom
+            } else {
+                outgoing.weightedScalarGain()
+            }
+            val deckAVol = (baseGain * outScalar * headroom).coerceIn(0f, 1f)
+            runCatching { deckA.setVolume(deckAVol, deckAVol) }
+            val outMult = if (outgoingRateMultiplier.isFinite()) outgoingRateMultiplier else 1f
+            applyPlaybackParams(
+                mp = deckA,
+                rate = (outgoing.playbackRate * outMult).coerceIn(0.5f, 2.0f),
+                preservePitch = outgoing.preservePitch,
+                isIncoming = false,
+            )
+        }
+
+        val deckB = syncDeckBPlayer
+        if (deckB != null && syncDeckBPrepared) {
+            val inEq = syncDeckBEqualizer
+            val inScalar = if (inEq != null) {
+                val eqHeadroom = applyDjBandsToEqualizer(inEq, incoming)
+                incoming.volume * eqHeadroom
+            } else {
+                incoming.weightedScalarGain()
+            }
+            val deckBVol = (baseGain * inScalar * safeTrim * headroom).coerceIn(0f, 1f)
+            runCatching { deckB.setVolume(deckBVol, deckBVol) }
+            val inMult = if (incomingRateMultiplier.isFinite()) incomingRateMultiplier else 1f
+            applyPlaybackParams(
+                mp = deckB,
+                rate = (incoming.playbackRate * inMult).coerceIn(0.5f, 2.0f),
+                preservePitch = incoming.preservePitch,
+                isIncoming = true,
+            )
+        }
+    }
+
+    override fun completeSyncTransition() {
+        if (released) return
+        syncTransitionActive = false
+        syncDeckBPendingStart = false
+        val newDeckA = syncDeckBPlayer
+        val newEqA = syncDeckBEqualizer
+        val newPrepared = syncDeckBPrepared
+        syncDeckBGen++
+        syncDeckBPlayer = null
+        syncDeckBEqualizer = null
+        syncDeckBPrepared = false
+
+        if (newDeckA == null) {
+            restoreDeckAAfterSyncCancel()
+            return
+        }
+
+        positionJob?.cancel()
+        positionJob = null
+        finishCrossfade()
+        releaseVisualizer()
+        BassMeterBus.reset()
+        activeEqualizer?.release()
+        activeEqualizer = null
+        val oldDeckA = mediaPlayer
+        mediaPlayer = null
+        oldDeckA?.let { old ->
+            runCatching { old.setOnSeekCompleteListener(null) }
+            releaseMediaPlayer(old)
+        }
+
+        val instanceId = ++playbackInstanceId
+        mediaPlayer = newDeckA
+        prepared = newPrepared
+        newEqA?.resetFlat()
+        activeEqualizer = newEqA
+        syncPlaybackRate = 1f
+        syncPreservePitch = true
+        lastIncomingRate = 1f
+        lastIncomingPreservePitch = true
+        lastIncomingPlaybackParamsMs = 0L
+        lastOutgoingRate = 1f
+        lastOutgoingPreservePitch = true
+        lastOutgoingPlaybackParamsMs = 0L
+        incomingGain = 1f
+        outgoingGain = 1f
+
+        if (newPrepared) {
+            if (desiredPlaying && !runCatching { newDeckA.isPlaying }.getOrDefault(false)) {
+                runCatching { newDeckA.start() }
+            }
+            val isPlayingNow = runCatching { newDeckA.isPlaying }.getOrDefault(false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && isPlayingNow) {
+                runCatching {
+                    newDeckA.playbackParams = newDeckA.playbackParams.setSpeed(1f).setPitch(1f)
+                    needsPlaybackParamsReset = false
+                }.onFailure {
+                    needsPlaybackParamsReset = true
+                }
+            } else {
+                needsPlaybackParamsReset = true
+            }
+            applyVolume(newDeckA)
+            installPlayerListeners(newDeckA)
+            if (BassMeterBus.captureEnabled) {
+                attachVisualizer(newDeckA, enabled = desiredPlaying)
+            }
+            val pos = runCatching { newDeckA.currentPosition / 1000f }.getOrDefault(0f).coerceAtLeast(0f)
+            val dur = runCatching { newDeckA.duration / 1000f }.getOrDefault(0f).coerceAtLeast(0f)
+            _state.value = AudioPlaybackState(
+                status = if (isPlayingNow) PlaybackStatus.Playing else PlaybackStatus.Paused,
+                positionSec = pos,
+                durationSec = dur,
+                buffering = false,
+                playbackInstanceId = instanceId,
+            )
+            if (isPlayingNow) {
+                startPositionPolling()
+            }
+        } else {
+            needsPlaybackParamsReset = false
+            applyVolume(newDeckA)
+            installPlayerListeners(newDeckA)
+            newDeckA.setOnPreparedListener { player ->
+                onPlayerPrepared(player, instanceId)
+            }
+            _state.value = AudioPlaybackState(
+                status = PlaybackStatus.Loading,
+                buffering = desiredPlaying,
+                playbackInstanceId = instanceId,
+            )
+        }
+    }
+
+    override fun cancelSyncTransition(keepIncoming: Boolean) {
+        if (released) return
+        if (keepIncoming) {
+            completeSyncTransition()
+            return
+        }
+        syncTransitionActive = false
+        releaseSyncDeckBOnly()
+        restoreDeckAAfterSyncCancel()
+    }
+
+    private fun restoreDeckAAfterSyncCancel() {
+        activeEqualizer?.resetFlat()
+        syncPlaybackRate = 1f
+        syncPreservePitch = true
+        lastIncomingRate = 1f
+        lastIncomingPreservePitch = true
+        lastIncomingPlaybackParamsMs = 0L
+        lastOutgoingRate = 1f
+        lastOutgoingPreservePitch = true
+        lastOutgoingPlaybackParamsMs = 0L
+        incomingGain = 1f
+        outgoingGain = 1f
+        mediaPlayer?.let { deckA ->
+            val isPlayingNow = prepared && runCatching { deckA.isPlaying }.getOrDefault(false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && isPlayingNow) {
+                runCatching {
+                    deckA.playbackParams = deckA.playbackParams.setSpeed(1f).setPitch(1f)
+                    needsPlaybackParamsReset = false
+                }.onFailure {
+                    needsPlaybackParamsReset = true
+                }
+            } else {
+                needsPlaybackParamsReset = true
+            }
+            applyVolume(deckA)
+        }
+    }
+
+    private fun releaseSyncDeckBOnly() {
+        syncDeckBGen++
+        syncDeckBPrepared = false
+        syncDeckBPendingStart = false
+        syncDeckBEqualizer?.release()
+        syncDeckBEqualizer = null
+        val oldDeckB = syncDeckBPlayer
+        syncDeckBPlayer = null
+        oldDeckB?.let(::releaseMediaPlayer)
+    }
+
     private fun releasePlayerOnly() {
         positionJob?.cancel()
         positionJob = null
@@ -1264,6 +1773,8 @@ internal class AndroidAudioPlayer(
         activeEqualizer = null
         prepared = false
         pendingCueSeekInstanceId = -1L
+        pendingSeekSeqGen.incrementAndGet()
+        pendingSeek = null
         releaseVisualizer()
         BassMeterBus.reset()
         if (waveformScratch.size > 2048) {

@@ -11,7 +11,21 @@
 		<string>audio</string>
 		<string>fetch</string>
 		<string>processing</string>
+		<string>bluetooth-central</string>
+		<string>bluetooth-peripheral</string>
 	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>YaWave использует локальную сеть для поиска и синхронизации комнат совместного прослушивания.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_yawave._tcp</string>
+	</array>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>YaWave использует Bluetooth для быстрого обнаружения и подключения к комнатам совместного прослушивания рядом.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>YaWave использует камеру для сканирования QR-кода комнаты совместного прослушивания.</string>
+	<key>YaWaveHotspotCapabilityEnabled</key>
+	<string>$(YAWAVE_HOTSPOT_CAPABILITY_ENABLED)</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.yawave.app.ya-wave.offline-download</string>

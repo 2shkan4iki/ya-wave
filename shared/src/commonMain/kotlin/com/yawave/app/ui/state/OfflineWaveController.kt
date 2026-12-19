@@ -77,6 +77,7 @@ internal class OfflineWaveController(private val store: AppStore) {
         store._state.update { it.copy(player = it.player.copy(queue = player.queue.take(player.index + 1))) }
         store.recomputeActiveDjPlan()
         store.scheduleNextTrackAnalysisIfNeeded()
+        store.syncHostQueueToRoom()
         refill(advance = true)
     }
 
@@ -123,6 +124,7 @@ internal class OfflineWaveController(private val store: AppStore) {
                     store._state.update { it.copy(player = it.player.copy(queue = queue), wave = it.wave.copy(tracks = queue)) }
                     store.recomputeActiveDjPlan()
                     store.scheduleNextTrackAnalysisIfNeeded()
+                    store.syncHostQueueToRoom()
                     if (advance && pauseGeneration == store.playbackPauseGeneration) store.selectQueueIndex(p.index + 1)
                 } else {
                     store._state.update { it.copy(wave = it.wave.copy(tracks = listOf(chosen))) }
@@ -176,6 +178,7 @@ internal class OfflineWaveController(private val store: AppStore) {
                 ) }
                 store.recomputeActiveDjPlan()
                 store.scheduleNextTrackAnalysisIfNeeded()
+                store.syncHostQueueToRoom()
                 if (store.pendingWaveAdvance) {
                     store.pendingWaveAdvance = false
                     if (pendingAdvancePauseGeneration == store.playbackPauseGeneration) store.selectQueueIndex(newIndex)

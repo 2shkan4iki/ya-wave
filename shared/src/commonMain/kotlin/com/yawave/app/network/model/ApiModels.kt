@@ -16,6 +16,9 @@ fun pic(uri: String, size: Int): String {
     if (uri.startsWith("file:/", ignoreCase = true)) {
         return "file:///" + uri.substring(6).trimStart('/')
     }
+    if ((uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true)) && !uri.contains("%%")) {
+        return uri
+    }
     val clean = uri.removePrefix("https://").removePrefix("http://").removePrefix("//")
 
     val resolvedSize = when {
