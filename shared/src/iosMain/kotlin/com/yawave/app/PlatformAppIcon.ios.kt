@@ -2,6 +2,9 @@ package com.yawave.app
 
 import com.yawave.app.ui.state.AppIconVariant
 import platform.UIKit.UIApplication
+import platform.UIKit.alternateIconName
+import platform.UIKit.setAlternateIconName
+import platform.UIKit.supportsAlternateIcons
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 
