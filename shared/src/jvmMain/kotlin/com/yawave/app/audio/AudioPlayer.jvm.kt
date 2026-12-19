@@ -2643,6 +2643,8 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
      */
     override val supportsPlaybackRateControl: Boolean = false
 
+    override val recommendedFallbackHardSeekThresholdMs: Long = 350L
+
     private val generation = AtomicLong(0L)
     private val exactPosMs = AtomicLong(0L)
     private val released = AtomicBoolean(false)
@@ -2684,6 +2686,21 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
 
     @Volatile
     private var activeLineOwnerGen: Long = 0L
+
+    @Volatile
+    private var activeLineBaseFrame: Long = 0L
+
+    @Volatile
+    private var activeStreamGen: Long = 0L
+
+    @Volatile
+    private var activeStreamStartMs: Long = 0L
+
+    @Volatile
+    private var activeStreamSkippedFrames: Long = 0L
+
+    @Volatile
+    private var activeStreamWrittenFrames: Long = 0L
 
     @Volatile
     private var activePrimer: FfmpegStreamPrimer<ActiveFfmpegStream>? = null
@@ -2908,6 +2925,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         if (released.get()) return
         pauseLock.withLock {
             paused = true
+            captureRenderedPositionMs()?.let { exactPosMs.set(it) }
             activeLine?.stop()
         }
         BassMeterBus.reset()
@@ -2931,7 +2949,13 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         val target = positionSec.coerceAtLeast(0f)
         val shouldPlay = !paused
         DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
-        startStream(currentUrl, currentUserAgent, startSec = target, autoPlay = shouldPlay)
+        startStream(
+            url = currentUrl,
+            userAgent = currentUserAgent,
+            startSec = target,
+            autoPlay = shouldPlay,
+            catchUpStartupDelay = shouldPlay,
+        )
     }
 
     override fun setVolume(volume: Float) {
@@ -2954,12 +2978,24 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         this.muted = muted
     }
 
+    private fun captureRenderedPositionMs(): Long? {
+        val curGen = generation.get()
+        if (activeStreamGen != curGen) return null
+        val lineRef = synchronized(lineLock) {
+            if (activeLineOwnerGen == curGen) activeLine else null
+        } ?: return null
+        if (!lineRef.isOpen) return null
+        val played = (lineRef.longFramePosition - activeLineBaseFrame).coerceIn(0L, activeStreamWrittenFrames)
+        val totalFrames = activeStreamSkippedFrames + played
+        return (activeStreamStartMs + (totalFrames * 1000.0 / 48_000.0).toLong()).coerceAtLeast(0L)
+    }
+
     override fun exactPositionMs(): Long {
         val status = _state.value.status
-        return if (status == PlaybackStatus.Playing || status == PlaybackStatus.Paused) {
-            exactPosMs.get()
-        } else {
-            (state.value.positionSec * 1000f).toLong()
+        return when (status) {
+            PlaybackStatus.Playing -> captureRenderedPositionMs() ?: exactPosMs.get()
+            PlaybackStatus.Paused -> exactPosMs.get()
+            else -> (state.value.positionSec * 1000f).toLong()
         }
     }
 
@@ -2975,8 +3011,10 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         userAgent: String,
         startSec: Float,
         autoPlay: Boolean,
+        catchUpStartupDelay: Boolean = false,
     ) {
         val gen = generation.incrementAndGet()
+        val streamStartNano = System.nanoTime()
         teardownActive()
         paused = !autoPlay
         exactPosMs.set((startSec * 1000f).toLong().coerceAtLeast(0L))
@@ -2988,7 +3026,14 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         )
 
         val thread = Thread({
-            runStream(gen = gen, url = url, userAgent = userAgent, startSec = startSec)
+            runStream(
+                gen = gen,
+                url = url,
+                userAgent = userAgent,
+                startSec = startSec,
+                catchUpStartupDelay = catchUpStartupDelay,
+                streamStartNano = streamStartNano,
+            )
         }, "yawave-ffmpeg-$gen").apply {
             isDaemon = true
         }
@@ -3013,6 +3058,8 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         initialOutgoingDeck: OutgoingFfmpegDeck? = null,
         reusedLine: SourceDataLine? = null,
         previousWorker: Thread? = null,
+        catchUpStartupDelay: Boolean = false,
+        streamStartNano: Long = System.nanoTime(),
     ) {
         val sampleRate = 48_000f
         val channels = 2
@@ -3075,6 +3122,13 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                 labelWindowsAudioSession()
             }
 
+            val lineBaseFrame = line.longFramePosition
+            activeLineBaseFrame = lineBaseFrame
+            activeStreamStartMs = (startSec * 1000.0).toLong().coerceAtLeast(0L)
+            activeStreamSkippedFrames = 0L
+            activeStreamWrittenFrames = 0L
+            activeStreamGen = gen
+
             val buffer = ByteArray(4096)
             val eqProcessor = AudioEqProcessor(sampleRate = sampleRate, channels = channels)
             val bassMeter = BassMeter(sampleRate = sampleRate, channels = channels)
@@ -3092,6 +3146,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             var transitionFinished = fadeInFrames <= 0L
             var totalFramesWritten = 0L
             var totalBytesWritten = 0L
+            var skippedFrames = 0L
             var started = false
             var lastPosEmit = 0L
             var lastTelemetryEmitMs = 0L
@@ -3219,7 +3274,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                     if (generation.get() != gen || released.get()) break
                 }
 
-                val aligned = if (pendingFirstChunk != null) {
+                var aligned = if (pendingFirstChunk != null) {
                     val len = pendingFirstChunkLen
                     System.arraycopy(pendingFirstChunk, 0, buffer, 0, len)
                     pendingFirstChunk = null
@@ -3235,6 +3290,43 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
 
                 if (!started) {
                     if (aligned == 0) continue
+                    if (catchUpStartupDelay && !paused) {
+                        val startupElapsedMs = ((System.nanoTime() - streamStartNano) / 1_000_000L).coerceIn(0L, 5_000L)
+                        if (startupElapsedMs >= 40L) {
+                            var remainingSkipFrames = (startupElapsedMs * sampleRate / 1000.0).toLong()
+                            val skipDeadlineNano = System.nanoTime() + 400_000_000L
+                            var eofDuringSkip = false
+                            while (remainingSkipFrames > 0L &&
+                                generation.get() == gen &&
+                                !released.get() &&
+                                System.nanoTime() < skipDeadlineNano
+                            ) {
+                                val availableFrames = aligned / bytesPerFrame
+                                if (availableFrames <= remainingSkipFrames) {
+                                    remainingSkipFrames -= availableFrames
+                                    skippedFrames += availableFrames
+                                    val nextAligned = pcmReader.readActiveAligned(buffer) {
+                                        generation.get() != gen || released.get()
+                                    }
+                                    if (nextAligned < 0) {
+                                        eofDuringSkip = true
+                                        break
+                                    }
+                                    aligned = nextAligned
+                                } else {
+                                    val dropBytes = (remainingSkipFrames * bytesPerFrame).toInt()
+                                    val remainBytes = aligned - dropBytes
+                                    System.arraycopy(buffer, dropBytes, buffer, 0, remainBytes)
+                                    skippedFrames += remainingSkipFrames
+                                    remainingSkipFrames = 0L
+                                    aligned = remainBytes
+                                }
+                            }
+                            if (eofDuringSkip || generation.get() != gen || released.get()) break
+                            activeStreamSkippedFrames = skippedFrames
+                            exactPosMs.set(activeStreamStartMs + ((skippedFrames * 1000.0) / sampleRate).toLong())
+                        }
+                    }
                     started = true
                     pauseLock.withLock {
                         _state.update {
@@ -3405,14 +3497,17 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                     totalBytesWritten += aligned
                     totalFramesWritten += chunkFrames
                     if (generation.get() == gen) {
-                        exactPosMs.set((startSec * 1000.0 + (totalFramesWritten * 1000.0) / sampleRate).toLong())
+                        activeStreamWrittenFrames = totalFramesWritten
+                        val playedFrames = (line.longFramePosition - lineBaseFrame).coerceIn(0L, totalFramesWritten)
+                        exactPosMs.set((startSec * 1000.0 + ((skippedFrames + playedFrames) * 1000.0) / sampleRate).toLong())
                     }
                 }
 
                 val now = System.currentTimeMillis()
                 if (now - lastPosEmit >= 200L) {
                     lastPosEmit = now
-                    val pos = startSec + (totalBytesWritten.toFloat() / (sampleRate * bytesPerFrame))
+                    val playedFrames = (line.longFramePosition - lineBaseFrame).coerceIn(0L, totalFramesWritten)
+                    val pos = startSec + ((skippedFrames + playedFrames).toFloat() / sampleRate)
                     _state.update { if (it.playbackInstanceId != gen) it else it.copy(positionSec = pos, bufferedPositionSec = pos) }
                 }
             }

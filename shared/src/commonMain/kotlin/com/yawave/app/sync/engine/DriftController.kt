@@ -52,6 +52,7 @@ class DriftController(
         supportsPlaybackRateControl: Boolean,
         isBleTransport: Boolean = false,
         nowMonoMs: Long,
+        fallbackHardSeekThresholdMs: Long? = null,
     ): DriftCorrectionAction {
         val driftMs = expectedPositionMs - actualPositionMs
         val absDrift = abs(driftMs)
@@ -74,6 +75,8 @@ class DriftController(
         smoothedDriftMs = effectiveDriftMs
 
         if (!supportsPlaybackRateControl) {
+            val activeFallbackThresholdMs = (fallbackHardSeekThresholdMs ?: config.fallbackHardSeekThresholdMs)
+                .coerceAtLeast(1L)
             if (absDrift >= immediateHardSeekThresholdMs) {
                 val lastHardSeek = lastHardSeekMonoMs
                 if (lastHardSeek != null && (nowMonoMs - lastHardSeek) < config.hardSeekCooldownMs) {
@@ -86,7 +89,7 @@ class DriftController(
                 lastHardSeekMonoMs = nowMonoMs
                 return DriftCorrectionAction.HardSeek(targetPositionMs = seekTargetMs)
             }
-            if (absDrift > config.fallbackHardSeekThresholdMs) {
+            if (absDrift > activeFallbackThresholdMs) {
                 consecutiveHardSeekSamples++
                 if (consecutiveHardSeekSamples < 2) {
                     return DriftCorrectionAction.None

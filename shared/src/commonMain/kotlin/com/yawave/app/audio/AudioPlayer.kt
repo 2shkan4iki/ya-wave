@@ -169,6 +169,9 @@ interface AudioPlayer {
     /** Whether this player engine supports pitch-preserved playback rate adjustments for smooth drift control. */
     val supportsPlaybackRateControl: Boolean get() = false
 
+    /** Optional override for fallback hard-seek drift threshold when rate control is unavailable. */
+    val recommendedFallbackHardSeekThresholdMs: Long? get() = null
+
     /** Adjusts playback speed (e.g. 0.98f..1.02f) for sync drift control, preserving pitch when requested. */
     fun setPlaybackRate(rate: Float, preservePitch: Boolean = true) {}
 

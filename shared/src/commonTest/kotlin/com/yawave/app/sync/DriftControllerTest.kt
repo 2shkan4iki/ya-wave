@@ -400,4 +400,53 @@ class DriftControllerTest {
         val adjust = assertIs<DriftCorrectionAction.AdjustRate>(action)
         assertEquals(1.0028f, adjust.rate, 0.0005f)
     }
+
+    @Test
+    fun fallbackHardSeekThresholdOverridePreventsMicroSeekLoops() {
+        val controller = DriftController()
+
+        // 200ms drift exceeds default 80ms fallback threshold, but stays below 350ms override.
+        assertEquals(
+            DriftCorrectionAction.None,
+            controller.evaluate(
+                expectedPositionMs = 10_200L,
+                actualPositionMs = 10_000L,
+                supportsPlaybackRateControl = false,
+                nowMonoMs = 1_000L,
+                fallbackHardSeekThresholdMs = 350L,
+            ),
+        )
+        assertEquals(
+            DriftCorrectionAction.None,
+            controller.evaluate(
+                expectedPositionMs = 11_200L,
+                actualPositionMs = 11_000L,
+                supportsPlaybackRateControl = false,
+                nowMonoMs = 2_000L,
+                fallbackHardSeekThresholdMs = 350L,
+            ),
+        )
+
+        // Two consecutive 400ms samples exceed the 350ms override and trigger HardSeek.
+        assertEquals(
+            DriftCorrectionAction.None,
+            controller.evaluate(
+                expectedPositionMs = 12_400L,
+                actualPositionMs = 12_000L,
+                supportsPlaybackRateControl = false,
+                nowMonoMs = 3_000L,
+                fallbackHardSeekThresholdMs = 350L,
+            ),
+        )
+        assertEquals(
+            DriftCorrectionAction.HardSeek(targetPositionMs = 13_435L),
+            controller.evaluate(
+                expectedPositionMs = 13_400L,
+                actualPositionMs = 13_000L,
+                supportsPlaybackRateControl = false,
+                nowMonoMs = 4_000L,
+                fallbackHardSeekThresholdMs = 350L,
+            ),
+        )
+    }
 }

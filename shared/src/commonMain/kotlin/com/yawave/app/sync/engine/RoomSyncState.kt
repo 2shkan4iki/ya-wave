@@ -94,6 +94,7 @@ data class RoomSyncState(
     val transportKind: TransportKind? = null,
     val transportState: TransportConnectionState = TransportConnectionState.Disconnected,
     val currentTrack: SyncTrackMetadata? = null,
+    val activeTrackSource: TrackReadySource? = null,
     val readyPeerIds: Set<String> = emptySet(),
     val clockSync: ClockSyncSnapshot = ClockSyncSnapshot(),
     val lastDriftMs: Long = 0L,

@@ -51,6 +51,11 @@ class FfmpegAudioPlayerLoadTest {
             assertEquals(PlaybackStatus.Paused, seeked.status)
             assertFalse(seeked.buffering)
             assertEquals(0.2f, seeked.positionSec, 0.01f)
+            assertEquals(350L, player.recommendedFallbackHardSeekThresholdMs)
+            assertTrue(
+                kotlin.math.abs(player.exactPositionMs() - 200L) <= 20L,
+                "Expected exactPositionMs near 200ms after paused seek, got ${player.exactPositionMs()}",
+            )
         } finally {
             player.release()
             Files.deleteIfExists(wav)

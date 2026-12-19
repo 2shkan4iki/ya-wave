@@ -15,6 +15,7 @@ import com.yawave.app.sync.protocol.GuestRequestedTrack
 import com.yawave.app.sync.protocol.RoomNegotiatedCompatibility
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.protocol.SyncRoomDjSettings
+import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.transport.TransportKind
 
 @Immutable
@@ -75,6 +76,7 @@ data class SyncRoomUiState(
     val trackTransferProgress: Float? = null,
     val currentTrackTitle: String? = null,
     val currentTrack: SyncTrackMetadata? = null,
+    val activeTrackSource: TrackReadySource? = null,
     val upcomingTracks: List<SyncTrackMetadata> = emptyList(),
     val transitionMode: SyncTransitionMode = SyncTransitionMode.NONE,
     val crossfadeDurationMs: Long = 0L,

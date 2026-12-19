@@ -63,6 +63,7 @@ import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.OfflineRoomVersion
 import com.yawave.app.sync.protocol.RoomIncompatibilityReason
 import com.yawave.app.sync.protocol.RoomNegotiatedCompatibility
+import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.sync.transport.TransportKind
 import com.yawave.app.ui.assets.YaIconId
@@ -779,6 +780,9 @@ private fun ActiveStatusCard(
         state.currentTrackTitle?.let { title ->
             StatusMetricRow("Текущий трек", title)
         }
+        state.activeTrackSource?.let { source ->
+            StatusMetricRow("Источник трека", trackSourceLabel(source))
+        }
         if (compat.isDowngraded && compat.restrictedFeatures.isNotEmpty()) {
             Column(
                 modifier = Modifier
@@ -1200,6 +1204,12 @@ private fun transportLabel(kind: TransportKind?): String = when (kind) {
     TransportKind.LOCAL_BLE -> "Bluetooth LE"
     TransportKind.CLOUD_WEBSOCKET -> "Облако"
     null -> "—"
+}
+
+private fun trackSourceLabel(source: TrackReadySource): String = when (source) {
+    TrackReadySource.ONLINE_STREAM -> "Онлайн-поток"
+    TrackReadySource.LOCAL_CACHE -> "Локальный кэш"
+    TrackReadySource.DOWNLOADED_FROM_HOST -> "Скачано с хоста"
 }
 
 private fun formatRate(rate: Float): String {
