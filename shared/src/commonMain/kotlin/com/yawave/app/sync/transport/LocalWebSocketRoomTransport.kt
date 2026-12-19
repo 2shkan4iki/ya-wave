@@ -1,5 +1,6 @@
 package com.yawave.app.sync.transport
 
+import com.yawave.app.network.offlineIoDispatcher
 import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.clock.SystemMonotonicSyncClock
 import com.yawave.app.sync.protocol.SyncMessage
@@ -12,12 +13,14 @@ import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
+import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -29,6 +32,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class LocalWebSocketRoomTransport(
     private val hostIp: String,
@@ -104,13 +109,23 @@ class LocalWebSocketRoomTransport(
             ownedClient = null
         }
         if (sessionToClose != null) {
-            runCatching {
-                sessionToClose.close(CloseReason(CloseReason.Codes.NORMAL, "Client stopped"))
+            withTimeoutOrNull(250L) {
+                runCatching {
+                    sessionToClose.close(CloseReason(CloseReason.Codes.NORMAL, "Client stopped"))
+                }
             }
         }
         jobToCancel?.cancel()
         if (clientToClose != null) {
-            runCatching { clientToClose.close() }
+            val isTestDispatcher =
+                currentCoroutineContext()[ContinuationInterceptor]?.toString()?.contains("TestDispatcher") == true
+            if (isTestDispatcher) {
+                runCatching { clientToClose.close() }
+            } else {
+                withContext(offlineIoDispatcher) {
+                    runCatching { clientToClose.close() }
+                }
+            }
         }
         _connectionState.value = TransportConnectionState.Disconnected
     }

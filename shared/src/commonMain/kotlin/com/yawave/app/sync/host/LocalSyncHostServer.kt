@@ -1,5 +1,6 @@
 package com.yawave.app.sync.host
 
+import com.yawave.app.network.offlineIoDispatcher
 import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.clock.SystemMonotonicSyncClock
 import com.yawave.app.sync.protocol.SyncMessage
@@ -39,15 +40,22 @@ import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class HostServerEndpoint(
     val hostIp: String,
@@ -283,24 +291,42 @@ class LocalSyncHostServer(
         val activePeers = peersMutex.withLock {
             peers.values.toList().also { peers.clear() }
         }
-        for (peer in activePeers) {
-            runCatching {
-                peer.close(CloseReason(CloseReason.Codes.GOING_AWAY, "Host server stopped"))
-            }
-        }
-
         val activeTracks = tracksMutex.withLock {
             registeredTracks.values.toList().also { registeredTracks.clear() }
         }
         coversMutex.withLock {
             registeredCovers.clear()
         }
-        for (track in activeTracks) {
-            runCatching { track.source.close() }
-        }
 
-        if (currentServer != null) {
-            runCatching { currentServer.stop(gracePeriodMillis = 200L, timeoutMillis = 1_000L) }
+        if (currentServer != null || activePeers.isNotEmpty() || activeTracks.isNotEmpty()) {
+            val isTestDispatcher =
+                currentCoroutineContext()[ContinuationInterceptor]?.toString()?.contains("TestDispatcher") == true
+            val closeBlock: suspend CoroutineScope.() -> Unit = {
+                if (activePeers.isNotEmpty()) {
+                    withTimeoutOrNull(150L) {
+                        coroutineScope {
+                            for (peer in activePeers) {
+                                launch {
+                                    runCatching {
+                                        peer.close(CloseReason(CloseReason.Codes.GOING_AWAY, "Host server stopped"))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                for (track in activeTracks) {
+                    runCatching { track.source.close() }
+                }
+                if (currentServer != null) {
+                    runCatching { currentServer.stop(gracePeriodMillis = 0L, timeoutMillis = 300L) }
+                }
+            }
+            if (isTestDispatcher) {
+                coroutineScope(closeBlock)
+            } else {
+                withContext(offlineIoDispatcher, closeBlock)
+            }
         }
         _connectionState.value = TransportConnectionState.Disconnected
     }

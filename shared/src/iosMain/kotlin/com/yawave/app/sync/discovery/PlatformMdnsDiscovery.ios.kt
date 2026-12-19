@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import platform.Foundation.NSData
 import platform.Foundation.NSNetService
 import platform.Foundation.NSNetServiceBrowser
@@ -49,57 +50,59 @@ actual class PlatformMdnsDiscovery actual constructor() {
     ) {
         registrationMutex.withLock {
             unregisterServiceInternal()
-            suspendCancellableCoroutine { cont ->
-                dispatch_async(dispatch_get_main_queue()) {
-                    var resumed = false
-                    fun completeOnce() {
-                        if (!resumed && cont.isActive) {
-                            resumed = true
-                            cont.resume(Unit)
-                        }
-                    }
-
-                    val service = NSNetService(
-                        domain = SERVICE_DOMAIN,
-                        type = SERVICE_TYPE,
-                        name = serviceName,
-                        port = port,
-                    )
-                    if (txtRecords.isNotEmpty()) {
-                        val txtMap = LinkedHashMap<Any?, Any?>(txtRecords.size)
-                        txtRecords.forEach { (k, v) ->
-                            val bytes = v.encodeToByteArray()
-                            val data = bytes.usePinned { pinned ->
-                                if (bytes.isEmpty()) {
-                                    NSData()
-                                } else {
-                                    NSData.create(
-                                        bytes = pinned.addressOf(0),
-                                        length = bytes.size.toULong(),
-                                    )
-                                }
+            withTimeoutOrNull(PUBLISH_TIMEOUT_MS) {
+                suspendCancellableCoroutine { cont ->
+                    dispatch_async(dispatch_get_main_queue()) {
+                        var resumed = false
+                        fun completeOnce() {
+                            if (!resumed && cont.isActive) {
+                                resumed = true
+                                cont.resume(Unit)
                             }
-                            txtMap[k] = data
                         }
-                        service.setTXTRecordData(NSNetService.dataFromTXTRecordDictionary(txtMap))
-                    }
 
-                    val delegate = PublishDelegate(
-                        onPublished = ::completeOnce,
-                        onFailed = ::completeOnce,
-                    )
-                    service.delegate = delegate
-                    publishedService = service
-                    publishDelegate = delegate
-                    service.publish()
+                        val service = NSNetService(
+                            domain = SERVICE_DOMAIN,
+                            type = SERVICE_TYPE,
+                            name = serviceName,
+                            port = port,
+                        )
+                        if (txtRecords.isNotEmpty()) {
+                            val txtMap = LinkedHashMap<Any?, Any?>(txtRecords.size)
+                            txtRecords.forEach { (k, v) ->
+                                val bytes = v.encodeToByteArray()
+                                val data = bytes.usePinned { pinned ->
+                                    if (bytes.isEmpty()) {
+                                        NSData()
+                                    } else {
+                                        NSData.create(
+                                            bytes = pinned.addressOf(0),
+                                            length = bytes.size.toULong(),
+                                        )
+                                    }
+                                }
+                                txtMap[k] = data
+                            }
+                            service.setTXTRecordData(NSNetService.dataFromTXTRecordDictionary(txtMap))
+                        }
 
-                    cont.invokeOnCancellation {
-                        dispatch_async(dispatch_get_main_queue()) {
-                            if (publishedService === service) {
-                                service.stop()
-                                service.delegate = null
-                                publishedService = null
-                                publishDelegate = null
+                        val delegate = PublishDelegate(
+                            onPublished = ::completeOnce,
+                            onFailed = ::completeOnce,
+                        )
+                        service.delegate = delegate
+                        publishedService = service
+                        publishDelegate = delegate
+                        service.publish()
+
+                        cont.invokeOnCancellation {
+                            dispatch_async(dispatch_get_main_queue()) {
+                                if (publishedService === service) {
+                                    service.stop()
+                                    service.delegate = null
+                                    publishedService = null
+                                    publishDelegate = null
+                                }
                             }
                         }
                     }
@@ -306,5 +309,6 @@ actual class PlatformMdnsDiscovery actual constructor() {
     private companion object {
         const val SERVICE_TYPE = "_yawave._tcp."
         const val SERVICE_DOMAIN = "local."
+        const val PUBLISH_TIMEOUT_MS = 5_000L
     }
 }

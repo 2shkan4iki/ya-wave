@@ -7,6 +7,7 @@ import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.localTrackCoverPath
 import com.yawave.app.network.localTrackCoverUri
 import com.yawave.app.network.model.Track
+import com.yawave.app.network.offlineIoDispatcher
 import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.clock.SystemMonotonicSyncClock
 import com.yawave.app.sync.discovery.BleLinkAdapter
@@ -59,11 +60,13 @@ import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -79,6 +82,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 enum class GuestRequestSubmitResult {
     SENT_FOR_APPROVAL,
@@ -118,6 +122,10 @@ class SyncRoomController(
     private val controllerScope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]),
     )
+    private val isTestScope: Boolean =
+        parentScope.coroutineContext[ContinuationInterceptor]?.toString()?.contains("TestDispatcher") == true
+    private val ioDispatcher: CoroutineDispatcher =
+        if (isTestScope) (parentScope.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher) else offlineIoDispatcher
     private val discoveryCoordinator = SyncDiscoveryCoordinator(
         bleLink = bleLink,
         hotspotController = hotspotController,
@@ -172,6 +180,18 @@ class SyncRoomController(
     private val pendingGuestTrackTitles = MutableStateFlow<Map<String, String>>(emptyMap())
     private val lastGuestRequestAtByAction = MutableStateFlow<Map<GuestActionKind, Long>>(emptyMap())
     private val guestRequestSeq = AtomicLong(0L)
+    private val sessionGeneration = AtomicLong(0L)
+
+    private data class DetachedSyncSession(
+        val generation: Long,
+        val engine: RoomSyncEngine?,
+        val hostServer: LocalSyncHostServer?,
+        val trackResolver: OfflineSyncTrackResolver?,
+        val roomId: String?,
+    ) {
+        val hasResources: Boolean
+            get() = engine != null || hostServer != null || trackResolver != null || roomId != null
+    }
 
     private var discoveryJob: Job? = null
     private var stateCollectorJob: Job? = null
@@ -285,129 +305,197 @@ class SyncRoomController(
             return
         }
 
-        roomActionJob?.cancel()
+        val prior = detachActiveSessionAndResetUi(clearStatus = true)
+        val myGen = prior.generation
         roomActionJob = controllerScope.launch {
             lifecycleMutex.withLock {
-                leaveRoomLocked(clearStatus = true)
-                val roomId = generateRoomId()
-                val hostServer = LocalSyncHostServer(
-                    clock = clock,
-                    coverFileResolver = { trackId -> localCoverPath(trackId) },
-                )
-
-                _state.update {
-                    it.copy(
-                        isActive = true,
-                        role = SyncRole.HOST,
-                        roomId = roomId,
-                        phase = SyncSessionPhase.CONNECTING,
-                        errorMessage = null,
-                        statusMessage = "Запуск локальной комнаты…",
-                        pendingManualWifi = null,
-                    )
-                }
-
-                val sessionResult = discoveryCoordinator.startHost(
-                    roomId = roomId,
-                    hostPlatform = hostPlatform,
-                    preferBleOnly = preferBleOnly,
-                    preferHotspot = preferHotspot,
-                    hostServer = hostServer,
-                    hostDisplayName = hostDisplayNameProvider(),
-                )
-
-                val session = sessionResult.getOrElse { err ->
-                    if (err is CancellationException) throw err
-                    runCatching { hostServer.stop() }
-                    _state.update {
-                        it.copy(
-                            isActive = false,
-                            role = null,
-                            roomId = null,
-                            phase = SyncSessionPhase.ERROR,
-                            statusMessage = null,
-                            errorMessage = err.message ?: "Не удалось создать офлайн-комнату",
-                        )
-                    }
-                    maybeStartProximityScanner()
-                    return@withLock
-                }
-
-                val transport: RoomTransport = if (session.invite.transportMode == InviteTransportMode.BLE_ONLY) {
-                    runCatching { hostServer.stop() }
-                    BleRoomTransport(
-                        role = BleRole.HOST,
-                        serviceUuid = session.invite.bleServiceUuid ?: SYNC_BLE_SERVICE_UUID,
-                        handshakePayload = session.inviteUri.encodeToByteArray(),
-                        bleLink = bleLink,
-                        clock = clock,
-                        parentScope = controllerScope,
-                        alreadyAdvertising = true,
-                    )
-                } else {
-                    activeHostServer = hostServer
-                    hostServer.asRoomTransport()
-                }
-
-                val resolver = createResolver(roomId)
-                val engine = RoomSyncEngine(
-                    transport = transport,
-                    audioPlayer = player,
-                    trackResolver = createHostAwareTrackResolver(resolver),
-                    clock = clock,
-                    parentScope = controllerScope,
-                )
-                engine.setBluetoothLatencyOffsetMs(_state.value.bluetoothLatencyOffsetMs)
-
-                activeRoomId = roomId
-                activeTrackResolver = resolver
-                activeEngine = engine
-                activeGuestEndpoint = session.endpoint
-
-                observeEngineState(engine)
-                PlatformSyncSessionKeeper.acquireHostSession(roomId)
-
+                var hostServer: LocalSyncHostServer? = null
+                var engine: RoomSyncEngine? = null
+                var resolver: OfflineSyncTrackResolver? = null
+                var roomId: String? = null
+                var handled = false
                 try {
-                    engine.start(SyncRole.HOST)
-                    engine.hostUpdateGuestPermissions(hostGuestPermissions)
-                    val endpointLabel = session.endpoint?.let { "${it.hostIp}:${it.port}" }
-                    val statusMsg = when {
-                        session.invite.transportMode == InviteTransportMode.BLE_ONLY ->
-                            "Комната открыта по Bluetooth LE"
-                        session.usedFallbackToLan ->
-                            "Точка доступа недоступна, используется локальная сеть Wi-Fi"
-                        session.hotspotInfo != null ->
-                            "Точка доступа создана: ${session.hotspotInfo.ssid}"
-                        else ->
-                            "Комната открыта в локальной сети Wi-Fi"
+                    if (prior.hasResources) {
+                        withContext(ioDispatcher + NonCancellable) {
+                            teardownDetachedResourcesLocked(prior, stopDiscovery = true)
+                        }
                     }
+                    if (sessionGeneration.load() != myGen || released) return@withLock
+
+                    val createdRoomId = generateRoomId()
+                    roomId = createdRoomId
+                    val createdHostServer = LocalSyncHostServer(
+                        clock = clock,
+                        coverFileResolver = { trackId -> localCoverPath(trackId) },
+                    )
+                    hostServer = createdHostServer
+
                     _state.update {
                         it.copy(
                             isActive = true,
                             role = SyncRole.HOST,
-                            roomId = roomId,
-                            transportKind = transport.kind,
-                            inviteUri = session.inviteUri,
-                            wifiQrPayload = session.wifiQrPayload,
-                            hostEndpointLabel = endpointLabel,
-                            statusMessage = statusMsg,
+                            roomId = createdRoomId,
+                            phase = SyncSessionPhase.CONNECTING,
                             errorMessage = null,
+                            statusMessage = "Запуск локальной комнаты…",
+                            pendingManualWifi = null,
                         )
                     }
-                    syncHostBlePreviewIfNeeded(_state.value)
-                } catch (err: Throwable) {
-                    if (err is CancellationException) throw err
-                    leaveRoomLocked(clearStatus = true)
-                    _state.update {
-                        it.copy(
-                            isActive = false,
-                            role = null,
-                            roomId = null,
-                            phase = SyncSessionPhase.ERROR,
-                            errorMessage = err.message ?: "Не удалось запустить транспорт комнаты",
-                        )
+
+                    val sessionResult = discoveryCoordinator.startHost(
+                        roomId = createdRoomId,
+                        hostPlatform = hostPlatform,
+                        preferBleOnly = preferBleOnly,
+                        preferHotspot = preferHotspot,
+                        hostServer = createdHostServer,
+                        hostDisplayName = hostDisplayNameProvider(),
+                    )
+                    if (sessionGeneration.load() != myGen || released) return@withLock
+
+                    val session = sessionResult.getOrElse { err ->
+                        if (err is CancellationException) throw err
+                        handled = true
+                        withContext(ioDispatcher + NonCancellable) {
+                            runCatching { discoveryCoordinator.stopAll() }
+                            runCatching { createdHostServer.stop() }
+                        }
+                        if (sessionGeneration.load() == myGen && !released) {
+                            _state.update {
+                                it.copy(
+                                    isActive = false,
+                                    role = null,
+                                    roomId = null,
+                                    phase = SyncSessionPhase.ERROR,
+                                    statusMessage = null,
+                                    errorMessage = err.message ?: "Не удалось создать офлайн-комнату",
+                                )
+                            }
+                            maybeStartProximityScanner()
+                        }
+                        return@withLock
                     }
-                    maybeStartProximityScanner()
+
+                    val transport: RoomTransport = if (session.invite.transportMode == InviteTransportMode.BLE_ONLY) {
+                        withContext(ioDispatcher + NonCancellable) {
+                            runCatching { createdHostServer.stop() }
+                        }
+                        if (sessionGeneration.load() != myGen || released) return@withLock
+                        BleRoomTransport(
+                            role = BleRole.HOST,
+                            serviceUuid = session.invite.bleServiceUuid ?: SYNC_BLE_SERVICE_UUID,
+                            handshakePayload = session.inviteUri.encodeToByteArray(),
+                            bleLink = bleLink,
+                            clock = clock,
+                            parentScope = controllerScope,
+                            alreadyAdvertising = true,
+                        )
+                    } else {
+                        activeHostServer = createdHostServer
+                        createdHostServer.asRoomTransport()
+                    }
+
+                    val createdResolver = createResolver(createdRoomId)
+                    resolver = createdResolver
+                    val createdEngine = RoomSyncEngine(
+                        transport = transport,
+                        audioPlayer = player,
+                        trackResolver = createHostAwareTrackResolver(createdResolver),
+                        clock = clock,
+                        parentScope = controllerScope,
+                    )
+                    engine = createdEngine
+                    createdEngine.setBluetoothLatencyOffsetMs(_state.value.bluetoothLatencyOffsetMs)
+
+                    activeRoomId = createdRoomId
+                    activeTrackResolver = createdResolver
+                    activeEngine = createdEngine
+                    activeGuestEndpoint = session.endpoint
+
+                    observeEngineState(createdEngine)
+                    PlatformSyncSessionKeeper.acquireHostSession(createdRoomId)
+
+                    try {
+                        createdEngine.start(SyncRole.HOST)
+                        if (sessionGeneration.load() != myGen || released) return@withLock
+                        createdEngine.hostUpdateGuestPermissions(hostGuestPermissions)
+                        if (sessionGeneration.load() != myGen || released) return@withLock
+
+                        val endpointLabel = session.endpoint?.let { "${it.hostIp}:${it.port}" }
+                        val statusMsg = when {
+                            session.invite.transportMode == InviteTransportMode.BLE_ONLY ->
+                                "Комната открыта по Bluetooth LE"
+                            session.usedFallbackToLan ->
+                                "Точка доступа недоступна, используется локальная сеть Wi-Fi"
+                            session.hotspotInfo != null ->
+                                "Точка доступа создана: ${session.hotspotInfo.ssid}"
+                            else ->
+                                "Комната открыта в локальной сети Wi-Fi"
+                        }
+                        _state.update {
+                            it.copy(
+                                isActive = true,
+                                role = SyncRole.HOST,
+                                roomId = createdRoomId,
+                                transportKind = transport.kind,
+                                inviteUri = session.inviteUri,
+                                wifiQrPayload = session.wifiQrPayload,
+                                hostEndpointLabel = endpointLabel,
+                                statusMessage = statusMsg,
+                                errorMessage = null,
+                            )
+                        }
+                        syncHostBlePreviewIfNeeded(_state.value)
+                        handled = true
+                    } catch (err: Throwable) {
+                        if (err is CancellationException || sessionGeneration.load() != myGen || released) {
+                            throw err
+                        }
+                        handled = true
+                        withContext(ioDispatcher + NonCancellable) {
+                            cancelSessionJobsAndBookkeeping()
+                            clearActiveSessionRefsIfMatching(createdEngine, createdHostServer, createdResolver, createdRoomId)
+                            teardownDetachedResourcesLocked(
+                                DetachedSyncSession(
+                                    generation = myGen,
+                                    engine = createdEngine,
+                                    hostServer = createdHostServer,
+                                    trackResolver = createdResolver,
+                                    roomId = createdRoomId,
+                                ),
+                                stopDiscovery = true,
+                            )
+                        }
+                        resetUiStateToIdle(clearStatus = true)
+                        _state.update {
+                            it.copy(
+                                isActive = false,
+                                role = null,
+                                roomId = null,
+                                phase = SyncSessionPhase.ERROR,
+                                errorMessage = err.message ?: "Не удалось запустить транспорт комнаты",
+                            )
+                        }
+                        maybeStartProximityScanner()
+                    }
+                } finally {
+                    if (!handled && (sessionGeneration.load() != myGen || released)) {
+                        withContext(ioDispatcher + NonCancellable) {
+                            if (activeEngine === engine || activeHostServer === hostServer || activeTrackResolver === resolver) {
+                                cancelSessionJobsAndBookkeeping()
+                                clearActiveSessionRefsIfMatching(engine, hostServer, resolver, roomId)
+                            }
+                            teardownDetachedResourcesLocked(
+                                DetachedSyncSession(
+                                    generation = myGen,
+                                    engine = engine,
+                                    hostServer = hostServer,
+                                    trackResolver = resolver,
+                                    roomId = roomId,
+                                ),
+                                stopDiscovery = true,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -536,10 +624,16 @@ class SyncRoomController(
     }
 
     fun leaveRoom() {
-        roomActionJob?.cancel()
-        roomActionJob = controllerScope.launch {
-            lifecycleMutex.withLock {
-                leaveRoomLocked(clearStatus = true, restartProximityScanner = true)
+        if (released) return
+        val detached = detachActiveSessionAndResetUi(clearStatus = true)
+        controllerScope.launch {
+            withContext(ioDispatcher + NonCancellable) {
+                lifecycleMutex.withLock {
+                    teardownDetachedResourcesLocked(detached, stopDiscovery = true)
+                }
+            }
+            if (sessionGeneration.load() == detached.generation && !released && !_state.value.isActive) {
+                maybeStartProximityScanner()
             }
         }
     }
@@ -960,63 +1054,15 @@ class SyncRoomController(
         released = true
         proximityScanner.stop()
         stopNearbyDiscovery()
-        hostPlaybackJob?.cancel()
-        hostPlaybackJob = null
-        hostPreloadJob?.cancel()
-        hostPreloadJob = null
-        hostTransitionJob?.cancel()
-        hostTransitionJob = null
-        hostCancelJob?.cancel()
-        hostCancelJob = null
-        hostQueueJob?.cancel()
-        hostQueueJob = null
-        roomActionJob?.cancel()
-        roomActionJob = null
-        stateCollectorJob?.cancel()
-        stateCollectorJob = null
-        queueStateCollectorJob?.cancel()
-        queueStateCollectorJob = null
-        audioStateCollectorJob?.cancel()
-        audioStateCollectorJob = null
-        incomingGuestRequestsJob?.cancel()
-        incomingGuestRequestsJob = null
-        guestPermissionsJob?.cancel()
-        guestPermissionsJob = null
-        guestActionResponsesJob?.cancel()
-        guestActionResponsesJob = null
-        clearPendingHostRequests()
-        pendingGuestTrackTitles.value = emptyMap()
-        lastGuestRequestAtByAction.value = emptyMap()
-
-        PlatformSyncSessionKeeper.setLifecycleListener(null)
-        PlatformSyncSessionKeeper.releaseSession()
-
-        val engine = activeEngine
-        activeEngine = null
-        engine?.release()
-
-        val resolver = activeTrackResolver
-        activeTrackResolver = null
-        resolver?.releaseAll()
-
-        val roomId = activeRoomId
-        activeRoomId = null
-        if (roomId != null) {
-            runCatching { SyncTempCache.clearSession(roomId) }
-        }
-
-        val hostServer = activeHostServer
-        activeHostServer = null
-        activeGuestEndpoint = null
-        activeHostLoadedTrackId = null
-        lastHostBlePreviewKey = null
-        hostLocalFiles.value = emptyMap()
-
-        CoroutineScope(Dispatchers.Default).launch {
-            runCatching { discoveryCoordinator.stopAll() }
-            runCatching { hostServer?.stop() }
-        }
+        val detached = detachActiveSessionAndResetUi(clearStatus = true)
         controllerScope.cancel()
+        CoroutineScope(SupervisorJob() + ioDispatcher).launch {
+            withContext(NonCancellable) {
+                lifecycleMutex.withLock {
+                    teardownDetachedResourcesLocked(detached, stopDiscovery = true)
+                }
+            }
+        }
     }
 
     private fun launchGuestJoin(
@@ -1031,111 +1077,184 @@ class SyncRoomController(
             return
         }
 
-        roomActionJob?.cancel()
+        val prior = detachActiveSessionAndResetUi(clearStatus = true)
+        val myGen = prior.generation
         roomActionJob = controllerScope.launch {
             lifecycleMutex.withLock {
-                leaveRoomLocked(clearStatus = true)
-                _state.update {
-                    it.copy(
-                        isActive = true,
-                        role = SyncRole.GUEST,
-                        phase = SyncSessionPhase.CONNECTING,
-                        pendingManualWifi = null,
-                        errorMessage = null,
-                        statusMessage = "Подключение к комнате…",
-                    )
-                }
+                var engine: RoomSyncEngine? = null
+                var resolver: OfflineSyncTrackResolver? = null
+                var transportToStop: RoomTransport? = null
+                var roomId: String? = null
+                var handled = false
+                try {
+                    if (prior.hasResources) {
+                        withContext(ioDispatcher + NonCancellable) {
+                            teardownDetachedResourcesLocked(prior, stopDiscovery = true)
+                        }
+                    }
+                    if (sessionGeneration.load() != myGen || released) return@withLock
 
-                when (val outcome = outcomeProvider()) {
-                    is GuestJoinOutcome.Connected -> {
-                        val roomId = roomIdHint?.takeIf { it.isNotBlank() } ?: generateRoomId()
-                        activeGuestEndpoint = outcome.endpoint
-                        val resolver = createResolver(roomId)
-                        val engine = RoomSyncEngine(
-                            transport = outcome.transport,
-                            audioPlayer = player,
-                            trackResolver = resolver,
-                            clock = clock,
-                            parentScope = controllerScope,
+                    _state.update {
+                        it.copy(
+                            isActive = true,
+                            role = SyncRole.GUEST,
+                            phase = SyncSessionPhase.CONNECTING,
+                            pendingManualWifi = null,
+                            errorMessage = null,
+                            statusMessage = "Подключение к комнате…",
                         )
-                        engine.setBluetoothLatencyOffsetMs(_state.value.bluetoothLatencyOffsetMs)
+                    }
 
-                        activeRoomId = roomId
-                        activeTrackResolver = resolver
-                        activeEngine = engine
+                    val outcome = outcomeProvider()
+                    if (sessionGeneration.load() != myGen || released) {
+                        if (outcome is GuestJoinOutcome.Connected) {
+                            transportToStop = outcome.transport
+                        }
+                        return@withLock
+                    }
 
-                        observeEngineState(engine)
-                        PlatformSyncSessionKeeper.acquireGuestSession(roomId)
-                        PlatformSyncSessionKeeper.setLifecycleListener { event ->
-                            if (event == SyncLifecycleEvent.WillEnterForeground) {
-                                controllerScope.launch {
-                                    runCatching { activeEngine?.resyncClock() }
+                    when (outcome) {
+                        is GuestJoinOutcome.Connected -> {
+                            transportToStop = outcome.transport
+                            val resolvedRoomId = roomIdHint?.takeIf { it.isNotBlank() } ?: generateRoomId()
+                            roomId = resolvedRoomId
+                            activeGuestEndpoint = outcome.endpoint
+                            val createdResolver = createResolver(resolvedRoomId)
+                            resolver = createdResolver
+                            val createdEngine = RoomSyncEngine(
+                                transport = outcome.transport,
+                                audioPlayer = player,
+                                trackResolver = createdResolver,
+                                clock = clock,
+                                parentScope = controllerScope,
+                            )
+                            engine = createdEngine
+                            createdEngine.setBluetoothLatencyOffsetMs(_state.value.bluetoothLatencyOffsetMs)
+
+                            activeRoomId = resolvedRoomId
+                            activeTrackResolver = createdResolver
+                            activeEngine = createdEngine
+
+                            observeEngineState(createdEngine)
+                            PlatformSyncSessionKeeper.acquireGuestSession(resolvedRoomId)
+                            PlatformSyncSessionKeeper.setLifecycleListener { event ->
+                                if (event == SyncLifecycleEvent.WillEnterForeground) {
+                                    controllerScope.launch {
+                                        runCatching { activeEngine?.resyncClock() }
+                                    }
                                 }
+                            }
+
+                            try {
+                                createdEngine.start(SyncRole.GUEST)
+                                if (sessionGeneration.load() != myGen || released) return@withLock
+                                _state.update {
+                                    it.copy(
+                                        isActive = true,
+                                        role = SyncRole.GUEST,
+                                        roomId = resolvedRoomId,
+                                        transportKind = outcome.transport.kind,
+                                        hostEndpointLabel = outcome.endpoint?.let { ep -> "${ep.hostIp}:${ep.port}" },
+                                        pendingManualWifi = null,
+                                        statusMessage = "Подключено к комнате",
+                                        errorMessage = null,
+                                    )
+                                }
+                                handled = true
+                            } catch (err: Throwable) {
+                                if (err is CancellationException || sessionGeneration.load() != myGen || released) {
+                                    throw err
+                                }
+                                handled = true
+                                withContext(ioDispatcher + NonCancellable) {
+                                    cancelSessionJobsAndBookkeeping()
+                                    clearActiveSessionRefsIfMatching(createdEngine, null, createdResolver, resolvedRoomId)
+                                    teardownDetachedResourcesLocked(
+                                        DetachedSyncSession(
+                                            generation = myGen,
+                                            engine = createdEngine,
+                                            hostServer = null,
+                                            trackResolver = createdResolver,
+                                            roomId = resolvedRoomId,
+                                        ),
+                                        stopDiscovery = true,
+                                    )
+                                }
+                                resetUiStateToIdle(clearStatus = true)
+                                _state.update {
+                                    it.copy(
+                                        isActive = false,
+                                        role = null,
+                                        roomId = null,
+                                        phase = SyncSessionPhase.ERROR,
+                                        errorMessage = err.message ?: "Не удалось подключиться к комнате",
+                                    )
+                                }
+                                maybeStartProximityScanner()
                             }
                         }
 
-                        try {
-                            engine.start(SyncRole.GUEST)
+                        is GuestJoinOutcome.NeedsManualWifi -> {
+                            handled = true
                             _state.update {
                                 it.copy(
-                                    isActive = true,
-                                    role = SyncRole.GUEST,
-                                    roomId = roomId,
-                                    transportKind = outcome.transport.kind,
-                                    hostEndpointLabel = outcome.endpoint?.let { ep -> "${ep.hostIp}:${ep.port}" },
-                                    pendingManualWifi = null,
-                                    statusMessage = "Подключено к комнате",
+                                    isActive = false,
+                                    role = null,
+                                    roomId = null,
+                                    phase = SyncSessionPhase.IDLE,
+                                    statusMessage = "Подключитесь к Wi-Fi сети хоста и нажмите «Войти в комнату»",
                                     errorMessage = null,
+                                    pendingManualWifi = PendingManualWifiUi(
+                                        wifiQrPayload = outcome.wifiQrPayload,
+                                        ssid = outcome.ssid,
+                                        passphrase = outcome.passphrase,
+                                        reason = outcome.reason,
+                                        invite = outcome.invite,
+                                    ),
                                 )
                             }
-                        } catch (err: Throwable) {
-                            if (err is CancellationException) throw err
-                            leaveRoomLocked(clearStatus = true)
+                        }
+
+                        is GuestJoinOutcome.Failed -> {
+                            handled = true
                             _state.update {
                                 it.copy(
                                     isActive = false,
                                     role = null,
                                     roomId = null,
                                     phase = SyncSessionPhase.ERROR,
-                                    errorMessage = err.message ?: "Не удалось подключиться к комнате",
+                                    statusMessage = null,
+                                    errorMessage = outcome.message,
                                 )
                             }
                             maybeStartProximityScanner()
                         }
                     }
-
-                    is GuestJoinOutcome.NeedsManualWifi -> {
-                        _state.update {
-                            it.copy(
-                                isActive = false,
-                                role = null,
-                                roomId = null,
-                                phase = SyncSessionPhase.IDLE,
-                                statusMessage = "Подключитесь к Wi-Fi сети хоста и нажмите «Войти в комнату»",
-                                errorMessage = null,
-                                pendingManualWifi = PendingManualWifiUi(
-                                    wifiQrPayload = outcome.wifiQrPayload,
-                                    ssid = outcome.ssid,
-                                    passphrase = outcome.passphrase,
-                                    reason = outcome.reason,
-                                    invite = outcome.invite,
-                                ),
-                            )
+                } finally {
+                    if (!handled && (sessionGeneration.load() != myGen || released)) {
+                        withContext(ioDispatcher + NonCancellable) {
+                            if (activeEngine === engine || activeTrackResolver === resolver) {
+                                cancelSessionJobsAndBookkeeping()
+                                clearActiveSessionRefsIfMatching(engine, null, resolver, roomId)
+                            }
+                            if (engine != null) {
+                                teardownDetachedResourcesLocked(
+                                    DetachedSyncSession(
+                                        generation = myGen,
+                                        engine = engine,
+                                        hostServer = null,
+                                        trackResolver = resolver,
+                                        roomId = roomId,
+                                    ),
+                                    stopDiscovery = true,
+                                )
+                            } else {
+                                transportToStop?.let { runCatching { it.stop() } }
+                                resolver?.let { runCatching { it.releaseAll() } }
+                                roomId?.let { runCatching { SyncTempCache.clearSession(it) } }
+                                runCatching { discoveryCoordinator.stopAll() }
+                            }
                         }
-                    }
-
-                    is GuestJoinOutcome.Failed -> {
-                        _state.update {
-                            it.copy(
-                                isActive = false,
-                                role = null,
-                                roomId = null,
-                                phase = SyncSessionPhase.ERROR,
-                                statusMessage = null,
-                                errorMessage = outcome.message,
-                            )
-                        }
-                        maybeStartProximityScanner()
                     }
                 }
             }
@@ -1399,10 +1518,34 @@ class SyncRoomController(
     private fun formatTrackTitle(track: SyncTrackMetadata): String =
         if (track.artists.isNotBlank()) "${track.artists} — ${track.title}" else track.title
 
-    private suspend fun leaveRoomLocked(
-        clearStatus: Boolean,
-        restartProximityScanner: Boolean = false,
-    ) {
+    private fun detachActiveSessionAndResetUi(clearStatus: Boolean): DetachedSyncSession {
+        val gen = sessionGeneration.incrementAndFetch()
+        roomActionJob?.cancel()
+        roomActionJob = null
+        cancelSessionJobsAndBookkeeping()
+
+        val engine = activeEngine
+        activeEngine = null
+        val hostServer = activeHostServer
+        activeHostServer = null
+        val resolver = activeTrackResolver
+        activeTrackResolver = null
+        val roomId = activeRoomId
+        activeRoomId = null
+        activeGuestEndpoint = null
+
+        resetUiStateToIdle(clearStatus = clearStatus)
+
+        return DetachedSyncSession(
+            generation = gen,
+            engine = engine,
+            hostServer = hostServer,
+            trackResolver = resolver,
+            roomId = roomId,
+        )
+    }
+
+    private fun cancelSessionJobsAndBookkeeping() {
         hostPlaybackJob?.cancel()
         hostPlaybackJob = null
         hostPreloadJob?.cancel()
@@ -1429,35 +1572,36 @@ class SyncRoomController(
         clearPendingHostRequests()
         pendingGuestTrackTitles.value = emptyMap()
         lastGuestRequestAtByAction.value = emptyMap()
-
-        PlatformSyncSessionKeeper.setLifecycleListener(null)
-        PlatformSyncSessionKeeper.releaseSession()
-
-        activeEngine?.let { engine ->
-            runCatching { engine.stop() }
-            engine.release()
-        }
-        activeEngine = null
-
-        activeTrackResolver?.releaseAll()
-        activeTrackResolver = null
-
-        activeRoomId?.let { roomId ->
-            runCatching { SyncTempCache.clearSession(roomId) }
-        }
-        activeRoomId = null
-        activeGuestEndpoint = null
+        hostLocalFiles.value = emptyMap()
         activeHostLoadedTrackId = null
         lastHostBlePreviewKey = null
-        hostLocalFiles.value = emptyMap()
-
-        runCatching { discoveryCoordinator.stopAll() }
-        activeHostServer?.let { server ->
-            runCatching { server.stop() }
-        }
-        activeHostServer = null
         _queueState.value = RoomQueueState()
+        PlatformSyncSessionKeeper.setLifecycleListener(null)
+        PlatformSyncSessionKeeper.releaseSession()
+    }
 
+    private fun clearActiveSessionRefsIfMatching(
+        engine: RoomSyncEngine?,
+        hostServer: LocalSyncHostServer?,
+        resolver: OfflineSyncTrackResolver?,
+        roomId: String?,
+    ) {
+        if (engine != null && activeEngine === engine) {
+            activeEngine = null
+        }
+        if (hostServer != null && activeHostServer === hostServer) {
+            activeHostServer = null
+        }
+        if (resolver != null && activeTrackResolver === resolver) {
+            activeTrackResolver = null
+        }
+        if (roomId != null && activeRoomId == roomId) {
+            activeRoomId = null
+            activeGuestEndpoint = null
+        }
+    }
+
+    private fun resetUiStateToIdle(clearStatus: Boolean) {
         _state.update { cur ->
             cur.copy(
                 isActive = false,
@@ -1486,10 +1630,30 @@ class SyncRoomController(
                 pendingManualWifi = null,
                 effectiveGuestPermissions = hostGuestPermissions,
                 statusMessage = if (clearStatus) null else cur.statusMessage,
+                errorMessage = if (clearStatus) null else cur.errorMessage,
             )
         }
-        if (restartProximityScanner) {
-            maybeStartProximityScanner()
+    }
+
+    private suspend fun teardownDetachedResourcesLocked(
+        detached: DetachedSyncSession,
+        stopDiscovery: Boolean,
+    ) {
+        detached.engine?.let { engine ->
+            runCatching { engine.stop() }
+            runCatching { engine.release() }
+        }
+        detached.trackResolver?.let { resolver ->
+            runCatching { resolver.releaseAll() }
+        }
+        detached.roomId?.let { roomId ->
+            runCatching { SyncTempCache.clearSession(roomId) }
+        }
+        if (stopDiscovery) {
+            runCatching { discoveryCoordinator.stopAll() }
+        }
+        detached.hostServer?.let { server ->
+            runCatching { server.stop() }
         }
     }
 

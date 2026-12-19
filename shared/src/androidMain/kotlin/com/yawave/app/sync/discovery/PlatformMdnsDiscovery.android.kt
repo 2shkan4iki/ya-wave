@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 actual class PlatformMdnsDiscovery actual constructor() {
     actual val isSupported: Boolean = true
@@ -35,7 +36,9 @@ actual class PlatformMdnsDiscovery actual constructor() {
             val context = PlatformAssetStorage.contextOrNull()?.applicationContext ?: return@withLock
             val nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return@withLock
 
-            unregisterLocked(nsdManager)
+            withContext(Dispatchers.IO) {
+                unregisterLocked(nsdManager)
+            }
 
             val serviceInfo = NsdServiceInfo().apply {
                 this.serviceName = serviceName
@@ -102,7 +105,9 @@ actual class PlatformMdnsDiscovery actual constructor() {
         registrationMutex.withLock {
             val context = PlatformAssetStorage.contextOrNull()?.applicationContext ?: return@withLock
             val nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return@withLock
-            unregisterLocked(nsdManager)
+            withContext(Dispatchers.IO) {
+                unregisterLocked(nsdManager)
+            }
         }
     }
 

@@ -388,10 +388,7 @@ class SyncDiscoveryCoordinator(
     }
 
     private suspend fun stopAllLocked() {
-        if (startedBleAdvertising) {
-            runCatching { bleLink.stopAdvertising() }
-            startedBleAdvertising = false
-        }
+        startedBleAdvertising = false
         runCatching { bleLink.close() }
         if (registeredMdns) {
             runCatching { mdnsDiscovery.unregisterService() }

@@ -15,8 +15,10 @@ import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 
 actual class PlatformHotspotController actual constructor() {
     actual val canStartProgrammaticHotspot: Boolean = true
@@ -109,7 +111,9 @@ actual class PlatformHotspotController actual constructor() {
         val reservation = activeReservation
         activeReservation = null
         if (reservation != null) {
-            runCatching { reservation.close() }
+            withContext(Dispatchers.IO) {
+                runCatching { reservation.close() }
+            }
         }
     }
 
@@ -209,7 +213,9 @@ actual class PlatformHotspotController actual constructor() {
     actual suspend fun leaveHotspot(ssid: String) {
         val context = PlatformAssetStorage.contextOrNull()?.applicationContext ?: return
         val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        releaseNetworkCallback(connectivityManager)
+        withContext(Dispatchers.IO) {
+            releaseNetworkCallback(connectivityManager)
+        }
     }
 
     private fun releaseNetworkCallback(connectivityManager: ConnectivityManager) {

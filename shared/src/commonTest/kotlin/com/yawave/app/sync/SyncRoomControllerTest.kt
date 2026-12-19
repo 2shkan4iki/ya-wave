@@ -40,6 +40,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -567,5 +568,215 @@ class SyncRoomControllerTest {
         assertNull(session.hotspotInfo)
         assertFalse(session.usedFallbackToLan)
         coordinatorNoLan.stopAll()
+    }
+
+    @Test
+    fun leaveRoomResetsUiSynchronouslyWhileSlowTeardownRunsOffCallerPath() = runTest {
+        val clock = SchedulerClock(testScheduler)
+        var isAdvertising = false
+        var slowCloseArmed = false
+        var closeStarted = 0
+        var closeCompleted = 0
+        var scanCollectors = 0
+        val scanFlow = MutableSharedFlow<BleDiscoveredPeer>(extraBufferCapacity = 4)
+
+        val slowCloseBle = object : BleLinkAdapter {
+            override val isSupported: Boolean = true
+            override val incomingGattPackets: Flow<BlePacket> = emptyFlow()
+            override val connectedPeerCount: StateFlow<Int> = MutableStateFlow(0)
+
+            override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit> {
+                isAdvertising = true
+                return Result.success(Unit)
+            }
+
+            override suspend fun startAdvertisingWithBeacon(
+                serviceUuid: String,
+                handshakePayload: ByteArray,
+                beacon: BleProximityBeacon?,
+                roomPreviewJson: ByteArray?,
+            ): Result<Unit> {
+                isAdvertising = true
+                return Result.success(Unit)
+            }
+
+            override suspend fun stopAdvertising() {
+                isAdvertising = false
+            }
+
+            override fun scanPeers(serviceUuid: String): Flow<BleDiscoveredPeer> = kotlinx.coroutines.flow.flow {
+                scanCollectors++
+                try {
+                    scanFlow.collect { emit(it) }
+                } finally {
+                    scanCollectors--
+                }
+            }
+
+            override suspend fun connectAsCentral(serviceUuid: String): Result<ByteArray?> =
+                Result.failure(UnsupportedOperationException("Host does not connect"))
+
+            override suspend fun sendGattPacket(bytes: ByteArray, targetPeerId: String?) = Unit
+
+            override suspend fun close() {
+                isAdvertising = false
+                if (!slowCloseArmed) return
+                slowCloseArmed = false
+                closeStarted++
+                delay(2_000L)
+                closeCompleted++
+            }
+        }
+
+        val controller = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "u1" },
+            clock = clock,
+            bleLink = slowCloseBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+        controller.setAppForeground(true)
+        runCurrent()
+        assertEquals(1, scanCollectors)
+
+        controller.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        assertTrue(controller.state.value.isActive)
+        assertEquals(SyncRole.HOST, controller.state.value.role)
+        assertNotNull(controller.state.value.roomId)
+        assertTrue(isAdvertising)
+        assertEquals(0, scanCollectors)
+
+        slowCloseArmed = true
+        // Calling leaveRoom() must reset UI state synchronously (0ms) before teardown runs.
+        controller.leaveRoom()
+        assertFalse(controller.state.value.isActive)
+        assertNull(controller.state.value.role)
+        assertNull(controller.state.value.roomId)
+        assertEquals(SyncSessionPhase.IDLE, controller.state.value.phase)
+        assertNull(controller.state.value.inviteUri)
+        assertNull(controller.state.value.statusMessage)
+        assertEquals(0, closeStarted)
+        assertEquals(0, closeCompleted)
+
+        // Start teardown coroutine; close() is still suspended on its 2s delay.
+        runCurrent()
+        assertEquals(1, closeStarted)
+        assertEquals(0, closeCompleted)
+        assertFalse(controller.state.value.isActive)
+
+        // Complete slow teardown -> proximity scanner restarts cleanly.
+        advanceTimeBy(2_000L)
+        runCurrent()
+        assertEquals(1, closeCompleted)
+        assertEquals(1, scanCollectors)
+
+        controller.release()
+    }
+
+    @Test
+    fun rapidLeaveRoomFollowedByStartHostRoomDoesNotClobberNewRoom() = runTest {
+        val clock = SchedulerClock(testScheduler)
+        var closeStarted = 0
+        var closeCompleted = 0
+        var isAdvertising = false
+        var slowCloseArmed = false
+        var scanCollectors = 0
+        val scanFlow = MutableSharedFlow<BleDiscoveredPeer>(extraBufferCapacity = 4)
+
+        val ble = object : BleLinkAdapter {
+            override val isSupported: Boolean = true
+            override val incomingGattPackets: Flow<BlePacket> = emptyFlow()
+            override val connectedPeerCount: StateFlow<Int> = MutableStateFlow(0)
+
+            override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit> {
+                isAdvertising = true
+                return Result.success(Unit)
+            }
+
+            override suspend fun startAdvertisingWithBeacon(
+                serviceUuid: String,
+                handshakePayload: ByteArray,
+                beacon: BleProximityBeacon?,
+                roomPreviewJson: ByteArray?,
+            ): Result<Unit> {
+                isAdvertising = true
+                return Result.success(Unit)
+            }
+
+            override suspend fun stopAdvertising() {
+                isAdvertising = false
+            }
+
+            override fun scanPeers(serviceUuid: String): Flow<BleDiscoveredPeer> = kotlinx.coroutines.flow.flow {
+                scanCollectors++
+                try {
+                    scanFlow.collect { emit(it) }
+                } finally {
+                    scanCollectors--
+                }
+            }
+
+            override suspend fun connectAsCentral(serviceUuid: String): Result<ByteArray?> =
+                Result.failure(UnsupportedOperationException("Host does not connect"))
+
+            override suspend fun sendGattPacket(bytes: ByteArray, targetPeerId: String?) = Unit
+
+            override suspend fun close() {
+                isAdvertising = false
+                if (!slowCloseArmed) return
+                slowCloseArmed = false
+                closeStarted++
+                delay(1_500L)
+                closeCompleted++
+            }
+        }
+
+        val controller = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "u1" },
+            clock = clock,
+            bleLink = ble,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+        controller.setAppForeground(true)
+        runCurrent()
+
+        advanceTimeBy(100L)
+        controller.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        assertTrue(controller.state.value.isActive)
+        assertTrue(isAdvertising)
+        val firstRoomId = controller.state.value.roomId
+        assertNotNull(firstRoomId)
+
+        slowCloseArmed = true
+        // Rapid leaveRoom() immediately followed by startHostRoom() before teardown completes.
+        controller.leaveRoom()
+        assertFalse(controller.state.value.isActive)
+        controller.startHostRoom(preferBleOnly = true)
+
+        runCurrent()
+        assertEquals(1, closeStarted)
+        assertEquals(0, closeCompleted)
+
+        // Advance past old teardown delay -> new room must start cleanly and stay active/advertising.
+        advanceTimeBy(1_500L)
+        runCurrent()
+        assertEquals(1, closeCompleted)
+        assertTrue(controller.state.value.isActive)
+        assertEquals(SyncRole.HOST, controller.state.value.role)
+        assertNotNull(controller.state.value.roomId)
+        assertTrue(firstRoomId != controller.state.value.roomId)
+        assertTrue(isAdvertising)
+        assertEquals(0, scanCollectors)
+
+        controller.release()
     }
 }

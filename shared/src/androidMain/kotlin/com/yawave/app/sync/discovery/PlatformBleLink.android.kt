@@ -33,6 +33,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -44,6 +45,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 actual class PlatformBleLink actual constructor() : BleLinkAdapter {
@@ -455,8 +457,10 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     }
 
     actual override suspend fun stopAdvertising() {
-        lifecycleMutex.withLock {
-            stopAdvertisingLocked()
+        withContext(Dispatchers.IO) {
+            lifecycleMutex.withLock {
+                stopAdvertisingLocked()
+            }
         }
     }
 
@@ -753,11 +757,13 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     }
 
     actual override suspend fun close() {
-        lifecycleMutex.withLock {
-            stopAdvertisingLocked()
-            closeClientLocked()
-            framer.clear()
-            _connectedPeerCount.value = 0
+        withContext(Dispatchers.IO) {
+            lifecycleMutex.withLock {
+                stopAdvertisingLocked()
+                closeClientLocked()
+                framer.clear()
+                _connectedPeerCount.value = 0
+            }
         }
     }
 

@@ -1,14 +1,18 @@
 package com.yawave.app.sync.discovery
 
+import java.util.concurrent.ConcurrentHashMap
 import javax.jmdns.JmDNS
 import javax.jmdns.ServiceEvent
 import javax.jmdns.ServiceInfo
 import javax.jmdns.ServiceListener
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -17,6 +21,8 @@ actual class PlatformMdnsDiscovery actual constructor() {
     actual val isSupported: Boolean = true
 
     private val registrationMutex = Mutex()
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val closingServiceNames = ConcurrentHashMap.newKeySet<String>()
     private var registeredJmdns: JmDNS? = null
     private var registeredInfo: ServiceInfo? = null
 
@@ -64,10 +70,22 @@ actual class PlatformMdnsDiscovery actual constructor() {
         registeredInfo = null
         registeredJmdns = null
         if (jmdns != null) {
-            if (info != null) {
-                runCatching { jmdns.unregisterService(info) }
+            val serviceName = info?.name
+            if (serviceName != null) {
+                closingServiceNames.add(serviceName)
             }
-            runCatching { jmdns.close() }
+            cleanupScope.launch {
+                try {
+                    if (info != null) {
+                        runCatching { jmdns.unregisterService(info) }
+                    }
+                    runCatching { jmdns.close() }
+                } finally {
+                    if (serviceName != null) {
+                        closingServiceNames.remove(serviceName)
+                    }
+                }
+            }
         }
     }
 
@@ -91,6 +109,7 @@ actual class PlatformMdnsDiscovery actual constructor() {
 
         val listener = object : ServiceListener {
             override fun serviceAdded(event: ServiceEvent) {
+                if (closingServiceNames.contains(event.name)) return
                 jmdns.requestServiceInfo(event.type, event.name, true)
             }
 
@@ -110,6 +129,7 @@ actual class PlatformMdnsDiscovery actual constructor() {
 
             override fun serviceResolved(event: ServiceEvent) {
                 val info = event.info ?: return
+                if (closingServiceNames.contains(info.name)) return
                 val host = extractIpv4Host(info) ?: return
                 val parsed = MdnsServiceInfo(
                     serviceName = info.name,
@@ -118,10 +138,20 @@ actual class PlatformMdnsDiscovery actual constructor() {
                     txtRecords = extractTxtRecords(info),
                 )
                 val snapshot = synchronized(lock) {
-                    servicesByKey[info.name] = parsed
-                    servicesByKey.values.toList()
+                    if (closingServiceNames.contains(info.name)) {
+                        if (servicesByKey.remove(info.name) != null) {
+                            servicesByKey.values.toList()
+                        } else {
+                            null
+                        }
+                    } else {
+                        servicesByKey[info.name] = parsed
+                        servicesByKey.values.toList()
+                    }
                 }
-                trySend(snapshot)
+                if (snapshot != null) {
+                    trySend(snapshot)
+                }
             }
         }
 
@@ -130,7 +160,9 @@ actual class PlatformMdnsDiscovery actual constructor() {
 
         awaitClose {
             runCatching { jmdns.removeServiceListener(SERVICE_TYPE, listener) }
-            runCatching { jmdns.close() }
+            cleanupScope.launch {
+                runCatching { jmdns.close() }
+            }
         }
     }.flowOn(Dispatchers.IO)
 
