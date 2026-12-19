@@ -705,6 +705,61 @@ interface AppStrings {
     val onboardingTheme: String
     val onboardingQuality: String
     val onboardingExtras: String
+
+    // Offline room settings, share sheet & guest permissions
+    val settingsOfflineRoom: String
+    val settingsOfflineRoomSummaryEnabled: String
+    val settingsOfflineRoomSummaryDisabled: String
+    val settingsOfflineRoomDesc: String
+    val offlineRoomEnableTitle: String
+    val offlineRoomEnableDesc: String
+    val offlineRoomTransportTitle: String
+    val offlineRoomTransportDesc: String
+    val offlineRoomTransportWifi: String
+    val offlineRoomTransportBle: String
+    val offlineRoomTransportDesktopNote: String
+    val offlineRoomPermissionsSectionTitle: String
+    val offlineRoomPermissionsSectionDesc: String
+    val offlineRoomPermPausePlay: String
+    val offlineRoomPermSeek: String
+    val offlineRoomPermSkip: String
+    val offlineRoomPermQueue: String
+    val offlineRoomPermModeAsk: String
+    val offlineRoomPermModeAllow: String
+    val offlineRoomPermModeDeny: String
+    val offlineRoomBluetoothOffsetTitle: String
+    val offlineRoomBluetoothOffsetDesc: String
+    val offlineRoomOpenRoomTitle: String
+    val offlineRoomOpenRoomDesc: String
+    val offlineRoomDisabledHint: String
+    val offlineRoomOpenSettingsButton: String
+    val offlineRoomProximityHostHint: String
+    val shareOfflineRoomTitle: String
+    val shareOfflineRoomSubtitleWifi: String
+    val shareOfflineRoomSubtitleBle: String
+    val shareLinkOptionTitle: String
+    val shareLinkOptionSubtitle: String
+    val offlineRoomTrackNotDownloadedToast: String
+    val guestActionRequestSent: String
+    val guestActionDeniedByHost: String
+    val guestActionDeniedByPolicy: String
+    val guestActionExpired: String
+    val guestActionFailed: String
+    val guestActionApproved: String
+    val guestActionSingleTrackOnly: String
+    val hostApprovalTitle: String
+    val hostApprovalQueueCounter: String
+    val hostApprovalYes: String
+    val hostApprovalNo: String
+    val guestActionLabelPlay: String
+    val guestActionLabelPause: String
+    val guestActionLabelSeek: String
+    val guestActionLabelSkipNext: String
+    val guestActionLabelSkipPrev: String
+    val guestActionLabelPlayTrack: String
+    val guestActionLabelPlayNext: String
+    val guestActionLabelAppendQueue: String
+    val guestActionLabelSelectQueue: String
 }
 
 fun stringsForLang(lang: String): AppStrings =

@@ -734,6 +734,7 @@ fun ModalOverlay(
                         }
                     }
                 }
+                is ActiveModal.TrackShareMenu -> Unit
             }
         }
     }

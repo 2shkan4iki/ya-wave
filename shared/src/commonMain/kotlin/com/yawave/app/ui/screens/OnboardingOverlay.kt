@@ -102,6 +102,7 @@ fun OnboardingOverlay(
         SettingsSection.Censorship -> strings.settingsCensorship
         SettingsSection.Network -> strings.settingsNetwork
         SettingsSection.SidebarSections -> strings.settingsSidebarSections
+        SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
     }
 
     BoxWithConstraints(
@@ -318,6 +319,7 @@ fun OnboardingOverlay(
                         SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
                         SettingsSection.Network -> NetworkSettingsContent(state, store)
                         SettingsSection.SidebarSections -> GeneralPlaybackSettingsContent(state, store)
+                        SettingsSection.OfflineRoom -> GeneralPlaybackSettingsContent(state, store)
                     }
                 }
             }

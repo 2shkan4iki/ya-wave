@@ -645,7 +645,10 @@ class RoomSyncEngine(
             is SyncMessage.Ping,
             is SyncMessage.Pong,
             is SyncMessage.Ready,
-            is SyncMessage.NextTrackReady -> Unit
+            is SyncMessage.NextTrackReady,
+            is SyncMessage.GuestActionRequest,
+            is SyncMessage.GuestActionResponse,
+            is SyncMessage.GuestPermissionsSync -> Unit
         }
     }
 

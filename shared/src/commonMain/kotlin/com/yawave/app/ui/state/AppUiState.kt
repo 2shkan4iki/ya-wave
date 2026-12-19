@@ -27,6 +27,8 @@ import com.yawave.app.network.model.TrackInfo
 import com.yawave.app.network.model.UserCollection
 import com.yawave.app.network.model.WaveSettingGroup
 import com.yawave.app.network.model.WheelItem
+import com.yawave.app.sync.protocol.GuestPlaybackPermissions
+import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.theme.ColorExtractor
 
@@ -234,6 +236,7 @@ sealed interface ActiveModal {
     data object CreatePlaylist : ActiveModal
     data class EditPlaylist(val playlist: Playlist) : ActiveModal
     data class ConfirmLanguageChange(val targetLang: String) : ActiveModal
+    data class TrackShareMenu(val track: Track) : ActiveModal
 }
 
 enum class NavDirection {
@@ -366,6 +369,10 @@ data class AppUiState(
     val hotkeys: Map<HotkeyAction, List<String?>> = defaultHotkeyBindings(),
     val capturingHotkey: Pair<HotkeyAction, Int>? = null,
     val toast: String? = null,
+    val offlineRoomEnabled: Boolean = false,
+    val offlineRoomTransportMode: OfflineRoomTransportMode = OfflineRoomTransportMode.WIFI,
+    val offlineRoomGuestPermissions: GuestPlaybackPermissions = GuestPlaybackPermissions(),
+    val offlineRoomBluetoothOffsetMs: Long = 0L,
 ) {
     val showOfflineModePrompt: Boolean
         get() = !networkAvailable && !offlineMode && !offlinePromptDismissed

@@ -3,6 +3,11 @@ package com.yawave.app.sync
 import com.yawave.app.sync.engine.RoomQueueState
 import com.yawave.app.sync.engine.SyncTrackMetadata
 import com.yawave.app.sync.engine.SyncTransitionMode
+import com.yawave.app.sync.protocol.GuestActionDecision
+import com.yawave.app.sync.protocol.GuestActionKind
+import com.yawave.app.sync.protocol.GuestPermissionMode
+import com.yawave.app.sync.protocol.GuestPlaybackPermissions
+import com.yawave.app.sync.protocol.GuestRequestedTrack
 import com.yawave.app.sync.protocol.InviteTransportMode
 import com.yawave.app.sync.protocol.SyncEqPresetType
 import com.yawave.app.sync.protocol.SyncInvitePayload
@@ -153,6 +158,41 @@ class SyncProtocolTest {
                 seq = 13L,
                 commandId = "trans-1",
                 reason = "manual",
+            ),
+            "GUEST_ACTION_REQUEST" to SyncMessage.GuestActionRequest(
+                seq = 14L,
+                requestId = "req-1",
+                requesterPeerId = "guest-1",
+                requesterName = "Alice",
+                action = GuestActionKind.PLAY_TRACK,
+                targetPositionMs = 15_000L,
+                targetQueueIndex = 2,
+                targetTrack = GuestRequestedTrack(
+                    trackId = "track-99",
+                    title = "Midnight",
+                    artists = "Artist C",
+                    albumId = "album-7",
+                    albumTitle = "After Hours",
+                    durationMs = 200_000L,
+                    cover = "cover/uri",
+                    explicit = true,
+                ),
+            ),
+            "GUEST_ACTION_RESPONSE" to SyncMessage.GuestActionResponse(
+                seq = 15L,
+                requestId = "req-1",
+                action = GuestActionKind.PLAY_TRACK,
+                decision = GuestActionDecision.APPROVED,
+                reason = "ok",
+            ),
+            "GUEST_PERMISSIONS_SYNC" to SyncMessage.GuestPermissionsSync(
+                seq = 16L,
+                permissions = GuestPlaybackPermissions(
+                    pausePlay = GuestPermissionMode.ALLOW,
+                    seek = GuestPermissionMode.ASK,
+                    skip = GuestPermissionMode.DENY,
+                    queue = GuestPermissionMode.ASK,
+                ),
             ),
         )
 

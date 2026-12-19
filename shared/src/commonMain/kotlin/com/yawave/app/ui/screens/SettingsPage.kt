@@ -223,6 +223,7 @@ fun SettingsDetailPage(
         SettingsSection.Censorship -> strings.settingsCensorship
         SettingsSection.SidebarSections -> if (narrow) strings.settingsNavigationBar else strings.settingsSidebarSections
         SettingsSection.Network -> strings.settingsNetwork
+        SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
     }
 
     SettingsPageScaffold(
@@ -243,6 +244,7 @@ fun SettingsDetailPage(
             SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
             SettingsSection.SidebarSections -> SidebarSectionsSettingsContent(state, store)
             SettingsSection.Network -> NetworkSettingsContent(state, store)
+            SettingsSection.OfflineRoom -> Unit
         }
     }
 }

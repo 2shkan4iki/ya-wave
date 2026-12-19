@@ -186,6 +186,39 @@ sealed interface SyncMessage {
         override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
     ) : SyncMessage
 
+    @Serializable
+    @SerialName("GUEST_ACTION_REQUEST")
+    data class GuestActionRequest(
+        override val seq: Long,
+        val requestId: String,
+        val requesterPeerId: String,
+        val requesterName: String,
+        val action: GuestActionKind,
+        val targetPositionMs: Long? = null,
+        val targetQueueIndex: Int? = null,
+        val targetTrack: GuestRequestedTrack? = null,
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+    ) : SyncMessage
+
+    @Serializable
+    @SerialName("GUEST_ACTION_RESPONSE")
+    data class GuestActionResponse(
+        override val seq: Long,
+        val requestId: String,
+        val action: GuestActionKind,
+        val decision: GuestActionDecision,
+        val reason: String? = null,
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+    ) : SyncMessage
+
+    @Serializable
+    @SerialName("GUEST_PERMISSIONS_SYNC")
+    data class GuestPermissionsSync(
+        override val seq: Long,
+        val permissions: GuestPlaybackPermissions,
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+    ) : SyncMessage
+
     companion object {
         const val CURRENT_PROTOCOL_VERSION: Int = 1
     }

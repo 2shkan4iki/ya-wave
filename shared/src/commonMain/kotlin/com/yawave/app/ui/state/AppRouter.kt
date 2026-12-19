@@ -10,6 +10,7 @@ enum class SettingsSection {
     Censorship,
     SidebarSections,
     Network,
+    OfflineRoom,
 }
 
 enum class OfflineSection {
