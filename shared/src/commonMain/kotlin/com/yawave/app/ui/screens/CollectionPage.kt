@@ -51,7 +51,6 @@ import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.Shelf
 import com.yawave.app.ui.components.TrackRow
 import com.yawave.app.ui.components.YaIcon
-import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.formatPlaylistSubtitle
 import com.yawave.app.ui.components.isLikesTarget
@@ -598,17 +597,6 @@ fun CollectionPage(
                         )
                     }
                 }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.padding(horizontal = if (narrow) 16.dp else 24.dp),
-            ) {
-                YaPillButton(
-                    text = "Офлайн-комната",
-                    icon = YaIconId.Users,
-                    onClick = { store.navigate(AppRoute.SyncRoom) },
-                    height = 38.dp,
-                )
             }
         }
 

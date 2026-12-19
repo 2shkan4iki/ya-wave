@@ -274,53 +274,6 @@ private fun MobileOfflineHubScreen(
             }
         }
 
-        if (!isSearching) {
-            item(key = "sync_room_entry") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = hPad)
-                        .padding(bottom = 18.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colors.controlsColorSecondaryCardEnabled)
-                        .border(1.dp, colors.outlineColorPrimaryDisabled.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable { store.navigate(AppRoute.SyncRoom) }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    YaIcon(
-                        icon = YaIconId.Users,
-                        size = 20.dp,
-                        tint = colors.controlsColorPrimaryDefaultEnabled,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Офлайн-комната",
-                            color = colors.controlsColorPrimaryTextEnabledVariant,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "Совместное синхронное прослушивание по Wi-Fi или BLE",
-                            color = colors.controlsColorPrimaryTextEnabled,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    YaIcon(
-                        icon = YaIconId.ArrowRightSmall,
-                        size = 18.dp,
-                        tint = colors.controlsColorPrimaryTextEnabled,
-                    )
-                }
-            }
-        }
-
         if (isSearching) {
             if (matchingTracks.isEmpty() && matchingPlaylists.isEmpty() && matchingAlbums.isEmpty() && matchingArtists.isEmpty()) {
                 item(key = "search_empty") {

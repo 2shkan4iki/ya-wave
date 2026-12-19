@@ -881,7 +881,7 @@ object RuStrings : AppStrings {
     override val offlineRoomOpenRoomDesc: String = "Создать комнату для друзей или подключиться к комнате рядом"
     override val offlineRoomDisabledHint: String = "Офлайн-комната отключена в настройках"
     override val offlineRoomOpenSettingsButton: String = "Открыть настройки"
-    override val offlineRoomProximityHostHint: String = "Обнаружено устройство с открытой комнатой рядом"
+    override val offlineRoomProximityHostHint: String = "Поднесите второе устройство рядом, чтобы подключиться"
     override val shareOfflineRoomTitle: String = "В офлайн-комнату"
     override val shareOfflineRoomSubtitleWifi: String = "Передать трек и запустить синхронное прослушивание по Wi-Fi"
     override val shareOfflineRoomSubtitleBle: String = "Передать трек и запустить синхронное прослушивание по Bluetooth"

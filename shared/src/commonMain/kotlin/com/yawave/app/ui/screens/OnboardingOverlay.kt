@@ -319,7 +319,7 @@ fun OnboardingOverlay(
                         SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
                         SettingsSection.Network -> NetworkSettingsContent(state, store)
                         SettingsSection.SidebarSections -> GeneralPlaybackSettingsContent(state, store)
-                        SettingsSection.OfflineRoom -> GeneralPlaybackSettingsContent(state, store)
+                        SettingsSection.OfflineRoom -> OfflineRoomSettingsContent(state, store)
                     }
                 }
             }

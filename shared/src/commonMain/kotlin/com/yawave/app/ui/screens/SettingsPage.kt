@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +64,10 @@ import com.yawave.app.Platform
 import com.yawave.app.getPlatform
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.offline.OFFLINE_RESERVE_UNLIMITED
+import com.yawave.app.sync.engine.SyncRole
+import com.yawave.app.sync.protocol.GuestPermissionMode
+import com.yawave.app.sync.protocol.OfflineRoomTransportMode
+import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.YaCircleButton
@@ -175,6 +180,27 @@ fun SettingsPage(
             onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Network)) },
         )
 
+        val isMobilePlatform = remember { getPlatform().isMobile }
+        val effectiveOfflineTransport = effectiveOfflineRoomTransport(
+            mode = state.offlineRoomTransportMode,
+            isMobile = isMobilePlatform,
+        )
+        val offlineRoomSummary = if (state.offlineRoomEnabled) {
+            val transportLabel = when (effectiveOfflineTransport) {
+                OfflineRoomTransportMode.WIFI -> "Wi-Fi"
+                OfflineRoomTransportMode.BLE -> "Bluetooth LE"
+            }
+            "${strings.settingsOfflineRoomSummaryEnabled} · $transportLabel"
+        } else {
+            strings.settingsOfflineRoomSummaryDisabled
+        }
+        SettingItemRow(
+            title = strings.settingsOfflineRoom,
+            description = offlineRoomSummary,
+            leadingIcon = YaIconId.Users,
+            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.OfflineRoom)) },
+        )
+
         if (remember { shouldShowDesktopSettings() }) {
             SettingItemRow(
                 title = strings.settingsAutostart,
@@ -244,7 +270,7 @@ fun SettingsDetailPage(
             SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
             SettingsSection.SidebarSections -> SidebarSectionsSettingsContent(state, store)
             SettingsSection.Network -> NetworkSettingsContent(state, store)
-            SettingsSection.OfflineRoom -> Unit
+            SettingsSection.OfflineRoom -> OfflineRoomSettingsContent(state, store)
         }
     }
 }
@@ -897,6 +923,320 @@ internal fun NetworkSettingsContent(
 }
 
 @Composable
+internal fun OfflineRoomSettingsContent(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+    val isMobilePlatform = remember { getPlatform().isMobile }
+    val syncState by store.syncRoomController.state.collectAsState()
+
+    SettingItemRow(
+        title = strings.offlineRoomEnableTitle,
+        description = strings.offlineRoomEnableDesc,
+        toggle = true,
+        checked = state.offlineRoomEnabled,
+        onClick = { store.setOfflineRoomEnabled(!state.offlineRoomEnabled) },
+    )
+
+    AnimatedVisibility(
+        visible = state.offlineRoomEnabled,
+        enter = expandVertically(tween(220)) + fadeIn(tween(220)),
+        exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(32.dp)) {
+            SettingSectionGroup(title = strings.offlineRoomTransportTitle) {
+                SettingChipRow(
+                    title = "",
+                    description = if (isMobilePlatform) {
+                        strings.offlineRoomTransportDesc
+                    } else {
+                        strings.offlineRoomTransportDesktopNote
+                    },
+                    options = if (isMobilePlatform) {
+                        listOf(strings.offlineRoomTransportWifi, strings.offlineRoomTransportBle)
+                    } else {
+                        listOf(strings.offlineRoomTransportWifi)
+                    },
+                    selectedIndex = if (isMobilePlatform && state.offlineRoomTransportMode == OfflineRoomTransportMode.BLE) {
+                        1
+                    } else {
+                        0
+                    },
+                    onSelect = { idx ->
+                        val mode = if (isMobilePlatform && idx == 1) {
+                            OfflineRoomTransportMode.BLE
+                        } else {
+                            OfflineRoomTransportMode.WIFI
+                        }
+                        store.setOfflineRoomTransportMode(mode)
+                    },
+                )
+            }
+
+            SettingSectionGroup(title = strings.offlineRoomPermissionsSectionTitle) {
+                Text(
+                    text = strings.offlineRoomPermissionsSectionDesc,
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+
+                val permissionModes = listOf(
+                    GuestPermissionMode.ASK to strings.offlineRoomPermModeAsk,
+                    GuestPermissionMode.ALLOW to strings.offlineRoomPermModeAllow,
+                    GuestPermissionMode.DENY to strings.offlineRoomPermModeDeny,
+                )
+                val permissionOptions = permissionModes.map { it.second }
+                val permissionRows = listOf(
+                    Triple(
+                        strings.offlineRoomPermPausePlay,
+                        state.offlineRoomGuestPermissions.pausePlay,
+                        store::setOfflineRoomPausePlayPermission,
+                    ),
+                    Triple(
+                        strings.offlineRoomPermSeek,
+                        state.offlineRoomGuestPermissions.seek,
+                        store::setOfflineRoomSeekPermission,
+                    ),
+                    Triple(
+                        strings.offlineRoomPermSkip,
+                        state.offlineRoomGuestPermissions.skip,
+                        store::setOfflineRoomSkipPermission,
+                    ),
+                    Triple(
+                        strings.offlineRoomPermQueue,
+                        state.offlineRoomGuestPermissions.queue,
+                        store::setOfflineRoomQueuePermission,
+                    ),
+                )
+
+                permissionRows.forEach { (label, currentMode, onSelectMode) ->
+                    val selectedIndex = permissionModes.indexOfFirst { it.first == currentMode }.coerceAtLeast(0)
+                    SettingChipRow(
+                        title = label,
+                        options = permissionOptions,
+                        selectedIndex = selectedIndex,
+                        onSelect = { idx ->
+                            permissionModes.getOrNull(idx)?.first?.let(onSelectMode)
+                        },
+                    )
+                }
+            }
+
+            SettingSectionGroup(title = strings.offlineRoomOpenRoomTitle) {
+                OfflineRoomBluetoothOffsetSlider(
+                    title = strings.offlineRoomBluetoothOffsetTitle,
+                    description = strings.offlineRoomBluetoothOffsetDesc,
+                    valueMs = state.offlineRoomBluetoothOffsetMs,
+                    lang = state.lang,
+                    onValueChange = store::setOfflineRoomBluetoothOffsetMs,
+                )
+
+                val roomDescription = if (syncState.isActive) {
+                    val roleLabel = if (syncState.role == SyncRole.HOST) {
+                        if (state.lang == "en") "Host" else "Хост"
+                    } else {
+                        if (state.lang == "en") "Guest" else "Гость"
+                    }
+                    val roomId = syncState.roomId?.takeIf { it.isNotBlank() }
+                    if (roomId != null) "$roleLabel · $roomId" else roleLabel
+                } else {
+                    strings.offlineRoomOpenRoomDesc
+                }
+
+                SettingItemRow(
+                    title = strings.offlineRoomOpenRoomTitle,
+                    description = roomDescription,
+                    leadingIcon = YaIconId.Users,
+                    onClick = { store.navigate(AppRoute.SyncRoom) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflineRoomBluetoothOffsetSlider(
+    title: String,
+    description: String,
+    valueMs: Long,
+    lang: String,
+    onValueChange: (Long) -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val density = LocalDensity.current
+    val thumbSizeDp = 16.dp
+    val thumbPx = with(density) { thumbSizeDp.toPx() }
+    val minValue = -300L
+    val maxValue = 300L
+    val stepMs = 10L
+    val clamped = valueMs.coerceIn(minValue, maxValue)
+    val fraction = (clamped - minValue).toFloat() / (maxValue - minValue).toFloat()
+    val currentValue by rememberUpdatedState(clamped)
+    val currentOnChange by rememberUpdatedState(onValueChange)
+    val msUnit = if (lang == "en") "ms" else "мс"
+    val resetLabel = if (lang == "en") "Reset" else "Сброс"
+
+    fun formatOffset(ms: Long): String = if (ms > 0L) "+$ms $msUnit" else "$ms $msUnit"
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = 16.sp,
+                    lineHeight = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (description.isNotEmpty()) {
+                    Text(
+                        text = description,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = formatOffset(clamped),
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (clamped != 0L) {
+                    Text(
+                        text = resetLabel,
+                        color = colors.controlsColorPrimaryDefaultEnabled,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable { currentOnChange(0L) }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val trackWidthPx = with(density) { maxWidth.toPx() }
+            val usablePx = (trackWidthPx - thumbPx).coerceAtLeast(1f)
+            val currentUsablePx by rememberUpdatedState(usablePx)
+
+            fun pickFromX(xPx: Float) {
+                val frac = ((xPx - thumbPx / 2f) / currentUsablePx).coerceIn(0f, 1f)
+                val raw = minValue + frac * (maxValue - minValue)
+                val stepped = ((raw / stepMs.toFloat()).roundToInt() * stepMs).coerceIn(minValue, maxValue)
+                if (stepped != currentValue) {
+                    currentOnChange(stepped)
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .pointerInput(minValue, maxValue) {
+                        detectTapGestures { offset -> pickFromX(offset.x) }
+                    }
+                    .pointerInput(minValue, maxValue) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset -> pickFromX(offset.x) },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                pickFromX(change.position.x)
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = thumbSizeDp / 2)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(colors.controlsColorPrimaryDefaultDisabled),
+                )
+                val fillDp = with(density) { (usablePx * fraction).toDp() }
+                val thumbX = (usablePx * fraction).roundToInt()
+                Box(
+                    modifier = Modifier
+                        .padding(start = thumbSizeDp / 2)
+                        .width(fillDp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(colors.controlsColorPrimaryDefaultEnabled),
+                )
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(thumbX, 0) }
+                        .size(thumbSizeDp)
+                        .clip(CircleShape)
+                        .background(colors.controlsColorPrimaryDefaultEnabled)
+                        .border(2.dp, Color.White, CircleShape),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "-300 $msUnit",
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = "0 $msUnit",
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = "+300 $msUnit",
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+@Composable
 private fun SettingsPageScaffold(
     title: String,
     showBack: Boolean,
@@ -987,6 +1327,7 @@ internal fun SettingItemRow(
     toggle: Boolean = false,
     checked: Boolean = false,
     enabled: Boolean = true,
+    leadingIcon: YaIconId? = null,
     onClick: () -> Unit,
 ) {
     val colors = YaWaveTheme.colors
@@ -1018,6 +1359,14 @@ internal fun SettingItemRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
+        if (leadingIcon != null) {
+            YaIcon(
+                icon = leadingIcon,
+                size = 20.dp,
+                tint = if (enabled && hovered && !toggle) colors.controlsColorPrimaryTextHovered else colors.controlsColorPrimaryTextEnabledVariant,
+            )
+            Spacer(Modifier.width(12.dp))
+        }
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -1071,13 +1420,15 @@ internal fun SettingChipRow(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (description.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = 16.sp,
-                    lineHeight = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                )
+                if (title.isNotEmpty()) {
+                    Text(
+                        text = title,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 16.sp,
+                        lineHeight = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
                 Text(
                     text = description,
                     color = colors.controlsColorPrimaryTextEnabled,

@@ -1046,6 +1046,86 @@ class SettingsPageRenderTest {
         api.close()
     }
 
+    @Test
+    fun offlineRoomSettingsDetailAndSyncRoomScreenRenderInEnabledAndDisabledStates() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+
+        val states = listOf(
+            AppUiState(
+                route = AppRoute.SettingsDetail(SettingsSection.OfflineRoom),
+                canBack = true,
+                darkTheme = true,
+                offlineRoomEnabled = false,
+            ) to (1024 to 768),
+            AppUiState(
+                route = AppRoute.SettingsDetail(SettingsSection.OfflineRoom),
+                canBack = true,
+                darkTheme = false,
+                offlineRoomEnabled = true,
+                offlineRoomTransportMode = com.yawave.app.sync.protocol.OfflineRoomTransportMode.WIFI,
+                offlineRoomGuestPermissions = com.yawave.app.sync.protocol.GuestPlaybackPermissions(
+                    pausePlay = com.yawave.app.sync.protocol.GuestPermissionMode.ALLOW,
+                    seek = com.yawave.app.sync.protocol.GuestPermissionMode.ASK,
+                    skip = com.yawave.app.sync.protocol.GuestPermissionMode.DENY,
+                    queue = com.yawave.app.sync.protocol.GuestPermissionMode.ASK,
+                ),
+                offlineRoomBluetoothOffsetMs = 40L,
+            ) to (390 to 844),
+        )
+
+        for ((uiState, dims) in states) {
+            val narrow = dims.first < 600
+            val scene = ImageComposeScene(width = dims.first, height = dims.second, density = Density(1f)) {
+                YaWaveTheme(dark = uiState.darkTheme) {
+                    CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                        SettingsDetailPage(
+                            section = SettingsSection.OfflineRoom,
+                            state = uiState,
+                            store = store,
+                            narrow = narrow,
+                        )
+                    }
+                }
+            }
+            try {
+                val img = scene.render()
+                assertEquals(dims.first, img.width)
+                assertEquals(dims.second, img.height)
+            } finally {
+                scene.close()
+            }
+        }
+
+        // Render SyncRoomScreen in disabled guard and enabled idle states
+        for (enabled in listOf(false, true)) {
+            store.setOfflineRoomEnabled(enabled)
+            val scene = ImageComposeScene(width = 1024, height = 768, density = Density(1f)) {
+                YaWaveTheme(dark = true) {
+                    CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                        com.yawave.app.sync.ui.SyncRoomScreen(
+                            store = store,
+                            onBack = {},
+                        )
+                    }
+                }
+            }
+            try {
+                val img = scene.render()
+                assertEquals(1024, img.width)
+                assertEquals(768, img.height)
+            } finally {
+                scene.close()
+            }
+        }
+
+        store.release()
+        scope.cancel()
+        api.close()
+    }
+
     private fun org.jetbrains.skia.Image.toBitmap(): org.jetbrains.skia.Bitmap {
         val bitmap = org.jetbrains.skia.Bitmap()
         bitmap.allocN32Pixels(width, height)

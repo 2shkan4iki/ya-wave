@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
@@ -50,22 +51,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yawave.app.getPlatform
 import com.yawave.app.sync.discovery.HotspotFallbackReason
 import com.yawave.app.sync.discovery.MdnsServiceInfo
 import com.yawave.app.sync.discovery.QrCodeEncoder
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
+import com.yawave.app.sync.protocol.OfflineRoomTransportMode
+import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.sync.transport.TransportKind
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaTextField
+import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.RegisterMobileTopBar
+import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -78,9 +85,16 @@ fun SyncRoomScreen(
 ) {
     val controller = store.syncRoomController
     val syncState by controller.state.collectAsState()
+    val uiState by store.state.collectAsState()
+    val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val isMobile = LocalIsMobileLayout.current
+    val isMobilePlatform = remember { getPlatform().isMobile }
+    val effectiveTransport = effectiveOfflineRoomTransport(
+        mode = uiState.offlineRoomTransportMode,
+        isMobile = isMobilePlatform,
+    )
     val topOverlay = if (isMobile) LocalMobileTopOverlayPadding.current else 0.dp
     val bottomOverlay = if (isMobile) LocalMobileBottomOverlayPadding.current else 0.dp
     val clipboard = LocalClipboardManager.current
@@ -88,12 +102,30 @@ fun SyncRoomScreen(
     if (isMobile) {
         RegisterMobileTopBar(
             enabled = true,
-            title = "Офлайн-комната",
+            title = strings.settingsOfflineRoom,
+            trailingAction = { iconTint, buttonBg ->
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(buttonBg)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable { store.navigate(AppRoute.SettingsDetail(SettingsSection.OfflineRoom)) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YaIcon(
+                        icon = YaIconId.Settings,
+                        size = 18.dp,
+                        tint = iconTint,
+                        contentDescription = strings.offlineRoomOpenSettingsButton,
+                    )
+                }
+            },
         )
     }
 
-    LaunchedEffect(syncState.isActive) {
-        if (!syncState.isActive) {
+    LaunchedEffect(syncState.isActive, uiState.offlineRoomEnabled) {
+        if (!syncState.isActive && uiState.offlineRoomEnabled) {
             controller.startNearbyDiscovery()
         } else {
             controller.stopNearbyDiscovery()
@@ -120,6 +152,9 @@ fun SyncRoomScreen(
     ) {
         if (!isMobile) {
             Row(
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -128,16 +163,24 @@ fun SyncRoomScreen(
                     onClick = onBack,
                     size = 34.dp,
                     iconSize = 16.dp,
-                    contentDescription = "Назад",
+                    contentDescription = strings.back,
                 )
                 Text(
-                    text = "Офлайн-комната",
+                    text = strings.settingsOfflineRoom,
                     fontFamily = typo.headlineFontFamily,
                     color = colors.controlsColorPrimaryTextEnabledVariant,
                     fontSize = typo.fontSizeHeadlineL,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                YaCircleButton(
+                    icon = YaIconId.Settings,
+                    onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.OfflineRoom)) },
+                    size = 34.dp,
+                    iconSize = 18.dp,
+                    contentDescription = strings.offlineRoomOpenSettingsButton,
                 )
             }
             Spacer(Modifier.height(24.dp))
@@ -175,8 +218,26 @@ fun SyncRoomScreen(
                     )
                 }
 
+                !uiState.offlineRoomEnabled && !syncState.isActive -> {
+                    OfflineRoomDisabledCard(
+                        hint = strings.offlineRoomDisabledHint,
+                        description = strings.settingsOfflineRoomDesc,
+                        buttonLabel = strings.offlineRoomOpenSettingsButton,
+                        onOpenSettings = {
+                            store.navigate(AppRoute.SettingsDetail(SettingsSection.OfflineRoom))
+                        },
+                    )
+                }
+
                 syncState.isActive -> {
-                    ActiveStatusCard(state = syncState)
+                    ActiveStatusCard(
+                        state = syncState,
+                        hostProximityHint = if (syncState.role == SyncRole.HOST && isMobilePlatform) {
+                            strings.offlineRoomProximityHostHint
+                        } else {
+                            null
+                        },
+                    )
 
                     if (syncState.role == SyncRole.HOST && syncState.inviteUri != null) {
                         HostQrInviteCard(
@@ -188,7 +249,7 @@ fun SyncRoomScreen(
 
                     TelemetryCalibrationCard(
                         state = syncState,
-                        onBluetoothOffsetChange = controller::setBluetoothLatencyOffsetMs,
+                        onBluetoothOffsetChange = store::setOfflineRoomBluetoothOffsetMs,
                     )
 
                     YaPillButton(
@@ -202,8 +263,10 @@ fun SyncRoomScreen(
 
                 else -> {
                     IdleHostCard(
+                        effectiveTransport = effectiveTransport,
                         canStartHotspot = syncState.canStartHotspot,
-                        canUseBle = syncState.canUseBle,
+                        canUseBle = syncState.canUseBle && isMobilePlatform,
+                        settingsActionLabel = strings.offlineRoomOpenSettingsButton,
                         onStartLan = {
                             controller.startHostRoom(preferBleOnly = false, preferHotspot = false)
                         },
@@ -212,6 +275,9 @@ fun SyncRoomScreen(
                         },
                         onStartBle = {
                             controller.startHostRoom(preferBleOnly = true, preferHotspot = false)
+                        },
+                        onOpenSettings = {
+                            store.navigate(AppRoute.SettingsDetail(SettingsSection.OfflineRoom))
                         },
                     )
 
@@ -293,14 +359,47 @@ private fun SyncBannerCard(
     }
 }
 
+@Composable
+private fun OfflineRoomDisabledCard(
+    hint: String,
+    description: String,
+    buttonLabel: String,
+    onOpenSettings: () -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    SyncCardContainer {
+        Text(
+            text = hint,
+            color = colors.controlsColorPrimaryTextEnabledVariant,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = description,
+            color = colors.controlsColorPrimaryTextEnabled,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
+        YaPillButton(
+            text = buttonLabel,
+            icon = YaIconId.Settings,
+            primary = true,
+            onClick = onOpenSettings,
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun IdleHostCard(
+    effectiveTransport: OfflineRoomTransportMode,
     canStartHotspot: Boolean,
     canUseBle: Boolean,
+    settingsActionLabel: String,
     onStartLan: () -> Unit,
     onStartHotspot: () -> Unit,
     onStartBle: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val colors = YaWaveTheme.colors
     SyncCardContainer {
@@ -320,25 +419,33 @@ private fun IdleHostCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            YaPillButton(
-                text = "Локальный Wi-Fi / LAN",
-                icon = YaIconId.Vibe,
-                primary = true,
-                onClick = onStartLan,
-            )
-            if (canStartHotspot) {
+            if (effectiveTransport == OfflineRoomTransportMode.BLE && canUseBle) {
                 YaPillButton(
-                    text = "Точка доступа (Hotspot)",
+                    text = "Bluetooth LE",
                     icon = YaIconId.Users,
-                    onClick = onStartHotspot,
-                )
-            }
-            if (canUseBle) {
-                YaPillButton(
-                    text = "Только BLE",
+                    primary = true,
                     onClick = onStartBle,
                 )
+            } else {
+                YaPillButton(
+                    text = "Локальный Wi-Fi / LAN",
+                    icon = YaIconId.Vibe,
+                    primary = true,
+                    onClick = onStartLan,
+                )
+                if (canStartHotspot) {
+                    YaPillButton(
+                        text = "Точка доступа (Hotspot)",
+                        icon = YaIconId.Users,
+                        onClick = onStartHotspot,
+                    )
+                }
             }
+            YaPillButton(
+                text = settingsActionLabel,
+                icon = YaIconId.Settings,
+                onClick = onOpenSettings,
+            )
         }
     }
 }
@@ -615,7 +722,10 @@ private fun ManualWifiFallbackCard(
 }
 
 @Composable
-private fun ActiveStatusCard(state: SyncRoomUiState) {
+private fun ActiveStatusCard(
+    state: SyncRoomUiState,
+    hostProximityHint: String? = null,
+) {
     val colors = YaWaveTheme.colors
     SyncCardContainer {
         Row(
@@ -645,6 +755,14 @@ private fun ActiveStatusCard(state: SyncRoomUiState) {
         }
         state.currentTrackTitle?.let { title ->
             StatusMetricRow("Текущий трек", title)
+        }
+        if (!hostProximityHint.isNullOrBlank()) {
+            Text(
+                text = hostProximityHint,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+            )
         }
     }
 }
