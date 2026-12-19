@@ -1,5 +1,6 @@
 package com.yawave.app.sync.engine
 
+import androidx.compose.runtime.Immutable
 import com.yawave.app.sync.clock.ClockSyncSnapshot
 import com.yawave.app.sync.protocol.RoomNegotiatedCompatibility
 import com.yawave.app.sync.protocol.TrackReadySource
@@ -51,6 +52,7 @@ data class SyncTrackMetadata(
     val bpm: Float? = null,
     val introSkipMs: Long? = null,
     val outroCrossfadeMs: Long? = null,
+    val coverColorRgb: Int? = null,
 )
 
 @Serializable
@@ -59,6 +61,17 @@ data class RoomQueueState(
     val upcomingTracks: List<SyncTrackMetadata> = emptyList(),
     val transitionMode: SyncTransitionMode = SyncTransitionMode.NONE,
     val crossfadeDurationMs: Long = 0L,
+    val transitionStartSec: Float? = null,
+    val isWaveQueue: Boolean = false,
+)
+
+@Immutable
+data class SyncGuestTransitionEvent(
+    val eventId: Long,
+    val fromTrackId: String?,
+    val toTrackId: String,
+    val durationMs: Long,
+    val isDjMode: Boolean,
 )
 
 data class ResolvedSyncTrack(
@@ -88,6 +101,7 @@ data class RoomSyncState(
     val lastCorrectionAction: DriftCorrectionAction = DriftCorrectionAction.None,
     val bluetoothLatencyOffsetMs: Long = 0L,
     val isTransitionActive: Boolean = false,
+    val activeTransitionEvent: SyncGuestTransitionEvent? = null,
     val preloadedNextTrackId: String? = null,
     val nextTrackReadyPeers: Set<String> = emptySet(),
     val compatibility: RoomNegotiatedCompatibility = RoomNegotiatedCompatibility(),

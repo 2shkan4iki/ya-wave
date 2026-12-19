@@ -271,6 +271,9 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
     @Volatile
     private var syncPreservePitch: Boolean = true
 
+    @Volatile
+    private var pitchCorrectionApplied: Boolean = false
+
     private data class PosSnapshot(val positionSec: Double, val nanoTime: Long)
 
     @Volatile
@@ -376,7 +379,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             applyGainLocked()
             applyEqLocked()
             sendCommand("set_property", "start", "none")
-            sendCommand("set_property", "audio-pitch-correction", syncPreservePitch)
+            applyPitchCorrectionForCurrentRateLocked()
             sendCommand("set_property", "speed", syncPlaybackRate.toDouble())
             sendCommand("set_property", "replaygain", if (normalizeVolume) "track" else "no")
             // Keep paused while expecting FLAC until the actual codec is verified
@@ -596,9 +599,11 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     lastPreservePitch = initPair.incoming.preservePitch
                     lastRate = initPair.incoming.playbackRate.coerceIn(0.2f, 1.5f)
                     sendCommand("set_property", "audio-pitch-correction", lastPreservePitch)
+                    pitchCorrectionApplied = lastPreservePitch
                     sendCommand("set_property", "speed", lastRate.toDouble())
                 } else {
                     sendCommand("set_property", "audio-pitch-correction", true)
+                    pitchCorrectionApplied = true
                     sendCommand("set_property", "speed", 1.0)
                 }
                 if (cleanStartSec > 0.05f) {
@@ -704,6 +709,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                                 }
                                 if (sendSpeedNow) {
                                     sendCommand("set_property", "audio-pitch-correction", preservePitchToSend)
+                                    pitchCorrectionApplied = preservePitchToSend
                                     sendCommand("set_property", "speed", speedToSend.toDouble())
                                 }
                             }
@@ -719,7 +725,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                                 applyGainLocked()
                                 applyEqLocked(djFilterSession = null)
                                 sendCommand("set_property", "start", "none")
-                                sendCommand("set_property", "audio-pitch-correction", syncPreservePitch)
+                                applyPitchCorrectionForCurrentRateLocked()
                                 sendCommand("set_property", "speed", syncPlaybackRate.toDouble())
                             }
                         }
@@ -754,6 +760,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 }
                 sendCommand("set_property", "speed", 1.0)
                 sendCommand("set_property", "audio-pitch-correction", true)
+                pitchCorrectionApplied = true
                 sendCommand("set_property", "replaygain", if (normalizeVolume) "track" else "no")
                 sendCommand("set_property", "pause", if (expectFlac || !desiredPlaying) true else false)
                 sendCommand("playlist-clear")
@@ -820,7 +827,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                                 applyGainLocked()
                                 applyEqLocked(djFilterSession = null)
                                 sendCommand("set_property", "start", "none")
-                                sendCommand("set_property", "audio-pitch-correction", syncPreservePitch)
+                                applyPitchCorrectionForCurrentRateLocked()
                                 sendCommand("set_property", "speed", syncPlaybackRate.toDouble())
                             }
                         }
@@ -1190,9 +1197,16 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         desiredPlaying = true
         fadeInPaused = false
         if (_state.value.status == PlaybackStatus.Ended) {
-            posSnapshot = PosSnapshot(0.0, System.nanoTime())
+            posSnapshot = PosSnapshot(
+                0.0,
+                if (!mpvPaused && !pausedForCache && !awaitingFileLoaded) System.nanoTime() else 0L,
+            )
         } else if (posSnapshot.nanoTime == 0L) {
-            posSnapshot = PosSnapshot(_state.value.positionSec.toDouble(), System.nanoTime())
+            val baseSec = if (posSnapshot.positionSec > 0.0) posSnapshot.positionSec else _state.value.positionSec.toDouble()
+            posSnapshot = PosSnapshot(
+                baseSec,
+                if (!mpvPaused && !pausedForCache && !awaitingFileLoaded) System.nanoTime() else 0L,
+            )
         }
         if (_state.value.status != PlaybackStatus.Ended) {
             pauseOutgoingCrossfade(paused = false)
@@ -1230,7 +1244,15 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         if (released.get()) return
         desiredPlaying = false
         fadeInPaused = true
-        posSnapshot = PosSnapshot(exactPositionMs() / 1000.0, 0L)
+        val frozenSec = exactPositionMs() / 1000.0
+        posSnapshot = PosSnapshot(frozenSec, 0L)
+        _state.update { cur ->
+            if (cur.status == PlaybackStatus.Playing || cur.status == PlaybackStatus.Loading) {
+                cur.copy(positionSec = frozenSec.toFloat())
+            } else {
+                cur
+            }
+        }
         pauseOutgoingCrossfade(paused = true)
         if (syncTransitionActive) {
             synchronized(syncDeckBLock) { syncDeckB }?.let { session ->
@@ -1283,7 +1305,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 sendCommand("playlist-clear")
                 sendCommand("set_property", "start", "none")
                 sendCommand("set_property", "speed", 1.0)
-                sendCommand("set_property", "audio-pitch-correction", true)
+                applyPitchCorrectionForCurrentRateLocked()
                 if (activeDjFilterSession != null) {
                     applyEqLocked()
                 }
@@ -1295,7 +1317,10 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         if (released.get()) return
         val clamped = positionSec.coerceAtLeast(0f)
         lastSeekAtMs = System.currentTimeMillis()
-        posSnapshot = PosSnapshot(clamped.toDouble(), if (desiredPlaying && !mpvPaused) System.nanoTime() else 0L)
+        posSnapshot = PosSnapshot(
+            clamped.toDouble(),
+            if (desiredPlaying && !mpvPaused && !pausedForCache && !awaitingFileLoaded) System.nanoTime() else 0L,
+        )
         beatResetPending.set(true)
         beatTimeline.reset()
         BassMeterBus.reset()
@@ -1317,9 +1342,9 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     applyEqLocked()
                 }
             }
-            sendCommand("set_property", "audio-pitch-correction", syncPreservePitch)
+            applyPitchCorrectionForCurrentRateLocked()
             sendCommand("set_property", "speed", syncPlaybackRate.toDouble())
-            sendCommand("seek", clamped.toDouble(), "absolute")
+            sendCommand("seek", clamped.toDouble(), "absolute+exact")
         }
     }
 
@@ -1400,8 +1425,16 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         if (fadeInThread != null) return
         commandExecutor.execute {
             if (released.get() || writer == null || fadeInThread != null) return@execute
-            sendCommand("set_property", "audio-pitch-correction", syncPreservePitch)
+            applyPitchCorrectionForCurrentRateLocked()
             sendCommand("set_property", "speed", syncPlaybackRate.toDouble())
+        }
+    }
+
+    private fun applyPitchCorrectionForCurrentRateLocked() {
+        val wantPitchCorrection = abs(syncPlaybackRate - 1f) >= 0.001f && syncPreservePitch
+        if (wantPitchCorrection != pitchCorrectionApplied) {
+            sendCommand("set_property", "audio-pitch-correction", wantPitchCorrection)
+            pitchCorrectionApplied = wantPitchCorrection
         }
     }
 
@@ -1857,6 +1890,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 lastSyncAPreservePitch = outgoing.preservePitch
                 lastSyncASpeedUpdateMs = nowMs
                 sendCommand("set_property", "audio-pitch-correction", outgoing.preservePitch)
+                pitchCorrectionApplied = outgoing.preservePitch
                 sendCommand("set_property", "speed", targetRate.toDouble())
             }
         }
@@ -1969,7 +2003,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 playbackInstanceId = myLoadSeq,
             )
             sendCommand("set_property", "start", "none")
-            sendCommand("set_property", "audio-pitch-correction", true)
+            sendCommand("set_property", "audio-pitch-correction", false)
+            pitchCorrectionApplied = false
             sendCommand("set_property", "speed", 1.0)
             applyEqLocked(djFilterSession = null)
             applyGainLocked()
@@ -2003,7 +2038,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         commandExecutor.execute {
             if (released.get() || writer == null) return@execute
             applyEqLocked(djFilterSession = null)
-            sendCommand("set_property", "audio-pitch-correction", true)
+            sendCommand("set_property", "audio-pitch-correction", false)
+            pitchCorrectionApplied = false
             sendCommand("set_property", "speed", 1.0)
             applyGainLocked()
         }
@@ -2489,6 +2525,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
     private fun destroyProcess() {
         ipcSessionId.incrementAndGet()
         currentProcessSessionId = 0L
+        pitchCorrectionApplied = false
         runCatching { writer?.close() }
         writer = null
         runCatching { channel?.close() }

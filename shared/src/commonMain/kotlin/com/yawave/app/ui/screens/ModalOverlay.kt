@@ -382,6 +382,10 @@ fun ModalOverlay(
                 }
 
                 ActiveModal.WaveTune -> {
+                    LaunchedEffect(state.isSyncRoomGuest) {
+                        if (state.isSyncRoomGuest) store.closeModal()
+                    }
+                    val waveTuneEnabled = !state.isSyncRoomGuest
                     Column(
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -415,8 +419,8 @@ fun ModalOverlay(
                                                         if (active) colors.controlsColorPrimaryDefaultEnabled
                                                         else colors.controlsColorSecondaryDefaultEnabled,
                                                     )
-                                                    .pointerHoverIcon(PointerIcon.Hand)
-                                                    .clickable { store.toggleWaveSetting(opt.seed) }
+                                                    .then(if (waveTuneEnabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                                                    .clickable(enabled = waveTuneEnabled) { store.toggleWaveSetting(opt.seed) }
                                                     .padding(horizontal = 14.dp, vertical = 8.dp),
                                             ) {
                                                 Text(
@@ -435,12 +439,23 @@ fun ModalOverlay(
                             YaPillButton(
                                 text = strings.apply,
                                 primary = true,
+                                enabled = waveTuneEnabled,
                                 onClick = {
-                                    store.closeModal()
-                                    store.playWave()
+                                    if (waveTuneEnabled) {
+                                        store.closeModal()
+                                        store.playWave()
+                                    }
                                 },
                             )
-                            YaPillButton(text = strings.reset, onClick = store::clearWaveSettings)
+                            YaPillButton(
+                                text = strings.reset,
+                                enabled = waveTuneEnabled,
+                                onClick = {
+                                    if (waveTuneEnabled) {
+                                        store.clearWaveSettings()
+                                    }
+                                },
+                            )
                         }
                     }
                 }

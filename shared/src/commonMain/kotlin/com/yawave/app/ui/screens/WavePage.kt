@@ -495,6 +495,8 @@ fun WavePage(
     val typo = YaWaveTheme.typography
     val wave = state.wave
     val offlineWave = state.offlineMode || wave.playbackMode == WavePlaybackMode.Offline
+    val isGuestInRoom = state.isSyncRoomGuest
+    val waveCustomizeBlocked = offlineWave || isGuestInRoom
     val selected = wave.selectedItem
     val currentTrack = state.player.currentTrack
     val isPlayingWave = state.player.isPlaying && currentTrack != null
@@ -505,7 +507,7 @@ fun WavePage(
     val hasNonWaveSource = !state.player.isWaveQueue &&
         currentTrack != null &&
         state.player.sourceTitle.isNotBlank()
-    val showContextPill = canPinWave || hasNonWaveSource
+    val showContextPill = (canPinWave || hasNonWaveSource) && !isGuestInRoom
     val isWavePinned = canPinWave && state.isTargetPinned("station:$activeStation")
     val sourceLabel = resolveWaveSourceLabel(
         canPinWave = canPinWave,
@@ -536,8 +538,8 @@ fun WavePage(
         topHeaderLabel = topHeaderLabel,
     )
     var tuneOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(offlineWave) {
-        if (offlineWave) tuneOpen = false
+    LaunchedEffect(waveCustomizeBlocked) {
+        if (waveCustomizeBlocked) tuneOpen = false
     }
     var volumeOpen by remember { mutableStateOf(false) }
     var volumeIconHovered by remember { mutableStateOf(false) }
@@ -592,14 +594,16 @@ fun WavePage(
         (state.waveTrackCover && resolvedCoverUrl != null)
     val stagePalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = hasMediaBackdrop)
     val wheelPalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = false)
-    val onResetWaveContext = remember(store, strings.myWave) {
+    val onResetWaveContext = remember(store, strings.myWave, isGuestInRoom) {
         {
-            store.playWave(
-                seedOverride = listOf(com.yawave.app.network.model.WAVE),
-                titleOverride = strings.myWave,
-                headerOverride = strings.myWave,
-                resetSettings = true,
-            )
+            if (!isGuestInRoom) {
+                store.playWave(
+                    seedOverride = listOf(com.yawave.app.network.model.WAVE),
+                    titleOverride = strings.myWave,
+                    headerOverride = strings.myWave,
+                    resetSettings = true,
+                )
+            }
         }
     }
 
@@ -1165,17 +1169,24 @@ fun WavePage(
                         Box {
                             WaveTunePill(
                                 badgeCount = wave.selectedSettings.size,
-                                enabled = !offlineWave,
+                                enabled = !waveCustomizeBlocked,
+                                disabledDescription = if (offlineWave) {
+                                    strings.offlineWaveTuningUnavailable
+                                } else {
+                                    strings.guestPlaybackControlledByHost
+                                },
                                 palette = stagePalette,
                                 onClick = {
-                                    tuneOpen = !tuneOpen
-                                    if (tuneOpen && wave.settingGroups.isEmpty()) {
-                                        store.loadWaveSettings()
+                                    if (!waveCustomizeBlocked) {
+                                        tuneOpen = !tuneOpen
+                                        if (tuneOpen && wave.settingGroups.isEmpty()) {
+                                            store.loadWaveSettings()
+                                        }
                                     }
                                 },
                             )
                             WaveTuneDropdown(
-                                expanded = tuneOpen && !offlineWave,
+                                expanded = tuneOpen && !waveCustomizeBlocked,
                                 onDismiss = { tuneOpen = false },
                                 settingGroups = wave.settingGroups,
                                 selectedSettings = wave.selectedSettings,
@@ -1214,25 +1225,30 @@ fun WavePage(
                             selectedIndex = wave.selectedWheelIndex,
                             activeBurstIndex = activeBurst?.itemIndex,
                             burstProgress = activeBurstProgress,
+                            enabled = !isGuestInRoom,
                             palette = stagePalette,
                             onSelect = { idx, item, originXFraction, originYInWheelPx ->
-                                val burstColor = item.color?.let { Color(it.r, it.g, it.b) }
-                                    ?: colors.controlsColorPrimaryDefaultEnabled
-                                nextBurstId += 1
-                                activeBurst = MobileWaveApplyBurst(
-                                    id = nextBurstId,
-                                    itemIndex = idx,
-                                    color = burstColor,
-                                    originXFraction = originXFraction,
-                                    originYInWheelPx = originYInWheelPx,
-                                )
-                                val isDefaultWave = item.isDefaultWave()
-                                store.selectWheelItem(idx)
-                                store.playWave(
-                                    seedOverride = if (isDefaultWave) listOf(com.yawave.app.network.model.WAVE) else item.seeds,
-                                    titleOverride = item.name,
-                                    resetSettings = isDefaultWave,
-                                )
+                                if (isGuestInRoom) {
+                                    store.selectWheelItem(idx)
+                                } else {
+                                    val burstColor = item.color?.let { Color(it.r, it.g, it.b) }
+                                        ?: colors.controlsColorPrimaryDefaultEnabled
+                                    nextBurstId += 1
+                                    activeBurst = MobileWaveApplyBurst(
+                                        id = nextBurstId,
+                                        itemIndex = idx,
+                                        color = burstColor,
+                                        originXFraction = originXFraction,
+                                        originYInWheelPx = originYInWheelPx,
+                                    )
+                                    val isDefaultWave = item.isDefaultWave()
+                                    store.selectWheelItem(idx)
+                                    store.playWave(
+                                        seedOverride = if (isDefaultWave) listOf(com.yawave.app.network.model.WAVE) else item.seeds,
+                                        titleOverride = item.name,
+                                        resetSettings = isDefaultWave,
+                                    )
+                                }
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1300,15 +1316,20 @@ fun WavePage(
                     WaveArcWheel(
                         items = wave.wheel,
                         selectedIndex = wave.selectedWheelIndex,
+                        enabled = !isGuestInRoom,
                         palette = wheelPalette,
                         onSelect = { idx, item ->
-                            val isDefaultWave = item.isDefaultWave()
-                            store.selectWheelItem(idx)
-                            store.playWave(
-                                seedOverride = if (isDefaultWave) listOf(com.yawave.app.network.model.WAVE) else item.seeds,
-                                titleOverride = item.name,
-                                resetSettings = isDefaultWave,
-                            )
+                            if (isGuestInRoom) {
+                                store.selectWheelItem(idx)
+                            } else {
+                                val isDefaultWave = item.isDefaultWave()
+                                store.selectWheelItem(idx)
+                                store.playWave(
+                                    seedOverride = if (isDefaultWave) listOf(com.yawave.app.network.model.WAVE) else item.seeds,
+                                    titleOverride = item.name,
+                                    resetSettings = isDefaultWave,
+                                )
+                            }
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -1350,7 +1371,7 @@ fun WavePage(
                     )
                 } else {
                     Text(
-                        text = strings.myWave,
+                        text = if (canPinWave || hasNonWaveSource) topHeaderLabel else strings.myWave,
                         fontFamily = typo.headlineFontFamily,
                         color = stagePalette.titleColor.copy(alpha = 0.85f),
                         fontSize = typo.fontSizeHeadlineXs,
@@ -1671,17 +1692,24 @@ fun WavePage(
                 ) {
                     WaveTunePill(
                         badgeCount = wave.selectedSettings.size,
-                        enabled = !offlineWave,
+                        enabled = !waveCustomizeBlocked,
+                        disabledDescription = if (offlineWave) {
+                            strings.offlineWaveTuningUnavailable
+                        } else {
+                            strings.guestPlaybackControlledByHost
+                        },
                         palette = stagePalette,
                         onClick = {
-                            tuneOpen = !tuneOpen
-                            if (tuneOpen && wave.settingGroups.isEmpty()) {
-                                store.loadWaveSettings()
+                            if (!waveCustomizeBlocked) {
+                                tuneOpen = !tuneOpen
+                                if (tuneOpen && wave.settingGroups.isEmpty()) {
+                                    store.loadWaveSettings()
+                                }
                             }
                         },
                     )
                     WaveTuneDropdown(
-                        expanded = tuneOpen && !offlineWave,
+                        expanded = tuneOpen && !waveCustomizeBlocked,
                         onDismiss = { tuneOpen = false },
                         settingGroups = wave.settingGroups,
                         selectedSettings = wave.selectedSettings,
@@ -1788,6 +1816,7 @@ private fun WaveArcWheel(
     selectedIndex: Int,
     onSelect: (Int, WheelItem) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
 ) {
     val typo = YaWaveTheme.typography
@@ -1820,56 +1849,63 @@ private fun WaveArcWheel(
 
     BoxWithConstraints(
         modifier = modifier
-            .pointerInput(items.size) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        if (event.type == PointerEventType.Scroll) {
-                            val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-                            if (dy != 0f) {
-                                event.changes.forEach { it.consume() }
-                                val step = dy * 0.45f
-                                val currentVal = scrollAnim.value
-                                val currentVel = scrollAnim.velocity
-                                // If previous animation finished or was idle, start from current settled position
-                                if (scrollAnimJob?.isActive != true) {
-                                    targetOffset = currentVal
-                                }
-                                targetOffset += step
-                                val dest = targetOffset
-                                val spec = wheelRetargetSpec(
-                                    remainingDeltaSlides = dest - currentVal,
-                                    currentVelocitySlidesPerSec = currentVel,
-                                    slideHeightPx = currentSlideHPx,
-                                )
-                                scrollAnimJob?.cancel()
-                                scrollAnimJob = coroutineScope.launch {
-                                    scrollAnim.animateTo(
-                                        targetValue = dest,
-                                        animationSpec = tween(durationMillis = spec.durationMs, easing = spec.easing),
-                                    )
+            .then(
+                if (enabled) {
+                    Modifier
+                        .pointerInput(items.size) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.type == PointerEventType.Scroll) {
+                                        val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                                        if (dy != 0f) {
+                                            event.changes.forEach { it.consume() }
+                                            val step = dy * 0.45f
+                                            val currentVal = scrollAnim.value
+                                            val currentVel = scrollAnim.velocity
+                                            // If previous animation finished or was idle, start from current settled position
+                                            if (scrollAnimJob?.isActive != true) {
+                                                targetOffset = currentVal
+                                            }
+                                            targetOffset += step
+                                            val dest = targetOffset
+                                            val spec = wheelRetargetSpec(
+                                                remainingDeltaSlides = dest - currentVal,
+                                                currentVelocitySlidesPerSec = currentVel,
+                                                slideHeightPx = currentSlideHPx,
+                                            )
+                                            scrollAnimJob?.cancel()
+                                            scrollAnimJob = coroutineScope.launch {
+                                                scrollAnim.animateTo(
+                                                    targetValue = dest,
+                                                    animationSpec = tween(durationMillis = spec.durationMs, easing = spec.easing),
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                }
-            }
-            .pointerInput(items.size) {
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        scrollAnimJob?.cancel()
-                        targetOffset = scrollAnim.value
-                    },
-                ) { change, dragAmount ->
-                    change.consume()
-                    scrollAnimJob?.cancel()
-                    val next = targetOffset - dragAmount / currentSlideHPx.coerceAtLeast(48f)
-                    targetOffset = next
-                    coroutineScope.launch {
-                        scrollAnim.snapTo(next)
-                    }
-                }
-            },
+                        .pointerInput(items.size) {
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    scrollAnimJob?.cancel()
+                                    targetOffset = scrollAnim.value
+                                },
+                            ) { change, dragAmount ->
+                                change.consume()
+                                scrollAnimJob?.cancel()
+                                val next = targetOffset - dragAmount / currentSlideHPx.coerceAtLeast(48f)
+                                targetOffset = next
+                                coroutineScope.launch {
+                                    scrollAnim.snapTo(next)
+                                }
+                            }
+                        }
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         val n = items.size
         if (n == 0) return@BoxWithConstraints
@@ -1918,7 +1954,7 @@ private fun WaveArcWheel(
                 val hovered by rowInteraction.collectIsHoveredAsState()
                 val iconInteraction = remember { MutableInteractionSource() }
                 val iconHovered by iconInteraction.collectIsHoveredAsState()
-                val showPlay = !item.controlAccent && (hovered || iconHovered) && abs(p) < 2.5f
+                val showPlay = enabled && !item.controlAccent && (hovered || iconHovered) && abs(p) < 2.5f
 
                 val playAlpha by animateFloatAsState(
                     targetValue = if (showPlay) 1f else 0f,
@@ -1940,7 +1976,9 @@ private fun WaveArcWheel(
                         .alpha(itemAlpha)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable(interactionSource = rowInteraction, indication = null) {
-                            if (abs(p) >= 2.2f) {
+                            if (!enabled) {
+                                onSelect(idx, item)
+                            } else if (abs(p) >= 2.2f) {
                                 val dest = ordinal.toFloat()
                                 targetOffset = dest
                                 scrollAnimJob?.cancel()
@@ -3121,6 +3159,7 @@ private fun WaveTunePill(
     onClick: () -> Unit,
     palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
     enabled: Boolean = true,
+    disabledDescription: String? = null,
 ) {
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
@@ -3139,7 +3178,11 @@ private fun WaveTunePill(
             .clip(RoundedCornerShape(19.dp))
             .background(bg)
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-            .semantics { if (!enabled) stateDescription = strings.offlineWaveTuningUnavailable }
+            .semantics {
+                if (!enabled && !disabledDescription.isNullOrBlank()) {
+                    stateDescription = disabledDescription
+                }
+            }
             .clickable(enabled = enabled, role = Role.Button, interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -3249,6 +3292,7 @@ private fun MobileHorizontalWaveArcWheel(
     burstProgress: Float = 0f,
     onSelect: (Int, WheelItem, Float, Float) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
 ) {
     val typo = YaWaveTheme.typography
@@ -3282,52 +3326,58 @@ private fun MobileHorizontalWaveArcWheel(
 
     BoxWithConstraints(
         modifier = modifier
-            .pointerInput(items.size) {
-                val velocityTracker = VelocityTracker()
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        velocityTracker.resetTracking()
-                        scrollAnimJob?.cancel()
-                        targetOffset = scrollAnim.value
-                    },
-                    onDragEnd = {
-                        val velocityX = velocityTracker.calculateVelocity().x
-                        val snapped = mobileWaveSnapTarget(
-                            currentOffset = targetOffset,
-                            velocityXPxPerSec = velocityX,
-                            slideWPx = currentSlideWPx,
-                        )
-                        targetOffset = snapped
-                        scrollAnimJob?.cancel()
-                        scrollAnimJob = coroutineScope.launch {
-                            scrollAnim.animateTo(
-                                targetValue = snapped,
-                                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                            )
+            .then(
+                if (enabled) {
+                    Modifier.pointerInput(items.size) {
+                        val velocityTracker = VelocityTracker()
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                velocityTracker.resetTracking()
+                                scrollAnimJob?.cancel()
+                                targetOffset = scrollAnim.value
+                            },
+                            onDragEnd = {
+                                val velocityX = velocityTracker.calculateVelocity().x
+                                val snapped = mobileWaveSnapTarget(
+                                    currentOffset = targetOffset,
+                                    velocityXPxPerSec = velocityX,
+                                    slideWPx = currentSlideWPx,
+                                )
+                                targetOffset = snapped
+                                scrollAnimJob?.cancel()
+                                scrollAnimJob = coroutineScope.launch {
+                                    scrollAnim.animateTo(
+                                        targetValue = snapped,
+                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                    )
+                                }
+                            },
+                            onDragCancel = {
+                                val snapped = round(targetOffset)
+                                targetOffset = snapped
+                                scrollAnimJob?.cancel()
+                                scrollAnimJob = coroutineScope.launch {
+                                    scrollAnim.animateTo(
+                                        targetValue = snapped,
+                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                    )
+                                }
+                            },
+                        ) { change, dragAmount ->
+                            change.consume()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            scrollAnimJob?.cancel()
+                            val next = targetOffset - dragAmount / currentSlideWPx.coerceAtLeast(48f)
+                            targetOffset = next
+                            coroutineScope.launch {
+                                scrollAnim.snapTo(next)
+                            }
                         }
-                    },
-                    onDragCancel = {
-                        val snapped = round(targetOffset)
-                        targetOffset = snapped
-                        scrollAnimJob?.cancel()
-                        scrollAnimJob = coroutineScope.launch {
-                            scrollAnim.animateTo(
-                                targetValue = snapped,
-                                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                            )
-                        }
-                    },
-                ) { change, dragAmount ->
-                    change.consume()
-                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                    scrollAnimJob?.cancel()
-                    val next = targetOffset - dragAmount / currentSlideWPx.coerceAtLeast(48f)
-                    targetOffset = next
-                    coroutineScope.launch {
-                        scrollAnim.snapTo(next)
                     }
-                }
-            },
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         val n = items.size
         if (n == 0) return@BoxWithConstraints
@@ -3386,14 +3436,16 @@ private fun MobileHorizontalWaveArcWheel(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) {
-                            val dest = ordinal.toFloat()
-                            targetOffset = dest
-                            scrollAnimJob?.cancel()
-                            scrollAnimJob = coroutineScope.launch {
-                                scrollAnim.animateTo(
-                                    targetValue = dest,
-                                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                                )
+                            if (enabled) {
+                                val dest = ordinal.toFloat()
+                                targetOffset = dest
+                                scrollAnimJob?.cancel()
+                                scrollAnimJob = coroutineScope.launch {
+                                    scrollAnim.animateTo(
+                                        targetValue = dest,
+                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                    )
+                                }
                             }
                             val originXFraction = (xcPx / areaWPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                             onSelect(idx, item, originXFraction, orbCenterYInWheelPx)

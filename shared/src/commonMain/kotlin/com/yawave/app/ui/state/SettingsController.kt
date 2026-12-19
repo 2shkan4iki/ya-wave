@@ -678,6 +678,7 @@ internal class SettingsController(
 
     fun openModal(modal: ActiveModal) {
         if (modal is ActiveModal.EditPlaylist && modal.playlist.kind == "3") return
+        if (modal is ActiveModal.WaveTune && store.guardGuestPlaybackControl()) return
         store._state.update { it.copy(activeModal = modal, capturingHotkey = null) }
         if (modal is ActiveModal.TrackAbout) {
             store.loadTrackAbout(modal.track)

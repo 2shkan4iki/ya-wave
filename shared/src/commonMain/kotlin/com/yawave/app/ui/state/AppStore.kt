@@ -105,6 +105,7 @@ import com.yawave.app.sync.ui.HostApprovedGuestAction
 import com.yawave.app.sync.ui.SyncRoomController
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.i18n.AppStrings
+import com.yawave.app.ui.shell.computeTransitionStartSec
 import com.yawave.app.ui.theme.CoverColorSampler
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.ContinuationInterceptor
@@ -348,6 +349,7 @@ class AppStore(
     private var isProjectingGuestQueue: Boolean = false
     @Volatile
     private var savedGuestLocalDjSettings: SyncRoomDjSettings? = null
+    private var lastHandledGuestTransitionEventId: Long = 0L
     private var streamLoadJob: Job? = null
     internal var wavePlayJob: Job? = null
     internal var waveMoreJob: Job? = null
@@ -1783,7 +1785,10 @@ class AppStore(
     // ---------- Wave (delegated to WaveController) ----------
 
     fun loadWave() = waveController.loadWave()
-    fun selectWheelItem(index: Int) = waveController.selectWheelItem(index)
+    fun selectWheelItem(index: Int) {
+        if (guardGuestPlaybackControl()) return
+        waveController.selectWheelItem(index)
+    }
     fun playWave(
         seedOverride: List<String>? = null,
         titleOverride: String? = null,
@@ -1801,12 +1806,23 @@ class AppStore(
     internal fun maybeFetchMoreWaveTracks(advanceOnArrival: Boolean = false) =
         waveController.maybeFetchMoreWaveTracks(advanceOnArrival)
 
-    fun loadWaveSettings() = waveController.loadWaveSettings()
-    fun selectWaveSettingOption(groupIndex: Int, optionIndex: Int) =
+    fun loadWaveSettings() {
+        if (syncRoomController.isActiveGuest) return
+        waveController.loadWaveSettings()
+    }
+    fun selectWaveSettingOption(groupIndex: Int, optionIndex: Int) {
+        if (guardGuestPlaybackControl()) return
         waveController.selectWaveSettingOption(groupIndex, optionIndex)
+    }
 
-    fun toggleWaveSetting(seed: String) = waveController.toggleWaveSetting(seed)
-    fun clearWaveSettings() = waveController.clearWaveSettings()
+    fun toggleWaveSetting(seed: String) {
+        if (guardGuestPlaybackControl()) return
+        waveController.toggleWaveSetting(seed)
+    }
+    fun clearWaveSettings() {
+        if (guardGuestPlaybackControl()) return
+        waveController.clearWaveSettings()
+    }
 
     fun playQueue(
         tracks: List<Track>,
@@ -2535,6 +2551,7 @@ class AppStore(
         }
         recomputeActiveDjPlan()
         scheduleNextTrackAnalysisIfNeeded()
+        syncHostQueueToRoom()
         persistSettingsNow()
     }
 
@@ -3024,11 +3041,14 @@ class AppStore(
             SyncTransitionMode.CROSSFADE -> (st.crossfadeSecs * 1000L).coerceAtLeast(0L)
             SyncTransitionMode.NONE -> 0L
         }
+        val transitionStartSec = computeTransitionStartSec(st)
         syncRoomController.onHostQueueChanged(
             currentTrack = currentTrack,
             upcomingTracks = upcomingTracks,
             transitionMode = transitionMode,
             crossfadeDurationMs = crossfadeDurationMs,
+            transitionStartSec = transitionStartSec,
+            isWaveQueue = p.isWaveQueue,
         )
     }
 
@@ -3239,12 +3259,17 @@ class AppStore(
             null
         }
 
+        var planChanged = false
         _state.update {
-            if (it.activeDjPlan == plan && it.djAnalysisInProgress == inProgress) {
+            planChanged = it.activeDjPlan != plan
+            if (!planChanged && it.djAnalysisInProgress == inProgress) {
                 it
             } else {
                 it.copy(activeDjPlan = plan, djAnalysisInProgress = inProgress)
             }
+        }
+        if (planChanged && syncRoomController.isActiveHost) {
+            syncHostQueueToRoom()
         }
     }
 
@@ -3377,13 +3402,14 @@ class AppStore(
         isDjMix: Boolean,
         outgoingTrackId: String = "",
         incomingTrackId: String = "",
+        allowWhileStarting: Boolean = false,
     ) {
         mixVisualClearJob?.cancel()
         mixVisualClearJob = null
         mixVisualNextColorJob?.cancel()
         mixVisualNextColorJob = null
         val st = _state.value
-        if (crossfadeSec <= 0f || !st.mixTransitionAnimation || !st.player.isPlaying) {
+        if (crossfadeSec <= 0f || !st.mixTransitionAnimation || (!st.player.isPlaying && !allowWhileStarting)) {
             if (st.activeMixVisual != null) {
                 mixVisualGen++
                 _state.update { it.copy(activeMixVisual = null) }
@@ -3996,7 +4022,7 @@ class AppStore(
         }
     }
 
-    private fun guardGuestPlaybackControl(): Boolean {
+    internal fun guardGuestPlaybackControl(): Boolean {
         if (!syncRoomController.isActiveGuest) return false
         showToast(strings.guestPlaybackControlledByHost)
         return true
@@ -4292,8 +4318,10 @@ class AppStore(
     private fun startSyncGuestObserver() {
         syncGuestObserverJob?.cancel()
         syncGuestObserverJob = scope.launch {
+            val guestTrackColorCache = LinkedHashMap<String, RgbColor>()
             syncRoomController.state.collect { syncState ->
-                if (syncState.isActive && syncState.role == SyncRole.GUEST) {
+                val isGuest = syncState.isActive && syncState.role == SyncRole.GUEST
+                if (isGuest) {
                     isProjectingGuestQueue = true
                     val roomDj = syncState.activeRoomDjSettings
                     if (syncState.compatibility.supports(OfflineRoomFeature.ROOM_DJ_SETTINGS_SYNC) && roomDj != null) {
@@ -4337,14 +4365,36 @@ class AppStore(
                     } else {
                         restoreGuestLocalDjSettingsIfNeeded()
                     }
-                    val accountUid = _state.value.uid
+                    val prevState = _state.value
+                    prevState.player.queue.forEach { t ->
+                        if (t.color != null) guestTrackColorCache[t.id] = t.color
+                    }
+                    val accountUid = prevState.uid
                     val guestQueue = buildList {
-                        syncState.currentTrack?.let { add(it.toGuestUiTrack(accountUid)) }
-                        syncState.upcomingTracks.forEach { add(it.toGuestUiTrack(accountUid)) }
+                        syncState.currentTrack?.let { curMeta ->
+                            val track = curMeta.toGuestUiTrack(accountUid, guestTrackColorCache[curMeta.trackId])
+                            val effectiveDurationMs = track.durationMs.takeIf { it > 0L }
+                                ?: syncState.playbackDurationMs.coerceAtLeast(0L)
+                            add(if (effectiveDurationMs != track.durationMs) track.copy(durationMs = effectiveDurationMs) else track)
+                        }
+                        syncState.upcomingTracks.forEach { add(it.toGuestUiTrack(accountUid, guestTrackColorCache[it.trackId])) }
+                    }
+                    guestQueue.forEach { t ->
+                        if (t.color != null) guestTrackColorCache[t.id] = t.color
+                    }
+                    while (guestTrackColorCache.size > 64) {
+                        val oldestKey = guestTrackColorCache.entries.firstOrNull()?.key ?: break
+                        guestTrackColorCache.remove(oldestKey)
                     }
                     val nextIndex = if (syncState.currentTrack != null && guestQueue.isNotEmpty()) 0 else -1
-                    val nextIsPlaying = syncState.isPlaying
+                    val transitionEvent = syncState.activeTransitionEvent
+                    val hasNewTransitionEvent = transitionEvent != null &&
+                        transitionEvent.eventId != lastHandledGuestTransitionEventId
+                    val nextIsPlaying = syncState.isPlaying || (hasNewTransitionEvent && transitionEvent.durationMs > 0L)
                     val nextPosSec = (syncState.playbackPositionMs / 1000f).coerceAtLeast(0f)
+                    val nextTransitionStartSec = syncState.hostTransitionStartSec
+                    val nextTransitionStartAuthoritative = syncState.hostTransitionStartAuthoritative
+                    val nextIsWaveQueue = syncState.hostIsWaveQueue
                     _state.update { cur ->
                         val p = cur.player
                         val queueUnchanged = p.queue.size == guestQueue.size &&
@@ -4355,21 +4405,31 @@ class AppStore(
                                     existing.title == incoming.title &&
                                     existing.artists == incoming.artists &&
                                     existing.durationMs == incoming.durationMs &&
-                                    existing.cover == incoming.cover
+                                    existing.cover == incoming.cover &&
+                                    existing.color == (incoming.color ?: existing.color)
                             }
                         val posUnchanged = kotlin.math.abs(p.positionSec - nextPosSec) < 0.20f
-                        if (queueUnchanged &&
+                        val modalUnchanged = cur.activeModal != ActiveModal.WaveTune
+                        if (cur.isSyncRoomGuest &&
+                            cur.syncRoomTransitionStartSec == nextTransitionStartSec &&
+                            cur.syncRoomTransitionStartAuthoritative == nextTransitionStartAuthoritative &&
+                            modalUnchanged &&
+                            queueUnchanged &&
                             p.index == nextIndex &&
                             p.isPlaying == nextIsPlaying &&
                             posUnchanged &&
                             !p.shuffle &&
                             p.repeatMode == RepeatMode.Off &&
-                            !p.isWaveQueue &&
+                            p.isWaveQueue == nextIsWaveQueue &&
                             !p.trailerMode
                         ) {
                             cur
                         } else {
                             cur.copy(
+                                isSyncRoomGuest = true,
+                                syncRoomTransitionStartSec = nextTransitionStartSec,
+                                syncRoomTransitionStartAuthoritative = nextTransitionStartAuthoritative,
+                                activeModal = if (cur.activeModal == ActiveModal.WaveTune) null else cur.activeModal,
                                 player = p.copy(
                                     queue = if (queueUnchanged) p.queue else guestQueue,
                                     index = nextIndex,
@@ -4377,7 +4437,7 @@ class AppStore(
                                     positionSec = nextPosSec,
                                     shuffle = false,
                                     repeatMode = RepeatMode.Off,
-                                    isWaveQueue = false,
+                                    isWaveQueue = nextIsWaveQueue,
                                     trailerMode = false,
                                     sourceTitle = "",
                                     sourceHeader = "",
@@ -4389,39 +4449,134 @@ class AppStore(
                             )
                         }
                     }
-                } else if (isProjectingGuestQueue || savedGuestLocalDjSettings != null) {
+                    if (hasNewTransitionEvent) {
+                        lastHandledGuestTransitionEventId = transitionEvent.eventId
+                        val currentState = _state.value
+                        val outgoingTrack = when {
+                            transitionEvent.fromTrackId != null &&
+                                prevState.player.currentTrack?.id == transitionEvent.fromTrackId ->
+                                prevState.player.currentTrack
+                            transitionEvent.fromTrackId != null ->
+                                prevState.player.queue.firstOrNull { it.id == transitionEvent.fromTrackId }
+                                    ?: currentState.player.queue.firstOrNull { it.id == transitionEvent.fromTrackId }
+                            else -> prevState.player.currentTrack
+                        }
+                        val incomingTrack = currentState.player.currentTrack?.takeIf { it.id == transitionEvent.toTrackId }
+                            ?: currentState.player.queue.firstOrNull { it.id == transitionEvent.toTrackId }
+                            ?: guestQueue.firstOrNull { it.id == transitionEvent.toTrackId }
+                        val resolvedOutgoingColor = outgoingTrack?.color
+                            ?: transitionEvent.fromTrackId?.let { guestTrackColorCache[it] }
+                        val resolvedIncomingColor = incomingTrack?.color
+                            ?: guestTrackColorCache[transitionEvent.toTrackId]
+                        startMixVisual(
+                            outgoingColor = resolvedOutgoingColor,
+                            incomingColor = resolvedIncomingColor,
+                            crossfadeSec = transitionEvent.durationMs / 1000f,
+                            isDjMix = transitionEvent.isDjMode,
+                            outgoingTrackId = outgoingTrack?.id ?: transitionEvent.fromTrackId.orEmpty(),
+                            incomingTrackId = incomingTrack?.id ?: transitionEvent.toTrackId,
+                            allowWhileStarting = true,
+                        )
+                        val activeMixId = _state.value.activeMixVisual?.id
+                        if (activeMixId != null &&
+                            incomingTrack != null &&
+                            resolvedIncomingColor == null &&
+                            !incomingTrack.cover.isNullOrBlank() &&
+                            !currentState.offlineMode &&
+                            currentState.networkAvailable
+                        ) {
+                            val url = incomingTrack.coverUrl(50)
+                            if (url != null) {
+                                mixVisualNextColorJob = scope.launch {
+                                    val rgb = CoverColorSampler.sample(api.client, url) ?: return@launch
+                                    _state.update { s ->
+                                        val updatedQueue = s.player.queue.map { q ->
+                                            if (q.id == incomingTrack.id && q.color == null) q.copy(color = rgb) else q
+                                        }
+                                        val updatedMix = s.activeMixVisual?.let { mix ->
+                                            if (mix.id == activeMixId && mix.incomingColor == null) {
+                                                mix.copy(incomingColor = rgb)
+                                            } else {
+                                                mix
+                                            }
+                                        }
+                                        s.copy(
+                                            player = s.player.copy(queue = updatedQueue),
+                                            activeMixVisual = updatedMix,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (
+                        _state.value.activeMixVisual?.isLeadIn == false &&
+                        (transitionEvent == null || (!syncState.isPlaying && !syncState.isTransitionActive))
+                    ) {
+                        clearMixVisual()
+                    }
+                } else {
                     val wasProjecting = isProjectingGuestQueue
+                    val wasGuest = wasProjecting ||
+                        _state.value.isSyncRoomGuest ||
+                        _state.value.syncRoomTransitionStartSec != null ||
+                        _state.value.syncRoomTransitionStartAuthoritative ||
+                        lastHandledGuestTransitionEventId != 0L
                     isProjectingGuestQueue = false
-                    if (wasProjecting) {
+                    lastHandledGuestTransitionEventId = 0L
+                    guestTrackColorCache.clear()
+                    if (wasGuest) {
                         _state.update { cur ->
                             cur.copy(
-                                player = cur.player.copy(
-                                    queue = emptyList(),
-                                    index = -1,
-                                    isPlaying = false,
-                                    positionSec = 0f,
-                                    formatLabel = "",
-                                    sourceTitle = "",
-                                    sourceHeader = "",
-                                    sourceTarget = "",
-                                    lyrics = null,
-                                    lyricsLoading = false,
-                                    similarTracks = emptyList(),
-                                ),
+                                isSyncRoomGuest = false,
+                                syncRoomTransitionStartSec = null,
+                                syncRoomTransitionStartAuthoritative = false,
+                                player = if (wasProjecting) {
+                                    cur.player.copy(
+                                        queue = emptyList(),
+                                        index = -1,
+                                        isPlaying = false,
+                                        positionSec = 0f,
+                                        formatLabel = "",
+                                        isWaveQueue = false,
+                                        sourceTitle = "",
+                                        sourceHeader = "",
+                                        sourceTarget = "",
+                                        lyrics = null,
+                                        lyricsLoading = false,
+                                        similarTracks = emptyList(),
+                                    )
+                                } else {
+                                    cur.player
+                                },
                             )
                         }
+                        clearMixVisual()
                     }
-                    restoreGuestLocalDjSettingsIfNeeded()
+                    if (savedGuestLocalDjSettings != null) {
+                        restoreGuestLocalDjSettingsIfNeeded()
+                    }
                 }
             }
         }
     }
 
-    private fun SyncTrackMetadata.toGuestUiTrack(accountUid: String): Track {
+    private fun SyncTrackMetadata.toGuestUiTrack(
+        accountUid: String,
+        cachedColor: RgbColor? = null,
+    ): Track {
+        val syncedColor = coverColorRgb?.let { rgb ->
+            RgbColor(
+                r = (rgb ushr 16) and 0xFF,
+                g = (rgb ushr 8) and 0xFF,
+                b = rgb and 0xFF,
+            )
+        }
+        val resolvedColor = syncedColor ?: cachedColor
         val offlineTrack = OfflineMusicStore.trackMeta(trackId, accountUid)?.toTrack()
         if (offlineTrack != null) {
             return offlineTrack.copy(
                 cover = coverUrlOrLocalPath ?: offlineTrack.cover,
+                color = offlineTrack.color ?: resolvedColor,
                 durationMs = if (offlineTrack.durationMs > 0L) offlineTrack.durationMs else durationMs,
             )
         }
@@ -4431,21 +4586,95 @@ class AppStore(
             artists = artists,
             durationMs = durationMs,
             cover = coverUrlOrLocalPath,
+            color = resolvedColor,
+        )
+    }
+
+    private fun maybeUpdateGuestMixVisualLeadIn(
+        positionSec: Float,
+        isAudioPlaying: Boolean,
+        isLoading: Boolean = false,
+    ) {
+        if (isLoading) return
+        val st = _state.value
+        if (!isAudioPlaying) {
+            if (st.activeMixVisual?.isLeadIn == true) {
+                clearMixVisual()
+            }
+            return
+        }
+        if (st.activeMixVisual?.isLeadIn == false) return
+        val mixOutSec = computeTransitionStartSec(st)
+        if (mixOutSec == null) {
+            if (st.activeMixVisual?.isLeadIn == true) {
+                clearMixVisual()
+            }
+            return
+        }
+        val currentTrack = st.player.currentTrack ?: return
+        val nextTrack = st.player.queue.getOrNull(st.player.index + 1)
+        if (nextTrack == null) {
+            if (st.activeMixVisual?.isLeadIn == true) {
+                clearMixVisual()
+            }
+            return
+        }
+        val fadeSec = if (st.djMix) {
+            if (st.djSettings.engineVersion == DjEngineVersion.V2) {
+                val dj = st.djSettings.sanitized()
+                if (dj.v2Mode == DjV2Mode.Auto) {
+                    st.activeDjPlan?.takeIf { it.currentTrackId == currentTrack.id }?.durationSec ?: dj.durationSec
+                } else {
+                    dj.durationSec
+                }
+            } else {
+                com.yawave.app.audio.DjCrossover.DJ_DURATION_SECS
+            }
+        } else {
+            st.crossfadeSecs.toFloat()
+        }
+        maybeStartMixVisualLeadIn(
+            outgoingTrack = currentTrack,
+            incomingTrack = nextTrack,
+            timeUntilMixSec = mixOutSec - positionSec,
+            crossfadeSec = fadeSec,
+            isDjMix = st.djMix,
         )
     }
 
     private fun onAudioStateChanged(audio: AudioPlaybackState) {
         if (syncRoomController.isActiveGuest) {
             val isAudioPlaying = audio.status == PlaybackStatus.Playing
+            val isLoading = audio.status == PlaybackStatus.Loading
             _state.update { cur ->
                 val nextPos = if (audio.positionSec >= 0f) audio.positionSec else cur.player.positionSec
+                val curTrack = cur.player.currentTrack
+                val updatedQueue = if (curTrack != null &&
+                    curTrack.durationMs <= 0L &&
+                    audio.durationSec.isFinite() &&
+                    audio.durationSec > 0f
+                ) {
+                    val durMs = (audio.durationSec * 1000f).toLong().coerceAtLeast(1L)
+                    cur.player.queue.mapIndexed { idx, t ->
+                        if (idx == cur.player.index) t.copy(durationMs = durMs) else t
+                    }
+                } else {
+                    null
+                }
                 val posUnchanged = kotlin.math.abs(cur.player.positionSec - nextPos) < 0.20f
-                if (cur.player.isPlaying == isAudioPlaying && posUnchanged) {
+                if (cur.player.isPlaying == isAudioPlaying && posUnchanged && updatedQueue == null) {
                     cur
                 } else {
-                    cur.copy(player = cur.player.copy(isPlaying = isAudioPlaying, positionSec = nextPos))
+                    cur.copy(
+                        player = cur.player.copy(
+                            queue = updatedQueue ?: cur.player.queue,
+                            isPlaying = isAudioPlaying,
+                            positionSec = nextPos,
+                        ),
+                    )
                 }
             }
+            maybeUpdateGuestMixVisualLeadIn(_state.value.player.positionSec, isAudioPlaying, isLoading)
             return
         }
         if (activeAudioGen != playbackGeneration) return

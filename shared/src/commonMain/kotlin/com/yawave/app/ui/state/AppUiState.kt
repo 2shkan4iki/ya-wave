@@ -374,6 +374,9 @@ data class AppUiState(
     val offlineRoomTransportMode: OfflineRoomTransportMode = OfflineRoomTransportMode.WIFI,
     val offlineRoomGuestPermissions: GuestPlaybackPermissions = GuestPlaybackPermissions(),
     val offlineRoomBluetoothOffsetMs: Long = 0L,
+    val isSyncRoomGuest: Boolean = false,
+    val syncRoomTransitionStartSec: Float? = null,
+    val syncRoomTransitionStartAuthoritative: Boolean = false,
 ) {
     val showOfflineModePrompt: Boolean
         get() = !networkAvailable && !offlineMode && !offlinePromptDismissed

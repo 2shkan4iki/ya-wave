@@ -1,4 +1,8 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
+@file:OptIn(
+    kotlinx.cinterop.ExperimentalForeignApi::class,
+    kotlinx.cinterop.BetaInteropApi::class,
+    kotlin.concurrent.atomics.ExperimentalAtomicApi::class,
+)
 
 package com.yawave.app.audio
 
@@ -13,6 +17,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.contentLength
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readAvailable
+import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -209,6 +216,15 @@ internal class IosAudioPlayer : AudioPlayer {
     private var loadGeneration: Long = 0L
     private var playbackStartedGen: Long = -1L
     private var pendingSeekGen: Long = -1L
+    private data class PendingSeekState(
+        val seq: Long,
+        val targetMs: Long,
+        val mark: TimeMark,
+    )
+
+    @Volatile
+    private var pendingSeek: PendingSeekState? = null
+    private val pendingSeekSeqGen = AtomicLong(0L)
     private var cueInAppliedGen: Long = -1L
     private var audioTapAttachedGen: Long = -1L
     private var audioTapAttemptedGen: Long = -1L
@@ -415,6 +431,8 @@ internal class IosAudioPlayer : AudioPlayer {
         val gen = ++loadGeneration
         playbackStartedGen = -1L
         pendingSeekGen = -1L
+        pendingSeekSeqGen.incrementAndGet()
+        pendingSeek = null
         cueInAppliedGen = -1L
         tapDisabledForGen = -1L
         tapFreeRetryAttemptedForGen = -1L
@@ -1222,6 +1240,8 @@ internal class IosAudioPlayer : AudioPlayer {
         loadGeneration++
         playbackStartedGen = -1L
         pendingSeekGen = -1L
+        pendingSeekSeqGen.incrementAndGet()
+        pendingSeek = null
         cueInAppliedGen = -1L
         tapDisabledForGen = -1L
         tapFreeRetryAttemptedForGen = -1L
@@ -1249,6 +1269,13 @@ internal class IosAudioPlayer : AudioPlayer {
     override fun seekTo(positionSec: Float) {
         if (!positionSec.isFinite()) return
         val clamped = positionSec.coerceAtLeast(0f)
+        val targetMs = (clamped * 1000f).toLong()
+        val seekSeq = pendingSeekSeqGen.incrementAndGet()
+        pendingSeek = PendingSeekState(
+            seq = seekSeq,
+            targetMs = targetMs,
+            mark = TimeSource.Monotonic.markNow(),
+        )
         runOnMain {
             finishCrossfade()
             pendingCueInSec = 0f
@@ -1261,14 +1288,22 @@ internal class IosAudioPlayer : AudioPlayer {
                 }
                 cur.copy(status = nextStatus, positionSec = clamped)
             }
-            val isLocal = currentLoadUrl?.let {
-                it.startsWith("/") || it.startsWith("file://", ignoreCase = true)
-            } == true || lastTempFilePath != null
-            val tolerance = if (isLocal) kCMTimeZero.readValue() else CMTimeMake(10, 1000)
-            player?.seekToTime(
+            val avPlayer = player
+            if (avPlayer == null) {
+                if (pendingSeek?.seq == seekSeq) {
+                    pendingSeek = null
+                }
+                return@runOnMain
+            }
+            avPlayer.seekToTime(
                 CMTimeMakeWithSeconds(clamped.toDouble(), 1000),
-                toleranceBefore = tolerance,
-                toleranceAfter = tolerance,
+                toleranceBefore = kCMTimeZero.readValue(),
+                toleranceAfter = kCMTimeZero.readValue(),
+                completionHandler = { _ ->
+                    if (pendingSeek?.seq == seekSeq) {
+                        pendingSeek = null
+                    }
+                },
             )
         }
     }
@@ -1314,7 +1349,7 @@ internal class IosAudioPlayer : AudioPlayer {
                 rate = clamped,
                 preservePitch = preservePitch,
                 isIncoming = true,
-                minDelta = if (isResetToNormal) 0.0005f else 0.005f,
+                minDelta = if (isResetToNormal) 0.0005f else 0.002f,
                 minIntervalMs = if (isResetToNormal) 0L else 250L,
                 forcePitchAlgorithm = false,
             )
@@ -1322,6 +1357,10 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun exactPositionMs(): Long {
+        val pending = pendingSeek
+        if (pending != null && pending.mark.elapsedNow().inWholeMilliseconds < 600L) {
+            return pending.targetMs
+        }
         val avPlayer = player
         if (avPlayer != null && avPlayer.currentItem != null) {
             val sec = CMTimeGetSeconds(avPlayer.currentTime())
@@ -1421,6 +1460,8 @@ internal class IosAudioPlayer : AudioPlayer {
         loadGeneration++
         playbackStartedGen = -1L
         pendingSeekGen = -1L
+        pendingSeekSeqGen.incrementAndGet()
+        pendingSeek = null
         cueInAppliedGen = -1L
         tapDisabledForGen = -1L
         tapFreeRetryAttemptedForGen = -1L

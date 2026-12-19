@@ -261,6 +261,9 @@ class SyncRoomController(
 
     private var lastHostBlePreviewKey: String? = null
 
+    @Volatile
+    private var lastQueueSyncTrackId: String? = null
+
     internal val isActiveHost: Boolean
         get() = _state.value.let {
             it.isActive && it.role == SyncRole.HOST && it.transportKind != null && activeEngine != null
@@ -945,6 +948,7 @@ class SyncRoomController(
                     audioExtension = cleanExt,
                     transferPath = transferPath,
                     coverUrlOrLocalPath = coverPath,
+                    coverColorRgb = track.toSyncCoverColorRgb(),
                 )
                 val clampedStartMs = startPositionMs.coerceAtLeast(0L)
                 when {
@@ -1045,6 +1049,8 @@ class SyncRoomController(
         upcomingTracks: List<Track>,
         transitionMode: SyncTransitionMode,
         crossfadeDurationMs: Long,
+        transitionStartSec: Float? = null,
+        isWaveQueue: Boolean = false,
     ) {
         if (!isActiveHost || released) return
         val engine = activeEngine ?: return
@@ -1057,6 +1063,8 @@ class SyncRoomController(
                 upcomingTracks = mappedUpcoming,
                 transitionMode = transitionMode,
                 crossfadeDurationMs = crossfadeDurationMs.coerceAtLeast(0L),
+                transitionStartSec = transitionStartSec?.takeIf { it.isFinite() && it > 0f },
+                isWaveQueue = isWaveQueue,
             )
             runCatching { engine.hostUpdateQueueState(queue) }
         }
@@ -1117,6 +1125,7 @@ class SyncRoomController(
                     audioExtension = cleanExt,
                     transferPath = transferPath,
                     coverUrlOrLocalPath = coverPath,
+                    coverColorRgb = nextTrack.toSyncCoverColorRgb(),
                 )
                 engine.hostPreloadNextTrack(
                     nextTrack = metadata,
@@ -1600,6 +1609,7 @@ class SyncRoomController(
                 primary = resolvedEngineTrack,
                 fallback = cur.currentTrack,
             )
+            val trackChanged = mergedTrack?.trackId != cur.currentTrack?.trackId
             val trackTitle = mergedTrack?.let(::formatTrackTitle)
             cur.copy(
                 role = rs.role ?: cur.role,
@@ -1611,6 +1621,13 @@ class SyncRoomController(
                 driftMs = rs.lastDriftMs,
                 playbackRate = rs.currentPlaybackRate,
                 isTransitionActive = rs.isTransitionActive,
+                activeTransitionEvent = rs.activeTransitionEvent,
+                hostTransitionStartSec = if (trackChanged) null else cur.hostTransitionStartSec,
+                hostTransitionStartAuthoritative = if (trackChanged) {
+                    mergedTrack?.trackId != null && mergedTrack.trackId == lastQueueSyncTrackId
+                } else {
+                    cur.hostTransitionStartAuthoritative
+                },
                 compatibility = rs.compatibility,
                 currentTrack = mergedTrack,
                 currentTrackTitle = trackTitle,
@@ -1649,8 +1666,11 @@ class SyncRoomController(
             upcomingTracks = rawQueue.upcomingTracks.map { resolveTrackCoverForUi(it, role) },
             transitionMode = rawQueue.transitionMode,
             crossfadeDurationMs = rawQueue.crossfadeDurationMs,
+            transitionStartSec = rawQueue.transitionStartSec,
+            isWaveQueue = rawQueue.isWaveQueue,
         )
         _queueState.value = resolvedQueue
+        lastQueueSyncTrackId = resolvedQueue.currentTrack?.trackId
         _state.update { cur ->
             if (!cur.isActive) return@update cur
             val mergedTrack = mergeCurrentTrack(
@@ -1664,6 +1684,9 @@ class SyncRoomController(
                 upcomingTracks = resolvedQueue.upcomingTracks,
                 transitionMode = resolvedQueue.transitionMode,
                 crossfadeDurationMs = resolvedQueue.crossfadeDurationMs,
+                hostTransitionStartSec = resolvedQueue.transitionStartSec,
+                hostTransitionStartAuthoritative = resolvedQueue.currentTrack != null,
+                hostIsWaveQueue = resolvedQueue.isWaveQueue,
                 playbackDurationMs = if (cur.playbackDurationMs > 0L) {
                     cur.playbackDurationMs
                 } else {
@@ -1707,6 +1730,7 @@ class SyncRoomController(
         if (fallback == null || fallback.trackId != primary.trackId) return primary
         return primary.copy(
             coverUrlOrLocalPath = primary.coverUrlOrLocalPath ?: fallback.coverUrlOrLocalPath,
+            coverColorRgb = primary.coverColorRgb ?: fallback.coverColorRgb,
             transferPath = primary.transferPath ?: fallback.transferPath,
             fileSizeBytes = if (primary.fileSizeBytes > 0L) primary.fileSizeBytes else fallback.fileSizeBytes,
         )
@@ -1762,8 +1786,12 @@ class SyncRoomController(
             fileSizeBytes = 0L,
             audioExtension = "mp3",
             coverUrlOrLocalPath = cover,
+            coverColorRgb = track.toSyncCoverColorRgb(),
         )
     }
+
+    private fun Track.toSyncCoverColorRgb(): Int? =
+        color?.let { ((it.r and 0xFF) shl 16) or ((it.g and 0xFF) shl 8) or (it.b and 0xFF) }
 
     private fun localCoverPath(trackId: String): String? =
         offlineMusicStore.localTrackCoverPath(trackId)
@@ -1863,6 +1891,7 @@ class SyncRoomController(
     }
 
     private fun resetUiStateToIdle(clearStatus: Boolean) {
+        lastQueueSyncTrackId = null
         _state.update { cur ->
             cur.copy(
                 isActive = false,
@@ -1885,6 +1914,10 @@ class SyncRoomController(
                 playbackDurationMs = 0L,
                 isPlaying = false,
                 isTransitionActive = false,
+                hostTransitionStartSec = null,
+                hostTransitionStartAuthoritative = false,
+                hostIsWaveQueue = false,
+                activeTransitionEvent = null,
                 inviteUri = null,
                 wifiQrPayload = null,
                 hostEndpointLabel = null,

@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import com.yawave.app.ui.assets.PlatformAssetStorage
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
@@ -70,6 +71,15 @@ internal class AndroidAudioPlayer(
     private var needsPlaybackParamsReset: Boolean = false
     private var syncPlaybackRate: Float = 1f
     private var syncPreservePitch: Boolean = true
+    private data class PendingSeekState(
+        val seq: Long,
+        val targetMs: Long,
+        val untilMonoMs: Long,
+    )
+
+    @Volatile
+    private var pendingSeek: PendingSeekState? = null
+    private val pendingSeekSeqGen = AtomicLong(0L)
     private var incomingGain = 1f
     private var outgoingGain = 1f
     private var activeEqualizer: CachedEqualizer? = null
@@ -200,6 +210,8 @@ internal class AndroidAudioPlayer(
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
         pendingCueInSec = 0f
+        pendingSeekSeqGen.incrementAndGet()
+        pendingSeek = null
         syncPlaybackRate = 1f
         syncPreservePitch = true
         restorePlaybackParams(mediaPlayer)
@@ -749,6 +761,8 @@ internal class AndroidAudioPlayer(
         desiredPlaying = false
         resumeOnFocusGain = false
         pendingCueInSec = 0f
+        pendingSeekSeqGen.incrementAndGet()
+        pendingSeek = null
         syncPlaybackRate = 1f
         syncPreservePitch = true
         clearPreload()
@@ -763,8 +777,13 @@ internal class AndroidAudioPlayer(
     override fun seekTo(positionSec: Float) {
         finishCrossfade()
         val clamped = positionSec.coerceAtLeast(0f)
+        val targetMs = (clamped * 1000f).toLong()
         _state.update { it.copy(positionSec = clamped) }
-        val mp = mediaPlayer ?: return
+        val mp = mediaPlayer ?: run {
+            pendingSeekSeqGen.incrementAndGet()
+            pendingSeek = null
+            return
+        }
         val cancellingCueSeek = pendingCueSeekInstanceId == playbackInstanceId
         if (cancellingCueSeek) {
             pendingCueSeekInstanceId = -1L
@@ -773,13 +792,45 @@ internal class AndroidAudioPlayer(
         if (!prepared) {
             if (cancellingCueSeek) {
                 val dur = runCatching { (mp.duration.coerceAtLeast(0)) / 1000f }.getOrDefault(0f)
-                runCatching { mp.seekTo((clamped * 1000f).toInt()) }
+                val seq = pendingSeekSeqGen.incrementAndGet()
+                pendingSeek = PendingSeekState(seq, targetMs, SystemClock.elapsedRealtime() + 600L)
+                runCatching {
+                    mp.setOnSeekCompleteListener {
+                        if (pendingSeek?.seq == seq) {
+                            pendingSeek = null
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        mp.seekTo(targetMs, MediaPlayer.SEEK_CLOSEST)
+                    } else {
+                        mp.seekTo(targetMs.toInt())
+                    }
+                }.onFailure {
+                    if (pendingSeek?.seq == seq) {
+                        pendingSeek = null
+                    }
+                }
                 completePlayerPreparedStart(mp, playbackInstanceId, dur, clamped)
             }
             return
         }
+        val seq = pendingSeekSeqGen.incrementAndGet()
+        pendingSeek = PendingSeekState(seq, targetMs, SystemClock.elapsedRealtime() + 600L)
         runCatching {
-            mp.seekTo((clamped * 1000f).toInt())
+            mp.setOnSeekCompleteListener {
+                if (pendingSeek?.seq == seq) {
+                    pendingSeek = null
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                mp.seekTo(targetMs, MediaPlayer.SEEK_CLOSEST)
+            } else {
+                mp.seekTo(targetMs.toInt())
+            }
+        }.onFailure {
+            if (pendingSeek?.seq == seq) {
+                pendingSeek = null
+            }
         }
     }
 
@@ -822,18 +873,25 @@ internal class AndroidAudioPlayer(
         if (!prepared) return
         val isPlaying = runCatching { mp.isPlaying }.getOrDefault(false)
         if (!isPlaying) return
+        val isResetToNormal = abs(clamped - 1.0f) < 0.0005f
+        val effectiveMinDelta = if (isResetToNormal) 0.0005f else 0.002f
+        if (abs(clamped - lastIncomingRate) < effectiveMinDelta && preservePitch == lastIncomingPreservePitch) return
         applyPlaybackParams(
             mp = mp,
             rate = clamped,
             preservePitch = preservePitch,
             isIncoming = true,
             beforeStart = false,
-            minDelta = 0.001f,
+            minDelta = effectiveMinDelta,
             minIntervalMs = 0L,
         )
     }
 
     override fun exactPositionMs(): Long {
+        val pending = pendingSeek
+        if (pending != null && SystemClock.elapsedRealtime() < pending.untilMonoMs) {
+            return pending.targetMs
+        }
         val mp = mediaPlayer
         if (mp != null && prepared) {
             val pos = runCatching { mp.currentPosition.toLong() }.getOrNull()
@@ -1186,6 +1244,8 @@ internal class AndroidAudioPlayer(
             runCatching {
                 mp.playbackParams = mp.playbackParams.setSpeed(1f).setPitch(1f)
                 needsPlaybackParamsReset = false
+                lastIncomingRate = 1f
+                lastIncomingPreservePitch = true
             }
         } else {
             needsPlaybackParamsReset = true
@@ -1713,6 +1773,8 @@ internal class AndroidAudioPlayer(
         activeEqualizer = null
         prepared = false
         pendingCueSeekInstanceId = -1L
+        pendingSeekSeqGen.incrementAndGet()
+        pendingSeek = null
         releaseVisualizer()
         BassMeterBus.reset()
         if (waveformScratch.size > 2048) {

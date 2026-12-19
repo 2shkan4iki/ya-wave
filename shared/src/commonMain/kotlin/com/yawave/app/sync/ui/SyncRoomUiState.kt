@@ -3,6 +3,7 @@ package com.yawave.app.sync.ui
 import androidx.compose.runtime.Immutable
 import com.yawave.app.sync.discovery.HotspotFallbackReason
 import com.yawave.app.sync.discovery.MdnsServiceInfo
+import com.yawave.app.sync.engine.SyncGuestTransitionEvent
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
 import com.yawave.app.sync.engine.SyncTrackMetadata
@@ -80,6 +81,10 @@ data class SyncRoomUiState(
     val playbackDurationMs: Long = 0L,
     val isPlaying: Boolean = false,
     val isTransitionActive: Boolean = false,
+    val hostTransitionStartSec: Float? = null,
+    val hostTransitionStartAuthoritative: Boolean = false,
+    val hostIsWaveQueue: Boolean = false,
+    val activeTransitionEvent: SyncGuestTransitionEvent? = null,
     val inviteUri: String? = null,
     val wifiQrPayload: String? = null,
     val hostEndpointLabel: String? = null,

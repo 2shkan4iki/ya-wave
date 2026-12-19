@@ -1770,4 +1770,68 @@ class SyncRoomControllerTest {
             olderHost.release()
         }
     }
+
+    @Test
+    fun onHostQueueChangedPropagatesTransitionStartSecAndIsWaveQueueAndResetsOnLeave() = runTest {
+        val blePair = InMemoryBlePair()
+        val clock = SchedulerClock(testScheduler)
+        val hostController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-q" },
+            clock = clock,
+            bleLink = blePair.hostBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+        val guestController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "guest-q" },
+            clock = clock,
+            bleLink = blePair.guestBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+        try {
+            hostController.startHostRoom(preferBleOnly = true)
+            runCurrent()
+            guestController.joinByInviteUri(hostController.state.value.inviteUri!!)
+            runCurrent()
+
+            val t1 = Track(id = "t1", title = "One", artists = "A1", durationMs = 180_000L)
+            val t2 = Track(id = "t2", title = "Two", artists = "A2", durationMs = 200_000L)
+            hostController.onHostQueueChanged(
+                currentTrack = t1,
+                upcomingTracks = listOf(t2),
+                transitionMode = SyncTransitionMode.DJ_MIX,
+                crossfadeDurationMs = 10_000L,
+                transitionStartSec = 165.5f,
+                isWaveQueue = true,
+            )
+            runCurrent()
+
+            assertEquals(165.5f, hostController.state.value.hostTransitionStartSec)
+            assertTrue(hostController.state.value.hostIsWaveQueue)
+            assertEquals(165.5f, guestController.state.value.hostTransitionStartSec)
+            assertTrue(guestController.state.value.hostIsWaveQueue)
+
+            guestController.leaveRoom()
+            runCurrent()
+            assertNull(guestController.state.value.hostTransitionStartSec)
+            assertFalse(guestController.state.value.hostIsWaveQueue)
+            assertNull(guestController.state.value.activeTransitionEvent)
+
+            hostController.leaveRoom()
+            runCurrent()
+            assertNull(hostController.state.value.hostTransitionStartSec)
+            assertFalse(hostController.state.value.hostIsWaveQueue)
+            assertNull(hostController.state.value.activeTransitionEvent)
+        } finally {
+            guestController.release()
+            hostController.release()
+        }
+    }
 }
