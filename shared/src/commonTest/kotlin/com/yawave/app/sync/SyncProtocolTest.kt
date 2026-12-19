@@ -1,5 +1,7 @@
 package com.yawave.app.sync
 
+import com.yawave.app.audio.DjEngineVersion
+import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.sync.engine.RoomQueueState
 import com.yawave.app.sync.engine.SyncTrackMetadata
 import com.yawave.app.sync.engine.SyncTransitionMode
@@ -13,11 +15,13 @@ import com.yawave.app.sync.protocol.SyncEqPresetType
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.protocol.SyncMessage
 import com.yawave.app.sync.protocol.SyncProtocolCodec
+import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.protocol.SyncTransitionCurve
 import com.yawave.app.sync.protocol.TrackReadySource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -299,5 +303,114 @@ class SyncProtocolTest {
         assertFailsWith<IllegalArgumentException> {
             SyncInvitePayload.fromUri("yawave-sync://v1?room=1&platform=a&mode=BLE_ONLY&port=99999&token=t")
         }
+    }
+
+    @Test
+    fun peerStatusDjSettingsSyncOnlineStreamAndLoadTrackTransitionRoundTrip() {
+        val onlinePeer = SyncMessage.PeerStatus(
+            seq = 20L,
+            peerId = "guest-online",
+            offlineMode = false,
+            networkAvailable = true,
+        )
+        assertTrue(onlinePeer.canStreamOnline)
+
+        val offlinePeer = SyncMessage.PeerStatus(
+            seq = 21L,
+            peerId = "guest-offline",
+            offlineMode = true,
+            networkAvailable = true,
+        )
+        assertFalse(offlinePeer.canStreamOnline)
+
+        val noNetPeer = SyncMessage.PeerStatus(
+            seq = 22L,
+            peerId = "guest-nonet",
+            offlineMode = false,
+            networkAvailable = false,
+        )
+        assertFalse(noNetPeer.canStreamOnline)
+
+        val djSync = SyncMessage.DjSettingsSync(
+            seq = 23L,
+            djSettings = SyncRoomDjSettings(
+                djMix = true,
+                djSettings = DjMixSettings(
+                    engineVersion = DjEngineVersion.V2,
+                    durationSec = 10f,
+                ),
+                crossfade = true,
+                crossfadeSecs = 7,
+            ),
+        )
+
+        val transitionLoad = SyncMessage.LoadTrack(
+            seq = 24L,
+            commandId = "cmd-trans",
+            trackId = "track-77",
+            title = "Transition Song",
+            artists = "DJ Test",
+            durationMs = 200_000L,
+            fileSizeBytes = 0L,
+            audioExtension = "mp3",
+            transferPath = null,
+            startPositionMs = 4_500L,
+            isTransition = true,
+            transitionDurationMs = 8_500L,
+            transitionDjMode = true,
+            autoPlayOnReady = true,
+        )
+
+        val onlineReady = SyncMessage.Ready(
+            seq = 25L,
+            commandId = "cmd-trans",
+            peerId = "guest-online",
+            trackId = "track-77",
+            source = TrackReadySource.ONLINE_STREAM,
+            bufferedPositionMs = 4_500L,
+        )
+
+        val onlineNextReady = SyncMessage.NextTrackReady(
+            seq = 26L,
+            commandId = "preload-77",
+            peerId = "guest-online",
+            trackId = "track-78",
+            source = TrackReadySource.ONLINE_STREAM,
+        )
+
+        val cases: List<Pair<String, SyncMessage>> = listOf(
+            "PEER_STATUS" to onlinePeer,
+            "PEER_STATUS" to offlinePeer,
+            "DJ_SETTINGS_SYNC" to djSync,
+            "LOAD_TRACK" to transitionLoad,
+            "READY" to onlineReady,
+            "NEXT_TRACK_READY" to onlineNextReady,
+        )
+        for ((discriminator, original) in cases) {
+            val encoded = SyncProtocolCodec.encode(original)
+            assertTrue(encoded.contains("\"type\":\"$discriminator\""), "Missing $discriminator in $encoded")
+            assertEquals(original, SyncProtocolCodec.decode(encoded))
+        }
+
+        // Legacy LOAD_TRACK without transition fields decodes with backwards-compatible defaults.
+        val legacyLoadJson = """
+            {
+              "type": "LOAD_TRACK",
+              "protocolVersion": 1,
+              "seq": 30,
+              "commandId": "legacy-1",
+              "trackId": "t-legacy",
+              "title": "Old",
+              "artists": "Art",
+              "durationMs": 120000,
+              "fileSizeBytes": 1000,
+              "audioExtension": "mp3"
+            }
+        """.trimIndent()
+        val decodedLegacy = SyncProtocolCodec.decode(legacyLoadJson) as SyncMessage.LoadTrack
+        assertFalse(decodedLegacy.isTransition)
+        assertEquals(0L, decodedLegacy.transitionDurationMs)
+        assertFalse(decodedLegacy.transitionDjMode)
+        assertFalse(decodedLegacy.autoPlayOnReady)
     }
 }

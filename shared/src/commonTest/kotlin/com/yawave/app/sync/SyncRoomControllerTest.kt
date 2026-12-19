@@ -2,8 +2,11 @@ package com.yawave.app.sync
 
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
+import com.yawave.app.audio.DjMixSettings
+import com.yawave.app.audio.PlaybackStatus
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.fileUriToLocalPath
+import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.pic
 import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.discovery.BleDiscoveredPeer
@@ -14,6 +17,7 @@ import com.yawave.app.sync.discovery.HotspotFallbackReason
 import com.yawave.app.sync.discovery.PlatformHotspotController
 import com.yawave.app.sync.discovery.PlatformMdnsDiscovery
 import com.yawave.app.sync.discovery.SyncDiscoveryCoordinator
+import com.yawave.app.sync.engine.ResolvedSyncTrack
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
 import com.yawave.app.sync.host.LocalSyncHostServer
@@ -24,6 +28,8 @@ import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.GuestRequestedTrack
 import com.yawave.app.sync.protocol.InviteTransportMode
 import com.yawave.app.sync.protocol.SyncInvitePayload
+import com.yawave.app.sync.protocol.SyncRoomDjSettings
+import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.ui.GuestActionFeedback
 import com.yawave.app.sync.ui.GuestRequestSubmitResult
 import com.yawave.app.sync.ui.HostApprovedGuestAction
@@ -60,11 +66,54 @@ class SyncRoomControllerTest {
     private class FakeAudioPlayer : AudioPlayer {
         private val _state = MutableStateFlow(AudioPlaybackState())
         override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
-        override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {}
-        override fun play() {}
-        override fun pause() {}
-        override fun stop() {}
-        override fun seekTo(positionSec: Float) {}
+        var loadCalls = 0
+        val loadedUrls = mutableListOf<Pair<String, String>>()
+        val crossfadeUrls = mutableListOf<Triple<String, String, Boolean>>()
+        override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
+            loadCalls++
+            loadedUrls += url to userAgent
+            _state.value = AudioPlaybackState(
+                status = if (autoPlay) PlaybackStatus.Playing else PlaybackStatus.Paused,
+                positionSec = 0f,
+                durationSec = 180f,
+                buffering = false,
+            )
+        }
+        override fun crossfadeTo(
+            url: String,
+            userAgent: String,
+            expectFlac: Boolean,
+            durationSec: Float,
+            djMode: Boolean,
+        ) {
+            crossfadeUrls += Triple(url, userAgent, djMode)
+            _state.value = AudioPlaybackState(status = PlaybackStatus.Playing, durationSec = 180f)
+        }
+        override fun crossfadeTo(
+            url: String,
+            userAgent: String,
+            expectFlac: Boolean,
+            durationSec: Float,
+            djMode: Boolean,
+            djSettings: DjMixSettings,
+            seekToSec: Float,
+            outgoingBpm: Float?,
+        ) {
+            crossfadeUrls += Triple(url, userAgent, djMode)
+            _state.value = AudioPlaybackState(status = PlaybackStatus.Playing, positionSec = seekToSec, durationSec = 180f)
+        }
+        override fun play() {
+            _state.value = _state.value.copy(status = PlaybackStatus.Playing)
+        }
+        override fun pause() {
+            _state.value = _state.value.copy(status = PlaybackStatus.Paused)
+        }
+        override fun stop() {
+            _state.value = AudioPlaybackState(status = PlaybackStatus.Idle)
+        }
+        override fun seekTo(positionSec: Float) {
+            _state.value = _state.value.copy(positionSec = positionSec)
+        }
         override fun setVolume(volume: Float) {}
         override fun setMuted(muted: Boolean) {}
         override fun release() {}
@@ -778,5 +827,193 @@ class SyncRoomControllerTest {
         assertEquals(0, scanCollectors)
 
         controller.release()
+    }
+
+    @Test
+    fun controllerProjectsDjSettingsAndAllDevicesOnlineAndResetsOnLeave() = runTest {
+        val blePair = InMemoryBlePair()
+        val clock = SchedulerClock(testScheduler)
+        val initialDj = SyncRoomDjSettings(
+            djMix = true,
+            djSettings = DjMixSettings(durationSec = 8f),
+            crossfade = false,
+            crossfadeSecs = 5,
+        )
+        val hostPlayer = FakeAudioPlayer()
+        val guestPlayer = FakeAudioPlayer()
+
+        val hostController = SyncRoomController(
+            audioPlayer = hostPlayer,
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-u" },
+            clock = clock,
+            bleLink = blePair.hostBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+            initialDjSettings = initialDj,
+        )
+        val guestController = SyncRoomController(
+            audioPlayer = guestPlayer,
+            parentScope = backgroundScope,
+            accountUidProvider = { "guest-u" },
+            clock = clock,
+            bleLink = blePair.guestBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+            onlineStreamResolver = { trackId ->
+                ResolvedSyncTrack(
+                    localUrlOrPath = "https://cdn.test/$trackId.mp3",
+                    source = TrackReadySource.ONLINE_STREAM,
+                    userAgent = "UA-Ctrl",
+                )
+            },
+        )
+
+        hostController.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        assertEquals(initialDj, hostController.state.value.activeRoomDjSettings)
+        assertTrue(hostController.state.value.allDevicesOnline)
+
+        guestController.joinByInviteUri(hostController.state.value.inviteUri!!)
+        runCurrent()
+        assertEquals(initialDj, guestController.state.value.activeRoomDjSettings)
+        assertTrue(guestController.state.value.allDevicesOnline)
+        assertTrue(hostController.state.value.allDevicesOnline)
+
+        // Updating host DJ settings updates guest UI state
+        val updatedDj = SyncRoomDjSettings(djMix = false, crossfade = true, crossfadeSecs = 6)
+        hostController.setHostDjSettings(updatedDj)
+        runCurrent()
+        assertEquals(updatedDj, hostController.state.value.activeRoomDjSettings)
+        assertEquals(updatedDj, guestController.state.value.activeRoomDjSettings)
+
+        // Guest going offline flips allDevicesOnline to false on host
+        guestController.notifyLocalConnectivityChanged(offlineMode = true, networkAvailable = false)
+        runCurrent()
+        assertFalse(hostController.state.value.allDevicesOnline)
+
+        // Guest comes back online -> allDevicesOnline becomes true again
+        guestController.notifyLocalConnectivityChanged(offlineMode = false, networkAvailable = true)
+        runCurrent()
+        assertTrue(hostController.state.value.allDevicesOnline)
+
+        // Leaving room resets activeRoomDjSettings and allDevicesOnline
+        guestController.leaveRoom()
+        hostController.leaveRoom()
+        assertNull(guestController.state.value.activeRoomDjSettings)
+        assertFalse(guestController.state.value.allDevicesOnline)
+        assertNull(hostController.state.value.activeRoomDjSettings)
+        assertFalse(hostController.state.value.allDevicesOnline)
+
+        hostController.release()
+        guestController.release()
+    }
+
+    @Test
+    fun onHostTrackPreparedSupportsOnlineStreamAttachAndLocalTransition() = runTest {
+        val blePair = InMemoryBlePair()
+        val clock = SchedulerClock(testScheduler)
+        val hostPlayer = FakeAudioPlayer()
+        val guestPlayer = FakeAudioPlayer()
+
+        val hostController = SyncRoomController(
+            audioPlayer = hostPlayer,
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-u" },
+            clock = clock,
+            bleLink = blePair.hostBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+            initialDjSettings = SyncRoomDjSettings(djMix = true, crossfade = true, crossfadeSecs = 4),
+        )
+        val guestController = SyncRoomController(
+            audioPlayer = guestPlayer,
+            parentScope = backgroundScope,
+            accountUidProvider = { "guest-u" },
+            clock = clock,
+            bleLink = blePair.guestBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+            onlineStreamResolver = { trackId ->
+                ResolvedSyncTrack(
+                    localUrlOrPath = "https://cdn.test/$trackId.mp3",
+                    source = TrackReadySource.ONLINE_STREAM,
+                    userAgent = "UA-$trackId",
+                )
+            },
+        )
+
+        hostController.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        guestController.joinByInviteUri(hostController.state.value.inviteUri!!)
+        runCurrent()
+
+        val trackA = Track(
+            id = "tA",
+            title = "Wave A",
+            artists = "Artist A",
+            durationMs = 180_000L,
+        )
+        val trackB = Track(
+            id = "tB",
+            title = "Wave B",
+            artists = "Artist B",
+            durationMs = 200_000L,
+        )
+
+        var attachCallbackCalled = false
+        hostController.onHostTrackPrepared(
+            track = trackA,
+            localFilePath = null,
+            extension = "mp3",
+            startPositionMs = 15_000L,
+            autoPlay = true,
+            onHostPlayerLoaded = { attachCallbackCalled = true },
+            streamUrl = "https://cdn.test/tA.mp3",
+            userAgent = "UA-tA",
+            alreadyLoadedInHostPlayer = true,
+        )
+        runCurrent()
+
+        assertTrue(attachCallbackCalled)
+        assertEquals(0, hostPlayer.loadCalls)
+        assertEquals(1, guestPlayer.loadCalls)
+        assertEquals("https://cdn.test/tA.mp3" to "UA-tA", guestPlayer.loadedUrls.single())
+
+        var transitionCallbackCalled = false
+        hostController.onHostTrackPrepared(
+            track = trackB,
+            localFilePath = null,
+            extension = "mp3",
+            startPositionMs = 2_000L,
+            autoPlay = true,
+            onHostPlayerLoaded = { transitionCallbackCalled = true },
+            streamUrl = "https://cdn.test/tB.mp3",
+            userAgent = "UA-tB",
+            transitionDurationMs = 4_000L,
+            transitionDjMode = true,
+        )
+        runCurrent()
+
+        assertTrue(transitionCallbackCalled)
+        assertEquals(0, hostPlayer.loadCalls)
+        assertEquals(1, guestPlayer.loadCalls)
+        assertEquals(1, guestPlayer.crossfadeUrls.size)
+        assertEquals(Triple("https://cdn.test/tB.mp3", "UA-tB", true), guestPlayer.crossfadeUrls.single())
+
+        hostController.release()
+        guestController.release()
     }
 }

@@ -64,6 +64,7 @@ data class ResolvedSyncTrack(
     val localUrlOrPath: String,
     val source: TrackReadySource,
     val expectFlac: Boolean = false,
+    val userAgent: String = "",
 )
 
 interface SyncTrackResolver {

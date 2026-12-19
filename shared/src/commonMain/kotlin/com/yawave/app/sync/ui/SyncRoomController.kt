@@ -47,6 +47,7 @@ import com.yawave.app.sync.protocol.GuestRequestedTrack
 import com.yawave.app.sync.protocol.InviteTransportMode
 import com.yawave.app.sync.protocol.SyncEqPresetType
 import com.yawave.app.sync.protocol.SyncInvitePayload
+import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.protocol.SyncTransitionCurve
 import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.transport.BleRole
@@ -118,6 +119,10 @@ class SyncRoomController(
     private val guestDisplayNameProvider: () -> String = { "Гость" },
     private val requestExpiryMs: Long = 30_000L,
     private val guestRequestThrottleMs: Long = 600L,
+    private val offlineModeProvider: () -> Boolean = { true },
+    private val networkAvailableProvider: () -> Boolean = { false },
+    private val onlineStreamResolver: (suspend (trackId: String) -> ResolvedSyncTrack?)? = null,
+    initialDjSettings: SyncRoomDjSettings = SyncRoomDjSettings(),
 ) {
     private val controllerScope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]),
@@ -141,6 +146,9 @@ class SyncRoomController(
 
     @Volatile
     private var hostGuestPermissions: GuestPlaybackPermissions = initialGuestPermissions
+
+    @Volatile
+    private var hostDjSettings: SyncRoomDjSettings = initialDjSettings
 
     private val _state = MutableStateFlow(
         SyncRoomUiState(
@@ -176,6 +184,8 @@ class SyncRoomController(
     @Volatile
     private var activeHostLoadedTrackId: String? = null
     private val hostLocalFiles = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val hostLocalTrackExtensions = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val hostOnlineStreams = MutableStateFlow<Map<String, ResolvedSyncTrack>>(emptyMap())
     private val requestExpiryJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
     private val pendingGuestTrackTitles = MutableStateFlow<Map<String, String>>(emptyMap())
     private val lastGuestRequestAtByAction = MutableStateFlow<Map<GuestActionKind, Long>>(emptyMap())
@@ -199,6 +209,8 @@ class SyncRoomController(
     private var audioStateCollectorJob: Job? = null
     private var incomingGuestRequestsJob: Job? = null
     private var guestPermissionsJob: Job? = null
+    private var roomDjSettingsJob: Job? = null
+    private var allDevicesOnlineJob: Job? = null
     private var guestActionResponsesJob: Job? = null
     private var roomActionJob: Job? = null
     private var hostPlaybackJob: Job? = null
@@ -402,6 +414,9 @@ class SyncRoomController(
                         trackResolver = createHostAwareTrackResolver(createdResolver),
                         clock = clock,
                         parentScope = controllerScope,
+                        offlineModeProvider = offlineModeProvider,
+                        networkAvailableProvider = networkAvailableProvider,
+                        ensureHostTrackTransferPath = { trackId -> ensureHostTrackTransferPath(trackId) },
                     )
                     engine = createdEngine
                     createdEngine.setBluetoothLatencyOffsetMs(_state.value.bluetoothLatencyOffsetMs)
@@ -418,6 +433,8 @@ class SyncRoomController(
                         createdEngine.start(SyncRole.HOST)
                         if (sessionGeneration.load() != myGen || released) return@withLock
                         createdEngine.hostUpdateGuestPermissions(hostGuestPermissions)
+                        if (sessionGeneration.load() != myGen || released) return@withLock
+                        createdEngine.hostUpdateDjSettings(hostDjSettings)
                         if (sessionGeneration.load() != myGen || released) return@withLock
 
                         val endpointLabel = session.endpoint?.let { "${it.hostIp}:${it.port}" }
@@ -663,6 +680,25 @@ class SyncRoomController(
         sweepPendingHostRequestsForPermissions(permissions)
     }
 
+    fun setHostDjSettings(settings: SyncRoomDjSettings) {
+        if (released) return
+        hostDjSettings = settings
+        val engine = activeEngine
+        if (isActiveHost && engine != null) {
+            controllerScope.launch {
+                runCatching { engine.hostUpdateDjSettings(settings) }
+            }
+        }
+    }
+
+    fun notifyLocalConnectivityChanged(offlineMode: Boolean, networkAvailable: Boolean) {
+        if (released) return
+        val engine = activeEngine ?: return
+        controllerScope.launch {
+            runCatching { engine.reportLocalConnectivity(offlineMode, networkAvailable) }
+        }
+    }
+
     fun approveGuestAction(requestId: String) {
         if (released) return
         val removed = popPendingHostRequest(requestId) ?: return
@@ -773,13 +809,21 @@ class SyncRoomController(
         startPositionMs: Long = 0L,
         autoPlay: Boolean = isPlayingProvider(),
         onHostPlayerLoaded: (() -> Unit)? = null,
+        streamUrl: String? = null,
+        userAgent: String = "",
+        expectFlac: Boolean = false,
+        alreadyLoadedInHostPlayer: Boolean = false,
+        transitionDurationMs: Long = 0L,
+        transitionDjMode: Boolean = false,
     ) {
         if (!isActiveHost || released) return
         val engine = activeEngine ?: return
         val resolvedPath = localFilePath?.takeIf { it.isNotBlank() }
             ?: offlineMusicStore.localFilePath(track.id, accountUidProvider())
+        val cleanStreamUrl = streamUrl?.takeIf { it.isNotBlank() }
+        val canUseOnlineStream = cleanStreamUrl != null && !offlineModeProvider() && networkAvailableProvider()
 
-        if (resolvedPath == null) {
+        if (resolvedPath == null && !canUseOnlineStream) {
             activeHostLoadedTrackId = null
             _state.update {
                 it.copy(
@@ -789,7 +833,7 @@ class SyncRoomController(
             return
         }
 
-        val cleanExt = extension.trim().removePrefix(".").ifBlank { "mp3" }
+        val cleanExt = extension.trim().removePrefix(".").ifBlank { if (expectFlac) "flac" else "mp3" }
         val contentType = audioContentTypeForExtension(cleanExt)
 
         hostPlaybackJob?.cancel()
@@ -797,21 +841,40 @@ class SyncRoomController(
             hostTransitioning = true
             try {
                 hostCancelJob?.join()
-                val fileSizeBytes = runCatching {
-                    val source = openLocalAudioFileSource(filePath = resolvedPath, contentType = contentType)
-                    try {
-                        source.fileSizeBytes
-                    } finally {
-                        source.close()
+                var fileSizeBytes = 0L
+                var transferPath: String? = null
+                if (resolvedPath != null) {
+                    hostLocalFiles.update { it + (track.id to resolvedPath) }
+                    hostLocalTrackExtensions.update { it + (track.id to cleanExt) }
+                    if (!engine.allDevicesOnline.value) {
+                        fileSizeBytes = runCatching {
+                            val source = openLocalAudioFileSource(filePath = resolvedPath, contentType = contentType)
+                            try {
+                                source.fileSizeBytes
+                            } finally {
+                                source.close()
+                            }
+                        }.getOrDefault(0L)
+                        transferPath = activeHostServer?.registerTrackForTransfer(
+                            trackId = track.id,
+                            filePath = resolvedPath,
+                            contentType = contentType,
+                        )
                     }
-                }.getOrDefault(0L)
+                }
+                if (cleanStreamUrl != null) {
+                    hostOnlineStreams.update {
+                        it + (
+                            track.id to ResolvedSyncTrack(
+                                localUrlOrPath = cleanStreamUrl,
+                                source = TrackReadySource.ONLINE_STREAM,
+                                expectFlac = expectFlac || cleanExt.equals("flac", ignoreCase = true),
+                                userAgent = userAgent,
+                            )
+                            )
+                    }
+                }
 
-                val transferPath = activeHostServer?.registerTrackForTransfer(
-                    trackId = track.id,
-                    filePath = resolvedPath,
-                    contentType = contentType,
-                )
-                hostLocalFiles.update { it + (track.id to resolvedPath) }
                 val localCover = localCoverPath(track.id)
                 if (localCover != null) {
                     activeHostServer?.registerCoverForTransfer(track.id, localCover)
@@ -832,11 +895,36 @@ class SyncRoomController(
                     transferPath = transferPath,
                     coverUrlOrLocalPath = coverPath,
                 )
-                engine.hostLoadTrack(track = metadata, startPositionMs = startPositionMs.coerceAtLeast(0L))
-                activeHostLoadedTrackId = track.id
-                onHostPlayerLoaded?.invoke()
-                if (autoPlay) {
-                    engine.hostPlay()
+                val clampedStartMs = startPositionMs.coerceAtLeast(0L)
+                when {
+                    transitionDurationMs > 0L -> {
+                        engine.hostNotifyLocalTransition(
+                            track = metadata,
+                            startPositionMs = clampedStartMs,
+                            transitionDurationMs = transitionDurationMs,
+                            djMode = transitionDjMode,
+                            isPlaying = autoPlay,
+                        )
+                        activeHostLoadedTrackId = track.id
+                        onHostPlayerLoaded?.invoke()
+                    }
+                    alreadyLoadedInHostPlayer -> {
+                        engine.hostAttachCurrentTrack(
+                            track = metadata,
+                            positionMs = clampedStartMs,
+                            isPlaying = autoPlay,
+                        )
+                        activeHostLoadedTrackId = track.id
+                        onHostPlayerLoaded?.invoke()
+                    }
+                    else -> {
+                        engine.hostLoadTrack(track = metadata, startPositionMs = clampedStartMs)
+                        activeHostLoadedTrackId = track.id
+                        onHostPlayerLoaded?.invoke()
+                        if (autoPlay) {
+                            engine.hostPlay()
+                        }
+                    }
                 }
             } catch (err: Throwable) {
                 if (err is CancellationException) throw err
@@ -1127,6 +1215,8 @@ class SyncRoomController(
                                 trackResolver = createdResolver,
                                 clock = clock,
                                 parentScope = controllerScope,
+                                offlineModeProvider = offlineModeProvider,
+                                networkAvailableProvider = networkAvailableProvider,
                             )
                             engine = createdEngine
                             createdEngine.setBluetoothLatencyOffsetMs(_state.value.bluetoothLatencyOffsetMs)
@@ -1287,6 +1377,22 @@ class SyncRoomController(
             engine.guestPermissions.collect { perms ->
                 if (_state.value.role == SyncRole.GUEST) {
                     _state.update { it.copy(effectiveGuestPermissions = perms) }
+                }
+            }
+        }
+        roomDjSettingsJob?.cancel()
+        roomDjSettingsJob = controllerScope.launch {
+            engine.roomDjSettings.collect { djSettings ->
+                _state.update { cur ->
+                    if (!cur.isActive) cur else cur.copy(activeRoomDjSettings = djSettings)
+                }
+            }
+        }
+        allDevicesOnlineJob?.cancel()
+        allDevicesOnlineJob = controllerScope.launch {
+            engine.allDevicesOnline.collect { allOnline ->
+                _state.update { cur ->
+                    if (!cur.isActive) cur else cur.copy(allDevicesOnline = allOnline)
                 }
             }
         }
@@ -1567,12 +1673,18 @@ class SyncRoomController(
         incomingGuestRequestsJob = null
         guestPermissionsJob?.cancel()
         guestPermissionsJob = null
+        roomDjSettingsJob?.cancel()
+        roomDjSettingsJob = null
+        allDevicesOnlineJob?.cancel()
+        allDevicesOnlineJob = null
         guestActionResponsesJob?.cancel()
         guestActionResponsesJob = null
         clearPendingHostRequests()
         pendingGuestTrackTitles.value = emptyMap()
         lastGuestRequestAtByAction.value = emptyMap()
         hostLocalFiles.value = emptyMap()
+        hostLocalTrackExtensions.value = emptyMap()
+        hostOnlineStreams.value = emptyMap()
         activeHostLoadedTrackId = null
         lastHostBlePreviewKey = null
         _queueState.value = RoomQueueState()
@@ -1629,6 +1741,8 @@ class SyncRoomController(
                 hostEndpointLabel = null,
                 pendingManualWifi = null,
                 effectiveGuestPermissions = hostGuestPermissions,
+                activeRoomDjSettings = null,
+                allDevicesOnline = false,
                 statusMessage = if (clearStatus) null else cur.statusMessage,
                 errorMessage = if (clearStatus) null else cur.errorMessage,
             )
@@ -1878,6 +1992,9 @@ class SyncRoomController(
             accountUid = accountUidProvider(),
             sessionId = roomId,
             endpointProvider = { activeGuestEndpoint },
+            offlineModeProvider = offlineModeProvider,
+            networkAvailableProvider = networkAvailableProvider,
+            onlineStreamResolver = onlineStreamResolver,
             onDownloadProgress = { _, progress ->
                 _state.update {
                     it.copy(
@@ -1887,10 +2004,44 @@ class SyncRoomController(
             },
         )
 
+    private suspend fun ensureHostTrackTransferPath(trackId: String): Pair<String, Long>? {
+        val server = activeHostServer ?: return null
+        val localPath = hostLocalFiles.value[trackId]
+            ?: offlineMusicStore.localFilePath(trackId, accountUidProvider())
+            ?: return null
+        val ext = hostLocalTrackExtensions.value[trackId]
+            ?: offlineMusicStore.trackMeta(trackId, accountUidProvider())
+                ?.fileName
+                ?.substringAfterLast('.', "")
+                ?.takeIf { it.isNotBlank() }
+            ?: localPath.substringAfterLast('.', "mp3")
+        val cleanExt = ext.trim().removePrefix(".").ifBlank { "mp3" }
+        val contentType = audioContentTypeForExtension(cleanExt)
+        val fileSizeBytes = runCatching {
+            val source = openLocalAudioFileSource(filePath = localPath, contentType = contentType)
+            try {
+                source.fileSizeBytes
+            } finally {
+                source.close()
+            }
+        }.getOrDefault(0L)
+        val transferPath = server.registerTrackForTransfer(
+            trackId = trackId,
+            filePath = localPath,
+            contentType = contentType,
+        )
+        return transferPath to fileSizeBytes
+    }
+
     private fun createHostAwareTrackResolver(delegate: OfflineSyncTrackResolver): SyncTrackResolver =
         object : SyncTrackResolver {
             override suspend fun resolveTrack(track: SyncTrackMetadata, role: SyncRole): ResolvedSyncTrack {
-                val delegated = runCatching { delegate.resolveTrack(track, role) }
+                val delegated = try {
+                    Result.success(delegate.resolveTrack(track, role))
+                } catch (err: Throwable) {
+                    if (err is CancellationException) throw err
+                    Result.failure(err)
+                }
                 if (delegated.isSuccess) return delegated.getOrThrow()
                 if (role == SyncRole.HOST) {
                     val overridePath = hostLocalFiles.value[track.trackId]
@@ -1900,6 +2051,10 @@ class SyncRoomController(
                             source = TrackReadySource.LOCAL_CACHE,
                             expectFlac = track.audioExtension.equals("flac", ignoreCase = true),
                         )
+                    }
+                    val onlineStream = hostOnlineStreams.value[track.trackId]
+                    if (onlineStream != null) {
+                        return onlineStream
                     }
                 }
                 throw delegated.exceptionOrNull()!!

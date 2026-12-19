@@ -3,7 +3,11 @@ package com.yawave.app.sync
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.audio.DjDeckDspFrame
+import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.network.OfflineMusicStore
+import com.yawave.app.network.OfflineTrackMeta
+import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.sync.clock.NtpClockSynchronizer
 import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.engine.DriftCorrectionAction
@@ -17,22 +21,34 @@ import com.yawave.app.sync.engine.SyncTrackMetadata
 import com.yawave.app.sync.engine.SyncTrackResolver
 import com.yawave.app.sync.engine.SyncTransitionMode
 import com.yawave.app.sync.engine.SyncTransitionParams
+import com.yawave.app.sync.guest.LocalTrackFetcher
+import com.yawave.app.sync.guest.OfflineSyncTrackResolver
+import com.yawave.app.sync.guest.SyncTempCache
+import com.yawave.app.sync.host.HostServerEndpoint
 import com.yawave.app.sync.protocol.GuestActionDecision
 import com.yawave.app.sync.protocol.GuestActionKind
 import com.yawave.app.sync.protocol.GuestPermissionMode
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.SyncEqPresetType
 import com.yawave.app.sync.protocol.SyncMessage
+import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.protocol.SyncTransitionCurve
 import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.transport.IncomingSyncEnvelope
 import com.yawave.app.sync.transport.RoomTransport
 import com.yawave.app.sync.transport.TransportConnectionState
 import com.yawave.app.sync.transport.TransportKind
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -123,6 +139,16 @@ class RoomSyncEngineTest {
         }
     }
 
+    private data class CrossfadeInvocation(
+        val url: String,
+        val userAgent: String,
+        val expectFlac: Boolean,
+        val durationSec: Float,
+        val djMode: Boolean,
+        val djSettings: DjMixSettings? = null,
+        val seekToSec: Float = 0f,
+    )
+
     private class SyncTestAudioPlayer(
         override val supportsPlaybackRateControl: Boolean = true,
         override val supportsSyncDualDeck: Boolean = true,
@@ -131,6 +157,10 @@ class RoomSyncEngineTest {
         private val _state = MutableStateFlow(AudioPlaybackState())
         override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
 
+        var loadCalls = 0
+        val loadUrls = mutableListOf<String>()
+        val loadUserAgents = mutableListOf<String>()
+        val crossfadeCalls = mutableListOf<CrossfadeInvocation>()
         var playCalls = 0
         var pauseCalls = 0
         var playTimestampMs: Long? = null
@@ -148,12 +178,72 @@ class RoomSyncEngineTest {
         private var playStartClockMs: Long? = null
 
         override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
+            loadCalls++
+            loadUrls += url
+            loadUserAgents += userAgent
             basePositionMs = 0L
             driftOffsetMs = 0L
             playStartClockMs = if (autoPlay) clock.nowMs() else null
             _state.value = AudioPlaybackState(
                 status = if (autoPlay) PlaybackStatus.Playing else PlaybackStatus.Paused,
                 positionSec = 0f,
+                durationSec = 180f,
+                audioCodec = if (expectFlac) "flac" else "mp3",
+                buffering = false,
+            )
+        }
+
+        override fun crossfadeTo(
+            url: String,
+            userAgent: String,
+            expectFlac: Boolean,
+            durationSec: Float,
+            djMode: Boolean,
+        ) {
+            crossfadeCalls += CrossfadeInvocation(
+                url = url,
+                userAgent = userAgent,
+                expectFlac = expectFlac,
+                durationSec = durationSec,
+                djMode = djMode,
+            )
+            basePositionMs = 0L
+            driftOffsetMs = 0L
+            playStartClockMs = clock.nowMs()
+            _state.value = AudioPlaybackState(
+                status = PlaybackStatus.Playing,
+                positionSec = 0f,
+                durationSec = 180f,
+                audioCodec = if (expectFlac) "flac" else "mp3",
+                buffering = false,
+            )
+        }
+
+        override fun crossfadeTo(
+            url: String,
+            userAgent: String,
+            expectFlac: Boolean,
+            durationSec: Float,
+            djMode: Boolean,
+            djSettings: DjMixSettings,
+            seekToSec: Float,
+            outgoingBpm: Float?,
+        ) {
+            crossfadeCalls += CrossfadeInvocation(
+                url = url,
+                userAgent = userAgent,
+                expectFlac = expectFlac,
+                durationSec = durationSec,
+                djMode = djMode,
+                djSettings = djSettings,
+                seekToSec = seekToSec,
+            )
+            basePositionMs = (seekToSec * 1000f).toLong().coerceAtLeast(0L)
+            driftOffsetMs = 0L
+            playStartClockMs = clock.nowMs()
+            _state.value = AudioPlaybackState(
+                status = PlaybackStatus.Playing,
+                positionSec = seekToSec,
                 durationSec = 180f,
                 audioCodec = if (expectFlac) "flac" else "mp3",
                 buffering = false,
@@ -979,5 +1069,590 @@ class RoomSyncEngineTest {
         hostEngine.stop()
         guest1Engine.stop()
         guest2EngineRejoin.stop()
+    }
+
+    @Test
+    fun allOnlineRoomOmitsTransferPathAndGuestResolvesOnlineStream() = runTest {
+        val hostClock = SchedulerSyncClock(testScheduler, offsetMs = 3_000L)
+        val guestClock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+        val bus = InMemoryRoomBus(hostClock = hostClock, guestClock = guestClock)
+
+        val hostPlayer = SyncTestAudioPlayer(clock = hostClock)
+        val guestPlayer = SyncTestAudioPlayer(clock = guestClock)
+
+        val uid = "test-online-room-${testScheduler.currentTime}"
+        OfflineMusicStore.clearAccount(uid)
+        val sessionId = "session-online-1"
+        var mockFetchHits = 0
+        val mockFetcher = LocalTrackFetcher(
+            httpClient = HttpClient(
+                MockEngine {
+                    mockFetchHits++
+                    respond(
+                        content = byteArrayOf(1, 2, 3),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentLength, "3"),
+                    )
+                },
+            ),
+            ownsHttpClient = true,
+        )
+
+        val hostResolver = OfflineSyncTrackResolver(
+            accountUid = uid,
+            sessionId = sessionId,
+            endpointProvider = { null },
+            trackFetcher = mockFetcher,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+            onlineStreamResolver = { trackId ->
+                ResolvedSyncTrack(
+                    localUrlOrPath = "https://stream.host.test/$trackId.mp3",
+                    source = TrackReadySource.ONLINE_STREAM,
+                    userAgent = "YaWave-Host/1.0",
+                )
+            },
+        )
+        val guestResolver = OfflineSyncTrackResolver(
+            accountUid = uid,
+            sessionId = sessionId,
+            endpointProvider = { HostServerEndpoint("127.0.0.1", 8080, "tok") },
+            trackFetcher = mockFetcher,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+            onlineStreamResolver = { trackId ->
+                ResolvedSyncTrack(
+                    localUrlOrPath = "https://stream.guest.test/$trackId.mp3",
+                    source = TrackReadySource.ONLINE_STREAM,
+                    userAgent = "YaWave-Guest/2.0",
+                )
+            },
+        )
+
+        var lazyTransferCalled = false
+        val hostEngine = RoomSyncEngine(
+            transport = bus.hostTransport,
+            audioPlayer = hostPlayer,
+            trackResolver = hostResolver,
+            clock = hostClock,
+            localPeerId = "host",
+            parentScope = backgroundScope,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+            ensureHostTrackTransferPath = {
+                lazyTransferCalled = true
+                "/sync/track/lazy" to 1234L
+            },
+        )
+        val guestEngine = RoomSyncEngine(
+            transport = bus.guestTransport,
+            audioPlayer = guestPlayer,
+            trackResolver = guestResolver,
+            clock = guestClock,
+            clockSynchronizer = NtpClockSynchronizer(bus.guestTransport, guestClock, interPingDelayMs = 0L),
+            localPeerId = "guest-1",
+            parentScope = backgroundScope,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+        )
+
+        try {
+            hostEngine.start(SyncRole.HOST)
+            guestEngine.start(SyncRole.GUEST)
+            runCurrent()
+
+            assertTrue(bus.sentToHost.any { it is SyncMessage.PeerStatus && it.canStreamOnline })
+            assertTrue(hostEngine.allDevicesOnline.value)
+
+            val track = SyncTrackMetadata(
+                trackId = "track-online-1",
+                title = "Cloud Beats",
+                artists = "Stream Artist",
+                durationMs = 180_000L,
+                fileSizeBytes = 5_000_000L,
+                audioExtension = "mp3",
+                transferPath = "/sync/track/track-online-1?token=should-strip",
+            )
+            hostEngine.hostLoadTrack(track)
+            runCurrent()
+
+            val sentLoad = bus.sentToGuest.filterIsInstance<SyncMessage.LoadTrack>().last()
+            assertNull(sentLoad.transferPath)
+            assertEquals(0L, sentLoad.fileSizeBytes)
+            assertFalse(lazyTransferCalled)
+            assertEquals(0, mockFetchHits)
+
+            assertEquals("https://stream.host.test/track-online-1.mp3", hostPlayer.loadUrls.last())
+            assertEquals("YaWave-Host/1.0", hostPlayer.loadUserAgents.last())
+            assertEquals("https://stream.guest.test/track-online-1.mp3", guestPlayer.loadUrls.last())
+            assertEquals("YaWave-Guest/2.0", guestPlayer.loadUserAgents.last())
+
+            val ready = bus.sentToHost.last { it is SyncMessage.Ready } as SyncMessage.Ready
+            assertEquals(TrackReadySource.ONLINE_STREAM, ready.source)
+        } finally {
+            hostEngine.stop()
+            guestEngine.stop()
+            hostResolver.releaseAll()
+            guestResolver.releaseAll()
+            SyncTempCache.clearSession(sessionId)
+            OfflineMusicStore.clearAccount(uid)
+        }
+    }
+
+    @Test
+    fun offlineGuestPrefersLocalCacheAndFallsBackToLazyHostTransfer() = runTest {
+        val hostClock = SchedulerSyncClock(testScheduler, offsetMs = 2_000L)
+        val guestClock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+        val bus = InMemoryRoomBus(hostClock = hostClock, guestClock = guestClock)
+
+        val hostPlayer = SyncTestAudioPlayer(clock = hostClock)
+        val guestPlayer = SyncTestAudioPlayer(clock = guestClock)
+
+        val guestUid = "test-offline-guest-${testScheduler.currentTime}"
+        val hostUid = "test-online-host-${testScheduler.currentTime}"
+        OfflineMusicStore.clearAccount(guestUid)
+        OfflineMusicStore.clearAccount(hostUid)
+        val sessionId = "session-offline-fallback"
+        val payloadBytes = byteArrayOf(0x49, 0x44, 0x33, 1, 2, 3, 4, 5)
+        var mockFetchHits = 0
+        val mockFetcher = LocalTrackFetcher(
+            httpClient = HttpClient(
+                MockEngine {
+                    mockFetchHits++
+                    respond(
+                        content = payloadBytes,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentLength, payloadBytes.size.toString()),
+                    )
+                },
+            ),
+            ownsHttpClient = true,
+        )
+
+        // Save "cached-track" locally for guest
+        OfflineMusicStore.saveTrack(
+            meta = OfflineTrackMeta(
+                id = "cached-track",
+                title = "Cached Song",
+                artists = "Local Artist",
+                fileName = "cached-track.mp3",
+                sizeBytes = payloadBytes.size.toLong(),
+                owners = setOf(OfflineTrackOwner.Manual),
+                accountUid = guestUid,
+            ),
+            bytes = payloadBytes,
+        )
+
+        var guestOfflineMode = true
+        var guestNetworkAvailable = false
+
+        val hostResolver = object : SyncTrackResolver {
+            override suspend fun resolveTrack(track: SyncTrackMetadata, role: SyncRole): ResolvedSyncTrack =
+                ResolvedSyncTrack("file:///host/${track.trackId}.mp3", TrackReadySource.LOCAL_CACHE)
+        }
+        val guestResolver = OfflineSyncTrackResolver(
+            accountUid = guestUid,
+            sessionId = sessionId,
+            endpointProvider = { HostServerEndpoint("127.0.0.1", 8080, "tok") },
+            trackFetcher = mockFetcher,
+            offlineModeProvider = { guestOfflineMode },
+            networkAvailableProvider = { guestNetworkAvailable },
+            onlineStreamResolver = { trackId ->
+                if (trackId == "cached-track") {
+                    ResolvedSyncTrack("https://should-not-be-used", TrackReadySource.ONLINE_STREAM)
+                } else {
+                    null
+                }
+            },
+        )
+
+        val lazyRequests = mutableListOf<String>()
+        val hostEngine = RoomSyncEngine(
+            transport = bus.hostTransport,
+            audioPlayer = hostPlayer,
+            trackResolver = hostResolver,
+            clock = hostClock,
+            localPeerId = "host",
+            parentScope = backgroundScope,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+            ensureHostTrackTransferPath = { trackId ->
+                lazyRequests += trackId
+                "/sync/track/$trackId?token=lazy" to payloadBytes.size.toLong()
+            },
+        )
+        val guestEngine = RoomSyncEngine(
+            transport = bus.guestTransport,
+            audioPlayer = guestPlayer,
+            trackResolver = guestResolver,
+            clock = guestClock,
+            clockSynchronizer = NtpClockSynchronizer(bus.guestTransport, guestClock, interPingDelayMs = 0L),
+            localPeerId = "guest-1",
+            parentScope = backgroundScope,
+            offlineModeProvider = { guestOfflineMode },
+            networkAvailableProvider = { guestNetworkAvailable },
+        )
+
+        try {
+            // 1. Even when online, OfflineSyncTrackResolver prioritizes LOCAL_CACHE if downloaded.
+            guestOfflineMode = false
+            guestNetworkAvailable = true
+            val cachedOnlineRes = guestResolver.resolveTrack(
+                SyncTrackMetadata(
+                    trackId = "cached-track",
+                    title = "Cached Song",
+                    artists = "Local Artist",
+                    durationMs = 100_000L,
+                    fileSizeBytes = 0L,
+                    audioExtension = "mp3",
+                    transferPath = "/sync/track/cached-track",
+                ),
+                SyncRole.GUEST,
+            )
+            assertEquals(TrackReadySource.LOCAL_CACHE, cachedOnlineRes.source)
+            assertEquals(0, mockFetchHits)
+
+            // 2. When online stream returns null and transferPath is present, guest falls back to DOWNLOADED_FROM_HOST.
+            val onlineFallbackRes = guestResolver.resolveTrack(
+                SyncTrackMetadata(
+                    trackId = "fallback-track",
+                    title = "Fallback",
+                    artists = "Art",
+                    durationMs = 100_000L,
+                    fileSizeBytes = payloadBytes.size.toLong(),
+                    audioExtension = "mp3",
+                    transferPath = "/sync/track/fallback-track",
+                ),
+                SyncRole.GUEST,
+            )
+            assertEquals(TrackReadySource.DOWNLOADED_FROM_HOST, onlineFallbackRes.source)
+            assertEquals(1, mockFetchHits)
+
+            // 3. Host starts playing "remote-only-for-guest" while no offline guests exist (transferPath stripped).
+            //    Then offline guest joins -> host lazily registers transferPath on PeerStatus/Ping and guest downloads it.
+            guestOfflineMode = true
+            guestNetworkAvailable = false
+            hostEngine.start(SyncRole.HOST)
+            runCurrent()
+            assertTrue(hostEngine.allDevicesOnline.value)
+
+            hostEngine.hostAttachCurrentTrack(
+                track = SyncTrackMetadata(
+                    trackId = "lazy-track",
+                    title = "Lazy Transfer",
+                    artists = "Host",
+                    durationMs = 120_000L,
+                    fileSizeBytes = 0L,
+                    audioExtension = "mp3",
+                    transferPath = null,
+                ),
+                positionMs = 10_000L,
+                isPlaying = true,
+            )
+            runCurrent()
+
+            guestEngine.start(SyncRole.GUEST)
+            runCurrent()
+            advanceTimeBy(300L)
+            runCurrent()
+
+            assertFalse(hostEngine.allDevicesOnline.value)
+            assertTrue("lazy-track" in lazyRequests)
+            assertEquals(2, mockFetchHits)
+            val ready = bus.sentToHost.last { it is SyncMessage.Ready } as SyncMessage.Ready
+            assertEquals("lazy-track", ready.trackId)
+            assertEquals(TrackReadySource.DOWNLOADED_FROM_HOST, ready.source)
+            assertEquals(SyncSessionPhase.PLAYING, guestEngine.state.value.phase)
+        } finally {
+            hostEngine.stop()
+            guestEngine.stop()
+            guestResolver.releaseAll()
+            SyncTempCache.clearSession(sessionId)
+            OfflineMusicStore.clearAccount(guestUid)
+            OfflineMusicStore.clearAccount(hostUid)
+        }
+    }
+
+    @Test
+    fun lateJoinCatchUpAfterHostAttachCurrentTrackSyncsWithoutReloadingHost() = runTest {
+        val hostClock = SchedulerSyncClock(testScheduler, offsetMs = 4_000L)
+        val guest1Clock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+        val guest2Clock = SchedulerSyncClock(testScheduler, offsetMs = 1_500L)
+
+        val hostIncoming = MutableSharedFlow<IncomingSyncEnvelope>(extraBufferCapacity = 64)
+        val guestIncomingByPeer = mapOf(
+            "guest-1" to MutableSharedFlow<IncomingSyncEnvelope>(extraBufferCapacity = 64),
+            "guest-2" to MutableSharedFlow<IncomingSyncEnvelope>(extraBufferCapacity = 64),
+        )
+        val hostState = MutableStateFlow<TransportConnectionState>(TransportConnectionState.Disconnected)
+        val guestStates = mapOf(
+            "guest-1" to MutableStateFlow<TransportConnectionState>(TransportConnectionState.Disconnected),
+            "guest-2" to MutableStateFlow<TransportConnectionState>(TransportConnectionState.Disconnected),
+        )
+
+        val hostTransport = object : RoomTransport {
+            override val kind: TransportKind = TransportKind.LOCAL_WIFI_WEBSOCKET
+            override val connectionState: StateFlow<TransportConnectionState> = hostState.asStateFlow()
+            override val incoming: Flow<IncomingSyncEnvelope> = hostIncoming.asSharedFlow()
+
+            override suspend fun start() {
+                hostState.value = TransportConnectionState.Connected(peerCount = 1, transportKind = kind)
+            }
+
+            override suspend fun send(message: SyncMessage, targetPeerId: String?) {
+                if (targetPeerId != null) {
+                    val c = if (targetPeerId == "guest-1") guest1Clock else guest2Clock
+                    guestIncomingByPeer[targetPeerId]?.emit(
+                        IncomingSyncEnvelope("host", c.nowMs(), message),
+                    )
+                } else {
+                    guestIncomingByPeer["guest-1"]?.emit(
+                        IncomingSyncEnvelope("host", guest1Clock.nowMs(), message),
+                    )
+                    if (guestStates["guest-2"]?.value is TransportConnectionState.Connected) {
+                        guestIncomingByPeer["guest-2"]?.emit(
+                            IncomingSyncEnvelope("host", guest2Clock.nowMs(), message),
+                        )
+                    }
+                }
+            }
+
+            override suspend fun stop() {
+                hostState.value = TransportConnectionState.Disconnected
+            }
+        }
+
+        fun guestTransport(peerId: String): RoomTransport = object : RoomTransport {
+            override val kind: TransportKind = TransportKind.LOCAL_WIFI_WEBSOCKET
+            override val connectionState: StateFlow<TransportConnectionState> = guestStates[peerId]!!.asStateFlow()
+            override val incoming: Flow<IncomingSyncEnvelope> = guestIncomingByPeer[peerId]!!.asSharedFlow()
+
+            override suspend fun start() {
+                guestStates[peerId]!!.value = TransportConnectionState.Connected(peerCount = 1, transportKind = kind)
+                val connectedPeers = guestStates.values.count { it.value is TransportConnectionState.Connected }
+                hostState.value = TransportConnectionState.Connected(peerCount = connectedPeers, transportKind = kind)
+            }
+
+            override suspend fun send(message: SyncMessage, targetPeerId: String?) {
+                hostIncoming.emit(IncomingSyncEnvelope(peerId, hostClock.nowMs(), message))
+            }
+
+            override suspend fun stop() {
+                guestStates[peerId]!!.value = TransportConnectionState.Disconnected
+            }
+        }
+
+        val hostPlayer = SyncTestAudioPlayer(clock = hostClock)
+        val guest1Player = SyncTestAudioPlayer(clock = guest1Clock)
+        val guest2Player = SyncTestAudioPlayer(clock = guest2Clock)
+        val resolver = object : SyncTrackResolver {
+            override suspend fun resolveTrack(track: SyncTrackMetadata, role: SyncRole): ResolvedSyncTrack =
+                ResolvedSyncTrack("file:///cache/${track.trackId}.mp3", TrackReadySource.LOCAL_CACHE)
+        }
+
+        val hostEngine = RoomSyncEngine(
+            transport = hostTransport,
+            audioPlayer = hostPlayer,
+            trackResolver = resolver,
+            clock = hostClock,
+            localPeerId = "host",
+            parentScope = backgroundScope,
+        )
+        val g1Transport = guestTransport("guest-1")
+        val g2Transport = guestTransport("guest-2")
+        val guest1Engine = RoomSyncEngine(
+            transport = g1Transport,
+            audioPlayer = guest1Player,
+            trackResolver = resolver,
+            clock = guest1Clock,
+            clockSynchronizer = NtpClockSynchronizer(g1Transport, guest1Clock, interPingDelayMs = 0L),
+            localPeerId = "guest-1",
+            parentScope = backgroundScope,
+        )
+        val guest2Engine = RoomSyncEngine(
+            transport = g2Transport,
+            audioPlayer = guest2Player,
+            trackResolver = resolver,
+            clock = guest2Clock,
+            clockSynchronizer = NtpClockSynchronizer(g2Transport, guest2Clock, interPingDelayMs = 0L),
+            localPeerId = "guest-2",
+            parentScope = backgroundScope,
+        )
+
+        // Simulate Wave already playing on Host player BEFORE room attaches the track
+        hostPlayer.load("file:///cache/wave-track.mp3", autoPlay = true)
+        hostPlayer.seekTo(32f)
+        val hostLoadCallsBeforeAttach = hostPlayer.loadCalls
+
+        hostEngine.start(SyncRole.HOST)
+        guest1Engine.start(SyncRole.GUEST)
+        runCurrent()
+
+        val waveTrack = SyncTrackMetadata(
+            trackId = "wave-track",
+            title = "Wave Live",
+            artists = "YaWave",
+            durationMs = 200_000L,
+            fileSizeBytes = 3_000_000L,
+            audioExtension = "mp3",
+            transferPath = "/sync/wave-track",
+        )
+        hostEngine.hostAttachCurrentTrack(
+            track = waveTrack,
+            positionMs = 32_000L,
+            isPlaying = true,
+        )
+        runCurrent()
+
+        // Host player was NOT reloaded
+        assertEquals(hostLoadCallsBeforeAttach, hostPlayer.loadCalls)
+        assertEquals(SyncSessionPhase.PLAYING, hostEngine.state.value.phase)
+        assertEquals(SyncSessionPhase.PLAYING, guest1Engine.state.value.phase)
+        assertTrue(guest1Player.seeksMs.contains(32_000L))
+
+        val g1LoadsBeforeG2 = guest1Player.loadCalls
+        advanceTimeBy(1_000L)
+        runCurrent()
+
+        // Guest 2 joins mid-playback -> catches up without disrupting Host or Guest 1
+        guest2Engine.start(SyncRole.GUEST)
+        runCurrent()
+        advanceTimeBy(300L)
+        runCurrent()
+
+        assertEquals(hostLoadCallsBeforeAttach, hostPlayer.loadCalls)
+        assertEquals(g1LoadsBeforeG2, guest1Player.loadCalls)
+        assertEquals("wave-track", guest2Engine.state.value.currentTrack?.trackId)
+        assertEquals(SyncSessionPhase.PLAYING, guest2Engine.state.value.phase)
+
+        hostEngine.stop()
+        guest1Engine.stop()
+        guest2Engine.stop()
+    }
+
+    @Test
+    fun djSettingsSyncAndHostNotifyLocalTransitionCrossfadeAndClearOnStop() = runTest {
+        val hostClock = SchedulerSyncClock(testScheduler, offsetMs = 2_000L)
+        val guestClock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+        val bus = InMemoryRoomBus(hostClock = hostClock, guestClock = guestClock)
+
+        val hostPlayer = SyncTestAudioPlayer(clock = hostClock)
+        val guestPlayer = SyncTestAudioPlayer(clock = guestClock)
+        val resolver = object : SyncTrackResolver {
+            override suspend fun resolveTrack(track: SyncTrackMetadata, role: SyncRole): ResolvedSyncTrack =
+                ResolvedSyncTrack(
+                    localUrlOrPath = "https://stream.test/${track.trackId}.mp3",
+                    source = TrackReadySource.ONLINE_STREAM,
+                    userAgent = "YaWave-DJ/1.0",
+                )
+        }
+
+        val hostEngine = RoomSyncEngine(
+            transport = bus.hostTransport,
+            audioPlayer = hostPlayer,
+            trackResolver = resolver,
+            clock = hostClock,
+            localPeerId = "host",
+            parentScope = backgroundScope,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+        )
+        val guestEngine = RoomSyncEngine(
+            transport = bus.guestTransport,
+            audioPlayer = guestPlayer,
+            trackResolver = resolver,
+            clock = guestClock,
+            clockSynchronizer = NtpClockSynchronizer(bus.guestTransport, guestClock, interPingDelayMs = 0L),
+            localPeerId = "guest-1",
+            parentScope = backgroundScope,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+        )
+
+        hostEngine.start(SyncRole.HOST)
+        guestEngine.start(SyncRole.GUEST)
+        runCurrent()
+
+        val djRoomSettings = SyncRoomDjSettings(
+            djMix = true,
+            djSettings = DjMixSettings(durationSec = 6f),
+            crossfade = false,
+            crossfadeSecs = 5,
+        )
+        hostEngine.hostUpdateDjSettings(djRoomSettings)
+        runCurrent()
+
+        assertEquals(djRoomSettings, hostEngine.roomDjSettings.value)
+        assertEquals(djRoomSettings, guestEngine.roomDjSettings.value)
+
+        val trackA = SyncTrackMetadata("dj-a", "Deck A", "DJ", 180_000L, 0L, "mp3")
+        val trackB = SyncTrackMetadata("dj-b", "Deck B", "DJ", 180_000L, 0L, "mp3")
+        val trackC = SyncTrackMetadata("dj-c", "Deck C", "DJ", 180_000L, 0L, "mp3")
+
+        hostEngine.hostLoadTrack(trackA)
+        runCurrent()
+        hostEngine.hostPlay(leadTimeMs = 100L)
+        runCurrent()
+        assertEquals(1, hostPlayer.loadCalls)
+        assertEquals(1, guestPlayer.loadCalls)
+
+        // Host performs local DJ mix transition -> guest uses crossfadeTo(djMode = true)
+        hostEngine.hostNotifyLocalTransition(
+            track = trackB,
+            startPositionMs = 4_000L,
+            transitionDurationMs = 6_000L,
+            djMode = true,
+            isPlaying = true,
+        )
+        runCurrent()
+
+        assertEquals(1, hostPlayer.loadCalls) // Host was NOT reloaded
+        assertEquals(1, guestPlayer.loadCalls) // Guest did NOT use load(), used crossfadeTo()
+        assertEquals(1, guestPlayer.crossfadeCalls.size)
+        val djCall = guestPlayer.crossfadeCalls[0]
+        assertEquals("https://stream.test/dj-b.mp3", djCall.url)
+        assertEquals("YaWave-DJ/1.0", djCall.userAgent)
+        assertTrue(djCall.djMode)
+        assertEquals(6.0f, djCall.durationSec)
+        assertTrue(djCall.seekToSec >= 4.0f)
+        assertEquals(SyncSessionPhase.PLAYING, guestEngine.state.value.phase)
+
+        // Drift injected during the 6s transition window must NOT trigger drift correction
+        guestPlayer.injectDriftMs(-500L)
+        val ratesBefore = guestPlayer.rateChanges.size
+        val seeksBefore = guestPlayer.seeksMs.size
+        advanceTimeBy(3_000L)
+        runCurrent()
+        assertEquals(ratesBefore, guestPlayer.rateChanges.size)
+        assertEquals(seeksBefore, guestPlayer.seeksMs.size)
+
+        // Advance past localTransitionUntilMonoMs (6s + 300ms) -> switch to simple crossfade mode
+        advanceTimeBy(4_000L)
+        runCurrent()
+        val crossfadeOnly = SyncRoomDjSettings(djMix = false, crossfade = true, crossfadeSecs = 4)
+        hostEngine.hostUpdateDjSettings(crossfadeOnly)
+        runCurrent()
+        assertEquals(crossfadeOnly, guestEngine.roomDjSettings.value)
+
+        hostEngine.hostNotifyLocalTransition(
+            track = trackC,
+            startPositionMs = 0L,
+            transitionDurationMs = 4_000L,
+            djMode = false,
+            isPlaying = true,
+        )
+        runCurrent()
+
+        assertEquals(2, guestPlayer.crossfadeCalls.size)
+        val cfCall = guestPlayer.crossfadeCalls[1]
+        assertEquals("https://stream.test/dj-c.mp3", cfCall.url)
+        assertFalse(cfCall.djMode)
+        assertEquals(4.0f, cfCall.durationSec)
+
+        // Stopping engines clears roomDjSettings
+        hostEngine.stop()
+        guestEngine.stop()
+        assertNull(hostEngine.roomDjSettings.value)
+        assertNull(guestEngine.roomDjSettings.value)
     }
 }

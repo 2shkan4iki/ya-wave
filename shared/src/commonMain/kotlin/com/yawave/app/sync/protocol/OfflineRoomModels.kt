@@ -1,6 +1,7 @@
 package com.yawave.app.sync.protocol
 
 import androidx.compose.runtime.Immutable
+import com.yawave.app.audio.DjMixSettings
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -72,6 +73,15 @@ data class GuestRequestedTrack(
     val durationMs: Long = 0L,
     val cover: String? = null,
     val explicit: Boolean = false,
+)
+
+@Immutable
+@Serializable
+data class SyncRoomDjSettings(
+    val djMix: Boolean = false,
+    val djSettings: DjMixSettings = DjMixSettings(),
+    val crossfade: Boolean = false,
+    val crossfadeSecs: Int = 5,
 )
 
 fun effectiveOfflineRoomTransport(

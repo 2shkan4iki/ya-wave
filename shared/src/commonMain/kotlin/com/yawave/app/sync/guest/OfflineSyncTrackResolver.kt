@@ -9,6 +9,7 @@ import com.yawave.app.sync.host.HostServerEndpoint
 import com.yawave.app.sync.protocol.TrackReadySource
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalAtomicApi::class)
 class OfflineSyncTrackResolver(
@@ -17,6 +18,9 @@ class OfflineSyncTrackResolver(
     private val endpointProvider: () -> HostServerEndpoint?,
     private val trackFetcher: LocalTrackFetcher = LocalTrackFetcher(),
     private val onDownloadProgress: (trackId: String, progress: Float) -> Unit = { _, _ -> },
+    private val offlineModeProvider: () -> Boolean = { true },
+    private val networkAvailableProvider: () -> Boolean = { false },
+    private val onlineStreamResolver: (suspend (trackId: String) -> ResolvedSyncTrack?)? = null,
 ) : SyncTrackResolver {
     private val leaseLock = AtomicBoolean(false)
     private val acquiredLeasePaths = mutableListOf<String>()
@@ -37,39 +41,89 @@ class OfflineSyncTrackResolver(
         role: SyncRole,
     ): ResolvedSyncTrack {
         val expectFlac = track.audioExtension.equals("flac", ignoreCase = true)
-        val localPath = OfflineMusicStore.acquireTrack(track.trackId, accountUid)
-        if (localPath != null) {
-            withLeaseLock {
-                acquiredLeasePaths += localPath
+        val canStreamOnline = !offlineModeProvider() && networkAvailableProvider()
+
+        acquireLocalCacheTrack(track, expectFlac)?.let { return it }
+
+        when (role) {
+            SyncRole.GUEST -> {
+                if (canStreamOnline) {
+                    val onlineResolved = resolveOnlineStreamSafely(track.trackId)
+                    if (onlineResolved != null) {
+                        return onlineResolved
+                    }
+                    if (!track.transferPath.isNullOrBlank()) {
+                        return downloadFromHost(track, expectFlac)
+                    }
+                    throw IllegalStateException("Track ${track.trackId} is unavailable online and from host")
+                } else {
+                    if (!track.transferPath.isNullOrBlank()) {
+                        return downloadFromHost(track, expectFlac)
+                    }
+                    throw IllegalStateException("Track ${track.trackId} is missing locally and unavailable from host")
+                }
             }
-            return ResolvedSyncTrack(
-                localUrlOrPath = localPath,
-                source = TrackReadySource.LOCAL_CACHE,
-                expectFlac = expectFlac,
-            )
+            SyncRole.HOST -> {
+                if (canStreamOnline) {
+                    val onlineResolved = resolveOnlineStreamSafely(track.trackId)
+                    if (onlineResolved != null) {
+                        return onlineResolved
+                    }
+                }
+                throw IllegalStateException("Track ${track.trackId} is missing locally for role $role")
+            }
         }
+    }
 
-        if (role == SyncRole.GUEST && !track.transferPath.isNullOrBlank()) {
-            val endpoint = endpointProvider()
-                ?: throw IllegalStateException("Host server endpoint is unavailable to download track ${track.trackId}")
-            val downloadedPath = trackFetcher.fetchTrack(
-                hostIp = endpoint.hostIp,
-                port = endpoint.port,
-                transferPath = track.transferPath,
-                sessionId = sessionId,
-                trackId = track.trackId,
-                extension = track.audioExtension,
-                expectedSizeBytes = track.fileSizeBytes,
-                onProgress = { progress -> onDownloadProgress(track.trackId, progress) },
-            )
-            return ResolvedSyncTrack(
-                localUrlOrPath = downloadedPath,
-                source = TrackReadySource.DOWNLOADED_FROM_HOST,
-                expectFlac = expectFlac,
-            )
+    private fun acquireLocalCacheTrack(
+        track: SyncTrackMetadata,
+        expectFlac: Boolean,
+    ): ResolvedSyncTrack? {
+        val localPath = OfflineMusicStore.acquireTrack(track.trackId, accountUid) ?: return null
+        withLeaseLock {
+            acquiredLeasePaths += localPath
         }
+        return ResolvedSyncTrack(
+            localUrlOrPath = localPath,
+            source = TrackReadySource.LOCAL_CACHE,
+            expectFlac = expectFlac,
+        )
+    }
 
-        throw IllegalStateException("Track ${track.trackId} is missing locally for role $role")
+    private suspend fun resolveOnlineStreamSafely(trackId: String): ResolvedSyncTrack? {
+        val resolver = onlineStreamResolver ?: return null
+        return try {
+            resolver.invoke(trackId)
+        } catch (err: Throwable) {
+            if (err is CancellationException) throw err
+            null
+        }
+    }
+
+    private suspend fun downloadFromHost(
+        track: SyncTrackMetadata,
+        expectFlac: Boolean,
+    ): ResolvedSyncTrack {
+        val transferPath = track.transferPath
+            ?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Track ${track.trackId} is missing locally and unavailable from host")
+        val endpoint = endpointProvider()
+            ?: throw IllegalStateException("Host server endpoint is unavailable to download track ${track.trackId}")
+        val downloadedPath = trackFetcher.fetchTrack(
+            hostIp = endpoint.hostIp,
+            port = endpoint.port,
+            transferPath = transferPath,
+            sessionId = sessionId,
+            trackId = track.trackId,
+            extension = track.audioExtension,
+            expectedSizeBytes = track.fileSizeBytes,
+            onProgress = { progress -> onDownloadProgress(track.trackId, progress) },
+        )
+        return ResolvedSyncTrack(
+            localUrlOrPath = downloadedPath,
+            source = TrackReadySource.DOWNLOADED_FROM_HOST,
+            expectFlac = expectFlac,
+        )
     }
 
     fun releaseAll() {

@@ -10,6 +10,7 @@ import kotlinx.serialization.Serializable
 enum class TrackReadySource {
     LOCAL_CACHE,
     DOWNLOADED_FROM_HOST,
+    ONLINE_STREAM,
 }
 
 @Serializable
@@ -66,6 +67,10 @@ sealed interface SyncMessage {
         val transferPath: String? = null,
         val startPositionMs: Long = 0L,
         val coverPath: String? = null,
+        val isTransition: Boolean = false,
+        val transitionDurationMs: Long = 0L,
+        val transitionDjMode: Boolean = false,
+        val autoPlayOnReady: Boolean = false,
     ) : SyncMessage
 
     @Serializable
@@ -217,6 +222,27 @@ sealed interface SyncMessage {
         override val seq: Long,
         val permissions: GuestPlaybackPermissions,
         override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+    ) : SyncMessage
+
+    @Serializable
+    @SerialName("PEER_STATUS")
+    data class PeerStatus(
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+        override val seq: Long,
+        val peerId: String,
+        val offlineMode: Boolean,
+        val networkAvailable: Boolean,
+    ) : SyncMessage {
+        val canStreamOnline: Boolean
+            get() = !offlineMode && networkAvailable
+    }
+
+    @Serializable
+    @SerialName("DJ_SETTINGS_SYNC")
+    data class DjSettingsSync(
+        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+        override val seq: Long,
+        val djSettings: SyncRoomDjSettings,
     ) : SyncMessage
 
     companion object {
