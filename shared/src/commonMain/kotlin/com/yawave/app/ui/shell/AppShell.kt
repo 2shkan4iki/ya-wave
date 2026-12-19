@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.localArtistCoverUri
+import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AppUpdateBannerOverlay
 import com.yawave.app.ui.components.LocalArtistCoverLoader
@@ -220,6 +221,29 @@ fun AppShell(
 
     val platformShare = rememberPlatformShare()
     val useSystemShare = com.yawave.app.getPlatform().isMobile
+    val shareTrackAction: (Track) -> Unit = remember(
+        store,
+        platformShare,
+        useSystemShare,
+        state.offlineRoomEnabled,
+        strings.linkCopied,
+        clipboard,
+    ) {
+        { track ->
+            if (useSystemShare && state.offlineRoomEnabled) {
+                store.openModal(ActiveModal.TrackShareMenu(track))
+            } else {
+                shareOrCopyLink(
+                    url = com.yawave.app.network.ApiLinks.trackLink(track),
+                    title = track.title,
+                    useSystemShare = useSystemShare,
+                    platformShare = platformShare,
+                    copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+                    showCopiedToast = { store.showToast(strings.linkCopied) },
+                )
+            }
+        }
+    }
     val trackMenuCallbacks = remember(
         state.likedTrackIds,
         state.dislikedTrackIds,
@@ -230,6 +254,7 @@ fun AppShell(
         store,
         platformShare,
         useSystemShare,
+        shareTrackAction,
     ) {
         TrackMenuCallbacks(
             likedTrackIds = state.likedTrackIds,
@@ -260,6 +285,7 @@ fun AppShell(
                 clipboard.setText(AnnotatedString(html))
                 store.showToast(strings.htmlCodeCopied)
             },
+            onShareTrack = shareTrackAction,
             onOpenAlbum = { target, title -> store.openTarget(target, title) },
             onOpenArtist = { artistId -> store.navigate(AppRoute.Artist(artistId)) },
             onOpenTrackAbout = { track -> store.openTrackInfoPanel(track) },
@@ -775,16 +801,7 @@ fun AppShell(
                     store.setFullscreen(false)
                     store.openTrackInfoPanel(track)
                 },
-                onShareTrack = { track ->
-                    shareOrCopyLink(
-                        url = com.yawave.app.network.ApiLinks.trackLink(track),
-                        title = track.title,
-                        useSystemShare = useSystemShare,
-                        platformShare = platformShare,
-                        copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
-                        showCopiedToast = { store.showToast(strings.linkCopied) },
-                    )
-                },
+                onShareTrack = shareTrackAction,
                 onStartSleepTimer = store::startSleepTimer,
                 onCancelSleepTimer = store::cancelSleepTimer,
                 onGetCachedArtistBrief = store::cachedArtistBrief,

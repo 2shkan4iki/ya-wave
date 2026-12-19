@@ -83,6 +83,7 @@ data class TrackMenuCallbacks(
     val onCreatePlaylist: () -> Unit = {},
     val onCopyLink: (String) -> Unit = {},
     val onCopyHtml: (String) -> Unit = {},
+    val onShareTrack: ((Track) -> Unit)? = null,
     val onOpenAlbum: (String, String) -> Unit,
     val onOpenArtist: (String) -> Unit,
     val onOpenTrackAbout: (Track) -> Unit,
@@ -148,7 +149,7 @@ fun TrackDropdownMenu(
                 onOpenLyrics = if (isCurrent) callbacks.onOpenLyrics else null,
                 onAddToPlaylist = { pl -> callbacks.onAddToPlaylist(track, pl) },
                 onCreatePlaylist = callbacks.onCreatePlaylist,
-                onShare = { callbacks.onCopyLink(ApiLinks.trackLink(track)) },
+                onShare = { callbacks.onShareTrack?.invoke(track) ?: callbacks.onCopyLink(ApiLinks.trackLink(track)) },
                 onOpenAlbum = if (!track.albumId.isNullOrBlank()) {
                     { callbacks.onOpenAlbum(ApiTarget.album(track.albumId), track.albumTitle) }
                 } else {
@@ -281,8 +282,8 @@ fun TrackDropdownMenu(
                 text = strings.share,
                 icon = YaIconId.Share,
                 onClick = {
-                    callbacks.onCopyLink(ApiLinks.trackLink(track))
                     onDismiss()
+                    callbacks.onShareTrack?.invoke(track) ?: callbacks.onCopyLink(ApiLinks.trackLink(track))
                 },
             )
         } else {
@@ -537,8 +538,8 @@ fun WaveVibeDropdownMenu(
                 text = strings.share,
                 icon = YaIconId.Share,
                 onClick = {
-                    callbacks.onCopyLink(ApiLinks.trackLink(track))
                     onDismiss()
+                    callbacks.onShareTrack?.invoke(track) ?: callbacks.onCopyLink(ApiLinks.trackLink(track))
                 },
             )
         } else {
@@ -2365,8 +2366,8 @@ fun MobileTrackMenuSheetContent(
                         .size(40.dp)
                         .clip(CircleShape)
                         .clickable {
-                            onShare()
                             onDismiss()
+                            onShare()
                         },
                     contentAlignment = Alignment.Center,
                 ) {

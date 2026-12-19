@@ -39,6 +39,7 @@ import com.yawave.app.auth.createTokenStorage
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.pic
+import com.yawave.app.sync.ui.GuestActionApprovalDialog
 import com.yawave.app.sync.ui.ProximityJoinSheet
 import com.yawave.app.sync.ui.SyncRoomScreen
 import com.yawave.app.ui.LoginScreen
@@ -522,6 +523,7 @@ fun App(
                     }
                     val uiState by appStore.state.collectAsState()
                     val proximityCandidate by appStore.syncRoomController.proximityCandidate.collectAsState()
+                    val pendingHostRequests by appStore.syncRoomController.pendingHostRequests.collectAsState()
                     LaunchedEffect(assetStore, uiState.offlineMode) {
                         if (!uiState.offlineMode) {
                             launch { assetStore.loadSprite() }
@@ -620,7 +622,7 @@ fun App(
                                 )
                             }
                             val activeProximityCandidate = proximityCandidate
-                            if (!uiState.showOnboarding && activeProximityCandidate != null) {
+                            if (uiState.offlineRoomEnabled && !uiState.showOnboarding && activeProximityCandidate != null) {
                                 ProximityJoinSheet(
                                     candidate = activeProximityCandidate,
                                     onAccept = {
@@ -630,6 +632,15 @@ fun App(
                                     onDismiss = {
                                         appStore.syncRoomController.dismissProximityCandidate()
                                     },
+                                )
+                            }
+                            val topPendingHostRequest = pendingHostRequests.firstOrNull()
+                            if (!uiState.showOnboarding && topPendingHostRequest != null) {
+                                GuestActionApprovalDialog(
+                                    request = topPendingHostRequest,
+                                    pendingCount = pendingHostRequests.size,
+                                    onApprove = appStore.syncRoomController::approveGuestAction,
+                                    onDeny = appStore.syncRoomController::denyGuestAction,
                                 )
                             }
                         }
