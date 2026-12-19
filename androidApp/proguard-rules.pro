@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Ktor's IntellijIdeaDebugDetector references java.lang.management APIs that do not
+# exist on Android, guarded by a catch (Throwable) returning false.
+-dontwarn java.lang.management.ManagementFactory
+-dontwarn java.lang.management.RuntimeMXBean
