@@ -15,6 +15,7 @@ import com.yawave.app.network.search
 import com.yawave.app.sync.protocol.GuestPermissionMode
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
+import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.protocol.effectiveOfflineRoomTransport
 import com.yawave.app.ui.theme.ColorExtractor
 import kotlinx.coroutines.Job
@@ -141,25 +142,62 @@ internal class SettingsController(
             (state.djMix && state.djSettings.requiresAudioAnalysis())
     }
 
-    fun setCrossfade(enabled: Boolean) {
-        store._state.update {
-            it.copy(
-                crossfade = enabled,
-                djMix = if (enabled) false else it.djMix,
+    private fun updateDjOrCrossfadeSettings(
+        debounced: Boolean = false,
+        applyToAudioAndDjEngine: Boolean = true,
+        transform: (SyncRoomDjSettings) -> SyncRoomDjSettings,
+    ) {
+        if (store.updateGuestLocalDjSettingsIfOverridden(transform)) {
+            if (debounced) {
+                store.persistSettingsDebounced()
+            } else {
+                store.persistSettingsNow()
+            }
+            return
+        }
+        store._state.update { st ->
+            val next = transform(
+                SyncRoomDjSettings(
+                    djMix = st.djMix,
+                    djSettings = st.djSettings,
+                    crossfade = st.crossfade,
+                    crossfadeSecs = st.crossfadeSecs,
+                ),
+            )
+            st.copy(
+                djMix = next.djMix,
+                djSettings = next.djSettings.sanitized(),
+                crossfade = next.crossfade,
+                crossfadeSecs = next.crossfadeSecs.coerceIn(1, 10),
             )
         }
-        val next = store._state.value
-        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
-        syncBeatCaptureEnabled(next)
-        store.onDjSettingsChanged()
-        store.persistSettingsNow()
+        if (applyToAudioAndDjEngine) {
+            val next = store._state.value
+            store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
+            syncBeatCaptureEnabled(next)
+            store.onDjSettingsChanged()
+        } else {
+            store.syncHostDjSettingsToRoom()
+            store.syncHostQueueToRoom()
+        }
+        if (debounced) {
+            store.persistSettingsDebounced()
+        } else {
+            store.persistSettingsNow()
+        }
     }
 
-    fun setCrossfadeSecs(secs: Int) {
-        store._state.update { it.copy(crossfadeSecs = secs.coerceIn(1, 10)) }
-        store.syncHostDjSettingsToRoom()
-        store.syncHostQueueToRoom()
-        store.persistSettingsNow()
+    fun setCrossfade(enabled: Boolean) = updateDjOrCrossfadeSettings { cur ->
+        cur.copy(
+            crossfade = enabled,
+            djMix = if (enabled) false else cur.djMix,
+        )
+    }
+
+    fun setCrossfadeSecs(secs: Int) = updateDjOrCrossfadeSettings(
+        applyToAudioAndDjEngine = false,
+    ) { cur ->
+        cur.copy(crossfadeSecs = secs.coerceIn(1, 10))
     }
 
     fun setAddToEnd(enabled: Boolean) {
@@ -195,80 +233,52 @@ internal class SettingsController(
         store.persistSettingsNow()
     }
 
-    fun setDjMix(enabled: Boolean) {
-        store._state.update {
-            it.copy(
-                djMix = enabled,
-                crossfade = if (enabled) false else it.crossfade,
-            )
-        }
-        val next = store._state.value
-        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
-        syncBeatCaptureEnabled(next)
-        store.onDjSettingsChanged()
-        store.persistSettingsNow()
+    fun setDjMix(enabled: Boolean) = updateDjOrCrossfadeSettings { cur ->
+        cur.copy(
+            djMix = enabled,
+            crossfade = if (enabled) false else cur.crossfade,
+        )
     }
 
-    fun setDjEngineVersion(version: DjEngineVersion) {
-        store._state.update {
-            it.copy(djSettings = it.djSettings.copy(engineVersion = version).sanitized())
-        }
-        val next = store._state.value
-        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
-        syncBeatCaptureEnabled(next)
-        store.onDjSettingsChanged()
-        store.persistSettingsNow()
+    fun setDjEngineVersion(version: DjEngineVersion) = updateDjOrCrossfadeSettings { cur ->
+        cur.copy(djSettings = cur.djSettings.copy(engineVersion = version).sanitized())
     }
 
-    fun setDjV2Mode(mode: DjV2Mode) {
-        store._state.update {
-            it.copy(djSettings = it.djSettings.copy(v2Mode = mode).sanitized())
-        }
-        val next = store._state.value
-        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
-        syncBeatCaptureEnabled(next)
-        store.onDjSettingsChanged()
-        store.persistSettingsNow()
+    fun setDjV2Mode(mode: DjV2Mode) = updateDjOrCrossfadeSettings { cur ->
+        cur.copy(djSettings = cur.djSettings.copy(v2Mode = mode).sanitized())
     }
 
-    fun applyDjPreset(preset: DjPreset) {
-        store._state.update {
-            val cur = it.djSettings
-            val nextDj = if (preset == DjPreset.Custom) {
-                cur.copy(preset = DjPreset.Custom, v2Mode = DjV2Mode.Manual).sanitized()
-            } else {
-                DjMixSettings.forPreset(
-                    preset,
-                    version = cur.engineVersion,
-                    v2Mode = DjV2Mode.Manual,
-                ).copy(
-                    autoScope = cur.autoScope,
-                    autoIntensity = cur.autoIntensity,
-                    autoAllowMidTrackOut = cur.autoAllowMidTrackOut,
-                    autoAllowMidTrackIn = cur.autoAllowMidTrackIn,
-                    autoMixOutMinPct = cur.autoMixOutMinPct,
-                    autoMixOutMaxPct = cur.autoMixOutMaxPct,
-                    autoMixInMinPct = cur.autoMixInMinPct,
-                    autoMixInMaxPct = cur.autoMixInMaxPct,
-                    autoAllowTempoSync = cur.autoAllowTempoSync,
-                    autoAllowColorFx = cur.autoAllowColorFx,
-                    autoAllowVinylBrake = cur.autoAllowVinylBrake,
-                    mixOnManualSkip = cur.mixOnManualSkip,
-                    manualSkipDurationSec = cur.manualSkipDurationSec,
-                ).sanitized()
-            }
-            it.copy(djSettings = nextDj)
+    fun applyDjPreset(preset: DjPreset) = updateDjOrCrossfadeSettings { cur ->
+        val dj = cur.djSettings
+        val nextDj = if (preset == DjPreset.Custom) {
+            dj.copy(preset = DjPreset.Custom, v2Mode = DjV2Mode.Manual).sanitized()
+        } else {
+            DjMixSettings.forPreset(
+                preset,
+                version = dj.engineVersion,
+                v2Mode = DjV2Mode.Manual,
+            ).copy(
+                autoScope = dj.autoScope,
+                autoIntensity = dj.autoIntensity,
+                autoAllowMidTrackOut = dj.autoAllowMidTrackOut,
+                autoAllowMidTrackIn = dj.autoAllowMidTrackIn,
+                autoMixOutMinPct = dj.autoMixOutMinPct,
+                autoMixOutMaxPct = dj.autoMixOutMaxPct,
+                autoMixInMinPct = dj.autoMixInMinPct,
+                autoMixInMaxPct = dj.autoMixInMaxPct,
+                autoAllowTempoSync = dj.autoAllowTempoSync,
+                autoAllowColorFx = dj.autoAllowColorFx,
+                autoAllowVinylBrake = dj.autoAllowVinylBrake,
+                mixOnManualSkip = dj.mixOnManualSkip,
+                manualSkipDurationSec = dj.manualSkipDurationSec,
+            ).sanitized()
         }
-        val next = store._state.value
-        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
-        syncBeatCaptureEnabled(next)
-        store.onDjSettingsChanged()
-        store.persistSettingsNow()
+        cur.copy(djSettings = nextDj)
     }
 
-    fun updateDjSettings(debounced: Boolean = false, transform: (DjMixSettings) -> DjMixSettings) {
-        store._state.update {
-            val cur = it.djSettings.sanitized()
+    fun updateDjSettings(debounced: Boolean = false, transform: (DjMixSettings) -> DjMixSettings) =
+        updateDjOrCrossfadeSettings(debounced = debounced) { state ->
+            val cur = state.djSettings.sanitized()
             val transformed = transform(cur).sanitized()
             val manualFieldsChanged =
                 transformed.copy(
@@ -296,41 +306,24 @@ internal class SettingsController(
             } else {
                 transformed
             }
-            it.copy(djSettings = finalDj)
+            state.copy(djSettings = finalDj)
         }
-        val next = store._state.value
-        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
-        syncBeatCaptureEnabled(next)
-        store.onDjSettingsChanged()
-        if (debounced) {
-            store.persistSettingsDebounced()
-        } else {
-            store.persistSettingsNow()
-        }
-    }
 
-    fun resetDjSettings() {
-        store._state.update {
-            val cur = it.djSettings
-            val nextDj = if (cur.v2Mode == DjV2Mode.Auto) {
-                DjMixSettings(
-                    engineVersion = cur.engineVersion,
-                    v2Mode = DjV2Mode.Auto,
-                ).sanitized()
-            } else {
-                DjMixSettings.forPreset(
-                    DjPreset.Club,
-                    version = cur.engineVersion,
-                    v2Mode = DjV2Mode.Manual,
-                ).sanitized()
-            }
-            it.copy(djSettings = nextDj)
+    fun resetDjSettings() = updateDjOrCrossfadeSettings { state ->
+        val cur = state.djSettings
+        val nextDj = if (cur.v2Mode == DjV2Mode.Auto) {
+            DjMixSettings(
+                engineVersion = cur.engineVersion,
+                v2Mode = DjV2Mode.Auto,
+            ).sanitized()
+        } else {
+            DjMixSettings.forPreset(
+                DjPreset.Club,
+                version = cur.engineVersion,
+                v2Mode = DjV2Mode.Manual,
+            ).sanitized()
         }
-        val next = store._state.value
-        store.audioPlayer?.setDjSettings(next.djSettings, next.djMix)
-        syncBeatCaptureEnabled(next)
-        store.onDjSettingsChanged()
-        store.persistSettingsNow()
+        state.copy(djSettings = nextDj)
     }
 
     fun setTrackColorAccent(enabled: Boolean) {

@@ -12,6 +12,7 @@ import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.GuestRequestedTrack
 import com.yawave.app.sync.protocol.SyncMessage
 import com.yawave.app.sync.protocol.SyncRoomDjSettings
+import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.transport.IncomingSyncEnvelope
 import com.yawave.app.sync.transport.RoomTransport
 import com.yawave.app.sync.transport.TransportConnectionState
@@ -182,16 +183,30 @@ class RoomSyncEngine(
                 if (connState is TransportConnectionState.Connected) {
                     val prevPeerCount = lastConnectedPeerCount
                     lastConnectedPeerCount = connState.peerCount
-                    if (role == SyncRole.HOST && connState.peerCount == 0 && prevPeerCount > 0) {
-                        syncMapMutex.withLock {
-                            peerSyncedTrackCommandId.clear()
-                            catchupCommandIds.clear()
-                            peerSyncedQueueVersion.clear()
-                            peerSyncedPermissionsVersion.clear()
-                            peerSyncedDjSettingsVersion.clear()
-                            peerOnlineStatus.clear()
-                            peerSentLoadHasTransferPath.clear()
-                            recomputeAllDevicesOnlineLocked()
+                    if (role == SyncRole.HOST) {
+                        if (connState.peerCount == 0) {
+                            syncMapMutex.withLock {
+                                peerSyncedTrackCommandId.clear()
+                                catchupCommandIds.clear()
+                                peerSyncedQueueVersion.clear()
+                                peerSyncedPermissionsVersion.clear()
+                                peerSyncedDjSettingsVersion.clear()
+                                peerOnlineStatus.clear()
+                                peerSentLoadHasTransferPath.clear()
+                                recomputeAllDevicesOnlineLocked()
+                            }
+                        } else if (connState.connectedPeerIds.isNotEmpty()) {
+                            val activePeers = connState.connectedPeerIds
+                            syncMapMutex.withLock {
+                                peerOnlineStatus.keys.removeAll { it !in activePeers }
+                                peerSyncedTrackCommandId.keys.removeAll { it !in activePeers }
+                                peerSyncedQueueVersion.keys.removeAll { it !in activePeers }
+                                peerSyncedPermissionsVersion.keys.removeAll { it !in activePeers }
+                                peerSyncedDjSettingsVersion.keys.removeAll { it !in activePeers }
+                                peerSentLoadHasTransferPath.keys.removeAll { it !in activePeers }
+                                catchupCommandIds.entries.removeAll { it.value !in activePeers }
+                                recomputeAllDevicesOnlineLocked()
+                            }
                         }
                     }
                     if (role == SyncRole.HOST && connState.peerCount > prevPeerCount) {
@@ -489,7 +504,11 @@ class RoomSyncEngine(
         }
 
         val resolved = trackResolver.resolveTrack(track, SyncRole.HOST)
-        val expectFlac = resolved.expectFlac || track.audioExtension.equals("flac", ignoreCase = true)
+        val expectFlac = if (resolved.source == TrackReadySource.DOWNLOADED_FROM_HOST) {
+            resolved.expectFlac || track.audioExtension.equals("flac", ignoreCase = true)
+        } else {
+            resolved.expectFlac
+        }
         audioPlayer.load(
             url = resolved.localUrlOrPath,
             userAgent = resolved.userAgent,
@@ -511,6 +530,11 @@ class RoomSyncEngine(
 
         recomputeAllDevicesOnline()
         val commandId = "load-${nextSeq()}"
+        val loadMessage = buildHostLoadTrackMessage(
+            commandId = commandId,
+            track = track,
+            startPositionMs = clampedStartMs,
+        )
         val expectedPeers = (transport.connectionState.value as? TransportConnectionState.Connected)?.peerCount ?: 0
         val readyDeferred = CompletableDeferred<Unit>()
         activeLoadCommandId = commandId
@@ -518,11 +542,6 @@ class RoomSyncEngine(
         activeLoadExpectedPeers = expectedPeers
         activeLoadReadyDeferred = readyDeferred
 
-        val loadMessage = buildHostLoadTrackMessage(
-            commandId = commandId,
-            track = track,
-            startPositionMs = clampedStartMs,
-        )
         syncMapMutex.withLock {
             lastLoadTrackMessage = loadMessage
         }
@@ -637,7 +656,11 @@ class RoomSyncEngine(
         }
 
         val resolved = trackResolver.resolveTrack(nextTrack, SyncRole.HOST)
-        val expectFlac = resolved.expectFlac || nextTrack.audioExtension.equals("flac", ignoreCase = true)
+        val expectFlac = if (resolved.source == TrackReadySource.DOWNLOADED_FROM_HOST) {
+            resolved.expectFlac || nextTrack.audioExtension.equals("flac", ignoreCase = true)
+        } else {
+            resolved.expectFlac
+        }
         preloadedNextTrackUrl = resolved.localUrlOrPath
         preloadedNextExpectFlac = expectFlac
         if (audioPlayer.supportsSyncDualDeck) {
@@ -1295,40 +1318,35 @@ class RoomSyncEngine(
             }
             return
         }
-        val expectFlac = resolved.expectFlac || track.audioExtension.equals("flac", ignoreCase = true)
+        val expectFlac = if (resolved.source == TrackReadySource.DOWNLOADED_FROM_HOST) {
+            resolved.expectFlac || track.audioExtension.equals("flac", ignoreCase = true)
+        } else {
+            resolved.expectFlac
+        }
 
         if (msg.isTransition && wasPlayingOtherTrack) {
             val activeDj = _roomDjSettings.value
-            if (activeDj != null && (activeDj.djMix || activeDj.crossfade)) {
+            if (activeDj != null && (activeDj.djMix || activeDj.crossfade || msg.transitionDjMode)) {
+                val useDjMode = activeDj.djMix || msg.transitionDjMode
                 val fadeSec = if (msg.transitionDurationMs > 0L) {
                     msg.transitionDurationMs / 1000f
-                } else if (activeDj.djMix) {
+                } else if (useDjMode) {
                     activeDj.djSettings.effectiveDurationSec()
                 } else {
                     activeDj.crossfadeSecs.toFloat()
                 }.coerceAtLeast(0.5f)
                 val elapsedResolveMs = (clock.nowMs() - resolveStartMs).coerceAtLeast(0L)
                 val seekToSec = ((msg.startPositionMs + elapsedResolveMs) / 1000f).coerceAtLeast(0f)
-                if (activeDj.djMix) {
-                    audioPlayer.crossfadeTo(
-                        url = resolved.localUrlOrPath,
-                        userAgent = resolved.userAgent,
-                        expectFlac = expectFlac,
-                        durationSec = fadeSec,
-                        djMode = true,
-                        djSettings = activeDj.djSettings.sanitized(),
-                        seekToSec = seekToSec,
-                        outgoingBpm = null,
-                    )
-                } else {
-                    audioPlayer.crossfadeTo(
-                        url = resolved.localUrlOrPath,
-                        userAgent = resolved.userAgent,
-                        expectFlac = expectFlac,
-                        durationSec = fadeSec,
-                        djMode = false,
-                    )
-                }
+                audioPlayer.crossfadeTo(
+                    url = resolved.localUrlOrPath,
+                    userAgent = resolved.userAgent,
+                    expectFlac = expectFlac,
+                    durationSec = fadeSec,
+                    djMode = useDjMode,
+                    djSettings = activeDj.djSettings.sanitized(),
+                    seekToSec = seekToSec,
+                    outgoingBpm = null,
+                )
                 localTransitionUntilMonoMs = clock.nowMs() + (fadeSec * 1000f).toLong() + 300L
                 if (!clockSynchronizer.snapshot.value.isSynced) {
                     withTimeoutOrNull(CLOCK_SYNC_WAIT_TIMEOUT_MS) {
@@ -1353,7 +1371,7 @@ class RoomSyncEngine(
         audioPlayer.load(
             url = resolved.localUrlOrPath,
             userAgent = resolved.userAgent,
-            autoPlay = msg.autoPlayOnReady,
+            autoPlay = false,
             expectFlac = expectFlac,
         )
         if (!awaitPlayerReady()) {
@@ -1366,10 +1384,18 @@ class RoomSyncEngine(
             return
         }
 
-        if (msg.startPositionMs > 0L) {
-            audioPlayer.seekTo(msg.startPositionMs / 1000f)
+        val targetPosMs = if (msg.autoPlayOnReady) {
+            msg.startPositionMs + (clock.nowMs() - resolveStartMs).coerceAtLeast(0L)
+        } else {
+            msg.startPositionMs
         }
-        val bufferedPosMs = if (msg.startPositionMs > 0L) msg.startPositionMs else audioPlayer.exactPositionMs()
+        if (targetPosMs > 0L) {
+            audioPlayer.seekTo(targetPosMs / 1000f)
+        }
+        if (msg.autoPlayOnReady) {
+            audioPlayer.play()
+        }
+        val bufferedPosMs = if (targetPosMs > 0L) targetPosMs else audioPlayer.exactPositionMs()
 
         if (!clockSynchronizer.snapshot.value.isSynced) {
             withTimeoutOrNull(CLOCK_SYNC_WAIT_TIMEOUT_MS) {
@@ -1568,7 +1594,11 @@ class RoomSyncEngine(
             if (err is CancellationException) throw err
             return
         }
-        val expectFlac = resolved.expectFlac || msg.nextTrack.audioExtension.equals("flac", ignoreCase = true)
+        val expectFlac = if (resolved.source == TrackReadySource.DOWNLOADED_FROM_HOST) {
+            resolved.expectFlac || msg.nextTrack.audioExtension.equals("flac", ignoreCase = true)
+        } else {
+            resolved.expectFlac
+        }
         preloadedNextTrack = msg.nextTrack
         preloadedNextTrackUrl = resolved.localUrlOrPath
         preloadedNextExpectFlac = expectFlac
@@ -1779,7 +1809,7 @@ class RoomSyncEngine(
         }
     }
 
-    private fun buildHostLoadTrackMessage(
+    private suspend fun buildHostLoadTrackMessage(
         commandId: String,
         track: SyncTrackMetadata,
         startPositionMs: Long,
@@ -1789,6 +1819,15 @@ class RoomSyncEngine(
         autoPlayOnReady: Boolean = false,
     ): SyncMessage.LoadTrack {
         val allOnline = _allDevicesOnline.value
+        var effectiveTransferPath = if (allOnline) null else track.transferPath
+        var effectiveFileSizeBytes = if (allOnline) 0L else track.fileSizeBytes
+        if (!allOnline && effectiveTransferPath.isNullOrBlank()) {
+            val resolvedTransfer = ensureHostTrackTransferPath?.invoke(track.trackId)
+            if (resolvedTransfer != null) {
+                effectiveTransferPath = resolvedTransfer.first
+                effectiveFileSizeBytes = resolvedTransfer.second
+            }
+        }
         return SyncMessage.LoadTrack(
             seq = nextSeq(),
             commandId = commandId,
@@ -1796,10 +1835,10 @@ class RoomSyncEngine(
             title = track.title,
             artists = track.artists,
             durationMs = track.durationMs,
-            fileSizeBytes = if (allOnline) 0L else track.fileSizeBytes,
+            fileSizeBytes = effectiveFileSizeBytes,
             audioExtension = track.audioExtension,
             contentSha256Prefix = track.contentSha256Prefix,
-            transferPath = if (allOnline) null else track.transferPath,
+            transferPath = effectiveTransferPath,
             startPositionMs = startPositionMs.coerceAtLeast(0L),
             coverPath = track.coverUrlOrLocalPath,
             isTransition = isTransition,

@@ -43,7 +43,7 @@ class OfflineSyncTrackResolver(
         val expectFlac = track.audioExtension.equals("flac", ignoreCase = true)
         val canStreamOnline = !offlineModeProvider() && networkAvailableProvider()
 
-        acquireLocalCacheTrack(track, expectFlac)?.let { return it }
+        acquireLocalCacheTrack(track)?.let { return it }
 
         when (role) {
             SyncRole.GUEST -> {
@@ -77,16 +77,17 @@ class OfflineSyncTrackResolver(
 
     private fun acquireLocalCacheTrack(
         track: SyncTrackMetadata,
-        expectFlac: Boolean,
     ): ResolvedSyncTrack? {
         val localPath = OfflineMusicStore.acquireTrack(track.trackId, accountUid) ?: return null
+        val localExpectFlac = localPath.endsWith(".flac", ignoreCase = true) ||
+            OfflineMusicStore.trackMeta(track.trackId, accountUid)?.fileName?.endsWith(".flac", ignoreCase = true) == true
         withLeaseLock {
             acquiredLeasePaths += localPath
         }
         return ResolvedSyncTrack(
             localUrlOrPath = localPath,
             source = TrackReadySource.LOCAL_CACHE,
-            expectFlac = expectFlac,
+            expectFlac = localExpectFlac,
         )
     }
 

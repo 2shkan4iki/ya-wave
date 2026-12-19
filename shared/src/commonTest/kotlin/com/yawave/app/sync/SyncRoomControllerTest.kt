@@ -20,6 +20,8 @@ import com.yawave.app.sync.discovery.SyncDiscoveryCoordinator
 import com.yawave.app.sync.engine.ResolvedSyncTrack
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
+import com.yawave.app.sync.engine.SyncTransitionMode
+import com.yawave.app.sync.guest.SyncTempCache
 import com.yawave.app.sync.host.LocalSyncHostServer
 import com.yawave.app.sync.protocol.GuestActionDecision
 import com.yawave.app.sync.protocol.GuestActionKind
@@ -38,7 +40,11 @@ import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.respondOk
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -46,6 +52,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -1015,5 +1023,244 @@ class SyncRoomControllerTest {
 
         hostController.release()
         guestController.release()
+    }
+
+    @Test
+    fun stickyErrorMessageClearsWhenEngineRecoversToLoadingReadyOrPlaying() = runTest {
+        val blePair = InMemoryBlePair()
+        val clock = SchedulerClock(testScheduler)
+        val hostPlayer = FakeAudioPlayer()
+        val guestPlayer = FakeAudioPlayer()
+
+        val hostController = SyncRoomController(
+            audioPlayer = hostPlayer,
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-err" },
+            clock = clock,
+            bleLink = blePair.hostBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+        )
+        val guestController = SyncRoomController(
+            audioPlayer = guestPlayer,
+            parentScope = backgroundScope,
+            accountUidProvider = { "guest-err" },
+            clock = clock,
+            bleLink = blePair.guestBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+            onlineStreamResolver = { trackId ->
+                if (trackId == "t-fail") {
+                    null
+                } else {
+                    ResolvedSyncTrack(
+                        localUrlOrPath = "https://cdn.test/$trackId.mp3",
+                        source = TrackReadySource.ONLINE_STREAM,
+                    )
+                }
+            },
+        )
+
+        hostController.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        guestController.joinByInviteUri(hostController.state.value.inviteUri!!)
+        advanceTimeBy(1_000L)
+        runCurrent()
+
+        // First track fails on guest -> sets ERROR + errorMessage
+        hostController.onHostTrackPrepared(
+            track = Track(id = "t-fail", title = "Broken", artists = "Art", durationMs = 100_000L),
+            localFilePath = null,
+            extension = "mp3",
+            streamUrl = "https://cdn.test/t-fail.mp3",
+            alreadyLoadedInHostPlayer = true,
+        )
+        runCurrent()
+        assertEquals(SyncSessionPhase.ERROR, guestController.state.value.phase)
+        assertNotNull(guestController.state.value.errorMessage)
+
+        // Second track succeeds -> guest transitions to LOADING_TRACK / PLAYING and clears errorMessage
+        hostController.onHostTrackPrepared(
+            track = Track(id = "t-ok", title = "Recovered", artists = "Art", durationMs = 100_000L),
+            localFilePath = null,
+            extension = "mp3",
+            streamUrl = "https://cdn.test/t-ok.mp3",
+            autoPlay = true,
+            alreadyLoadedInHostPlayer = true,
+        )
+        runCurrent()
+        assertEquals(SyncSessionPhase.PLAYING, guestController.state.value.phase)
+        assertNull(guestController.state.value.errorMessage)
+
+        hostController.release()
+        guestController.release()
+    }
+
+    @Test
+    fun onlineOnlyHostTrackLazilyDownloadsToSyncTempCacheWithDeduplication() = runTest {
+        val clock = SchedulerClock(testScheduler)
+        val hostPlayer = FakeAudioPlayer()
+        val payloadBytes = byteArrayOf(0x49, 0x44, 0x33, 1, 2, 3, 4, 5, 6)
+        var httpRequests = 0
+        var seenUserAgent: String? = null
+        val mockHttpClient = HttpClient(
+            MockEngine { request ->
+                httpRequests++
+                seenUserAgent = request.headers[HttpHeaders.UserAgent]
+                respond(
+                    content = payloadBytes,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentLength, payloadBytes.size.toString()),
+                )
+            },
+        )
+
+        val hostController = SyncRoomController(
+            audioPlayer = hostPlayer,
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-online-dl" },
+            clock = clock,
+            bleLink = UnsupportedBleLink(),
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+            onlineStreamResolver = { trackId ->
+                ResolvedSyncTrack(
+                    localUrlOrPath = "https://cdn.test/$trackId.mp3?token=abc",
+                    source = TrackReadySource.ONLINE_STREAM,
+                    userAgent = "YaWave-Host-Transfer/1.0",
+                )
+            },
+            transferHttpClient = mockHttpClient,
+        )
+
+        try {
+            hostController.startHostRoom(preferBleOnly = false)
+            repeat(200) {
+                runCurrent()
+                if (hostController.state.value.inviteUri != null) return@repeat
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    delay(10L)
+                }
+            }
+            val roomId = hostController.state.value.roomId
+            assertNotNull(roomId)
+            assertNotNull(hostController.state.value.inviteUri)
+
+            val track = Track(id = "wave-online-1", title = "Wave Stream", artists = "Artist", durationMs = 120_000L)
+            hostController.onHostTrackPrepared(
+                track = track,
+                localFilePath = null,
+                extension = "mp3",
+                streamUrl = "https://cdn.test/wave-online-1.mp3?token=abc",
+                userAgent = "YaWave-Host-Transfer/1.0",
+                alreadyLoadedInHostPlayer = true,
+            )
+            runCurrent()
+
+            // Two concurrent offline-guest transfer requests deduplicate to a single HTTP download
+            val results = listOf(
+                async { hostController.ensureHostTrackTransferPath("wave-online-1") },
+                async { hostController.ensureHostTrackTransferPath("wave-online-1") },
+            ).awaitAll()
+
+            val first = results[0]
+            val second = results[1]
+            assertNotNull(first)
+            assertNotNull(second)
+            assertTrue(first.first.startsWith("/sync/track/wave-online-1?token="))
+            assertEquals(payloadBytes.size.toLong(), first.second)
+            assertEquals(payloadBytes.size.toLong(), second.second)
+            assertEquals(1, httpRequests)
+            assertEquals("YaWave-Host-Transfer/1.0", seenUserAgent)
+
+            val cachedPath = SyncTempCache.createSessionTrackPath(
+                sessionId = roomId,
+                trackId = "wave-online-1",
+                extension = "mp3",
+            )
+            assertTrue(SyncTempCache.exists(cachedPath))
+            assertEquals(payloadBytes.size.toLong(), SyncTempCache.fileSize(cachedPath))
+
+            // Repeated call reuses cached local file without re-downloading
+            val third = hostController.ensureHostTrackTransferPath("wave-online-1")
+            assertNotNull(third)
+            assertEquals(1, httpRequests)
+        } finally {
+            hostController.release()
+            mockHttpClient.close()
+        }
+    }
+
+    @Test
+    fun onHostPreloadNextTrackGuardsTransferRegistrationByAllDevicesOnline() = runTest {
+        val blePair = InMemoryBlePair()
+        val clock = SchedulerClock(testScheduler)
+        val hostPlayer = FakeAudioPlayer()
+        val guestPlayer = FakeAudioPlayer()
+
+        val hostController = SyncRoomController(
+            audioPlayer = hostPlayer,
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-preload" },
+            clock = clock,
+            bleLink = blePair.hostBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+        )
+        val guestController = SyncRoomController(
+            audioPlayer = guestPlayer,
+            parentScope = backgroundScope,
+            accountUidProvider = { "guest-preload" },
+            clock = clock,
+            bleLink = blePair.guestBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            offlineModeProvider = { false },
+            networkAvailableProvider = { true },
+            onlineStreamResolver = { trackId ->
+                ResolvedSyncTrack(
+                    localUrlOrPath = "https://cdn.test/$trackId.mp3",
+                    source = TrackReadySource.ONLINE_STREAM,
+                )
+            },
+        )
+
+        hostController.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        guestController.joinByInviteUri(hostController.state.value.inviteUri!!)
+        runCurrent()
+        assertTrue(hostController.state.value.allDevicesOnline)
+
+        val dummyPath = SyncTempCache.createSessionTrackPath("preload-test", "next-1", "mp3")
+        SyncTempCache.writeChunk(dummyPath, 0L, byteArrayOf(1, 2, 3, 4), 4)
+        try {
+            hostController.onHostPreloadNextTrack(
+                nextTrack = Track(id = "next-1", title = "Next", artists = "Art", durationMs = 150_000L),
+                localFilePath = dummyPath,
+                extension = "mp3",
+                transitionMode = SyncTransitionMode.CROSSFADE,
+                crossfadeDurationMs = 3_000L,
+            )
+            runCurrent()
+            // Ensures preload completed cleanly with allDevicesOnline == true (and no activeHostServer needed)
+            assertNull(hostController.state.value.errorMessage)
+        } finally {
+            SyncTempCache.delete(dummyPath)
+            hostController.release()
+            guestController.release()
+        }
     }
 }

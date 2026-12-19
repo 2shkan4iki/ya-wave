@@ -11,6 +11,7 @@ import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.PlusInfo
 import com.yawave.app.network.model.Track
 import com.yawave.app.sync.engine.SyncRole
+import com.yawave.app.sync.engine.SyncTransitionMode
 import com.yawave.app.sync.protocol.GuestActionKind
 import com.yawave.app.sync.protocol.GuestPermissionMode
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
@@ -65,6 +66,8 @@ class OfflineRoomStoreIntegrationTest {
         private var nextInstanceId = 1L
         var loadCalls = 0
         var stopCalls = 0
+        var setDjSettingsCalls = 0
+        var emitLoadingOnLoad = false
         var lastDjSettings: DjMixSettings? = null
         var lastDjMixEnabled: Boolean? = null
 
@@ -72,14 +75,19 @@ class OfflineRoomStoreIntegrationTest {
             loadCalls++
             _state.value = AudioPlaybackState(
                 playbackInstanceId = nextInstanceId++,
-                status = if (autoPlay) PlaybackStatus.Playing else PlaybackStatus.Paused,
+                status = when {
+                    emitLoadingOnLoad -> PlaybackStatus.Loading
+                    autoPlay -> PlaybackStatus.Playing
+                    else -> PlaybackStatus.Paused
+                },
                 positionSec = 0f,
                 durationSec = 180f,
-                buffering = false,
+                buffering = emitLoadingOnLoad,
             )
         }
 
         override fun setDjSettings(settings: DjMixSettings, enabled: Boolean) {
+            setDjSettingsCalls++
             lastDjSettings = settings
             lastDjMixEnabled = enabled
         }
@@ -699,6 +707,236 @@ class OfflineRoomStoreIntegrationTest {
                 listOf("102", "103", "104"),
                 store.syncRoomController.queueState.value.upcomingTracks.map { it.trackId },
             )
+        } finally {
+            store.release()
+        }
+    }
+
+    @Test
+    fun guestEditingDjAndCrossfadeSettingsUpdatesPersonalSettingsWithoutClobberingActiveRoom() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val guestInitialDj = DjMixSettings(durationSec = 6f).sanitized()
+        val guestStorage = FakeSettingsStorage(
+            PersistedSettings(
+                offlineRoomEnabled = true,
+                djMix = false,
+                crossfade = false,
+                crossfadeSecs = 3,
+                djSettings = guestInitialDj,
+            ),
+        )
+        val hostStorage = FakeSettingsStorage(
+            PersistedSettings(
+                offlineRoomEnabled = true,
+                djMix = true,
+                crossfade = false,
+                crossfadeSecs = 8,
+                djSettings = DjMixSettings(durationSec = 11f).sanitized(),
+            ),
+        )
+        val hostPlayer = FakeAudioPlayer()
+        val guestPlayer = FakeAudioPlayer()
+        val hostStore = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            audioPlayer = hostPlayer,
+            settingsStorage = hostStorage,
+            initialNetworkAvailable = true,
+        )
+        val guestStore = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            audioPlayer = guestPlayer,
+            settingsStorage = guestStorage,
+            initialNetworkAvailable = true,
+        )
+        try {
+            hostStore.syncRoomController.startHostRoom(preferBleOnly = false)
+            awaitUntil {
+                runCurrent()
+                hostStore.syncRoomController.state.value.let {
+                    it.isActive && it.role == SyncRole.HOST && !it.inviteUri.isNullOrBlank()
+                }
+            }
+            val inviteUri = hostStore.syncRoomController.state.value.inviteUri!!
+            guestStore.syncRoomController.joinByInviteUri(inviteUri)
+
+            awaitUntil {
+                runCurrent()
+                guestStore.syncRoomController.state.value.let {
+                    it.isActive && it.role == SyncRole.GUEST && it.activeRoomDjSettings?.djMix == true
+                } && guestStore.state.value.djMix
+            }
+
+            val djCallsWhileInRoom = guestPlayer.setDjSettingsCalls
+
+            // Edit personal DJ & crossfade settings while guest has active Host DJ override
+            guestStore.setCrossfade(true)
+            guestStore.setCrossfadeSecs(9)
+            guestStore.updateDjSettings { it.copy(durationSec = 4f) }
+            runCurrent()
+
+            // Active room DJ state & audioPlayer must remain untouched with Host's settings
+            assertTrue(guestStore.state.value.djMix)
+            assertFalse(guestStore.state.value.crossfade)
+            assertEquals(8, guestStore.state.value.crossfadeSecs)
+            assertEquals(11f, guestStore.state.value.djSettings.durationSec)
+            assertEquals(djCallsWhileInRoom, guestPlayer.setDjSettingsCalls)
+            assertEquals(true, guestPlayer.lastDjMixEnabled)
+            assertEquals(11f, guestPlayer.lastDjSettings?.durationSec)
+
+            // Persisted personal settings reflect the guest's edits
+            assertFalse(guestStorage.stored.djMix)
+            assertTrue(guestStorage.stored.crossfade)
+            assertEquals(9, guestStorage.stored.crossfadeSecs)
+            assertEquals(4f, guestStorage.stored.djSettings.durationSec)
+
+            // Leaving the room restores the updated personal DJ settings
+            guestStore.syncRoomController.leaveRoom()
+            awaitUntil {
+                runCurrent()
+                !guestStore.syncRoomController.state.value.isActive && !guestStore.state.value.djMix
+            }
+            assertFalse(guestStore.state.value.djMix)
+            assertTrue(guestStore.state.value.crossfade)
+            assertEquals(9, guestStore.state.value.crossfadeSecs)
+            assertEquals(4f, guestStore.state.value.djSettings.durationSec)
+            assertEquals(false, guestPlayer.lastDjMixEnabled)
+            assertEquals(4f, guestPlayer.lastDjSettings?.durationSec)
+        } finally {
+            guestStore.release()
+            hostStore.release()
+        }
+    }
+
+    @Test
+    fun directGuestToHostTransitionRestoresLocalDjSettingsBeforeSyncingNewHostRoom() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val guestInitialDj = DjMixSettings(durationSec = 5f).sanitized()
+        val guestStorage = FakeSettingsStorage(
+            PersistedSettings(
+                offlineRoomEnabled = true,
+                djMix = false,
+                crossfade = true,
+                crossfadeSecs = 4,
+                djSettings = guestInitialDj,
+            ),
+        )
+        val hostStorage = FakeSettingsStorage(
+            PersistedSettings(
+                offlineRoomEnabled = true,
+                djMix = true,
+                crossfade = false,
+                crossfadeSecs = 9,
+                djSettings = DjMixSettings(durationSec = 12f).sanitized(),
+            ),
+        )
+        val hostPlayer = FakeAudioPlayer()
+        val guestPlayer = FakeAudioPlayer()
+        val hostStore = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            audioPlayer = hostPlayer,
+            settingsStorage = hostStorage,
+            initialNetworkAvailable = true,
+        )
+        val guestStore = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            audioPlayer = guestPlayer,
+            settingsStorage = guestStorage,
+            initialNetworkAvailable = true,
+        )
+        try {
+            hostStore.syncRoomController.startHostRoom(preferBleOnly = false)
+            awaitUntil {
+                runCurrent()
+                hostStore.syncRoomController.state.value.let {
+                    it.isActive && it.role == SyncRole.HOST && !it.inviteUri.isNullOrBlank()
+                }
+            }
+            val inviteUri = hostStore.syncRoomController.state.value.inviteUri!!
+            guestStore.syncRoomController.joinByInviteUri(inviteUri)
+
+            awaitUntil {
+                runCurrent()
+                guestStore.syncRoomController.state.value.let {
+                    it.isActive && it.role == SyncRole.GUEST && it.activeRoomDjSettings?.djMix == true
+                } && guestStore.state.value.djMix
+            }
+
+            // Direct Guest -> Host transition without leaving first
+            guestStore.startOfflineRoomFromShare(sampleTrack("77", "Host Track"))
+            awaitUntil {
+                runCurrent()
+                guestStore.syncRoomController.state.value.let {
+                    it.isActive &&
+                        it.role == SyncRole.HOST &&
+                        it.transportKind != null &&
+                        it.activeRoomDjSettings != null
+                }
+            }
+
+            val expectedLocalDj = SyncRoomDjSettings(
+                djMix = false,
+                djSettings = guestInitialDj,
+                crossfade = true,
+                crossfadeSecs = 4,
+            )
+            assertFalse(guestStore.state.value.djMix)
+            assertTrue(guestStore.state.value.crossfade)
+            assertEquals(4, guestStore.state.value.crossfadeSecs)
+            assertEquals(guestInitialDj, guestStore.state.value.djSettings)
+            assertEquals(expectedLocalDj, guestStore.syncRoomController.state.value.activeRoomDjSettings)
+            assertEquals(SyncTransitionMode.CROSSFADE, guestStore.syncRoomController.queueState.value.transitionMode)
+            assertEquals(4_000L, guestStore.syncRoomController.queueState.value.crossfadeDurationMs)
+            assertEquals(false, guestPlayer.lastDjMixEnabled)
+            assertEquals(guestInitialDj, guestPlayer.lastDjSettings)
+        } finally {
+            guestStore.release()
+            hostStore.release()
+        }
+    }
+
+    @Test
+    fun prepareCurrentTrackForHostRoomAttachesDuringPlaybackStatusLoadingWithoutReload() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val hostPlayer = FakeAudioPlayer().apply {
+            emitLoadingOnLoad = true
+        }
+        val store = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(
+                account = AccountInfo(uid = 42L, login = "host"),
+                plus = PlusInfo(hasPlus = true),
+            ),
+            audioPlayer = hostPlayer,
+            initialNetworkAvailable = true,
+        )
+        try {
+            store.setOfflineRoomEnabled(true)
+            store.playQueue(listOf(sampleTrack("1", "Loading Track")), startIndex = 0)
+            awaitUntil {
+                runCurrent()
+                hostPlayer.loadCalls == 1 && hostPlayer.state.value.status == PlaybackStatus.Loading
+            }
+            val stopCallsBeforeRoom = hostPlayer.stopCalls
+
+            store.syncRoomController.startHostRoom(preferBleOnly = false)
+            awaitUntil {
+                runCurrent()
+                store.syncRoomController.state.value.let {
+                    it.isActive &&
+                        it.role == SyncRole.HOST &&
+                        it.transportKind != null &&
+                        it.currentTrack?.trackId == "1"
+                }
+            }
+
+            assertEquals(1, hostPlayer.loadCalls)
+            assertEquals(stopCallsBeforeRoom, hostPlayer.stopCalls)
+            assertEquals(PlaybackStatus.Loading, hostPlayer.state.value.status)
         } finally {
             store.release()
         }

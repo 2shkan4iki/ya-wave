@@ -400,6 +400,7 @@ class LocalSyncHostServer(
         _connectionState.value = TransportConnectionState.Connected(
             peerCount = peers.size,
             transportKind = TransportKind.LOCAL_WIFI_WEBSOCKET,
+            connectedPeerIds = peers.keys.toSet(),
         )
     }
 }

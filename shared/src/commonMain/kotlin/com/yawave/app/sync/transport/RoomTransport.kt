@@ -13,7 +13,11 @@ enum class TransportKind {
 sealed interface TransportConnectionState {
     data object Disconnected : TransportConnectionState
     data object Connecting : TransportConnectionState
-    data class Connected(val peerCount: Int, val transportKind: TransportKind) : TransportConnectionState
+    data class Connected(
+        val peerCount: Int,
+        val transportKind: TransportKind,
+        val connectedPeerIds: Set<String> = emptySet(),
+    ) : TransportConnectionState
     data class Reconnecting(val attempt: Int, val reason: String) : TransportConnectionState
     data class Failed(val message: String, val recoverable: Boolean) : TransportConnectionState
 }

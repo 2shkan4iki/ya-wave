@@ -56,7 +56,17 @@ import com.yawave.app.sync.transport.LocalWebSocketRoomTransport
 import com.yawave.app.sync.transport.RoomTransport
 import com.yawave.app.sync.transport.TransportConnectionState
 import com.yawave.app.sync.transport.TransportKind
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentLength
 import io.ktor.http.encodeURLPathPart
+import io.ktor.utils.io.readAvailable
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -64,13 +74,17 @@ import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -123,6 +137,7 @@ class SyncRoomController(
     private val networkAvailableProvider: () -> Boolean = { false },
     private val onlineStreamResolver: (suspend (trackId: String) -> ResolvedSyncTrack?)? = null,
     initialDjSettings: SyncRoomDjSettings = SyncRoomDjSettings(),
+    private val transferHttpClient: HttpClient? = null,
 ) {
     private val controllerScope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]),
@@ -186,6 +201,10 @@ class SyncRoomController(
     private val hostLocalFiles = MutableStateFlow<Map<String, String>>(emptyMap())
     private val hostLocalTrackExtensions = MutableStateFlow<Map<String, String>>(emptyMap())
     private val hostOnlineStreams = MutableStateFlow<Map<String, ResolvedSyncTrack>>(emptyMap())
+    private val hostTrackDownloadMutex = Mutex()
+    private val inFlightHostDownloads = HashMap<String, Deferred<Pair<String, Long>?>>()
+    @Volatile
+    private var ownedTransferHttpClient: HttpClient? = null
     private val requestExpiryJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
     private val pendingGuestTrackTitles = MutableStateFlow<Map<String, String>>(emptyMap())
     private val lastGuestRequestAtByAction = MutableStateFlow<Map<GuestActionKind, Long>>(emptyMap())
@@ -843,9 +862,9 @@ class SyncRoomController(
                 hostCancelJob?.join()
                 var fileSizeBytes = 0L
                 var transferPath: String? = null
+                hostLocalTrackExtensions.update { it + (track.id to cleanExt) }
                 if (resolvedPath != null) {
                     hostLocalFiles.update { it + (track.id to resolvedPath) }
-                    hostLocalTrackExtensions.update { it + (track.id to cleanExt) }
                     if (!engine.allDevicesOnline.value) {
                         fileSizeBytes = runCatching {
                             val source = openLocalAudioFileSource(filePath = resolvedPath, contentType = contentType)
@@ -1026,21 +1045,26 @@ class SyncRoomController(
         hostPreloadJob?.cancel()
         hostPreloadJob = controllerScope.launch {
             try {
-                val fileSizeBytes = runCatching {
-                    val source = openLocalAudioFileSource(filePath = localFilePath, contentType = contentType)
-                    try {
-                        source.fileSizeBytes
-                    } finally {
-                        source.close()
-                    }
-                }.getOrDefault(0L)
-
-                val transferPath = activeHostServer?.registerTrackForTransfer(
-                    trackId = nextTrack.id,
-                    filePath = localFilePath,
-                    contentType = contentType,
-                )
                 hostLocalFiles.update { it + (nextTrack.id to localFilePath) }
+                hostLocalTrackExtensions.update { it + (nextTrack.id to cleanExt) }
+                var fileSizeBytes = 0L
+                var transferPath: String? = null
+                if (!engine.allDevicesOnline.value) {
+                    fileSizeBytes = runCatching {
+                        val source = openLocalAudioFileSource(filePath = localFilePath, contentType = contentType)
+                        try {
+                            source.fileSizeBytes
+                        } finally {
+                            source.close()
+                        }
+                    }.getOrDefault(0L)
+
+                    transferPath = activeHostServer?.registerTrackForTransfer(
+                        trackId = nextTrack.id,
+                        filePath = localFilePath,
+                        contentType = contentType,
+                    )
+                }
                 val localCover = localCoverPath(nextTrack.id)
                 if (localCover != null) {
                     activeHostServer?.registerCoverForTransfer(nextTrack.id, localCover)
@@ -1143,12 +1167,15 @@ class SyncRoomController(
         proximityScanner.stop()
         stopNearbyDiscovery()
         val detached = detachActiveSessionAndResetUi(clearStatus = true)
+        val clientToClose = ownedTransferHttpClient
+        ownedTransferHttpClient = null
         controllerScope.cancel()
         CoroutineScope(SupervisorJob() + ioDispatcher).launch {
             withContext(NonCancellable) {
                 lifecycleMutex.withLock {
                     teardownDetachedResourcesLocked(detached, stopDiscovery = true)
                 }
+                clientToClose?.let { runCatching { it.close() } }
             }
         }
     }
@@ -1490,7 +1517,16 @@ class SyncRoomController(
                 } else {
                     null
                 },
-                errorMessage = rs.errorMessage ?: transportError ?: cur.errorMessage,
+                errorMessage = rs.errorMessage
+                    ?: transportError
+                    ?: if (rs.phase == SyncSessionPhase.LOADING_TRACK ||
+                        rs.phase == SyncSessionPhase.READY ||
+                        rs.phase == SyncSessionPhase.PLAYING
+                    ) {
+                        null
+                    } else {
+                        cur.errorMessage
+                    },
             )
         }
         syncHostBlePreviewIfNeeded(_state.value)
@@ -2004,11 +2040,77 @@ class SyncRoomController(
             },
         )
 
-    private suspend fun ensureHostTrackTransferPath(trackId: String): Pair<String, Long>? {
+    internal suspend fun ensureHostTrackTransferPath(trackId: String): Pair<String, Long>? {
         val server = activeHostServer ?: return null
         val localPath = hostLocalFiles.value[trackId]
             ?: offlineMusicStore.localFilePath(trackId, accountUidProvider())
-            ?: return null
+        if (localPath != null) {
+            return registerLocalFileForTransfer(server = server, trackId = trackId, localPath = localPath)
+        }
+        if (offlineModeProvider() || !networkAvailableProvider()) return null
+        val roomId = activeRoomId ?: return null
+        val expectedGen = sessionGeneration.load()
+
+        var localAfterLock: String? = null
+        val (deferred, isCreator) = hostTrackDownloadMutex.withLock {
+            val rechecked = hostLocalFiles.value[trackId]
+                ?: offlineMusicStore.localFilePath(trackId, accountUidProvider())
+            if (rechecked != null) {
+                localAfterLock = rechecked
+                null to false
+            } else {
+                val existing = inFlightHostDownloads[trackId]
+                if (existing != null && existing.isActive) {
+                    existing to false
+                } else {
+                    val created = CompletableDeferred<Pair<String, Long>?>()
+                    inFlightHostDownloads[trackId] = created
+                    created to true
+                }
+            }
+        }
+        localAfterLock?.let { foundPath ->
+            return registerLocalFileForTransfer(server = server, trackId = trackId, localPath = foundPath)
+        }
+        val activeDeferred = deferred ?: return null
+        if (isCreator) {
+            val completable = activeDeferred as CompletableDeferred<Pair<String, Long>?>
+            controllerScope.launch(ioDispatcher) {
+                var result: Pair<String, Long>? = null
+                try {
+                    result = downloadAndRegisterOnlineTrack(
+                        server = server,
+                        roomId = roomId,
+                        expectedGeneration = expectedGen,
+                        trackId = trackId,
+                    )
+                } catch (ce: CancellationException) {
+                    completable.completeExceptionally(ce)
+                    throw ce
+                } catch (_: Throwable) {
+                    result = null
+                } finally {
+                    withContext(NonCancellable) {
+                        hostTrackDownloadMutex.withLock {
+                            if (inFlightHostDownloads[trackId] === completable) {
+                                inFlightHostDownloads.remove(trackId)
+                            }
+                        }
+                        if (!completable.isCompleted) {
+                            completable.complete(result)
+                        }
+                    }
+                }
+            }
+        }
+        return activeDeferred.await()
+    }
+
+    private suspend fun registerLocalFileForTransfer(
+        server: LocalSyncHostServer,
+        trackId: String,
+        localPath: String,
+    ): Pair<String, Long> {
         val ext = hostLocalTrackExtensions.value[trackId]
             ?: offlineMusicStore.trackMeta(trackId, accountUidProvider())
                 ?.fileName
@@ -2031,6 +2133,119 @@ class SyncRoomController(
             contentType = contentType,
         )
         return transferPath to fileSizeBytes
+    }
+
+    private suspend fun downloadAndRegisterOnlineTrack(
+        server: LocalSyncHostServer,
+        roomId: String,
+        expectedGeneration: Long,
+        trackId: String,
+    ): Pair<String, Long>? {
+        val onlineResolved = hostOnlineStreams.value[trackId] ?: try {
+            onlineStreamResolver?.invoke(trackId)
+        } catch (err: Throwable) {
+            if (err is CancellationException) throw err
+            null
+        } ?: return null
+
+        val streamUrl = onlineResolved.localUrlOrPath.takeIf {
+            it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+        } ?: return null
+
+        val cleanExt = (hostLocalTrackExtensions.value[trackId]
+            ?: streamUrl.substringBefore('?')
+                .substringAfterLast('.', "")
+                .lowercase()
+                .takeIf { it in KNOWN_AUDIO_EXTENSIONS }
+            ?: if (onlineResolved.expectFlac) "flac" else "mp3")
+            .trim()
+            .removePrefix(".")
+            .ifBlank { "mp3" }
+
+        val targetPath = SyncTempCache.createSessionTrackPath(
+            sessionId = roomId,
+            trackId = trackId,
+            extension = cleanExt,
+        )
+        val client = getOrCreateTransferHttpClient()
+        var succeeded = false
+        try {
+            SyncTempCache.delete(targetPath)
+            var writeOffset = 0L
+            var totalBytes = -1L
+            client.prepareGet(streamUrl) {
+                header(HttpHeaders.AcceptEncoding, "identity")
+                if (onlineResolved.userAgent.isNotBlank()) {
+                    header(HttpHeaders.UserAgent, onlineResolved.userAgent)
+                }
+            }.execute { response ->
+                if (response.status != HttpStatusCode.OK && response.status != HttpStatusCode.PartialContent) {
+                    throw IllegalStateException("Unexpected HTTP ${response.status.value} for host track $trackId")
+                }
+                totalBytes = response.contentLength()?.takeIf { it > 0L } ?: -1L
+                val channel = response.bodyAsChannel()
+                val buffer = ByteArray(HOST_TRANSFER_CHUNK_SIZE)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = channel.readAvailable(buffer, 0, buffer.size)
+                    if (read < 0) break
+                    if (read == 0) {
+                        if (channel.isClosedForRead) break
+                        continue
+                    }
+                    SyncTempCache.writeChunk(targetPath, writeOffset, buffer, read)
+                    writeOffset += read
+                }
+                if (totalBytes > 0L && writeOffset != totalBytes) {
+                    throw IllegalStateException("Incomplete host track download for $trackId: $writeOffset/$totalBytes")
+                }
+                if (writeOffset <= 0L) {
+                    throw IllegalStateException("Downloaded host track $trackId is empty")
+                }
+            }
+            if (sessionGeneration.load() != expectedGeneration || activeHostServer !== server || activeRoomId != roomId) {
+                return null
+            }
+            succeeded = true
+        } catch (err: Throwable) {
+            if (err is CancellationException) throw err
+            return null
+        } finally {
+            if (!succeeded) {
+                SyncTempCache.delete(targetPath)
+            }
+        }
+
+        hostLocalFiles.update { it + (trackId to targetPath) }
+        hostLocalTrackExtensions.update { it + (trackId to cleanExt) }
+        val contentType = audioContentTypeForExtension(cleanExt)
+        val fileSizeBytes = runCatching {
+            val source = openLocalAudioFileSource(filePath = targetPath, contentType = contentType)
+            try {
+                source.fileSizeBytes
+            } finally {
+                source.close()
+            }
+        }.getOrDefault(SyncTempCache.fileSize(targetPath))
+        val transferPath = server.registerTrackForTransfer(
+            trackId = trackId,
+            filePath = targetPath,
+            contentType = contentType,
+        )
+        return transferPath to fileSizeBytes
+    }
+
+    private suspend fun getOrCreateTransferHttpClient(): HttpClient {
+        transferHttpClient?.let { return it }
+        return hostTrackDownloadMutex.withLock {
+            ownedTransferHttpClient ?: HttpClient {
+                install(HttpTimeout) {
+                    connectTimeoutMillis = 10_000L
+                    socketTimeoutMillis = 30_000L
+                    requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                }
+            }.also { ownedTransferHttpClient = it }
+        }
     }
 
     private fun createHostAwareTrackResolver(delegate: OfflineSyncTrackResolver): SyncTrackResolver =
@@ -2068,5 +2283,7 @@ class SyncRoomController(
 
     private companion object {
         private const val MAX_PENDING_HOST_REQUESTS: Int = 10
+        private const val HOST_TRANSFER_CHUNK_SIZE: Int = 32 * 1024
+        private val KNOWN_AUDIO_EXTENSIONS = setOf("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav")
     }
 }

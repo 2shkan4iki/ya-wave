@@ -345,6 +345,7 @@ class AppStore(
     private var syncGuestFeedbackJob: Job? = null
     @Volatile
     private var isProjectingGuestQueue: Boolean = false
+    @Volatile
     private var savedGuestLocalDjSettings: SyncRoomDjSettings? = null
     private var streamLoadJob: Job? = null
     internal var wavePlayJob: Job? = null
@@ -521,6 +522,7 @@ class AppStore(
                 .distinctUntilChanged()
                 .collect { hostKey ->
                     if (hostKey != null) {
+                        restoreGuestLocalDjSettingsIfNeeded()
                         syncHostDjSettingsToRoom()
                         syncHostQueueToRoom()
                         prepareCurrentTrackForHostRoom()
@@ -3029,6 +3031,36 @@ class AppStore(
         )
     }
 
+    internal fun restoreGuestLocalDjSettingsIfNeeded() {
+        val saved = savedGuestLocalDjSettings ?: return
+        savedGuestLocalDjSettings = null
+        val cleanDj = saved.djSettings.sanitized()
+        val cleanSecs = saved.crossfadeSecs.coerceIn(1, 10)
+        _state.update { cur ->
+            cur.copy(
+                djMix = saved.djMix,
+                djSettings = cleanDj,
+                crossfade = saved.crossfade,
+                crossfadeSecs = cleanSecs,
+            )
+        }
+        audioPlayer?.setDjSettings(cleanDj, saved.djMix)
+        settingsController.syncBeatCaptureEnabled(_state.value)
+    }
+
+    internal fun updateGuestLocalDjSettingsIfOverridden(
+        transform: (SyncRoomDjSettings) -> SyncRoomDjSettings,
+    ): Boolean {
+        if (!syncRoomController.isActiveGuest) return false
+        val current = savedGuestLocalDjSettings ?: return false
+        val updated = transform(current)
+        savedGuestLocalDjSettings = updated.copy(
+            djSettings = updated.djSettings.sanitized(),
+            crossfadeSecs = updated.crossfadeSecs.coerceIn(1, 10),
+        )
+        return true
+    }
+
     internal fun syncHostDjSettingsToRoom() {
         if (syncRoomController.isActiveGuest || savedGuestLocalDjSettings != null) return
         val st = _state.value
@@ -4047,10 +4079,12 @@ class AppStore(
 
         val resolvedStreamUrl = currentTrackResolvedUrl?.takeIf { it.first == currentTrack.id }?.second
         val gen = playbackGeneration
-        val alreadyLoadedInPlayer = activeAudioGen == gen &&
-            audioPlayer?.state?.value?.status.let {
-                it == PlaybackStatus.Playing || it == PlaybackStatus.Paused
-            }
+        val playerStatus = audioPlayer?.state?.value?.status
+        val alreadyLoadedInPlayer = activeAudioGen == gen && (
+            playerStatus == PlaybackStatus.Playing ||
+                playerStatus == PlaybackStatus.Paused ||
+                (playerStatus == PlaybackStatus.Loading && (localPath != null || resolvedStreamUrl != null))
+            )
         if (localPath == null && resolvedStreamUrl == null && !alreadyLoadedInPlayer) return
 
         val expectFlac = localPath == null && (
@@ -4353,43 +4387,26 @@ class AppStore(
                 } else if (isProjectingGuestQueue || savedGuestLocalDjSettings != null) {
                     val wasProjecting = isProjectingGuestQueue
                     isProjectingGuestQueue = false
-                    val saved = savedGuestLocalDjSettings
-                    savedGuestLocalDjSettings = null
-                    _state.update { cur ->
-                        val nextPlayer = if (wasProjecting) {
-                            cur.player.copy(
-                                queue = emptyList(),
-                                index = -1,
-                                isPlaying = false,
-                                positionSec = 0f,
-                                formatLabel = "",
-                                sourceTitle = "",
-                                sourceHeader = "",
-                                sourceTarget = "",
-                                lyrics = null,
-                                lyricsLoading = false,
-                                similarTracks = emptyList(),
-                            )
-                        } else {
-                            cur.player
-                        }
-                        if (saved != null) {
+                    if (wasProjecting) {
+                        _state.update { cur ->
                             cur.copy(
-                                player = nextPlayer,
-                                djMix = saved.djMix,
-                                djSettings = saved.djSettings.sanitized(),
-                                crossfade = saved.crossfade,
-                                crossfadeSecs = saved.crossfadeSecs.coerceIn(1, 10),
+                                player = cur.player.copy(
+                                    queue = emptyList(),
+                                    index = -1,
+                                    isPlaying = false,
+                                    positionSec = 0f,
+                                    formatLabel = "",
+                                    sourceTitle = "",
+                                    sourceHeader = "",
+                                    sourceTarget = "",
+                                    lyrics = null,
+                                    lyricsLoading = false,
+                                    similarTracks = emptyList(),
+                                ),
                             )
-                        } else {
-                            cur.copy(player = nextPlayer)
                         }
                     }
-                    if (saved != null) {
-                        val cleanSavedDj = saved.djSettings.sanitized()
-                        audioPlayer?.setDjSettings(cleanSavedDj, saved.djMix)
-                        settingsController.syncBeatCaptureEnabled(_state.value)
-                    }
+                    restoreGuestLocalDjSettingsIfNeeded()
                 }
             }
         }
