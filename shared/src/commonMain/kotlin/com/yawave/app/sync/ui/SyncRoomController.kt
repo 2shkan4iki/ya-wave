@@ -19,6 +19,7 @@ import com.yawave.app.sync.discovery.PlatformMdnsDiscovery
 import com.yawave.app.sync.discovery.ProximityRoomCandidate
 import com.yawave.app.sync.discovery.SYNC_BLE_SERVICE_UUID
 import com.yawave.app.sync.discovery.SyncDiscoveryCoordinator
+import com.yawave.app.sync.engine.IncomingGuestActionRequest
 import com.yawave.app.sync.engine.ResolvedSyncTrack
 import com.yawave.app.sync.engine.RoomQueueState
 import com.yawave.app.sync.engine.RoomSyncEngine
@@ -37,6 +38,11 @@ import com.yawave.app.sync.host.audioContentTypeForExtension
 import com.yawave.app.sync.host.openLocalAudioFileSource
 import com.yawave.app.sync.lifecycle.PlatformSyncSessionKeeper
 import com.yawave.app.sync.lifecycle.SyncLifecycleEvent
+import com.yawave.app.sync.protocol.GuestActionDecision
+import com.yawave.app.sync.protocol.GuestActionKind
+import com.yawave.app.sync.protocol.GuestPermissionMode
+import com.yawave.app.sync.protocol.GuestPlaybackPermissions
+import com.yawave.app.sync.protocol.GuestRequestedTrack
 import com.yawave.app.sync.protocol.InviteTransportMode
 import com.yawave.app.sync.protocol.SyncEqPresetType
 import com.yawave.app.sync.protocol.SyncInvitePayload
@@ -57,14 +63,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+enum class GuestRequestSubmitResult {
+    SENT_FOR_APPROVAL,
+    SENT_ALLOWED,
+    BLOCKED_BY_POLICY,
+    THROTTLED,
+    NOT_GUEST,
+}
 
 fun currentSyncPlatformName(): String = with(getPlatform()) {
     when {
@@ -85,6 +103,12 @@ class SyncRoomController(
     private val hotspotController: PlatformHotspotController = PlatformHotspotController(),
     private val mdnsDiscovery: PlatformMdnsDiscovery = PlatformMdnsDiscovery(),
     private val hostDisplayNameProvider: () -> String = { "Хост YaWave" },
+    initialFeatureEnabled: Boolean = false,
+    initialBluetoothOffsetMs: Long = 0L,
+    initialGuestPermissions: GuestPlaybackPermissions = GuestPlaybackPermissions(),
+    private val guestDisplayNameProvider: () -> String = { "Гость" },
+    private val requestExpiryMs: Long = 30_000L,
+    private val guestRequestThrottleMs: Long = 600L,
 ) {
     private val controllerScope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]),
@@ -94,20 +118,39 @@ class SyncRoomController(
         hotspotController = hotspotController,
         mdnsDiscovery = mdnsDiscovery,
         clock = clock,
+        parentScope = controllerScope,
     )
     private val proximityScanner = BleProximityScanner(bleLink = bleLink, clock = clock)
     private val lifecycleMutex = Mutex()
 
+    @Volatile
+    private var featureEnabled: Boolean = initialFeatureEnabled
+
+    @Volatile
+    private var hostGuestPermissions: GuestPlaybackPermissions = initialGuestPermissions
+
     private val _state = MutableStateFlow(
         SyncRoomUiState(
+            bluetoothLatencyOffsetMs = initialBluetoothOffsetMs.coerceIn(-300L, 300L),
             canStartHotspot = hotspotController.canStartProgrammaticHotspot,
             canUseBle = bleLink.isSupported,
+            featureEnabled = initialFeatureEnabled,
+            effectiveGuestPermissions = initialGuestPermissions,
         ),
     )
     val state: StateFlow<SyncRoomUiState> = _state.asStateFlow()
     val proximityCandidate: StateFlow<ProximityRoomCandidate?> = proximityScanner.candidate
     private val _queueState = MutableStateFlow(RoomQueueState())
     val queueState: StateFlow<RoomQueueState> = _queueState.asStateFlow()
+
+    private val _pendingHostRequests = MutableStateFlow<List<PendingGuestActionRequestUi>>(emptyList())
+    val pendingHostRequests: StateFlow<List<PendingGuestActionRequestUi>> = _pendingHostRequests.asStateFlow()
+    private val _hostApprovedActions = MutableSharedFlow<HostApprovedGuestAction>(extraBufferCapacity = 32)
+    val hostApprovedActions: SharedFlow<HostApprovedGuestAction> = _hostApprovedActions.asSharedFlow()
+    private val _guestActionFeedback = MutableSharedFlow<GuestActionFeedback>(extraBufferCapacity = 32)
+    val guestActionFeedback: SharedFlow<GuestActionFeedback> = _guestActionFeedback.asSharedFlow()
+
+    var onExecuteHostGuestAction: (suspend (HostApprovedGuestAction) -> String?)? = null
 
     private var activeEngine: RoomSyncEngine? = null
     private var activeHostServer: LocalSyncHostServer? = null
@@ -116,11 +159,18 @@ class SyncRoomController(
     private var activeRoomId: String? = null
     private var activeHostLoadedTrackId: String? = null
     private val hostLocalFiles = HashMap<String, String>()
+    private val requestExpiryJobs = HashMap<String, Job>()
+    private val pendingGuestTrackTitles = HashMap<String, String>()
+    private val lastGuestRequestAtByAction = HashMap<GuestActionKind, Long>()
+    private var guestRequestSeq = 0L
 
     private var discoveryJob: Job? = null
     private var stateCollectorJob: Job? = null
     private var queueStateCollectorJob: Job? = null
     private var audioStateCollectorJob: Job? = null
+    private var incomingGuestRequestsJob: Job? = null
+    private var guestPermissionsJob: Job? = null
+    private var guestActionResponsesJob: Job? = null
     private var roomActionJob: Job? = null
     private var hostPlaybackJob: Job? = null
     private var hostPreloadJob: Job? = null
@@ -154,10 +204,28 @@ class SyncRoomController(
     internal fun hasLoadedHostTrack(trackId: String?): Boolean =
         trackId != null && activeHostLoadedTrackId == trackId
 
+    fun setFeatureEnabled(enabled: Boolean) {
+        if (released) return
+        featureEnabled = enabled
+        _state.update { it.copy(featureEnabled = enabled) }
+        if (!enabled) {
+            proximityScanner.stop()
+            stopNearbyDiscovery()
+            clearPendingHostRequests()
+            if (_state.value.isActive || _state.value.pendingManualWifi != null) {
+                leaveRoom()
+            }
+        } else {
+            if (isAppForeground && !_state.value.isActive && bleLink.isSupported) {
+                proximityScanner.start(controllerScope)
+            }
+        }
+    }
+
     fun setAppForeground(isForeground: Boolean) {
         if (released) return
         isAppForeground = isForeground
-        if (isForeground && !_state.value.isActive && bleLink.isSupported) {
+        if (featureEnabled && isForeground && !_state.value.isActive && bleLink.isSupported) {
             proximityScanner.start(controllerScope)
         } else {
             proximityScanner.stop()
@@ -165,6 +233,7 @@ class SyncRoomController(
     }
 
     fun acceptProximityCandidate() {
+        if (!featureEnabled || released) return
         val candidate = proximityScanner.candidate.value ?: return
         proximityScanner.stop()
         val uri = candidate.inviteUri?.takeIf { it.isNotBlank() }
@@ -193,7 +262,7 @@ class SyncRoomController(
         preferHotspot: Boolean = false,
         hostPlatform: String = currentSyncPlatformName(),
     ) {
-        if (released) return
+        if (!featureEnabled || released) return
         proximityScanner.stop()
         val player = audioPlayer ?: run {
             _state.update { it.copy(errorMessage = "Аудиоплеер недоступен") }
@@ -256,6 +325,7 @@ class SyncRoomController(
                         bleLink = bleLink,
                         clock = clock,
                         parentScope = controllerScope,
+                        alreadyAdvertising = true,
                     )
                 } else {
                     activeHostServer = hostServer
@@ -282,6 +352,7 @@ class SyncRoomController(
 
                 try {
                     engine.start(SyncRole.HOST)
+                    engine.hostUpdateGuestPermissions(hostGuestPermissions)
                     val endpointLabel = session.endpoint?.let { "${it.hostIp}:${it.port}" }
                     val statusMsg = when {
                         session.invite.transportMode == InviteTransportMode.BLE_ONLY ->
@@ -325,7 +396,7 @@ class SyncRoomController(
     }
 
     fun startNearbyDiscovery() {
-        if (released) return
+        if (!featureEnabled || released) return
         if (discoveryJob?.isActive == true) return
         if (!mdnsDiscovery.isSupported) {
             _state.update { it.copy(isDiscoveringHosts = false) }
@@ -357,6 +428,7 @@ class SyncRoomController(
     }
 
     fun joinNearbyHost(service: MdnsServiceInfo) {
+        if (!featureEnabled || released) return
         val token = service.txtRecords["token"].orEmpty()
         if (token.isBlank()) {
             _state.update {
@@ -378,6 +450,7 @@ class SyncRoomController(
     }
 
     fun joinByInviteUri(uri: String) {
+        if (!featureEnabled || released) return
         val trimmed = uri.trim()
         val invite = runCatching { SyncInvitePayload.fromUri(trimmed) }.getOrElse { err ->
             _state.update {
@@ -391,6 +464,7 @@ class SyncRoomController(
     }
 
     fun joinByManualEndpoint(hostIp: String, port: Int, token: String) {
+        if (!featureEnabled || released) return
         val cleanIp = hostIp.trim()
         val cleanToken = token.trim()
         if (cleanIp.isBlank() || port !in 1..65535 || cleanToken.isBlank()) {
@@ -413,6 +487,7 @@ class SyncRoomController(
     }
 
     fun continueAfterManualWifi() {
+        if (!featureEnabled || released) return
         val pending = _state.value.pendingManualWifi ?: return
         val invite = pending.invite
         val hostIp = invite.hostIp?.takeIf { it.isNotBlank() }
@@ -447,7 +522,7 @@ class SyncRoomController(
             lifecycleMutex.withLock {
                 leaveRoomLocked(clearStatus = true)
             }
-            if (isAppForeground && bleLink.isSupported && !released) {
+            if (featureEnabled && isAppForeground && bleLink.isSupported && !released) {
                 proximityScanner.start(controllerScope)
             }
         }
@@ -457,6 +532,115 @@ class SyncRoomController(
         val clamped = offsetMs.coerceIn(-300L, 300L)
         _state.update { it.copy(bluetoothLatencyOffsetMs = clamped) }
         activeEngine?.setBluetoothLatencyOffsetMs(clamped)
+    }
+
+    fun setHostGuestPermissions(permissions: GuestPlaybackPermissions) {
+        if (released) return
+        hostGuestPermissions = permissions
+        _state.update { cur ->
+            if (cur.role != SyncRole.GUEST) {
+                cur.copy(effectiveGuestPermissions = permissions)
+            } else {
+                cur
+            }
+        }
+        val engine = activeEngine
+        if (isActiveHost && engine != null) {
+            controllerScope.launch {
+                runCatching { engine.hostUpdateGuestPermissions(permissions) }
+            }
+        }
+        sweepPendingHostRequestsForPermissions(permissions)
+    }
+
+    fun approveGuestAction(requestId: String) {
+        if (released) return
+        val removed = popPendingHostRequest(requestId) ?: return
+        requestExpiryJobs.remove(requestId)?.cancel()
+        val engine = activeEngine ?: return
+        val approved = HostApprovedGuestAction(
+            requestId = removed.requestId,
+            senderPeerId = removed.senderPeerId,
+            requesterName = removed.requesterName,
+            action = removed.action,
+            targetPositionMs = removed.targetPositionMs,
+            targetQueueIndex = removed.targetQueueIndex,
+            targetTrack = removed.targetTrack,
+        )
+        controllerScope.launch {
+            executeAndRespondApprovedAction(engine, approved)
+        }
+    }
+
+    fun denyGuestAction(requestId: String) {
+        if (released) return
+        val removed = popPendingHostRequest(requestId) ?: return
+        requestExpiryJobs.remove(requestId)?.cancel()
+        val engine = activeEngine ?: return
+        controllerScope.launch {
+            runCatching {
+                engine.hostRespondToGuestAction(
+                    targetPeerId = removed.senderPeerId,
+                    requestId = removed.requestId,
+                    action = removed.action,
+                    decision = GuestActionDecision.DENIED_BY_HOST,
+                )
+            }
+        }
+    }
+
+    fun requestGuestAction(
+        action: GuestActionKind,
+        targetPositionMs: Long? = null,
+        targetQueueIndex: Int? = null,
+        targetTrack: GuestRequestedTrack? = null,
+    ): GuestRequestSubmitResult {
+        if (released || !featureEnabled || !isActiveGuest) return GuestRequestSubmitResult.NOT_GUEST
+        val engine = activeEngine ?: return GuestRequestSubmitResult.NOT_GUEST
+        val mode = _state.value.effectiveGuestPermissions.modeFor(action)
+        if (mode == GuestPermissionMode.DENY) return GuestRequestSubmitResult.BLOCKED_BY_POLICY
+
+        val nowMs = clock.nowMs()
+        val lastAt = lastGuestRequestAtByAction[action]
+        if (lastAt != null && (nowMs - lastAt) < guestRequestThrottleMs) {
+            return GuestRequestSubmitResult.THROTTLED
+        }
+        lastGuestRequestAtByAction[action] = nowMs
+
+        val requestId = "greq-${++guestRequestSeq}-${clock.nowNanos()}"
+        if (targetTrack != null) {
+            pendingGuestTrackTitles[requestId] = targetTrack.title
+        }
+        val requesterName = guestDisplayNameProvider().ifBlank { "Гость" }
+
+        controllerScope.launch {
+            val sent = engine.guestRequestAction(
+                requestId = requestId,
+                requesterName = requesterName,
+                action = action,
+                targetPositionMs = targetPositionMs,
+                targetQueueIndex = targetQueueIndex,
+                targetTrack = targetTrack,
+            )
+            if (!sent) {
+                val title = pendingGuestTrackTitles.remove(requestId)
+                _guestActionFeedback.emit(
+                    GuestActionFeedback(
+                        requestId = requestId,
+                        action = action,
+                        decision = GuestActionDecision.FAILED,
+                        reason = "Не удалось отправить запрос хосту",
+                        targetTrackTitle = title,
+                    ),
+                )
+            }
+        }
+
+        return if (mode == GuestPermissionMode.ALLOW) {
+            GuestRequestSubmitResult.SENT_ALLOWED
+        } else {
+            GuestRequestSubmitResult.SENT_FOR_APPROVAL
+        }
     }
 
     fun clearError() {
@@ -769,6 +953,15 @@ class SyncRoomController(
         queueStateCollectorJob = null
         audioStateCollectorJob?.cancel()
         audioStateCollectorJob = null
+        incomingGuestRequestsJob?.cancel()
+        incomingGuestRequestsJob = null
+        guestPermissionsJob?.cancel()
+        guestPermissionsJob = null
+        guestActionResponsesJob?.cancel()
+        guestActionResponsesJob = null
+        clearPendingHostRequests()
+        pendingGuestTrackTitles.clear()
+        lastGuestRequestAtByAction.clear()
 
         PlatformSyncSessionKeeper.setLifecycleListener(null)
         PlatformSyncSessionKeeper.releaseSession()
@@ -805,7 +998,7 @@ class SyncRoomController(
         roomIdHint: String? = null,
         outcomeProvider: suspend () -> GuestJoinOutcome,
     ) {
-        if (released) return
+        if (!featureEnabled || released) return
         proximityScanner.stop()
         val player = audioPlayer ?: run {
             _state.update { it.copy(errorMessage = "Аудиоплеер недоступен") }
@@ -934,6 +1127,37 @@ class SyncRoomController(
                 applyQueueState(qs)
             }
         }
+        incomingGuestRequestsJob?.cancel()
+        incomingGuestRequestsJob = controllerScope.launch {
+            engine.incomingGuestRequests.collect { incoming ->
+                if (isActiveHost) {
+                    handleIncomingGuestRequest(engine, incoming)
+                }
+            }
+        }
+        guestPermissionsJob?.cancel()
+        guestPermissionsJob = controllerScope.launch {
+            engine.guestPermissions.collect { perms ->
+                if (_state.value.role == SyncRole.GUEST) {
+                    _state.update { it.copy(effectiveGuestPermissions = perms) }
+                }
+            }
+        }
+        guestActionResponsesJob?.cancel()
+        guestActionResponsesJob = controllerScope.launch {
+            engine.guestActionResponses.collect { resp ->
+                val title = pendingGuestTrackTitles.remove(resp.requestId)
+                _guestActionFeedback.emit(
+                    GuestActionFeedback(
+                        requestId = resp.requestId,
+                        action = resp.action,
+                        decision = resp.decision,
+                        reason = resp.reason,
+                        targetTrackTitle = title,
+                    ),
+                )
+            }
+        }
         audioStateCollectorJob?.cancel()
         audioStateCollectorJob = audioPlayer?.let { player ->
             controllerScope.launch {
@@ -979,6 +1203,9 @@ class SyncRoomController(
             activeHostLoadedTrackId = rs.currentTrack.trackId
         }
         val peers = (rs.transportState as? TransportConnectionState.Connected)?.peerCount ?: 0
+        if (rs.role == SyncRole.HOST && peers == 0 && _pendingHostRequests.value.isNotEmpty()) {
+            clearPendingHostRequests()
+        }
         val transportError = (rs.transportState as? TransportConnectionState.Failed)?.message
         val resolvedEngineTrack = rs.currentTrack?.let { resolveTrackCoverForUi(it, rs.role) }
         _state.update { cur ->
@@ -1162,6 +1389,15 @@ class SyncRoomController(
         queueStateCollectorJob = null
         audioStateCollectorJob?.cancel()
         audioStateCollectorJob = null
+        incomingGuestRequestsJob?.cancel()
+        incomingGuestRequestsJob = null
+        guestPermissionsJob?.cancel()
+        guestPermissionsJob = null
+        guestActionResponsesJob?.cancel()
+        guestActionResponsesJob = null
+        clearPendingHostRequests()
+        pendingGuestTrackTitles.clear()
+        lastGuestRequestAtByAction.clear()
 
         PlatformSyncSessionKeeper.setLifecycleListener(null)
         PlatformSyncSessionKeeper.releaseSession()
@@ -1217,9 +1453,211 @@ class SyncRoomController(
                 wifiQrPayload = null,
                 hostEndpointLabel = null,
                 pendingManualWifi = null,
+                effectiveGuestPermissions = hostGuestPermissions,
                 statusMessage = if (clearStatus) null else cur.statusMessage,
             )
         }
+    }
+
+    private suspend fun handleIncomingGuestRequest(
+        engine: RoomSyncEngine,
+        incoming: IncomingGuestActionRequest,
+    ) {
+        val req = incoming.request
+        val mode = hostGuestPermissions.modeFor(req.action)
+        when (mode) {
+            GuestPermissionMode.DENY -> {
+                runCatching {
+                    engine.hostRespondToGuestAction(
+                        targetPeerId = incoming.senderPeerId,
+                        requestId = req.requestId,
+                        action = req.action,
+                        decision = GuestActionDecision.DENIED_BY_POLICY,
+                    )
+                }
+            }
+
+            GuestPermissionMode.ALLOW -> {
+                val approved = HostApprovedGuestAction(
+                    requestId = req.requestId,
+                    senderPeerId = incoming.senderPeerId,
+                    requesterName = req.requesterName,
+                    action = req.action,
+                    targetPositionMs = req.targetPositionMs,
+                    targetQueueIndex = req.targetQueueIndex,
+                    targetTrack = req.targetTrack,
+                )
+                executeAndRespondApprovedAction(engine, approved)
+            }
+
+            GuestPermissionMode.ASK -> {
+                val replaced = popPendingHostRequests {
+                    it.senderPeerId == incoming.senderPeerId && it.action == req.action
+                }
+                for (old in replaced) {
+                    requestExpiryJobs.remove(old.requestId)?.cancel()
+                    runCatching {
+                        engine.hostRespondToGuestAction(
+                            targetPeerId = old.senderPeerId,
+                            requestId = old.requestId,
+                            action = old.action,
+                            decision = GuestActionDecision.EXPIRED,
+                        )
+                    }
+                }
+
+                if (_pendingHostRequests.value.size >= MAX_PENDING_HOST_REQUESTS) {
+                    runCatching {
+                        engine.hostRespondToGuestAction(
+                            targetPeerId = incoming.senderPeerId,
+                            requestId = req.requestId,
+                            action = req.action,
+                            decision = GuestActionDecision.FAILED,
+                            reason = "Очередь запросов переполнена",
+                        )
+                    }
+                    return
+                }
+
+                val uiReq = PendingGuestActionRequestUi(
+                    requestId = req.requestId,
+                    senderPeerId = incoming.senderPeerId,
+                    requesterName = req.requesterName,
+                    action = req.action,
+                    targetPositionMs = req.targetPositionMs,
+                    targetQueueIndex = req.targetQueueIndex,
+                    targetTrack = req.targetTrack,
+                    receivedAtMs = clock.nowMs(),
+                )
+                _pendingHostRequests.update { it + uiReq }
+
+                requestExpiryJobs.remove(req.requestId)?.cancel()
+                requestExpiryJobs[req.requestId] = controllerScope.launch {
+                    delay(requestExpiryMs)
+                    requestExpiryJobs.remove(req.requestId)
+                    val expired = popPendingHostRequest(req.requestId) ?: return@launch
+                    runCatching {
+                        engine.hostRespondToGuestAction(
+                            targetPeerId = expired.senderPeerId,
+                            requestId = expired.requestId,
+                            action = expired.action,
+                            decision = GuestActionDecision.EXPIRED,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sweepPendingHostRequestsForPermissions(permissions: GuestPlaybackPermissions) {
+        val toApprove = mutableListOf<PendingGuestActionRequestUi>()
+        val toDeny = mutableListOf<PendingGuestActionRequestUi>()
+        _pendingHostRequests.update { current ->
+            val remaining = mutableListOf<PendingGuestActionRequestUi>()
+            for (item in current) {
+                when (permissions.modeFor(item.action)) {
+                    GuestPermissionMode.ALLOW -> toApprove += item
+                    GuestPermissionMode.DENY -> toDeny += item
+                    GuestPermissionMode.ASK -> remaining += item
+                }
+            }
+            remaining
+        }
+        val engine = activeEngine
+        for (item in toApprove) {
+            requestExpiryJobs.remove(item.requestId)?.cancel()
+            if (engine != null) {
+                val approved = HostApprovedGuestAction(
+                    requestId = item.requestId,
+                    senderPeerId = item.senderPeerId,
+                    requesterName = item.requesterName,
+                    action = item.action,
+                    targetPositionMs = item.targetPositionMs,
+                    targetQueueIndex = item.targetQueueIndex,
+                    targetTrack = item.targetTrack,
+                )
+                controllerScope.launch {
+                    executeAndRespondApprovedAction(engine, approved)
+                }
+            }
+        }
+        for (item in toDeny) {
+            requestExpiryJobs.remove(item.requestId)?.cancel()
+            if (engine != null) {
+                controllerScope.launch {
+                    runCatching {
+                        engine.hostRespondToGuestAction(
+                            targetPeerId = item.senderPeerId,
+                            requestId = item.requestId,
+                            action = item.action,
+                            decision = GuestActionDecision.DENIED_BY_POLICY,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun executeAndRespondApprovedAction(
+        engine: RoomSyncEngine,
+        approved: HostApprovedGuestAction,
+    ) {
+        _hostApprovedActions.emit(approved)
+        val executor = onExecuteHostGuestAction
+        if (executor == null) {
+            runCatching {
+                engine.hostRespondToGuestAction(
+                    targetPeerId = approved.senderPeerId,
+                    requestId = approved.requestId,
+                    action = approved.action,
+                    decision = GuestActionDecision.APPROVED,
+                )
+            }
+        } else {
+            val failureReason = runCatching { executor(approved) }
+                .getOrElse { it.message ?: "Ошибка выполнения" }
+            val decision = if (failureReason == null) {
+                GuestActionDecision.APPROVED
+            } else {
+                GuestActionDecision.FAILED
+            }
+            runCatching {
+                engine.hostRespondToGuestAction(
+                    targetPeerId = approved.senderPeerId,
+                    requestId = approved.requestId,
+                    action = approved.action,
+                    decision = decision,
+                    reason = failureReason,
+                )
+            }
+        }
+    }
+
+    private fun popPendingHostRequest(requestId: String): PendingGuestActionRequestUi? =
+        popPendingHostRequests { it.requestId == requestId }.firstOrNull()
+
+    private fun popPendingHostRequests(
+        predicate: (PendingGuestActionRequestUi) -> Boolean,
+    ): List<PendingGuestActionRequestUi> {
+        var removed: List<PendingGuestActionRequestUi> = emptyList()
+        _pendingHostRequests.update { current ->
+            val matched = mutableListOf<PendingGuestActionRequestUi>()
+            val remaining = mutableListOf<PendingGuestActionRequestUi>()
+            for (item in current) {
+                if (predicate(item)) matched += item else remaining += item
+            }
+            removed = matched
+            remaining
+        }
+        return removed
+    }
+
+    private fun clearPendingHostRequests() {
+        for (job in requestExpiryJobs.values) {
+            job.cancel()
+        }
+        requestExpiryJobs.clear()
+        _pendingHostRequests.value = emptyList()
     }
 
     private fun createResolver(roomId: String): OfflineSyncTrackResolver =
@@ -1258,5 +1696,9 @@ class SyncRoomController(
     private fun generateRoomId(): String {
         val raw = (clock.nowNanos() ushr 10).toString(36)
         return "room-${raw.takeLast(6)}"
+    }
+
+    private companion object {
+        private const val MAX_PENDING_HOST_REQUESTS: Int = 10
     }
 }

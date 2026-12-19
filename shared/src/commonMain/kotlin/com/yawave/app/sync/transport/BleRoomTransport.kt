@@ -40,6 +40,7 @@ class BleRoomTransport(
     private val bleLink: BleLinkAdapter = PlatformBleLink(),
     private val clock: SyncClock = SystemMonotonicSyncClock,
     parentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val alreadyAdvertising: Boolean = false,
 ) : RoomTransport {
     override val kind: TransportKind = TransportKind.LOCAL_BLE
 
@@ -81,19 +82,21 @@ class BleRoomTransport(
 
             when (role) {
                 BleRole.HOST -> {
-                    val payload = handshakePayload ?: ByteArray(0)
-                    val advertiseResult = bleLink.startAdvertising(
-                        serviceUuid = serviceUuid,
-                        handshakePayload = payload,
-                    )
-                    val err = advertiseResult.exceptionOrNull()
-                    if (err != null) {
-                        cancelCollectorsLocked()
-                        _connectionState.value = TransportConnectionState.Failed(
-                            message = err.message ?: "Failed to start BLE GATT server",
-                            recoverable = true,
+                    if (!alreadyAdvertising) {
+                        val payload = handshakePayload ?: ByteArray(0)
+                        val advertiseResult = bleLink.startAdvertising(
+                            serviceUuid = serviceUuid,
+                            handshakePayload = payload,
                         )
-                        throw err
+                        val err = advertiseResult.exceptionOrNull()
+                        if (err != null) {
+                            cancelCollectorsLocked()
+                            _connectionState.value = TransportConnectionState.Failed(
+                                message = err.message ?: "Failed to start BLE GATT server",
+                                recoverable = true,
+                            )
+                            throw err
+                        }
                     }
                     started = true
                     _connectionState.value = TransportConnectionState.Connected(

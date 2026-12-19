@@ -11,6 +11,10 @@ import com.yawave.app.sync.transport.BleRole
 import com.yawave.app.sync.transport.BleRoomTransport
 import com.yawave.app.sync.transport.LocalWebSocketRoomTransport
 import com.yawave.app.sync.transport.RoomTransport
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -52,6 +56,7 @@ class SyncDiscoveryCoordinator(
     private val mdnsDiscovery: PlatformMdnsDiscovery = PlatformMdnsDiscovery(),
     private val lanIpProvider: () -> String? = ::resolveActiveLanIpAddress,
     private val clock: SyncClock = SystemMonotonicSyncClock,
+    private val parentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     private val stateMutex = Mutex()
     private val previewJson = Json {
@@ -239,6 +244,7 @@ class SyncDiscoveryCoordinator(
                     serviceUuid = invite.bleServiceUuid ?: SYNC_BLE_SERVICE_UUID,
                     bleLink = bleLink,
                     clock = clock,
+                    parentScope = parentScope,
                 )
                 GuestJoinOutcome.Connected(transport = transport, endpoint = null)
             }
@@ -364,6 +370,7 @@ class SyncDiscoveryCoordinator(
             sessionToken = invite.sessionToken,
             wsPath = endpoint.wsPath,
             clock = clock,
+            parentScope = parentScope,
         )
         return GuestJoinOutcome.Connected(transport = transport, endpoint = endpoint)
     }

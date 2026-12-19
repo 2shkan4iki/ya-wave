@@ -7,8 +7,44 @@ import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
 import com.yawave.app.sync.engine.SyncTrackMetadata
 import com.yawave.app.sync.engine.SyncTransitionMode
+import com.yawave.app.sync.protocol.GuestActionDecision
+import com.yawave.app.sync.protocol.GuestActionKind
+import com.yawave.app.sync.protocol.GuestPlaybackPermissions
+import com.yawave.app.sync.protocol.GuestRequestedTrack
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.transport.TransportKind
+
+@Immutable
+data class PendingGuestActionRequestUi(
+    val requestId: String,
+    val senderPeerId: String,
+    val requesterName: String,
+    val action: GuestActionKind,
+    val targetPositionMs: Long? = null,
+    val targetQueueIndex: Int? = null,
+    val targetTrack: GuestRequestedTrack? = null,
+    val receivedAtMs: Long,
+)
+
+@Immutable
+data class HostApprovedGuestAction(
+    val requestId: String,
+    val senderPeerId: String,
+    val requesterName: String,
+    val action: GuestActionKind,
+    val targetPositionMs: Long? = null,
+    val targetQueueIndex: Int? = null,
+    val targetTrack: GuestRequestedTrack? = null,
+)
+
+@Immutable
+data class GuestActionFeedback(
+    val requestId: String,
+    val action: GuestActionKind,
+    val decision: GuestActionDecision,
+    val reason: String? = null,
+    val targetTrackTitle: String? = null,
+)
 
 @Immutable
 data class PendingManualWifiUi(
@@ -50,6 +86,8 @@ data class SyncRoomUiState(
     val isDiscoveringHosts: Boolean = false,
     val canStartHotspot: Boolean = false,
     val canUseBle: Boolean = false,
+    val featureEnabled: Boolean = false,
+    val effectiveGuestPermissions: GuestPlaybackPermissions = GuestPlaybackPermissions(),
     val errorMessage: String? = null,
     val statusMessage: String? = null,
 )

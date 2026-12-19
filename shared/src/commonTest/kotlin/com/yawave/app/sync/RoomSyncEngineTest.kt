@@ -7,6 +7,7 @@ import com.yawave.app.audio.PlaybackStatus
 import com.yawave.app.sync.clock.NtpClockSynchronizer
 import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.engine.DriftCorrectionAction
+import com.yawave.app.sync.engine.IncomingGuestActionRequest
 import com.yawave.app.sync.engine.ResolvedSyncTrack
 import com.yawave.app.sync.engine.RoomQueueState
 import com.yawave.app.sync.engine.RoomSyncEngine
@@ -16,6 +17,10 @@ import com.yawave.app.sync.engine.SyncTrackMetadata
 import com.yawave.app.sync.engine.SyncTrackResolver
 import com.yawave.app.sync.engine.SyncTransitionMode
 import com.yawave.app.sync.engine.SyncTransitionParams
+import com.yawave.app.sync.protocol.GuestActionDecision
+import com.yawave.app.sync.protocol.GuestActionKind
+import com.yawave.app.sync.protocol.GuestPermissionMode
+import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.SyncEqPresetType
 import com.yawave.app.sync.protocol.SyncMessage
 import com.yawave.app.sync.protocol.SyncTransitionCurve
@@ -37,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -679,5 +685,288 @@ class RoomSyncEngineTest {
 
         hostEngine.stop()
         guestEngine.stop()
+    }
+
+    @Test
+    fun guestPermissionsSyncAndActionRequestResponseRoundTrip() = runTest {
+        val hostClock = SchedulerSyncClock(testScheduler, offsetMs = 1_000L)
+        val guestClock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+        val bus = InMemoryRoomBus(hostClock = hostClock, guestClock = guestClock)
+
+        val hostPlayer = SyncTestAudioPlayer(supportsPlaybackRateControl = true, clock = hostClock)
+        val guestPlayer = SyncTestAudioPlayer(supportsPlaybackRateControl = true, clock = guestClock)
+        val resolver = object : SyncTrackResolver {
+            override suspend fun resolveTrack(track: SyncTrackMetadata, role: SyncRole): ResolvedSyncTrack =
+                ResolvedSyncTrack("file:///cache/${track.trackId}.mp3", TrackReadySource.LOCAL_CACHE)
+        }
+
+        val hostEngine = RoomSyncEngine(
+            transport = bus.hostTransport,
+            audioPlayer = hostPlayer,
+            trackResolver = resolver,
+            clock = hostClock,
+            localPeerId = "host",
+            parentScope = backgroundScope,
+        )
+        val guestEngine = RoomSyncEngine(
+            transport = bus.guestTransport,
+            audioPlayer = guestPlayer,
+            trackResolver = resolver,
+            clock = guestClock,
+            clockSynchronizer = NtpClockSynchronizer(
+                transport = bus.guestTransport,
+                clock = guestClock,
+                interPingDelayMs = 0L,
+            ),
+            localPeerId = "guest-1",
+            parentScope = backgroundScope,
+        )
+
+        val incomingRequests = mutableListOf<IncomingGuestActionRequest>()
+        val responses = mutableListOf<SyncMessage.GuestActionResponse>()
+        val reqJob = backgroundScope.launch { hostEngine.incomingGuestRequests.collect { incomingRequests += it } }
+        val respJob = backgroundScope.launch { guestEngine.guestActionResponses.collect { responses += it } }
+
+        hostEngine.start(SyncRole.HOST)
+        guestEngine.start(SyncRole.GUEST)
+        runCurrent()
+
+        val updatedPerms = GuestPlaybackPermissions(
+            pausePlay = GuestPermissionMode.ALLOW,
+            seek = GuestPermissionMode.DENY,
+            skip = GuestPermissionMode.ASK,
+            queue = GuestPermissionMode.ALLOW,
+        )
+        hostEngine.hostUpdateGuestPermissions(updatedPerms)
+        runCurrent()
+
+        assertEquals(updatedPerms, hostEngine.guestPermissions.value)
+        assertEquals(updatedPerms, guestEngine.guestPermissions.value)
+
+        // Late-joining peer count increase also triggers GuestPermissionsSync
+        val permsCountBefore = bus.sentToGuest.count { it is SyncMessage.GuestPermissionsSync }
+        bus.hostState.value = TransportConnectionState.Connected(
+            peerCount = 2,
+            transportKind = TransportKind.LOCAL_WIFI_WEBSOCKET,
+        )
+        runCurrent()
+        assertTrue(bus.sentToGuest.count { it is SyncMessage.GuestPermissionsSync } > permsCountBefore)
+
+        val sent = guestEngine.guestRequestAction(
+            requestId = "req-play-1",
+            requesterName = "Alice",
+            action = GuestActionKind.PLAY,
+        )
+        runCurrent()
+        assertTrue(sent)
+        assertEquals(1, incomingRequests.size)
+        assertEquals("guest-1", incomingRequests[0].senderPeerId)
+        assertEquals("req-play-1", incomingRequests[0].request.requestId)
+        assertEquals("Alice", incomingRequests[0].request.requesterName)
+
+        hostEngine.hostRespondToGuestAction(
+            targetPeerId = "guest-1",
+            requestId = "req-play-1",
+            action = GuestActionKind.PLAY,
+            decision = GuestActionDecision.APPROVED,
+        )
+        runCurrent()
+        assertEquals(1, responses.size)
+        assertEquals("req-play-1", responses[0].requestId)
+        assertEquals(GuestActionDecision.APPROVED, responses[0].decision)
+
+        reqJob.cancel()
+        respJob.cancel()
+        hostEngine.stop()
+        guestEngine.stop()
+    }
+
+    @Test
+    fun lateJoinTrackCatchUpSendsTargetedLoadAndPlayOrPauseWithoutDisruptingExistingPeer() = runTest {
+        val hostClock = SchedulerSyncClock(testScheduler, offsetMs = 5_000L)
+        val guest1Clock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+        val guest2Clock = SchedulerSyncClock(testScheduler, offsetMs = 2_000L)
+
+        val hostIncoming = MutableSharedFlow<IncomingSyncEnvelope>(extraBufferCapacity = 64)
+        val guestIncomingByPeer = mapOf(
+            "guest-1" to MutableSharedFlow<IncomingSyncEnvelope>(extraBufferCapacity = 64),
+            "guest-2" to MutableSharedFlow<IncomingSyncEnvelope>(extraBufferCapacity = 64),
+        )
+        val hostState = MutableStateFlow<TransportConnectionState>(TransportConnectionState.Disconnected)
+        val guestStates = mapOf(
+            "guest-1" to MutableStateFlow<TransportConnectionState>(TransportConnectionState.Disconnected),
+            "guest-2" to MutableStateFlow<TransportConnectionState>(TransportConnectionState.Disconnected),
+        )
+        val targetedSentToGuests = mutableListOf<Pair<String?, SyncMessage>>()
+
+        val hostTransport = object : RoomTransport {
+            override val kind: TransportKind = TransportKind.LOCAL_WIFI_WEBSOCKET
+            override val connectionState: StateFlow<TransportConnectionState> = hostState.asStateFlow()
+            override val incoming: Flow<IncomingSyncEnvelope> = hostIncoming.asSharedFlow()
+
+            override suspend fun start() {
+                hostState.value = TransportConnectionState.Connected(peerCount = 1, transportKind = kind)
+            }
+
+            override suspend fun send(message: SyncMessage, targetPeerId: String?) {
+                targetedSentToGuests += targetPeerId to message
+                if (targetPeerId != null) {
+                    val c = if (targetPeerId == "guest-1") guest1Clock else guest2Clock
+                    guestIncomingByPeer[targetPeerId]?.emit(
+                        IncomingSyncEnvelope(
+                            senderPeerId = "host",
+                            receivedLocalMonoMs = c.nowMs(),
+                            message = message,
+                        ),
+                    )
+                } else {
+                    guestIncomingByPeer["guest-1"]?.emit(
+                        IncomingSyncEnvelope("host", guest1Clock.nowMs(), message),
+                    )
+                    if (guestStates["guest-2"]?.value is TransportConnectionState.Connected) {
+                        guestIncomingByPeer["guest-2"]?.emit(
+                            IncomingSyncEnvelope("host", guest2Clock.nowMs(), message),
+                        )
+                    }
+                }
+            }
+
+            override suspend fun stop() {
+                hostState.value = TransportConnectionState.Disconnected
+            }
+        }
+
+        fun guestTransport(peerId: String, clock: SyncClock): RoomTransport = object : RoomTransport {
+            override val kind: TransportKind = TransportKind.LOCAL_WIFI_WEBSOCKET
+            override val connectionState: StateFlow<TransportConnectionState> = guestStates[peerId]!!.asStateFlow()
+            override val incoming: Flow<IncomingSyncEnvelope> = guestIncomingByPeer[peerId]!!.asSharedFlow()
+
+            override suspend fun start() {
+                guestStates[peerId]!!.value = TransportConnectionState.Connected(peerCount = 1, transportKind = kind)
+                val connectedPeers = guestStates.values.count { it.value is TransportConnectionState.Connected }
+                hostState.value = TransportConnectionState.Connected(peerCount = connectedPeers, transportKind = kind)
+            }
+
+            override suspend fun send(message: SyncMessage, targetPeerId: String?) {
+                hostIncoming.emit(
+                    IncomingSyncEnvelope(
+                        senderPeerId = peerId,
+                        receivedLocalMonoMs = hostClock.nowMs(),
+                        message = message,
+                    ),
+                )
+            }
+
+            override suspend fun stop() {
+                guestStates[peerId]!!.value = TransportConnectionState.Disconnected
+            }
+        }
+
+        val hostPlayer = SyncTestAudioPlayer(supportsPlaybackRateControl = true, clock = hostClock)
+        val guest1Player = SyncTestAudioPlayer(supportsPlaybackRateControl = true, clock = guest1Clock)
+        val guest2Player = SyncTestAudioPlayer(supportsPlaybackRateControl = true, clock = guest2Clock)
+        val resolver = object : SyncTrackResolver {
+            override suspend fun resolveTrack(track: SyncTrackMetadata, role: SyncRole): ResolvedSyncTrack =
+                ResolvedSyncTrack("file:///cache/${track.trackId}.mp3", TrackReadySource.LOCAL_CACHE)
+        }
+
+        val hostEngine = RoomSyncEngine(
+            transport = hostTransport,
+            audioPlayer = hostPlayer,
+            trackResolver = resolver,
+            clock = hostClock,
+            localPeerId = "host",
+            parentScope = backgroundScope,
+        )
+        val g1Transport = guestTransport("guest-1", guest1Clock)
+        val g2Transport = guestTransport("guest-2", guest2Clock)
+        val guest1Engine = RoomSyncEngine(
+            transport = g1Transport,
+            audioPlayer = guest1Player,
+            trackResolver = resolver,
+            clock = guest1Clock,
+            clockSynchronizer = NtpClockSynchronizer(g1Transport, guest1Clock, interPingDelayMs = 0L),
+            localPeerId = "guest-1",
+            parentScope = backgroundScope,
+        )
+        val guest2Engine = RoomSyncEngine(
+            transport = g2Transport,
+            audioPlayer = guest2Player,
+            trackResolver = resolver,
+            clock = guest2Clock,
+            clockSynchronizer = NtpClockSynchronizer(g2Transport, guest2Clock, interPingDelayMs = 0L),
+            localPeerId = "guest-2",
+            parentScope = backgroundScope,
+        )
+
+        hostEngine.start(SyncRole.HOST)
+        guest1Engine.start(SyncRole.GUEST)
+        runCurrent()
+
+        val track = SyncTrackMetadata(
+            trackId = "track-catchup",
+            title = "Late Join",
+            artists = "YaWave",
+            durationMs = 180_000L,
+            fileSizeBytes = 2_000_000L,
+            audioExtension = "mp3",
+            transferPath = "/sync/track-catchup.mp3",
+        )
+        hostEngine.hostLoadTrack(track)
+        runCurrent()
+        hostEngine.hostPlay(leadTimeMs = 100L)
+        runCurrent()
+        advanceTimeBy(1_500L)
+        runCurrent()
+
+        val g1PlayCallsBefore = guest1Player.playCalls
+        val g1PauseCallsBefore = guest1Player.pauseCalls
+        targetedSentToGuests.clear()
+
+        // Guest 2 joins mid-playback
+        guest2Engine.start(SyncRole.GUEST)
+        runCurrent()
+        // Advance past catch-up lead time (250ms)
+        advanceTimeBy(300L)
+        runCurrent()
+
+        assertEquals("track-catchup", guest2Engine.state.value.currentTrack?.trackId)
+        assertEquals(SyncSessionPhase.PLAYING, guest2Engine.state.value.phase)
+        assertEquals(1, guest2Player.playCalls)
+        assertTrue(targetedSentToGuests.any { it.first == "guest-2" && it.second is SyncMessage.LoadTrack })
+        assertTrue(targetedSentToGuests.any { it.first == "guest-2" && it.second is SyncMessage.ScheduledPlay })
+        assertFalse(targetedSentToGuests.any { it.first == "guest-1" && it.second is SyncMessage.LoadTrack })
+        // Existing guest-1 playback must not be interrupted
+        assertEquals(g1PlayCallsBefore, guest1Player.playCalls)
+        assertEquals(g1PauseCallsBefore, guest1Player.pauseCalls)
+
+        // Now pause host, disconnect guest-2, and reconnect guest-2 to test paused catch-up
+        hostEngine.hostPause()
+        runCurrent()
+        guest2Engine.stop()
+        hostState.value = TransportConnectionState.Connected(peerCount = 1, transportKind = TransportKind.LOCAL_WIFI_WEBSOCKET)
+        runCurrent()
+
+        targetedSentToGuests.clear()
+        val guest2PlayerRejoin = SyncTestAudioPlayer(supportsPlaybackRateControl = true, clock = guest2Clock)
+        val guest2EngineRejoin = RoomSyncEngine(
+            transport = g2Transport,
+            audioPlayer = guest2PlayerRejoin,
+            trackResolver = resolver,
+            clock = guest2Clock,
+            clockSynchronizer = NtpClockSynchronizer(g2Transport, guest2Clock, interPingDelayMs = 0L),
+            localPeerId = "guest-2",
+            parentScope = backgroundScope,
+        )
+        guest2EngineRejoin.start(SyncRole.GUEST)
+        runCurrent()
+
+        assertEquals("track-catchup", guest2EngineRejoin.state.value.currentTrack?.trackId)
+        assertEquals(SyncSessionPhase.PAUSED, guest2EngineRejoin.state.value.phase)
+        assertTrue(targetedSentToGuests.any { it.first == "guest-2" && it.second is SyncMessage.Pause })
+
+        hostEngine.stop()
+        guest1Engine.stop()
+        guest2EngineRejoin.stop()
     }
 }

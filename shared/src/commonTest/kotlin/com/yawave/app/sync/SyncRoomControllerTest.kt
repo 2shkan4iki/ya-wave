@@ -9,11 +9,21 @@ import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.discovery.BleDiscoveredPeer
 import com.yawave.app.sync.discovery.BleLinkAdapter
 import com.yawave.app.sync.discovery.BlePacket
+import com.yawave.app.sync.discovery.BleProximityBeacon
 import com.yawave.app.sync.discovery.HotspotFallbackReason
 import com.yawave.app.sync.discovery.PlatformHotspotController
 import com.yawave.app.sync.discovery.PlatformMdnsDiscovery
+import com.yawave.app.sync.engine.SyncRole
+import com.yawave.app.sync.protocol.GuestActionDecision
+import com.yawave.app.sync.protocol.GuestActionKind
+import com.yawave.app.sync.protocol.GuestPermissionMode
+import com.yawave.app.sync.protocol.GuestPlaybackPermissions
+import com.yawave.app.sync.protocol.GuestRequestedTrack
 import com.yawave.app.sync.protocol.InviteTransportMode
 import com.yawave.app.sync.protocol.SyncInvitePayload
+import com.yawave.app.sync.ui.GuestActionFeedback
+import com.yawave.app.sync.ui.GuestRequestSubmitResult
+import com.yawave.app.sync.ui.HostApprovedGuestAction
 import com.yawave.app.sync.ui.SyncRoomController
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -25,6 +35,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -33,6 +44,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
@@ -66,6 +80,92 @@ class SyncRoomControllerTest {
             Result.failure(UnsupportedOperationException("BLE unsupported"))
         override suspend fun sendGattPacket(bytes: ByteArray, targetPeerId: String?) {}
         override suspend fun close() {}
+    }
+
+    private class SchedulerClock(private val scheduler: TestCoroutineScheduler) : SyncClock {
+        override fun nowMs(): Long = scheduler.currentTime
+        override fun nowNanos(): Long = scheduler.currentTime * 1_000_000L
+    }
+
+    private class InMemoryBlePair {
+        private val hostIncoming = MutableSharedFlow<BlePacket>(extraBufferCapacity = 64)
+        private val guestIncoming = MutableSharedFlow<BlePacket>(extraBufferCapacity = 64)
+        private val hostPeers = MutableStateFlow(0)
+        private val guestPeers = MutableStateFlow(0)
+        private val scanFlow = MutableSharedFlow<BleDiscoveredPeer>(extraBufferCapacity = 8)
+        private var handshakeBytes: ByteArray? = null
+
+        var activeScanCollectors = 0
+            private set
+
+        val hostBle: BleLinkAdapter = object : BleLinkAdapter {
+            override val isSupported: Boolean = true
+            override val incomingGattPackets: Flow<BlePacket> = hostIncoming.asSharedFlow()
+            override val connectedPeerCount: StateFlow<Int> = hostPeers.asStateFlow()
+
+            override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit> {
+                handshakeBytes = handshakePayload
+                return Result.success(Unit)
+            }
+
+            override suspend fun startAdvertisingWithBeacon(
+                serviceUuid: String,
+                handshakePayload: ByteArray,
+                beacon: BleProximityBeacon?,
+                roomPreviewJson: ByteArray?,
+            ): Result<Unit> {
+                handshakeBytes = handshakePayload
+                return Result.success(Unit)
+            }
+
+            override suspend fun stopAdvertising() = Unit
+            override fun scanPeers(serviceUuid: String): Flow<BleDiscoveredPeer> = emptyFlow()
+            override suspend fun connectAsCentral(serviceUuid: String): Result<ByteArray?> =
+                Result.failure(UnsupportedOperationException("Host does not connect"))
+
+            override suspend fun sendGattPacket(bytes: ByteArray, targetPeerId: String?) {
+                guestIncoming.emit(BlePacket(senderPeerId = "host", bytes = bytes))
+            }
+
+            override suspend fun close() {
+                hostPeers.value = 0
+            }
+        }
+
+        val guestBle: BleLinkAdapter = object : BleLinkAdapter {
+            override val isSupported: Boolean = true
+            override val incomingGattPackets: Flow<BlePacket> = guestIncoming.asSharedFlow()
+            override val connectedPeerCount: StateFlow<Int> = guestPeers.asStateFlow()
+
+            override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit> =
+                Result.failure(UnsupportedOperationException("Guest does not advertise"))
+
+            override suspend fun stopAdvertising() = Unit
+
+            override fun scanPeers(serviceUuid: String): Flow<BleDiscoveredPeer> = kotlinx.coroutines.flow.flow {
+                activeScanCollectors++
+                try {
+                    scanFlow.collect { emit(it) }
+                } finally {
+                    activeScanCollectors--
+                }
+            }
+
+            override suspend fun connectAsCentral(serviceUuid: String): Result<ByteArray?> {
+                guestPeers.value = 1
+                hostPeers.value = 1
+                return Result.success(handshakeBytes)
+            }
+
+            override suspend fun sendGattPacket(bytes: ByteArray, targetPeerId: String?) {
+                hostIncoming.emit(BlePacket(senderPeerId = "guest-1", bytes = bytes))
+            }
+
+            override suspend fun close() {
+                guestPeers.value = 0
+                hostPeers.value = 0
+            }
+        }
     }
 
     private val fixedClock = object : SyncClock {
@@ -106,6 +206,7 @@ class SyncRoomControllerTest {
             bleLink = UnsupportedBleLink(),
             hotspotController = PlatformHotspotController(),
             mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
         )
 
         controller.joinByInviteUri("not-a-valid-uri")
@@ -177,5 +278,194 @@ class SyncRoomControllerTest {
     fun picPreservesDirectHttpCoverUrlsWithoutTemplatePlaceholder() {
         val localCoverUrl = "http://192.168.1.10:51234/covers/42?token=abc"
         assertEquals(localCoverUrl, pic(localCoverUrl, 200))
+    }
+
+    @Test
+    fun setFeatureEnabledGatesProximityScannerAndStopsActiveRoomWhenDisabled() = runTest {
+        val blePair = InMemoryBlePair()
+        val clock = SchedulerClock(testScheduler)
+        val controller = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "u1" },
+            clock = clock,
+            bleLink = blePair.guestBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = false,
+        )
+
+        // Disabled by default -> foreground does not start BLE proximity scanner
+        controller.setAppForeground(true)
+        runCurrent()
+        assertEquals(0, blePair.activeScanCollectors)
+        assertFalse(controller.state.value.featureEnabled)
+
+        // Enable feature -> scanner starts
+        controller.setFeatureEnabled(true)
+        runCurrent()
+        assertTrue(controller.state.value.featureEnabled)
+        assertEquals(1, blePair.activeScanCollectors)
+
+        // Start host room -> scanner stops, room becomes active
+        val hostController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "u1" },
+            clock = clock,
+            bleLink = blePair.hostBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+        )
+        hostController.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        assertTrue(hostController.state.value.isActive)
+
+        // Disable feature -> leaves active room & clears state
+        hostController.setFeatureEnabled(false)
+        runCurrent()
+        assertFalse(hostController.state.value.featureEnabled)
+        assertFalse(hostController.state.value.isActive)
+
+        controller.setFeatureEnabled(false)
+        runCurrent()
+        assertEquals(0, blePair.activeScanCollectors)
+
+        hostController.release()
+        controller.release()
+    }
+
+    @Test
+    fun hostApprovalQueueSupportsAskApproveDenyAllowPolicySweepsDedupAndExpiry() = runTest {
+        val blePair = InMemoryBlePair()
+        val clock = SchedulerClock(testScheduler)
+
+        val hostController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "host-u" },
+            clock = clock,
+            bleLink = blePair.hostBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            initialGuestPermissions = GuestPlaybackPermissions(
+                pausePlay = GuestPermissionMode.ASK,
+                seek = GuestPermissionMode.DENY,
+                skip = GuestPermissionMode.ALLOW,
+                queue = GuestPermissionMode.ASK,
+            ),
+            requestExpiryMs = 5_000L,
+            guestRequestThrottleMs = 600L,
+        )
+        val guestController = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "guest-u" },
+            clock = clock,
+            bleLink = blePair.guestBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            guestDisplayNameProvider = { "Боб" },
+            guestRequestThrottleMs = 600L,
+        )
+
+        val approvedOnHost = mutableListOf<HostApprovedGuestAction>()
+        val feedbackOnGuest = mutableListOf<GuestActionFeedback>()
+        val hostJob = backgroundScope.launch { hostController.hostApprovedActions.collect { approvedOnHost += it } }
+        val guestJob = backgroundScope.launch { guestController.guestActionFeedback.collect { feedbackOnGuest += it } }
+
+        hostController.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        val inviteUri = hostController.state.value.inviteUri!!
+        guestController.joinByInviteUri(inviteUri)
+        runCurrent()
+
+        assertTrue(hostController.state.value.isActive)
+        assertTrue(guestController.state.value.isActive)
+        assertEquals(SyncRole.GUEST, guestController.state.value.role)
+        assertEquals(GuestPermissionMode.ALLOW, guestController.state.value.effectiveGuestPermissions.skip)
+        assertEquals(GuestPermissionMode.DENY, guestController.state.value.effectiveGuestPermissions.seek)
+
+        // 1) DENY mode blocks on guest immediately
+        val deniedResult = guestController.requestGuestAction(GuestActionKind.SEEK, targetPositionMs = 15_000L)
+        assertEquals(GuestRequestSubmitResult.BLOCKED_BY_POLICY, deniedResult)
+
+        // 2) ALLOW mode auto-executes on host without queueing in pendingHostRequests
+        val allowResult = guestController.requestGuestAction(GuestActionKind.SKIP_NEXT)
+        assertEquals(GuestRequestSubmitResult.SENT_ALLOWED, allowResult)
+        runCurrent()
+        assertEquals(0, hostController.pendingHostRequests.value.size)
+        assertEquals(1, approvedOnHost.size)
+        assertEquals(GuestActionKind.SKIP_NEXT, approvedOnHost[0].action)
+        assertEquals(GuestActionDecision.APPROVED, feedbackOnGuest.last().decision)
+
+        // 3) ASK mode queues on host, approveGuestAction executes & responds APPROVED
+        val askPlayResult = guestController.requestGuestAction(GuestActionKind.PLAY)
+        assertEquals(GuestRequestSubmitResult.SENT_FOR_APPROVAL, askPlayResult)
+        runCurrent()
+        assertEquals(1, hostController.pendingHostRequests.value.size)
+        val reqId1 = hostController.pendingHostRequests.value[0].requestId
+        assertEquals("Боб", hostController.pendingHostRequests.value[0].requesterName)
+
+        // Throttle check within 600ms
+        assertEquals(GuestRequestSubmitResult.THROTTLED, guestController.requestGuestAction(GuestActionKind.PLAY))
+
+        hostController.approveGuestAction(reqId1)
+        runCurrent()
+        assertEquals(0, hostController.pendingHostRequests.value.size)
+        assertEquals(2, approvedOnHost.size)
+        assertEquals(GuestActionKind.PLAY, approvedOnHost[1].action)
+        assertEquals(GuestActionDecision.APPROVED, feedbackOnGuest.last().decision)
+
+        // 4) ASK -> denyGuestAction replies DENIED_BY_HOST
+        advanceTimeBy(700L)
+        guestController.requestGuestAction(GuestActionKind.PAUSE)
+        runCurrent()
+        assertEquals(1, hostController.pendingHostRequests.value.size)
+        hostController.denyGuestAction(hostController.pendingHostRequests.value[0].requestId)
+        runCurrent()
+        assertEquals(0, hostController.pendingHostRequests.value.size)
+        assertEquals(GuestActionDecision.DENIED_BY_HOST, feedbackOnGuest.last().decision)
+
+        // 5) Deduplication: two PLAY_TRACK requests replace old with EXPIRED
+        val track1 = GuestRequestedTrack(trackId = "t1", title = "Song 1", artists = "Art")
+        val track2 = GuestRequestedTrack(trackId = "t2", title = "Song 2", artists = "Art")
+        guestController.requestGuestAction(GuestActionKind.PLAY_TRACK, targetTrack = track1)
+        runCurrent()
+        assertEquals(1, hostController.pendingHostRequests.value.size)
+        advanceTimeBy(700L)
+        guestController.requestGuestAction(GuestActionKind.PLAY_TRACK, targetTrack = track2)
+        runCurrent()
+        assertEquals(1, hostController.pendingHostRequests.value.size)
+        assertEquals("t2", hostController.pendingHostRequests.value[0].targetTrack?.trackId)
+        assertTrue(feedbackOnGuest.any { it.decision == GuestActionDecision.EXPIRED && it.targetTrackTitle == "Song 1" })
+
+        // 6) Mid-queue permission change sweeps queued requests (queue -> ALLOW auto-approves!)
+        hostController.setHostGuestPermissions(
+            hostController.state.value.effectiveGuestPermissions.copy(queue = GuestPermissionMode.ALLOW),
+        )
+        runCurrent()
+        assertEquals(0, hostController.pendingHostRequests.value.size)
+        assertEquals(GuestActionKind.PLAY_TRACK, approvedOnHost.last().action)
+        assertEquals("t2", approvedOnHost.last().targetTrack?.trackId)
+        assertEquals(GuestActionDecision.APPROVED, feedbackOnGuest.last().decision)
+
+        // 7) Expiry timer removes queued request after requestExpiryMs and sends EXPIRED
+        advanceTimeBy(700L)
+        guestController.requestGuestAction(GuestActionKind.PAUSE)
+        runCurrent()
+        assertEquals(1, hostController.pendingHostRequests.value.size)
+        advanceTimeBy(5_001L)
+        runCurrent()
+        assertEquals(0, hostController.pendingHostRequests.value.size)
+        assertEquals(GuestActionDecision.EXPIRED, feedbackOnGuest.last().decision)
+
+        hostJob.cancel()
+        guestJob.cancel()
+        hostController.release()
+        guestController.release()
     }
 }

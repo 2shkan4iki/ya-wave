@@ -56,6 +56,10 @@ class BleRoomTransportTest {
 
         var advertising = false
             private set
+        var startAdvertisingCalls = 0
+            private set
+        var stopAdvertisingCalls = 0
+            private set
 
         val hostLink: BleLinkAdapter = object : BleLinkAdapter {
             override val isSupported: Boolean = true
@@ -63,11 +67,13 @@ class BleRoomTransportTest {
             override val connectedPeerCount: StateFlow<Int> = hostPeers.asStateFlow()
 
             override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit> {
+                startAdvertisingCalls++
                 advertising = true
                 return Result.success(Unit)
             }
 
             override suspend fun stopAdvertising() {
+                stopAdvertisingCalls++
                 advertising = false
             }
 
@@ -296,5 +302,57 @@ class BleRoomTransportTest {
         hostTransport.stop()
         assertIs<TransportConnectionState.Disconnected>(guestTransport.connectionState.value)
         assertIs<TransportConnectionState.Disconnected>(hostTransport.connectionState.value)
+    }
+
+    @Test
+    fun hostTransportWithAlreadyAdvertisingSkipsStartAdvertisingAndPreservesGattAndStop() = runTest {
+        val bus = InMemoryBleBus(mtuChunkSize = 20)
+        val clock = FixedClock(1_000L)
+
+        // Simulate SyncDiscoveryCoordinator having already started advertising with beacon
+        bus.hostLink.startAdvertisingWithBeacon(
+            handshakePayload = "invite".encodeToByteArray(),
+            beacon = null,
+            roomPreviewJson = null,
+        )
+        assertEquals(1, bus.startAdvertisingCalls)
+
+        val hostTransport = BleRoomTransport(
+            role = BleRole.HOST,
+            handshakePayload = "invite".encodeToByteArray(),
+            bleLink = bus.hostLink,
+            clock = clock,
+            parentScope = backgroundScope,
+            alreadyAdvertising = true,
+        )
+        val guestTransport = BleRoomTransport(
+            role = BleRole.GUEST,
+            bleLink = bus.guestLink,
+            clock = clock,
+            parentScope = backgroundScope,
+        )
+
+        val hostReceived = mutableListOf<IncomingSyncEnvelope>()
+        val collectJob = backgroundScope.launch {
+            hostTransport.incoming.collect { hostReceived += it }
+        }
+
+        hostTransport.start()
+        assertEquals(1, bus.startAdvertisingCalls)
+        assertTrue(bus.advertising)
+
+        guestTransport.start()
+        runCurrent()
+
+        val ping = SyncMessage.Ping(seq = 1L, clientSendMonoMs = 1_000L)
+        guestTransport.send(ping)
+        runCurrent()
+        assertEquals(1, hostReceived.size)
+        assertEquals(ping, hostReceived[0].message)
+
+        collectJob.cancel()
+        guestTransport.stop()
+        hostTransport.stop()
+        assertEquals(1, bus.stopAdvertisingCalls)
     }
 }

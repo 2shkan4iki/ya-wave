@@ -357,6 +357,7 @@ class BleProximityScannerTest {
             bleLink = bleLink,
             hotspotController = PlatformHotspotController(),
             mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
         )
 
         controller.setAppForeground(true)
