@@ -1,13 +1,22 @@
 package com.yawave.app.ui.state
 
+import com.yawave.app.audio.AudioPlaybackState
+import com.yawave.app.audio.AudioPlayer
+import com.yawave.app.audio.DjMixSettings
+import com.yawave.app.audio.PlaybackStatus
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.model.AccountInfo
+import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Named
+import com.yawave.app.network.model.PlusInfo
 import com.yawave.app.network.model.Track
+import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.protocol.GuestActionKind
 import com.yawave.app.sync.protocol.GuestPermissionMode
 import com.yawave.app.sync.protocol.GuestPlaybackPermissions
 import com.yawave.app.sync.protocol.GuestRequestedTrack
 import com.yawave.app.sync.protocol.OfflineRoomTransportMode
+import com.yawave.app.sync.protocol.SyncRoomDjSettings
 import com.yawave.app.sync.ui.HostApprovedGuestAction
 import com.yawave.app.ui.i18n.EnStrings
 import com.yawave.app.ui.i18n.RuStrings
@@ -23,11 +32,21 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfflineRoomStoreIntegrationTest {
@@ -40,15 +59,102 @@ class OfflineRoomStoreIntegrationTest {
         }
     }
 
-    private fun mockApi(dispatcher: kotlinx.coroutines.CoroutineDispatcher): YaMusicApi {
-        val engine = MockEngine {
-            respond(
-                content = """{"result":{}}""",
-                status = HttpStatusCode.OK,
-                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+    private class FakeAudioPlayer : AudioPlayer {
+        private val _state = MutableStateFlow(AudioPlaybackState())
+        override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
+        private var nextInstanceId = 1L
+        var loadCalls = 0
+        var stopCalls = 0
+        var lastDjSettings: DjMixSettings? = null
+        var lastDjMixEnabled: Boolean? = null
+
+        override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
+            loadCalls++
+            _state.value = AudioPlaybackState(
+                playbackInstanceId = nextInstanceId++,
+                status = if (autoPlay) PlaybackStatus.Playing else PlaybackStatus.Paused,
+                positionSec = 0f,
+                durationSec = 180f,
+                buffering = false,
             )
         }
+
+        override fun setDjSettings(settings: DjMixSettings, enabled: Boolean) {
+            lastDjSettings = settings
+            lastDjMixEnabled = enabled
+        }
+
+        override fun play() {
+            _state.value = _state.value.copy(status = PlaybackStatus.Playing)
+        }
+
+        override fun pause() {
+            _state.value = _state.value.copy(status = PlaybackStatus.Paused)
+        }
+
+        override fun stop() {
+            stopCalls++
+            _state.value = AudioPlaybackState(
+                playbackInstanceId = _state.value.playbackInstanceId,
+                status = PlaybackStatus.Idle,
+            )
+        }
+
+        override fun seekTo(positionSec: Float) {
+            _state.value = _state.value.copy(positionSec = positionSec)
+        }
+
+        override fun setVolume(volume: Float) {}
+        override fun setMuted(muted: Boolean) {}
+        override fun release() {}
+
+        fun emitPosition(positionSec: Float) {
+            _state.value = _state.value.copy(positionSec = positionSec)
+        }
+    }
+
+    private fun mockApi(dispatcher: kotlinx.coroutines.CoroutineDispatcher): YaMusicApi {
+        val engine = MockEngine.create {
+            this.dispatcher = dispatcher
+            addHandler { request ->
+                val path = request.url.encodedPath
+                val content = when {
+                    path.endsWith("/get-file-info") -> {
+                        val trackId = request.url.parameters["trackId"] ?: "1"
+                        """{"result":{"downloadInfo":{"trackId":"$trackId","codec":"mp3","url":"https://cdn.test/$trackId.mp3"}}}"""
+                    }
+                    path.endsWith("/rotor/session/new") -> {
+                        """{"result":{"radioSessionId":"sess-1","batchId":"batch-1","sequence":[{"track":{"id":"101","title":"Wave 1","durationMs":180000,"artists":[{"id":"a1","name":"Artist 1"}]}},{"track":{"id":"102","title":"Wave 2","durationMs":190000,"artists":[{"id":"a2","name":"Artist 2"}]}}]}}"""
+                    }
+                    path.endsWith("/rotor/session/sess-1/tracks") -> {
+                        """{"result":{"batchId":"batch-2","sequence":[{"track":{"id":"103","title":"Wave 3","durationMs":200000,"artists":[{"id":"a3","name":"Artist 3"}]}},{"track":{"id":"104","title":"Wave 4","durationMs":210000,"artists":[{"id":"a4","name":"Artist 4"}]}}]}}"""
+                    }
+                    else -> """{"result":{}}"""
+                }
+                respond(
+                    content = content,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            }
+        }
         return YaMusicApi(HttpClient(engine))
+    }
+
+    private suspend fun TestScope.awaitUntil(
+        timeoutMs: Long = 10_000L,
+        onTimeout: () -> String = { "Timed out waiting for condition" },
+        condition: () -> Boolean,
+    ) {
+        val deadline = TimeSource.Monotonic.markNow() + timeoutMs.milliseconds
+        while (true) {
+            runCurrent()
+            if (condition()) return
+            if (deadline.hasPassedNow()) {
+                fail("Timed out after ${timeoutMs}ms: ${onTimeout()}")
+            }
+            withContext(Dispatchers.Default) { delay(15L) }
+        }
     }
 
     private fun sampleTrack(id: String, title: String = "Track $id"): Track = Track(
@@ -209,7 +315,13 @@ class OfflineRoomStoreIntegrationTest {
             assertEquals(AppRoute.SyncRoom, store.state.value.route)
             assertEquals(listOf("1"), store.state.value.player.queue.map { it.id })
             assertEquals(0, store.state.value.player.index)
+            assertNull(store.state.value.toast)
+
+            val t2 = sampleTrack("2", "Second")
+            store.setManualOfflineMode(true)
+            store.startOfflineRoomFromShare(t2)
             assertEquals(store.strings.offlineRoomTrackNotDownloadedToast, store.state.value.toast)
+            runCurrent()
         } finally {
             store.release()
         }
@@ -360,6 +472,233 @@ class OfflineRoomStoreIntegrationTest {
             )
             assertNotNull(err)
             assertEquals("5", store.state.value.player.currentTrack?.id)
+        } finally {
+            store.release()
+        }
+    }
+
+    @Test
+    fun hostDjSettingsSyncToSyncRoomController() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val storage = FakeSettingsStorage(
+            PersistedSettings(
+                offlineRoomEnabled = true,
+                djMix = false,
+                crossfade = false,
+                crossfadeSecs = 5,
+            ),
+        )
+        val store = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            audioPlayer = FakeAudioPlayer(),
+            settingsStorage = storage,
+            initialNetworkAvailable = true,
+        )
+        try {
+            store.syncRoomController.startHostRoom(preferBleOnly = false)
+            awaitUntil {
+                runCurrent()
+                store.syncRoomController.state.value.let {
+                    it.isActive && it.role == SyncRole.HOST && it.transportKind != null
+                }
+            }
+            assertEquals(
+                SyncRoomDjSettings(
+                    djMix = false,
+                    djSettings = DjMixSettings().sanitized(),
+                    crossfade = false,
+                    crossfadeSecs = 5,
+                ),
+                store.syncRoomController.state.value.activeRoomDjSettings,
+            )
+
+            store.setDjMix(true)
+            store.updateDjSettings { it.copy(durationSec = 10f) }
+            store.setCrossfadeSecs(7)
+            runCurrent()
+
+            assertEquals(
+                SyncRoomDjSettings(
+                    djMix = true,
+                    djSettings = store.state.value.djSettings.sanitized(),
+                    crossfade = false,
+                    crossfadeSecs = 7,
+                ),
+                store.syncRoomController.state.value.activeRoomDjSettings,
+            )
+
+            store.setCrossfade(true)
+            runCurrent()
+            assertEquals(
+                SyncRoomDjSettings(
+                    djMix = false,
+                    djSettings = store.state.value.djSettings.sanitized(),
+                    crossfade = true,
+                    crossfadeSecs = 7,
+                ),
+                store.syncRoomController.state.value.activeRoomDjSettings,
+            )
+        } finally {
+            store.release()
+        }
+    }
+
+    @Test
+    fun guestAppliesHostDjSettingsWithoutPersistingAndRestoresOnLeave() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val guestInitialDj = DjMixSettings(durationSec = 6f).sanitized()
+        val guestStorage = FakeSettingsStorage(
+            PersistedSettings(
+                offlineRoomEnabled = true,
+                djMix = false,
+                crossfade = true,
+                crossfadeSecs = 3,
+                djSettings = guestInitialDj,
+            ),
+        )
+        val hostStorage = FakeSettingsStorage(
+            PersistedSettings(
+                offlineRoomEnabled = true,
+                djMix = true,
+                crossfade = false,
+                crossfadeSecs = 8,
+                djSettings = DjMixSettings(durationSec = 11f).sanitized(),
+            ),
+        )
+        val hostPlayer = FakeAudioPlayer()
+        val guestPlayer = FakeAudioPlayer()
+        val hostStore = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            audioPlayer = hostPlayer,
+            settingsStorage = hostStorage,
+            initialNetworkAvailable = true,
+        )
+        val guestStore = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            audioPlayer = guestPlayer,
+            settingsStorage = guestStorage,
+            initialNetworkAvailable = true,
+        )
+        try {
+            hostStore.syncRoomController.startHostRoom(preferBleOnly = false)
+            awaitUntil {
+                runCurrent()
+                hostStore.syncRoomController.state.value.let {
+                    it.isActive && it.role == SyncRole.HOST && !it.inviteUri.isNullOrBlank()
+                }
+            }
+            val inviteUri = hostStore.syncRoomController.state.value.inviteUri!!
+            guestStore.syncRoomController.joinByInviteUri(inviteUri)
+
+            awaitUntil {
+                runCurrent()
+                guestStore.syncRoomController.state.value.let {
+                    it.isActive && it.role == SyncRole.GUEST && it.activeRoomDjSettings?.djMix == true
+                } && guestStore.state.value.djMix
+            }
+
+            assertTrue(guestStore.state.value.djMix)
+            assertEquals(11f, guestStore.state.value.djSettings.durationSec)
+            assertFalse(guestStore.state.value.crossfade)
+            assertEquals(8, guestStore.state.value.crossfadeSecs)
+            assertEquals(true, guestPlayer.lastDjMixEnabled)
+            assertEquals(11f, guestPlayer.lastDjSettings?.durationSec)
+
+            // Persisting settings while in guest role must NOT overwrite guest's own settings on disk
+            guestStore.persistSettingsNow()
+            assertFalse(guestStorage.stored.djMix)
+            assertTrue(guestStorage.stored.crossfade)
+            assertEquals(3, guestStorage.stored.crossfadeSecs)
+            assertEquals(guestInitialDj, guestStorage.stored.djSettings)
+
+            // Leaving the room restores guest's own DJ settings immediately
+            guestStore.syncRoomController.leaveRoom()
+            awaitUntil {
+                runCurrent()
+                !guestStore.syncRoomController.state.value.isActive && !guestStore.state.value.djMix
+            }
+            assertFalse(guestStore.state.value.djMix)
+            assertTrue(guestStore.state.value.crossfade)
+            assertEquals(3, guestStore.state.value.crossfadeSecs)
+            assertEquals(guestInitialDj, guestStore.state.value.djSettings)
+            assertEquals(false, guestPlayer.lastDjMixEnabled)
+            assertEquals(guestInitialDj, guestPlayer.lastDjSettings)
+        } finally {
+            guestStore.release()
+            hostStore.release()
+        }
+    }
+
+    @Test
+    fun hostAttachesCurrentlyPlayingOnlineWaveTrackWithoutInterruptingPlayback() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val hostPlayer = FakeAudioPlayer()
+        val store = AppStore(
+            api = mockApi(dispatcher),
+            scope = backgroundScope,
+            initialAccount = AccountStatusResult(
+                account = AccountInfo(uid = 42L, login = "host"),
+                plus = PlusInfo(hasPlus = true),
+            ),
+            audioPlayer = hostPlayer,
+            initialNetworkAvailable = true,
+        )
+        try {
+            store.setOfflineRoomEnabled(true)
+            store.playWave()
+            awaitUntil(
+                onTimeout = {
+                    val st = store.state.value
+                    "isWave=${st.player.isWaveQueue}, track=${st.player.currentTrack?.id}, " +
+                        "loadCalls=${hostPlayer.loadCalls}, waveErr=${st.wave.error}, toast=${st.toast}"
+                },
+            ) {
+                store.state.value.player.isWaveQueue &&
+                    store.state.value.player.currentTrack?.id == "101" &&
+                    hostPlayer.loadCalls == 1
+            }
+
+            // Simulate ongoing playback at 25s before creating the room
+            hostPlayer.emitPosition(25f)
+            runCurrent()
+            assertEquals(25f, store.state.value.player.positionSec)
+            val loadCallsBeforeRoom = hostPlayer.loadCalls
+            val stopCallsBeforeRoom = hostPlayer.stopCalls
+
+            store.syncRoomController.startHostRoom(preferBleOnly = false)
+            awaitUntil {
+                runCurrent()
+                store.syncRoomController.state.value.let {
+                    it.isActive &&
+                        it.role == SyncRole.HOST &&
+                        it.transportKind != null &&
+                        it.currentTrack?.trackId == "101"
+                }
+            }
+
+            // Attaching an already-playing online Wave track must not reload or stop Host's player
+            assertEquals(loadCallsBeforeRoom, hostPlayer.loadCalls)
+            assertEquals(stopCallsBeforeRoom, hostPlayer.stopCalls)
+            assertEquals(PlaybackStatus.Playing, hostPlayer.state.value.status)
+
+            // Position ticks from the host's playing Wave track must continue updating AppStore
+            hostPlayer.emitPosition(30f)
+            runCurrent()
+            assertEquals(30f, store.state.value.player.positionSec)
+
+            // Fetching more Wave tracks syncs updated queue to room
+            store.maybeFetchMoreWaveTracks()
+            awaitUntil {
+                runCurrent()
+                store.syncRoomController.queueState.value.upcomingTracks.any { it.trackId == "103" }
+            }
+            assertEquals(
+                listOf("102", "103", "104"),
+                store.syncRoomController.queueState.value.upcomingTracks.map { it.trackId },
+            )
         } finally {
             store.release()
         }

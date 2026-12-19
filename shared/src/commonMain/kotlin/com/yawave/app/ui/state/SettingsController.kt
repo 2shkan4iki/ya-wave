@@ -157,6 +157,7 @@ internal class SettingsController(
 
     fun setCrossfadeSecs(secs: Int) {
         store._state.update { it.copy(crossfadeSecs = secs.coerceIn(1, 10)) }
+        store.syncHostDjSettingsToRoom()
         store.syncHostQueueToRoom()
         store.persistSettingsNow()
     }
