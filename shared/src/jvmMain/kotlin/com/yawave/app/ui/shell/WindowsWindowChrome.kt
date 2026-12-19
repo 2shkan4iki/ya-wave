@@ -9,6 +9,7 @@ import com.sun.jna.Structure
 import com.sun.jna.WString
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.win32.StdCallLibrary
+import java.awt.Color
 import java.awt.Window
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
@@ -166,6 +167,8 @@ private interface ChromeUser32 : StdCallLibrary {
         uFlags: Int,
     ): Boolean
     fun GetWindowRect(hWnd: Pointer, lpRect: WinRect): Boolean
+    fun GetClientRect(hWnd: Pointer, lpRect: WinRect): Boolean
+    fun FillRect(hDC: Pointer, lprc: WinRect, hbr: Pointer): Int
     fun IsZoomed(hWnd: Pointer): Boolean
     fun GetDpiForWindow(hWnd: Pointer): Int
     fun MonitorFromWindow(hWnd: Pointer, dwFlags: Int): Pointer?
@@ -185,6 +188,11 @@ private interface ChromeDwmapi : StdCallLibrary {
 
 private interface ChromeShell32 : StdCallLibrary {
     fun SHAppBarMessage(dwMessage: Int, pData: AppBarData): Pointer?
+}
+
+private interface ChromeGdi32 : StdCallLibrary {
+    fun CreateSolidBrush(color: Int): Pointer?
+    fun DeleteObject(ho: Pointer): Boolean
 }
 
 private interface WndProc : StdCallLibrary.StdCallCallback {
@@ -317,10 +325,17 @@ class WindowsWindowChromeController {
     private var trackingNcMouseLeave: Boolean = false
 
     private val hookLock = Any()
+    private val brushLock = Any()
 
     private var user32: ChromeUser32? = null
     private var dwmapi: ChromeDwmapi? = null
     private var shell32: ChromeShell32? = null
+    private var gdi32: ChromeGdi32? = null
+
+    @Volatile
+    private var targetWindow: Window? = null
+    private var backgroundBrush: Pointer? = null
+    private var backgroundBrushColorRef: Int = 0
 
     @Volatile
     private var frameHwnd: Pointer? = null
@@ -363,6 +378,7 @@ class WindowsWindowChromeController {
             val u32 = Native.load("user32", ChromeUser32::class.java)
             val dwm = runCatching { Native.load("dwmapi", ChromeDwmapi::class.java) }.getOrNull()
             val sh32 = runCatching { Native.load("shell32", ChromeShell32::class.java) }.getOrNull()
+            val g32 = runCatching { Native.load("gdi32", ChromeGdi32::class.java) }.getOrNull()
 
             val hwnd = Native.getWindowPointer(window)
             if (hwnd == null) {
@@ -377,6 +393,10 @@ class WindowsWindowChromeController {
                     user32 = u32
                     dwmapi = dwm
                     shell32 = sh32
+                    synchronized(brushLock) {
+                        gdi32 = g32
+                    }
+                    targetWindow = window
                     frameHwnd = hwnd
                     taskbarButtonCreatedMsg = msgId
 
@@ -397,6 +417,13 @@ class WindowsWindowChromeController {
                 } else {
                     // Subclass child HardwareLayer (SunAwtCanvas) windows before/after frame style change.
                     syncChildSubclasses()
+
+                    dwm?.let {
+                        runCatching {
+                            val darkMode = IntByReference(if (isDarkColor(window.background)) 1 else 0)
+                            it.DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, darkMode.pointer, 4)
+                        }
+                    }
 
                     ensureFrameStyle(u32, hwnd, forceFrameChanged = true)
 
@@ -471,6 +498,7 @@ class WindowsWindowChromeController {
             }
 
             frameHwnd = null
+            targetWindow = null
             user32 = null
             dwmapi = null
             shell32 = null
@@ -479,6 +507,17 @@ class WindowsWindowChromeController {
             onCommand = null
             onCopyData = null
             onNcDestroy = null
+        }
+
+        synchronized(brushLock) {
+            val g32 = gdi32
+            val brush = backgroundBrush
+            backgroundBrush = null
+            backgroundBrushColorRef = 0
+            if (brush != null && g32 != null) {
+                runCatching { g32.DeleteObject(brush) }
+            }
+            gdi32 = null
         }
 
         val hwnd = hwndToUntag
@@ -617,6 +656,11 @@ class WindowsWindowChromeController {
             lParam: Pointer?,
         ): Pointer? {
             when (uMsg) {
+                WM_ERASEBKGND -> {
+                    if (hWnd != null && handleEraseBkgnd(u32, hWnd, wParam)) {
+                        return Pointer(1L)
+                    }
+                }
                 WM_NCHITTEST -> {
                     val parentHwnd = frameHwnd
                     if (parentHwnd != null) {
@@ -674,6 +718,13 @@ class WindowsWindowChromeController {
             }
 
             return when (uMsg) {
+                WM_ERASEBKGND -> {
+                    if (handleEraseBkgnd(u32, hWnd, wParam)) {
+                        Pointer(1L)
+                    } else {
+                        callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
+                    }
+                }
                 WM_NCCALCSIZE -> {
                     if (wParam != null && Pointer.nativeValue(wParam) != 0L) {
                         // Return 0 without trimming rgrc[0] so AWT insets stay 0.
@@ -881,6 +932,39 @@ class WindowsWindowChromeController {
         return if (overlapsMonitor) posData.uEdge else null
     }
 
+    private fun handleEraseBkgnd(
+        u32: ChromeUser32,
+        hWnd: Pointer,
+        wParam: Pointer?,
+    ): Boolean {
+        if (wParam == null) return false
+        val rect = WinRect()
+        if (!u32.GetClientRect(hWnd, rect)) return false
+        val colorRef = toColorRef(targetWindow?.background)
+        synchronized(brushLock) {
+            val g32 = gdi32 ?: return false
+            val brush = getOrCreateBackgroundBrushLocked(g32, colorRef) ?: return false
+            return runCatching { u32.FillRect(wParam, rect, brush) != 0 }.getOrDefault(false)
+        }
+    }
+
+    private fun getOrCreateBackgroundBrushLocked(g32: ChromeGdi32, colorRef: Int): Pointer? {
+        val existing = backgroundBrush
+        if (existing != null && backgroundBrushColorRef == colorRef) {
+            return existing
+        }
+        if (existing != null) {
+            runCatching { g32.DeleteObject(existing) }
+            backgroundBrush = null
+        }
+        val created = runCatching { g32.CreateSolidBrush(colorRef) }.getOrNull()
+        if (created != null) {
+            backgroundBrush = created
+            backgroundBrushColorRef = colorRef
+        }
+        return created
+    }
+
     private fun getDpiScale(u32: ChromeUser32, hwnd: Pointer): Float {
         val dpi = runCatching { u32.GetDpiForWindow(hwnd) }.getOrDefault(96)
         return if (dpi > 0) dpi / 96f else 1f
@@ -902,6 +986,20 @@ private const val SWP_NOZORDER = 0x0004
 private const val SWP_NOACTIVATE = 0x0010
 private const val SWP_FRAMECHANGED = 0x0020
 
+private fun isDarkColor(color: Color?): Boolean {
+    if (color == null) return true
+    val luminance = 0.299 * color.red + 0.587 * color.green + 0.114 * color.blue
+    return luminance < 128.0
+}
+
+private fun toColorRef(color: Color?): Int {
+    if (color == null) return 0x00000000
+    return ((color.blue and 0xFF) shl 16) or
+        ((color.green and 0xFF) shl 8) or
+        (color.red and 0xFF)
+}
+
+private const val DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 private const val DWMWA_WINDOW_CORNER_PREFERENCE = 33
 private const val DWMWCP_ROUND = 2
 
@@ -913,6 +1011,7 @@ private const val ABS_AUTOHIDE = 0x00000001
 
 private const val WM_CREATE = 0x0001
 private const val WM_ACTIVATE = 0x0006
+private const val WM_ERASEBKGND = 0x0014
 private const val WM_SHOWWINDOW = 0x0018
 private const val WM_CANCELMODE = 0x001F
 private const val WM_GETMINMAXINFO = 0x0024

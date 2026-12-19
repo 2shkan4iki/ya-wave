@@ -5,17 +5,25 @@ import com.yawave.app.network.TokenPair
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.DeviceCodeResponse
+import com.yawave.app.network.offlineIoDispatcher
 import com.yawave.app.offline.cancelOfflineReserveBackgroundWork
 import com.yawave.app.offline.refreshOfflineReserveBackgroundWork
+import kotlin.concurrent.Volatile
+import kotlin.coroutines.ContinuationInterceptor
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 sealed interface AuthUiState {
     data object CheckingSession : AuthUiState
@@ -40,8 +48,16 @@ class AuthController(
     private val _state = MutableStateFlow<AuthUiState>(AuthUiState.CheckingSession)
     val state: StateFlow<AuthUiState> = _state.asStateFlow()
 
+    private val ioDispatcher: CoroutineDispatcher =
+        (scope.coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher)
+            ?.takeIf { it.toString().contains("TestDispatcher") }
+            ?: offlineIoDispatcher
+    private val storageMutex = Mutex()
+
     private var currentSession: AuthSession? = null
+    @Volatile
     private var sessionGeneration = 0L
+    private var savedSessionGeneration = 0L
     private var restoreJob: Job? = null
     private var pollJob: Job? = null
 
@@ -49,11 +65,14 @@ class AuthController(
         restoreSession()
     }
 
-    private fun restoreSession() {
-        val generation = sessionGeneration
+    internal fun restoreSession() {
+        val generation = cancelAuthenticationWork()
         restoreJob = scope.launch {
             if (!isCurrent(generation)) return@launch
-            val saved = storage.loadSession()
+            val saved = withContext(ioDispatcher) {
+                storageMutex.withLock { storage.loadSession() }
+            }
+            if (!isCurrent(generation)) return@launch
             if (saved == null || saved.accessToken.isBlank()) {
                 _state.value = AuthUiState.LoggedOut()
                 cancelOfflineReserveBackgroundWork()
@@ -84,8 +103,16 @@ class AuthController(
             statusResult.fold(
                 onSuccess = { status ->
                     val updatedSession = saved.copy(accountStatus = status)
+                    withContext(ioDispatcher) {
+                        storageMutex.withLock {
+                            if (generation == sessionGeneration) {
+                                storage.saveSession(updatedSession)
+                                savedSessionGeneration = maxOf(savedSessionGeneration, generation)
+                            }
+                        }
+                    }
+                    if (!isCurrent(generation)) return@launch
                     currentSession = updatedSession
-                    storage.saveSession(updatedSession)
                     _state.value = AuthUiState.Authenticated(status)
                     refreshOfflineReserveBackgroundWork()
                 },
@@ -100,7 +127,14 @@ class AuthController(
                         }
                     }
                     if (isAuthenticationFailure(err)) {
-                        storage.clearSession()
+                        withContext(ioDispatcher) {
+                            storageMutex.withLock {
+                                if (generation == sessionGeneration) {
+                                    storage.clearSession()
+                                }
+                            }
+                        }
+                        if (!isCurrent(generation)) return@launch
                         currentSession = null
                         api.clearToken()
                         cancelOfflineReserveBackgroundWork()
@@ -124,7 +158,10 @@ class AuthController(
         pollJob = scope.launch {
             if (!isCurrent(generation)) return@launch
             _state.value = AuthUiState.LoggedOut(isLoading = true)
-            val deviceId = storage.getOrCreateDeviceId()
+            val deviceId = withContext(ioDispatcher) {
+                storageMutex.withLock { storage.getOrCreateDeviceId() }
+            }
+            if (!isCurrent(generation)) return@launch
             val codeResult = api.requestDeviceCode(
                 deviceId = deviceId,
                 deviceName = "YaWave ($platformName)",
@@ -179,16 +216,26 @@ class AuthController(
     }
 
     fun logout() {
-        cancelAuthenticationWork()
-        val tokenToRevoke = currentSession?.accessToken ?: storage.loadSession()?.accessToken
-        storage.clearSession()
+        val logoutGen = cancelAuthenticationWork()
+        val cachedToken = currentSession?.accessToken
         currentSession = null
         api.clearToken()
         cancelOfflineReserveBackgroundWork()
         _state.value = AuthUiState.LoggedOut()
 
-        if (!tokenToRevoke.isNullOrBlank()) {
-            scope.launch {
+        scope.launch {
+            val tokenToRevoke = withContext(NonCancellable + ioDispatcher) {
+                storageMutex.withLock {
+                    if (savedSessionGeneration < logoutGen) {
+                        val token = cachedToken ?: runCatching { storage.loadSession()?.accessToken }.getOrNull()
+                        runCatching { storage.clearSession() }
+                        token
+                    } else {
+                        cachedToken
+                    }
+                }
+            }
+            if (!tokenToRevoke.isNullOrBlank()) {
                 api.revokeToken(tokenToRevoke)
             }
         }
@@ -214,7 +261,15 @@ class AuthController(
             onSuccess = { status ->
                 val updatedSession = session.copy(accountStatus = status)
                 if (saveOnSuccess) {
-                    storage.saveSession(updatedSession)
+                    withContext(ioDispatcher) {
+                        storageMutex.withLock {
+                            if (generation == sessionGeneration) {
+                                storage.saveSession(updatedSession)
+                                savedSessionGeneration = maxOf(savedSessionGeneration, generation)
+                            }
+                        }
+                    }
+                    if (!isCurrent(generation)) return
                 }
                 currentSession = updatedSession
                 api.setToken(updatedSession.accessToken)
@@ -228,7 +283,16 @@ class AuthController(
                     _state.value = AuthUiState.Authenticated(previous.accountStatus ?: AccountStatusResult())
                     refreshOfflineReserveBackgroundWork()
                 } else {
-                    if (previous != null || !saveOnSuccess) storage.clearSession()
+                    if (previous != null || !saveOnSuccess) {
+                        withContext(ioDispatcher) {
+                            storageMutex.withLock {
+                                if (generation == sessionGeneration) {
+                                    storage.clearSession()
+                                }
+                            }
+                        }
+                        if (!isCurrent(generation)) return
+                    }
                     currentSession = null
                     api.clearToken()
                     cancelOfflineReserveBackgroundWork()

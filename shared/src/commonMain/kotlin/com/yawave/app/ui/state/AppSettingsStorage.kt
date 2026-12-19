@@ -120,6 +120,7 @@ data class PersistedSettings(
     val bypass451: Boolean = false,
     val bypass451Mode: String = Bypass451Mode.BuiltIn.name,
     val bypass451CustomUrl: String = "",
+    val bypass451PromptShown: Boolean = false,
     val lang: String = "ru",
     val downloadSpeedLimitKbps: Int = 0,
     val maxParallelDownloads: Int = 2,

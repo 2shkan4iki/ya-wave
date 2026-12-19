@@ -215,6 +215,10 @@ class YaMusicApi(
     @Volatile
     var onAutoBypass451: (() -> Unit)? = null
 
+    /** Callback invoked when HTTP 451 is detected and UI handling is attached. */
+    @Volatile
+    var onError451Detected: (() -> Unit)? = null
+
     /** Cached genre titles keyed by genre ID. */
     @Volatile
     internal var genresMap: Map<String, String> = emptyMap()
@@ -456,6 +460,13 @@ class YaMusicApi(
         }
 
         if (status.value == 451 && isYandexApi) {
+            val error451Handler = onError451Detected
+            if (error451Handler != null) {
+                if (!bypass451) {
+                    error451Handler.invoke()
+                }
+                return status to text
+            }
             triggerAutoBypass451()
 
             val rest = yandexApiRest(targetUrl)

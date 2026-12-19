@@ -50,17 +50,17 @@ val LocalSplashVisible = compositionLocalOf { false }
 internal const val SPLASH_VIDEO_DURATION_MS = 3000
 internal const val SPLASH_FADE_OUT_DURATION_MS = 200
 internal const val SPLASH_MAX_FRAME_DELTA_MS = 50f
+internal const val SPLASH_INITIAL_PROGRESS = 0.015f
 
 /**
  * Unified, continuous frame state for the 3.0-second YaWave startup animation.
  *
  * A single continuous lilac soundwave pulse morphs smoothly through every phase:
- * 1. `0.00..0.04`: brief dark/light lead-in before ignition.
- * 2. `0.04..0.34`: Sonic Bloom — waveform unfolds symmetrically from center with lilac aura,
- *    harmonic ghost echo trails, and expanding acoustic rings.
- * 3. `0.34..0.58`: Crystallize — expanded wave contracts smoothly into the crisp 1x YaWave mark.
- * 4. `0.58..0.92`: Hold — crisp mark holds with subtle breath settle, landing ring, and specular sheen.
- * 5. `0.92..1.00`: Dissolve — soft scale-down and fade-out before the 200ms overlay fade.
+ * 1. `0.00..0.34`: Sonic Bloom — waveform ignites immediately (`t > 0`) and unfolds symmetrically
+ *    from center with lilac aura, harmonic ghost echo trails, and expanding acoustic rings.
+ * 2. `0.34..0.58`: Crystallize — expanded wave contracts smoothly into the crisp 1x YaWave mark.
+ * 3. `0.58..0.92`: Hold — crisp mark holds with subtle breath settle, landing ring, and specular sheen.
+ * 4. `0.92..1.00`: Dissolve — soft scale-down and fade-out before the 200ms overlay fade.
  */
 internal data class SplashFrameState(
     val logoScale: Float,
@@ -78,7 +78,7 @@ internal data class SplashFrameState(
 internal fun evaluateSplashFrame(progress: Float): SplashFrameState {
     val t = progress.coerceIn(0f, 1f)
 
-    if (t <= 0.04f || t >= 1f) {
+    if (t <= 0f || t >= 1f) {
         return SplashFrameState(
             logoScale = 0f,
             logoAlpha = 0f,
@@ -94,11 +94,11 @@ internal fun evaluateSplashFrame(progress: Float): SplashFrameState {
     }
 
     return when {
-        // Phase 1: Ignition & Sonic Bloom (0.04 .. 0.34)
+        // Phase 1: Ignition & Sonic Bloom (0.00 .. 0.34)
         t < 0.34f -> {
-            val u = (t - 0.04f) / 0.30f
+            val u = t / 0.34f
             val eo = easeOutCubic(u)
-            val alphaIn = (u / 0.16f).coerceIn(0f, 1f)
+            val alphaIn = lerp(0.18f, 1f, (u / 0.16f).coerceIn(0f, 1f))
             SplashFrameState(
                 logoScale = lerp(0.28f, 2.35f, eo),
                 logoAlpha = alphaIn,
@@ -273,7 +273,7 @@ fun SplashScreenHost(
     content: @Composable () -> Unit,
 ) {
     var finished by remember(enabled) { mutableStateOf(!enabled) }
-    var progress by remember(enabled) { mutableFloatStateOf(0f) }
+    var progress by remember(enabled) { mutableFloatStateOf(SPLASH_INITIAL_PROGRESS) }
     var overlayAlpha by remember(enabled) { mutableFloatStateOf(1f) }
 
     LaunchedEffect(enabled, smoothMotion) {
@@ -281,16 +281,14 @@ fun SplashScreenHost(
             finished = true
             return@LaunchedEffect
         }
-        progress = 0f
+        progress = SPLASH_INITIAL_PROGRESS
         overlayAlpha = 1f
 
-        // Wait for two painted frames so the native window is mapped and visible
-        // before the 3-second startup timeline begins ticking.
-        withFrameNanos { }
+        // Anchor the timeline on the first frame so animation advances immediately from frame 1.
         var lastFrameNanos = withFrameNanos { it }
 
-        var elapsedMs = 0f
         val videoDurationMs = SPLASH_VIDEO_DURATION_MS.toFloat()
+        var elapsedMs = SPLASH_INITIAL_PROGRESS * videoDurationMs
         while (elapsedMs < videoDurationMs) {
             val nowNanos = withFrameNanos { it }
             // Clamp per-frame delta so cold-start stalls never skip past the splash animation.

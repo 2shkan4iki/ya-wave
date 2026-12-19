@@ -226,6 +226,7 @@ class AppStore(
             bypass451 = initialSettings.bypass451,
             bypass451Mode = initialSettings.parsedBypass451Mode(),
             bypass451CustomUrl = initialSettings.bypass451CustomUrl,
+            bypass451PromptShown = initialSettings.bypass451PromptShown,
             lang = initialSettings.lang,
             downloadSpeedLimitKbps = initialSettings.downloadSpeedLimitKbps,
             maxParallelDownloads = initialSettings.maxParallelDownloads,
@@ -396,8 +397,8 @@ class AppStore(
         settingsController.applyBypass451ToApi()
         com.yawave.app.PlatformAppIcon.apply(initialSettings.parsedAppIcon())
         api.onAutoBypass451 = {
-            if (!_state.value.bypass451) {
-                _state.update { it.copy(bypass451 = true) }
+            if (!_state.value.bypass451 || !_state.value.bypass451PromptShown) {
+                _state.update { it.copy(bypass451 = true, bypass451PromptShown = true) }
                 persistSettingsNow()
             }
         }
@@ -615,6 +616,7 @@ class AppStore(
             bypass451 = st.bypass451,
             bypass451Mode = st.bypass451Mode.name,
             bypass451CustomUrl = st.bypass451CustomUrl,
+            bypass451PromptShown = st.bypass451PromptShown,
             lang = st.lang,
             downloadSpeedLimitKbps = st.downloadSpeedLimitKbps,
             maxParallelDownloads = st.maxParallelDownloads,
@@ -1510,6 +1512,9 @@ class AppStore(
     fun setBypass451(enabled: Boolean) = settingsController.setBypass451(enabled)
     fun setBypass451Mode(mode: Bypass451Mode) = settingsController.setBypass451Mode(mode)
     fun setBypass451CustomUrl(url: String) = settingsController.setBypass451CustomUrl(url)
+    fun markBypass451PromptShown() = settingsController.markBypass451PromptShown()
+    fun applyStartupBypass451(enabled: Boolean, mode: Bypass451Mode, customUrl: String) =
+        settingsController.applyStartupBypass451(enabled, mode, customUrl)
     fun openErrorLogs() = settingsController.openErrorLogs()
 
     fun replaceTrackAudio(track: Track) {

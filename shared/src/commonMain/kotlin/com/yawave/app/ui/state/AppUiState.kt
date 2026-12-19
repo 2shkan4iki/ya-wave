@@ -308,6 +308,7 @@ data class AppUiState(
     val bypass451: Boolean = false,
     val bypass451Mode: Bypass451Mode = Bypass451Mode.BuiltIn,
     val bypass451CustomUrl: String = "",
+    val bypass451PromptShown: Boolean = false,
     val lang: String = "ru",
     val audioQuality: Int = 1,
     val logVolume: Boolean = false,

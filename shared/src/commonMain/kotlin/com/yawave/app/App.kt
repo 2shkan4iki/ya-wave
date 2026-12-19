@@ -16,11 +16,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -37,6 +40,7 @@ import com.yawave.app.auth.AuthUiState
 import com.yawave.app.auth.TokenStorage
 import com.yawave.app.auth.createTokenStorage
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.offlineIoDispatcher
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.pic
 import com.yawave.app.ui.LoginScreen
@@ -66,6 +70,7 @@ import com.yawave.app.ui.screens.SettingsPage
 import com.yawave.app.ui.screens.WavePage
 import com.yawave.app.ui.shell.AppRouteTransition
 import com.yawave.app.ui.shell.AppShell
+import com.yawave.app.ui.shell.Bypass451StartupDialog
 import com.yawave.app.ui.shell.LocalRouteScrollReadOnly
 import com.yawave.app.ui.shell.LocalRouteScrollRegistry
 import com.yawave.app.ui.shell.LocalWindowControlsHeight
@@ -82,20 +87,30 @@ import com.yawave.app.ui.state.PersistedSettings
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.ui.theme.ColorExtractor
+import com.yawave.app.ui.theme.YaWaveAccent
 import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.update.AppUpdateManager
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private fun applyInitialNetworkSettings(
     api: YaMusicApi,
     settingsStorage: AppSettingsStorage,
     settings: PersistedSettings,
+    onAutoBypass451: () -> Unit = {},
+    onError451Detected: (() -> Unit)? = null,
 ) {
     api.offlineMode = settings.offlineMode
     if (settings.bypass451) {
@@ -109,11 +124,37 @@ private fun applyInitialNetworkSettings(
     }
     api.onAutoBypass451 = {
         val latest = settingsStorage.load()
-        if (!latest.bypass451) {
-            settingsStorage.save(latest.copy(bypass451 = true))
+        if (!latest.bypass451 || !latest.bypass451PromptShown) {
+            settingsStorage.save(
+                latest.copy(
+                    bypass451 = true,
+                    bypass451PromptShown = true,
+                ),
+            )
         }
+        onAutoBypass451()
     }
+    api.onError451Detected = onError451Detected
 }
+
+private class CreatedRuntimeObjects(
+    val api: YaMusicApi,
+    val audioPlayer: AudioPlayer,
+    val storage: TokenStorage,
+    val assetStore: AssetStore,
+    val connectivityMonitor: PlatformConnectivityMonitor,
+    val screenLockMonitor: PlatformScreenLockMonitor,
+)
+
+private class DesktopAppRuntime(
+    val api: YaMusicApi,
+    val audioPlayer: AudioPlayer,
+    val storage: TokenStorage,
+    val assetStore: AssetStore,
+    val authController: AuthController,
+    val connectivityMonitor: PlatformConnectivityMonitor,
+    val screenLockMonitor: PlatformScreenLockMonitor,
+)
 
 /**
  * Process-scoped runtime holder used on Android so audio playback, queue advancement,
@@ -145,51 +186,128 @@ private object AndroidProcessRuntime {
     private var currentStore: AppStore? = null
     private var mediaBridgeJob: Job? = null
     private var onReloadCallback: (() -> Unit)? = null
+    private var initJob: Deferred<Unit>? = null
+    private var onAutoBypass451Callback: (() -> Unit)? = null
+    private var onError451DetectedCallback: (() -> Unit)? = null
 
-    fun ensureInitialized(platformName: String) {
+    @Volatile
+    var error451Detected: Boolean = false
+        private set
+
+    fun isInitialized(): Boolean = initialized
+
+    fun setOnAutoBypass451(callback: (() -> Unit)?) {
+        onAutoBypass451Callback = callback
+    }
+
+    fun setOnError451Detected(callback: (() -> Unit)?) {
+        onError451DetectedCallback = callback
+        if (callback != null && error451Detected) {
+            callback()
+        }
+    }
+
+    fun clearError451Detected() {
+        error451Detected = false
+    }
+
+    suspend fun ensureInitialized(
+        platformName: String,
+        initialSettingsStorage: AppSettingsStorage,
+        initialSettings: PersistedSettings,
+        onAutoBypass451: () -> Unit,
+        onError451Detected: () -> Unit,
+    ) {
+        onAutoBypass451Callback = onAutoBypass451
+        onError451DetectedCallback = onError451Detected
         if (initialized) return
-        api = YaMusicApi()
-        audioPlayer = createAudioPlayer()
-        storage = createTokenStorage()
-        settingsStorage = createAppSettingsStorage()
-        val initialSettings = settingsStorage.load()
-        applyInitialNetworkSettings(api, settingsStorage, initialSettings)
-        connectivityMonitor = createPlatformConnectivityMonitor()
-        screenLockMonitor = createPlatformScreenLockMonitor()
-        assetStore = AssetStore(api.client)
-        authController = AuthController(
-            api = api,
-            storage = storage,
-            platformName = platformName,
-            scope = scope,
-        )
-        initialized = true
+        val job = initJob ?: scope.async {
+            if (initialized) return@async
+            val created = withContext(offlineIoDispatcher) {
+                val createdApi = YaMusicApi()
+                val createdAudioPlayer = try {
+                    createAudioPlayer()
+                } catch (t: Throwable) {
+                    runCatching { createdApi.close() }
+                    throw t
+                }
+                try {
+                    CreatedRuntimeObjects(
+                        api = createdApi,
+                        audioPlayer = createdAudioPlayer,
+                        storage = createTokenStorage(),
+                        assetStore = AssetStore(createdApi.client),
+                        connectivityMonitor = createPlatformConnectivityMonitor(),
+                        screenLockMonitor = createPlatformScreenLockMonitor(),
+                    )
+                } catch (t: Throwable) {
+                    runCatching { createdAudioPlayer.release() }
+                    runCatching { createdApi.close() }
+                    throw t
+                }
+            }
+            api = created.api
+            audioPlayer = created.audioPlayer
+            storage = created.storage
+            settingsStorage = initialSettingsStorage
+            connectivityMonitor = created.connectivityMonitor
+            screenLockMonitor = created.screenLockMonitor
+            assetStore = created.assetStore
+            applyInitialNetworkSettings(
+                api = api,
+                settingsStorage = settingsStorage,
+                settings = initialSettings,
+                onAutoBypass451 = {
+                    error451Detected = false
+                    onAutoBypass451Callback?.invoke()
+                },
+                onError451Detected = {
+                    error451Detected = true
+                    onError451DetectedCallback?.invoke()
+                },
+            )
+            authController = AuthController(
+                api = api,
+                storage = storage,
+                platformName = platformName,
+                scope = scope,
+            )
+            initialized = true
 
-        connectivityMonitor.start()
-        screenLockMonitor.start()
-        var initialAssetsLoaded = false
-        connectivityJob = scope.launch {
-            connectivityMonitor.networkAvailable.collect { available ->
-                currentStore?.updateNetworkAvailability(available)
-                if (currentStore == null) {
-                    api.offlineMode = settingsStorage.load().offlineMode
+            connectivityMonitor.start()
+            screenLockMonitor.start()
+            var initialAssetsLoaded = false
+            connectivityJob = scope.launch {
+                connectivityMonitor.networkAvailable.collect { available ->
+                    currentStore?.updateNetworkAvailability(available)
+                    if (currentStore == null) {
+                        api.offlineMode = settingsStorage.load().offlineMode
+                    }
+                    if (available && !api.offlineMode) {
+                        initialAssetsLoaded = true
+                        launch { assetStore.loadSprite() }
+                        launch { assetStore.loadFonts() }
+                    }
                 }
-                if (available && !api.offlineMode) {
-                    initialAssetsLoaded = true
-                    launch { assetStore.loadSprite() }
-                    launch { assetStore.loadFonts() }
+            }
+            screenLockJob = scope.launch {
+                screenLockMonitor.isScreenLocked.collect { locked ->
+                    currentStore?.updateScreenLocked(locked)
+                }
+            }
+            if (!initialAssetsLoaded) {
+                scope.launch { assetStore.loadSprite() }
+                scope.launch { assetStore.loadFonts() }
+            }
+        }.also { createdJob ->
+            initJob = createdJob
+            createdJob.invokeOnCompletion { cause ->
+                if (cause != null && initJob === createdJob) {
+                    initJob = null
                 }
             }
         }
-        screenLockJob = scope.launch {
-            screenLockMonitor.isScreenLocked.collect { locked ->
-                currentStore?.updateScreenLocked(locked)
-            }
-        }
-        if (!initialAssetsLoaded) {
-            scope.launch { assetStore.loadSprite() }
-            scope.launch { assetStore.loadFonts() }
-        }
+        job.await()
     }
 
     fun getOrCreateStore(
@@ -309,86 +427,13 @@ fun App(
     val composeScope = rememberCoroutineScope {
         if (platform.isMobile) kotlin.coroutines.EmptyCoroutineContext else Dispatchers.Main.immediate
     }
-    val connectivityMonitor = remember(isAndroid) {
-        if (isAndroid) null else createPlatformConnectivityMonitor()
-    }
-    val screenLockMonitor = remember(isAndroid) {
-        if (isAndroid) null else createPlatformScreenLockMonitor()
-    }
-
-    if (!isAndroid) {
-        DisposableEffect(connectivityMonitor, screenLockMonitor) {
-            connectivityMonitor?.start()
-            screenLockMonitor?.start()
-            onDispose {
-                connectivityMonitor?.stop()
-                screenLockMonitor?.stop()
-            }
+    val settingsStorage = remember(isAndroid) {
+        if (isAndroid && AndroidProcessRuntime.isInitialized()) {
+            AndroidProcessRuntime.settingsStorage
+        } else {
+            createAppSettingsStorage()
         }
     }
-
-    if (isAndroid) {
-        remember { AndroidProcessRuntime.ensureInitialized(platform.name); Unit }
-    }
-
-    val scope = if (isAndroid) AndroidProcessRuntime.scope else composeScope
-    val api = if (isAndroid) AndroidProcessRuntime.api else remember { YaMusicApi() }
-    val audioPlayer = if (isAndroid) AndroidProcessRuntime.audioPlayer else remember { createAudioPlayer() }
-    val storage = if (isAndroid) AndroidProcessRuntime.storage else remember { createTokenStorage() }
-    val settingsStorage = if (isAndroid) AndroidProcessRuntime.settingsStorage else remember { createAppSettingsStorage() }
-    val assetStore = if (isAndroid) AndroidProcessRuntime.assetStore else remember(api) { AssetStore(api.client) }
-    val sprite by assetStore.sprite.collectAsState()
-    val fonts by assetStore.fonts.collectAsState()
-
-    setSingletonImageLoaderFactory { context ->
-        createYaWaveImageLoader(context, api.client)
-    }
-
-    if (!isAndroid) {
-        LaunchedEffect(assetStore) {
-            launch { assetStore.loadSprite() }
-            launch { assetStore.loadFonts() }
-        }
-    }
-
-    val authController = if (isAndroid) {
-        AndroidProcessRuntime.authController
-    } else {
-        remember(scope) {
-            applyInitialNetworkSettings(api, settingsStorage, settingsStorage.load())
-            AuthController(
-                api = api,
-                storage = storage,
-                platformName = platform.name,
-                scope = scope,
-            )
-        }
-    }
-    val authState by authController.state.collectAsState()
-
-    if (!isAndroid) {
-        LaunchedEffect(api, settingsStorage, connectivityMonitor, assetStore) {
-            connectivityMonitor?.networkAvailable?.collect { available ->
-                if (authController.state.value !is AuthUiState.Authenticated) {
-                    api.offlineMode = settingsStorage.load().offlineMode
-                }
-                if (available && !api.offlineMode) {
-                    launch { assetStore.loadSprite() }
-                    launch { assetStore.loadFonts() }
-                }
-            }
-        }
-    }
-
-    if (!isAndroid) {
-        DisposableEffect(api, audioPlayer) {
-            onDispose {
-                audioPlayer.release()
-                api.close()
-            }
-        }
-    }
-
     val initialSettings = remember(settingsStorage) { settingsStorage.load() }
     val initialStrings = remember(initialSettings) { stringsForLang(initialSettings.lang) }
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
@@ -404,14 +449,184 @@ fun App(
         applyPlatformTheme(initialSettings.parsedThemeMode())
     }
 
+    var splashFinished by remember { mutableStateOf(false) }
+    var error451Detected by remember {
+        mutableStateOf(isAndroid && AndroidProcessRuntime.isInitialized() && AndroidProcessRuntime.error451Detected)
+    }
+    var bypass451DialogDismissed by remember { mutableStateOf(false) }
+    var activeAppStore by remember { mutableStateOf<AppStore?>(null) }
+
+    var androidReady by remember(isAndroid) {
+        mutableStateOf(isAndroid && AndroidProcessRuntime.isInitialized())
+    }
+    var desktopRuntime by remember(isAndroid) { mutableStateOf<DesktopAppRuntime?>(null) }
+
+    if (isAndroid) {
+        DisposableEffect(Unit) {
+            AndroidProcessRuntime.setOnAutoBypass451 {
+                composeScope.launch {
+                    error451Detected = false
+                }
+            }
+            AndroidProcessRuntime.setOnError451Detected {
+                composeScope.launch {
+                    error451Detected = true
+                }
+            }
+            onDispose {
+                AndroidProcessRuntime.setOnAutoBypass451(null)
+                AndroidProcessRuntime.setOnError451Detected(null)
+            }
+        }
+    } else {
+        DisposableEffect(desktopRuntime) {
+            val rt = desktopRuntime ?: return@DisposableEffect onDispose {}
+            rt.connectivityMonitor.start()
+            rt.screenLockMonitor.start()
+            onDispose {
+                rt.connectivityMonitor.stop()
+                rt.screenLockMonitor.stop()
+                rt.audioPlayer.release()
+                rt.api.close()
+            }
+        }
+        LaunchedEffect(desktopRuntime) {
+            val rt = desktopRuntime ?: return@LaunchedEffect
+            launch { rt.assetStore.loadSprite() }
+            launch { rt.assetStore.loadFonts() }
+            rt.connectivityMonitor.networkAvailable.collect { available ->
+                if (rt.authController.state.value !is AuthUiState.Authenticated) {
+                    rt.api.offlineMode = settingsStorage.load().offlineMode
+                }
+                if (available && !rt.api.offlineMode) {
+                    launch { rt.assetStore.loadSprite() }
+                    launch { rt.assetStore.loadFonts() }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(isAndroid) {
+        if (isAndroid) {
+            if (!AndroidProcessRuntime.isInitialized()) {
+                // Let SplashScreenHost paint Frame 1 before initializing heavy runtime objects.
+                withFrameNanos { }
+                AndroidProcessRuntime.ensureInitialized(
+                    platformName = platform.name,
+                    initialSettingsStorage = settingsStorage,
+                    initialSettings = initialSettings,
+                    onAutoBypass451 = {
+                        composeScope.launch {
+                            error451Detected = false
+                        }
+                    },
+                    onError451Detected = {
+                        composeScope.launch {
+                            error451Detected = true
+                        }
+                    },
+                )
+                androidReady = true
+            }
+        } else if (desktopRuntime == null) {
+            // Let SplashScreenHost paint Frame 1 before scanning PATH / loading token storage.
+            withFrameNanos { }
+            val created = withContext(NonCancellable + offlineIoDispatcher) {
+                val createdApi = YaMusicApi()
+                val createdAudioPlayer = try {
+                    createAudioPlayer()
+                } catch (t: Throwable) {
+                    runCatching { createdApi.close() }
+                    throw t
+                }
+                try {
+                    CreatedRuntimeObjects(
+                        api = createdApi,
+                        audioPlayer = createdAudioPlayer,
+                        storage = createTokenStorage(),
+                        assetStore = AssetStore(createdApi.client),
+                        connectivityMonitor = createPlatformConnectivityMonitor(),
+                        screenLockMonitor = createPlatformScreenLockMonitor(),
+                    )
+                } catch (t: Throwable) {
+                    runCatching { createdAudioPlayer.release() }
+                    runCatching { createdApi.close() }
+                    throw t
+                }
+            }
+            if (!isActive) {
+                runCatching { created.audioPlayer.release() }
+                runCatching { created.api.close() }
+                throw CancellationException("Desktop runtime creation cancelled")
+            }
+            applyInitialNetworkSettings(
+                api = created.api,
+                settingsStorage = settingsStorage,
+                settings = initialSettings,
+                onAutoBypass451 = {
+                    composeScope.launch {
+                        error451Detected = false
+                    }
+                },
+                onError451Detected = {
+                    composeScope.launch {
+                        error451Detected = true
+                    }
+                },
+            )
+            val authController = AuthController(
+                api = created.api,
+                storage = created.storage,
+                platformName = platform.name,
+                scope = composeScope,
+            )
+            desktopRuntime = DesktopAppRuntime(
+                api = created.api,
+                audioPlayer = created.audioPlayer,
+                storage = created.storage,
+                assetStore = created.assetStore,
+                authController = authController,
+                connectivityMonitor = created.connectivityMonitor,
+                screenLockMonitor = created.screenLockMonitor,
+            )
+        }
+    }
+
+    val scope = if (isAndroid) AndroidProcessRuntime.scope else composeScope
+    val api = if (isAndroid && androidReady) AndroidProcessRuntime.api else desktopRuntime?.api
+    val audioPlayer = if (isAndroid && androidReady) AndroidProcessRuntime.audioPlayer else desktopRuntime?.audioPlayer
+    val assetStore = if (isAndroid && androidReady) AndroidProcessRuntime.assetStore else desktopRuntime?.assetStore
+    val authController = if (isAndroid && androidReady) AndroidProcessRuntime.authController else desktopRuntime?.authController
+    val connectivityMonitor = if (isAndroid) null else desktopRuntime?.connectivityMonitor
+    val screenLockMonitor = if (isAndroid) null else desktopRuntime?.screenLockMonitor
+    val windowControlsHeight = if (windowControls == null) 0.dp else WINDOW_CONTROLS_HEIGHT
+
     SplashScreenHost(
         dark = initialDark,
         smoothMotion = initialSettings.smoothMotion,
+        onFinished = { splashFinished = true },
     ) {
+        if (!splashFinished || api == null || audioPlayer == null || assetStore == null || authController == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (initialDark) Color.Black else Color(0xFFF5F5F5)),
+            )
+            return@SplashScreenHost
+        }
+
+        setSingletonImageLoaderFactory { context ->
+            createYaWaveImageLoader(context, api.client)
+        }
+
+        val sprite by assetStore.sprite.collectAsState()
+        val fonts by assetStore.fonts.collectAsState()
+        val authState by authController.state.collectAsState()
+
         CompositionLocalProvider(
             LocalSpriteSheet provides sprite,
             LocalStrings provides initialStrings,
-            LocalWindowControlsHeight provides if (windowControls == null) 0.dp else WINDOW_CONTROLS_HEIGHT,
+            LocalWindowControlsHeight provides windowControlsHeight,
         ) {
             when (val state = authState) {
                 AuthUiState.CheckingSession -> {
@@ -482,14 +697,22 @@ fun App(
                             )
                         }
                     }
-                    if (!isAndroid) {
-                        DisposableEffect(appStore) {
+                    DisposableEffect(appStore) {
+                        activeAppStore = appStore
+                        if (!isAndroid) {
                             onStoreChanged(appStore)
-                            onDispose {
+                        }
+                        onDispose {
+                            if (activeAppStore === appStore) {
+                                activeAppStore = null
+                            }
+                            if (!isAndroid) {
                                 onStoreChanged(null)
                                 appStore.release()
                             }
                         }
+                    }
+                    if (!isAndroid) {
                         LaunchedEffect(appStore, connectivityMonitor) {
                             connectivityMonitor?.networkAvailable?.collect(appStore::updateNetworkAvailability)
                         }
@@ -624,6 +847,98 @@ fun App(
                         )
                     }
                     }
+                    }
+                }
+            }
+
+            val activeStoreState = activeAppStore?.state?.collectAsState()?.value
+            val currentBypass451Enabled = activeStoreState?.bypass451 ?: api.bypass451
+            val shouldShowBypass451Dialog = splashFinished &&
+                error451Detected &&
+                !bypass451DialogDismissed &&
+                !currentBypass451Enabled &&
+                activeStoreState?.showOnboarding != true
+
+            if (shouldShowBypass451Dialog) {
+                val dialogStrings = remember(activeStoreState?.lang, initialStrings) {
+                    activeStoreState?.lang?.let(::stringsForLang) ?: initialStrings
+                }
+                val dialogDark = when (activeStoreState?.themeMode) {
+                    ThemeMode.Dark -> true
+                    ThemeMode.Light -> false
+                    ThemeMode.System -> systemDark
+                    null -> initialDark
+                }
+                val (dialogCustomAccent, dialogAccent) = remember(
+                    activeStoreState?.trackColorAccent,
+                    activeStoreState?.accentColorHex,
+                    activeStoreState?.player?.currentTrack?.color,
+                    initialSettings.customAccent,
+                ) {
+                    if (activeStoreState != null) {
+                        ColorExtractor.resolveEffectiveAccent(
+                            trackColorAccent = activeStoreState.trackColorAccent,
+                            accentColorHex = activeStoreState.accentColorHex,
+                            trackColor = activeStoreState.player.currentTrack?.color,
+                        )
+                    } else {
+                        initialSettings.customAccent to YaWaveAccent()
+                    }
+                }
+                CompositionLocalProvider(
+                    LocalStrings provides dialogStrings,
+                    LocalWindowControlsHeight provides windowControlsHeight,
+                ) {
+                    YaWaveTheme(
+                        dark = dialogDark,
+                        customAccent = dialogCustomAccent,
+                        accent = dialogAccent,
+                        bodyFontFamily = fonts.body,
+                        headlineFontFamily = fonts.headline,
+                    ) {
+                        Bypass451StartupDialog(
+                            initialMode = initialSettings.parsedBypass451Mode(),
+                            initialCustomUrl = initialSettings.bypass451CustomUrl,
+                            onEnable = { mode, customUrl ->
+                                val store = activeAppStore
+                                if (store != null) {
+                                    store.applyStartupBypass451(enabled = true, mode = mode, customUrl = customUrl)
+                                    store.bootstrap()
+                                } else {
+                                    val normalizedCustom = if (mode == Bypass451Mode.Custom) {
+                                        YaMusicApi.normalizeApiProxy(customUrl) ?: YaMusicApi.BYPASS_451_PROXY_URL
+                                    } else {
+                                        null
+                                    }
+                                    if (mode == Bypass451Mode.Custom) {
+                                        api.setApiProxy(normalizedCustom)
+                                    } else {
+                                        api.setBypass451(true)
+                                    }
+                                    val latest = settingsStorage.load()
+                                    settingsStorage.save(
+                                        latest.copy(
+                                            bypass451 = true,
+                                            bypass451Mode = mode.name,
+                                            bypass451CustomUrl = normalizedCustom ?: latest.bypass451CustomUrl,
+                                            bypass451PromptShown = true,
+                                        ),
+                                    )
+                                    authController.restoreSession()
+                                }
+                                if (isAndroid) {
+                                    AndroidProcessRuntime.clearError451Detected()
+                                }
+                                error451Detected = false
+                                bypass451DialogDismissed = true
+                            },
+                            onDismiss = {
+                                if (isAndroid) {
+                                    AndroidProcessRuntime.clearError451Detected()
+                                }
+                                bypass451DialogDismissed = true
+                            },
+                        )
                     }
                 }
             }

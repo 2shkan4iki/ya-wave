@@ -245,6 +245,26 @@ class YaMusicApiTest {
     }
 
     @Test
+    fun onError451DetectedNotifiesWithoutAutoEnablingBypass() = runTest {
+        val urls = mutableListOf<String>()
+        var detectedCount = 0
+        var autoBypassCalled = false
+        val api = mockApi { req ->
+            urls.add(req.url.toString())
+            respondJson("""{"error":{"name":"unavailable"}}""", HttpStatusCode(451, "Unavailable For Legal Reasons"))
+        }
+        api.onError451Detected = { detectedCount++ }
+        api.onAutoBypass451 = { autoBypassCalled = true }
+
+        val res = api.account()
+        assertTrue(res.isFailure)
+        assertFalse(api.bypass451)
+        assertFalse(autoBypassCalled)
+        assertEquals(1, detectedCount)
+        assertEquals(listOf("${YaMusicApi.API_BASE}/account/status"), urls)
+    }
+
+    @Test
     fun streamUrlLosslessAndFallbackToDownloadInfo() = runTest {
         val api = mockApi { req ->
             when (req.url.encodedPath) {

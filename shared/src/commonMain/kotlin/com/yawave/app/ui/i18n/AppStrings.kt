@@ -508,6 +508,11 @@ interface AppStrings {
     val settingsNetworkProxyPlaceholder: String
     val settingsNetworkProxySaved: String
     val settingsNetworkProxyInvalid: String
+    val bypass451PromptTitle: String
+    val bypass451PromptDescription: String
+    val bypass451PromptEnable: String
+    val bypass451PromptSkip: String
+    val bypass451PromptUseCustom: String
     val settingsNetworkErrorLogs: String
     val settingsNetworkErrorLogsDesc: String
     val errorLogEmpty: String

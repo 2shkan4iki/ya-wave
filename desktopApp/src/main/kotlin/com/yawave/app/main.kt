@@ -30,10 +30,38 @@ import com.yawave.app.ui.state.OnboardingLaunchConfig
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.update.AppUpdateManager
+import java.awt.AWTEvent
 import java.awt.Color as AwtColor
+import java.awt.Component
+import java.awt.Container
 import java.awt.Desktop
 import java.awt.Dimension
+import java.awt.Toolkit
+import java.awt.Window as AwtWindow
+import java.awt.event.AWTEventListener
+import java.awt.event.ContainerEvent
+import java.awt.event.WindowEvent
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.RootPaneContainer
+import javax.swing.UIManager
+import javax.swing.plaf.ColorUIResource
 import kotlin.system.exitProcess
+
+private fun applyBackgroundRecursively(component: Component, bg: AwtColor) {
+    component.background = bg
+    if (component is RootPaneContainer) {
+        component.rootPane?.let { rootPane ->
+            rootPane.background = bg
+            rootPane.layeredPane?.background = bg
+            rootPane.contentPane?.background = bg
+        }
+    }
+    if (component is Container) {
+        for (child in component.components) {
+            applyBackgroundRecursively(child, bg)
+        }
+    }
+}
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
@@ -41,6 +69,23 @@ fun main(args: Array<String>) {
     initLinuxAwtNonReparentingWorkaround()
     if (tryForwardToExistingWindowsInstance(args) || tryForwardToExistingLinuxInstance(args)) {
         exitProcess(0)
+    }
+
+    val initialSettings = createAppSettingsStorage().load()
+    val initialWindowBg = when (initialSettings.parsedThemeMode()) {
+        ThemeMode.Light -> AwtColor.WHITE
+        ThemeMode.Dark, ThemeMode.System -> AwtColor.BLACK
+    }
+
+    val isMacOs = System.getProperty("os.name").orEmpty().let {
+        it.contains("mac", ignoreCase = true) || it.contains("darwin", ignoreCase = true)
+    }
+    if (isMacOs) {
+        when (initialSettings.parsedThemeMode()) {
+            ThemeMode.Dark -> System.setProperty("apple.awt.application.appearance", "NSAppearanceNameDarkAqua")
+            ThemeMode.Light -> System.setProperty("apple.awt.application.appearance", "NSAppearanceNameAqua")
+            ThemeMode.System -> System.setProperty("apple.awt.application.appearance", "system")
+        }
     }
 
     val forceOnboardingEnv = System.getenv("YAWAVE_FORCE_ONBOARDING")
@@ -79,6 +124,57 @@ fun main(args: Array<String>) {
     }?.let { DeepLinkBus.emit(it) }
 
     runCatching {
+        val uiBg = ColorUIResource(initialWindowBg)
+        listOf(
+            "Panel.background",
+            "RootPane.background",
+            "Viewport.background",
+            "Frame.background",
+            "OptionPane.background",
+            "Label.background",
+            "ScrollPane.background",
+            "Window.background",
+            "control",
+        ).forEach { key ->
+            UIManager.put(key, uiBg)
+        }
+    }
+
+    val startupAwtListener = AWTEventListener { event ->
+        when (event) {
+            is WindowEvent -> {
+                if (event.id == WindowEvent.WINDOW_OPENED) {
+                    (event.window ?: event.source as? AwtWindow)?.let { win ->
+                        applyBackgroundRecursively(win, initialWindowBg)
+                    }
+                }
+            }
+            is ContainerEvent -> {
+                if (event.id == ContainerEvent.COMPONENT_ADDED) {
+                    (event.container as? AwtWindow)?.let { win ->
+                        if (win.background != initialWindowBg) {
+                            win.background = initialWindowBg
+                        }
+                    }
+                    event.child?.let { applyBackgroundRecursively(it, initialWindowBg) }
+                }
+            }
+        }
+    }
+    runCatching {
+        Toolkit.getDefaultToolkit().addAWTEventListener(
+            startupAwtListener,
+            AWTEvent.WINDOW_EVENT_MASK or AWTEvent.CONTAINER_EVENT_MASK,
+        )
+    }
+    val startupListenerRemoved = AtomicBoolean(false)
+    val removeStartupAwtListener = {
+        if (startupListenerRemoved.compareAndSet(false, true)) {
+            runCatching { Toolkit.getDefaultToolkit().removeAWTEventListener(startupAwtListener) }
+        }
+    }
+
+    runCatching {
         if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_OPEN_URI)) {
             Desktop.getDesktop().setOpenURIHandler { event ->
                 event.uri?.toString()?.let { DeepLinkBus.emit(it) }
@@ -87,12 +183,7 @@ fun main(args: Array<String>) {
     }
 
     application {
-        val settings = remember { createAppSettingsStorage().load() }
-        val initialWindowBg = when (settings.parsedThemeMode()) {
-            ThemeMode.Light -> AwtColor.WHITE
-            ThemeMode.Dark, ThemeMode.System -> AwtColor.BLACK
-        }
-        val initialIconVariant = remember { settings.parsedAppIcon().also(PlatformAppIcon::apply) }
+        val initialIconVariant = remember { initialSettings.parsedAppIcon().also(PlatformAppIcon::apply) }
         val activeIconVariant by PlatformAppIcon.current.collectAsState(initialIconVariant)
         val iconImage = remember(activeIconVariant) { PlatformAppIcon.loadBufferedImage(activeIconVariant) }
         val windowIcon = remember(iconImage) { iconImage?.toComposeImageBitmap()?.let(::BitmapPainter) }
@@ -102,14 +193,17 @@ fun main(args: Array<String>) {
             position = WindowPosition.Aligned(Alignment.Center),
         )
         val controller = remember {
-            DesktopWindowController(windowState, settings.runInBackground, settings.lang, ::exitApplication).apply {
+            DesktopWindowController(windowState, initialSettings.runInBackground, initialSettings.lang, ::exitApplication).apply {
                 if (args.isNotEmpty()) handleLaunchArgs(args)
             }
         }
         DisposableEffect(controller) {
             iconImage?.let(controller.tray::install)
             controller.startLinuxSingleInstance()
-            onDispose { controller.dispose() }
+            onDispose {
+                removeStartupAwtListener()
+                controller.dispose()
+            }
         }
         LaunchedEffect(iconImage) {
             iconImage?.let(controller.tray::updateIcon)
@@ -130,10 +224,10 @@ fun main(args: Array<String>) {
             icon = windowIcon,
         ) {
             DisposableEffect(window) {
-                window.background = initialWindowBg
-                window.contentPane.background = initialWindowBg
+                applyBackgroundRecursively(window, initialWindowBg)
                 if (integrated) window.minimumSize = Dimension(360, 420)
                 nativeChromeActive = controller.attachWindow(window, installNativeChrome = integrated)
+                removeStartupAwtListener()
                 onDispose {
                     nativeChromeActive = false
                     controller.detachWindow()

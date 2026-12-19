@@ -4,6 +4,7 @@ import com.yawave.app.ui.state.AppIconVariant
 import java.awt.GraphicsEnvironment
 import java.awt.Taskbar
 import java.awt.image.BufferedImage
+import java.util.concurrent.ConcurrentHashMap
 import javax.imageio.ImageIO
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,12 +15,17 @@ actual object PlatformAppIcon {
 
     private val _current = MutableStateFlow(AppIconVariant.Default)
     val current: StateFlow<AppIconVariant> = _current.asStateFlow()
+    private val imageCache = ConcurrentHashMap<AppIconVariant, BufferedImage>()
 
-    fun loadBufferedImage(variant: AppIconVariant): BufferedImage? = runCatching {
-        val stream = PlatformAppIcon::class.java.getResourceAsStream("/icons/yawave-icon-${variant.id}.png")
-            ?: PlatformAppIcon::class.java.getResourceAsStream("/yawave-icon.png")
-        stream?.use(ImageIO::read)
-    }.getOrNull()
+    fun loadBufferedImage(variant: AppIconVariant): BufferedImage? {
+        imageCache[variant]?.let { return it }
+        val loaded = runCatching {
+            val stream = PlatformAppIcon::class.java.getResourceAsStream("/icons/yawave-icon-${variant.id}.png")
+                ?: PlatformAppIcon::class.java.getResourceAsStream("/yawave-icon.png")
+            stream?.use(ImageIO::read)
+        }.getOrNull() ?: return null
+        return imageCache.putIfAbsent(variant, loaded) ?: loaded
+    }
 
     actual fun apply(variant: AppIconVariant) {
         _current.value = variant

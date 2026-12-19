@@ -512,7 +512,60 @@ internal class SettingsController(
     }
 
     fun setBypass451(enabled: Boolean) {
-        store._state.update { it.copy(bypass451 = enabled) }
+        store._state.update {
+            it.copy(
+                bypass451 = enabled,
+                bypass451PromptShown = if (enabled) true else it.bypass451PromptShown,
+            )
+        }
+        applyBypass451ToApi()
+        store.persistSettingsNow()
+    }
+
+    fun markBypass451PromptShown() {
+        if (store._state.value.bypass451PromptShown) return
+        store._state.update { it.copy(bypass451PromptShown = true) }
+        store.persistSettingsNow()
+    }
+
+    fun applyStartupBypass451(enabled: Boolean, mode: Bypass451Mode, customUrl: String) {
+        if (!enabled) {
+            store._state.update {
+                it.copy(
+                    bypass451 = false,
+                    bypass451PromptShown = true,
+                )
+            }
+            applyBypass451ToApi()
+            store.persistSettingsNow()
+            return
+        }
+        when (mode) {
+            Bypass451Mode.BuiltIn -> {
+                store._state.update {
+                    it.copy(
+                        bypass451 = true,
+                        bypass451Mode = Bypass451Mode.BuiltIn,
+                        bypass451PromptShown = true,
+                    )
+                }
+            }
+            Bypass451Mode.Custom -> {
+                val normalized = YaMusicApi.normalizeApiProxy(customUrl.trim())
+                if (normalized == null || !normalized.startsWith("https://", ignoreCase = true)) {
+                    showToast(store.strings.settingsNetworkProxyInvalid)
+                    return
+                }
+                store._state.update {
+                    it.copy(
+                        bypass451 = true,
+                        bypass451Mode = Bypass451Mode.Custom,
+                        bypass451CustomUrl = normalized,
+                        bypass451PromptShown = true,
+                    )
+                }
+            }
+        }
         applyBypass451ToApi()
         store.persistSettingsNow()
     }
