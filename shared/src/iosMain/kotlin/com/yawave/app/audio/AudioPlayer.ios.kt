@@ -431,7 +431,7 @@ internal class IosAudioPlayer : AudioPlayer {
         val gen = ++loadGeneration
         playbackStartedGen = -1L
         pendingSeekGen = -1L
-        pendingSeekSeqGen.incrementAndGet()
+        pendingSeekSeqGen.incrementAndFetch()
         pendingSeek = null
         cueInAppliedGen = -1L
         tapDisabledForGen = -1L
@@ -1240,7 +1240,7 @@ internal class IosAudioPlayer : AudioPlayer {
         loadGeneration++
         playbackStartedGen = -1L
         pendingSeekGen = -1L
-        pendingSeekSeqGen.incrementAndGet()
+        pendingSeekSeqGen.incrementAndFetch()
         pendingSeek = null
         cueInAppliedGen = -1L
         tapDisabledForGen = -1L
@@ -1270,7 +1270,7 @@ internal class IosAudioPlayer : AudioPlayer {
         if (!positionSec.isFinite()) return
         val clamped = positionSec.coerceAtLeast(0f)
         val targetMs = (clamped * 1000f).toLong()
-        val seekSeq = pendingSeekSeqGen.incrementAndGet()
+        val seekSeq = pendingSeekSeqGen.incrementAndFetch()
         pendingSeek = PendingSeekState(
             seq = seekSeq,
             targetMs = targetMs,
@@ -1460,7 +1460,7 @@ internal class IosAudioPlayer : AudioPlayer {
         loadGeneration++
         playbackStartedGen = -1L
         pendingSeekGen = -1L
-        pendingSeekSeqGen.incrementAndGet()
+        pendingSeekSeqGen.incrementAndFetch()
         pendingSeek = null
         cueInAppliedGen = -1L
         tapDisabledForGen = -1L
