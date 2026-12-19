@@ -13,6 +13,7 @@ import com.yawave.app.sync.transport.BleRole
 import com.yawave.app.sync.transport.BleRoomTransport
 import com.yawave.app.sync.transport.LocalWebSocketRoomTransport
 import com.yawave.app.sync.transport.RoomTransport
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -168,7 +169,12 @@ class SyncDiscoveryCoordinator(
             ?: DEFAULT_FALLBACK_HOST_IP
 
         val endpoint = try {
-            hostServer.start(port = 0, hostIp = resolvedIp)
+            try {
+                hostServer.start(port = DEFAULT_HOST_PORT, hostIp = resolvedIp)
+            } catch (err: Throwable) {
+                if (err is CancellationException) throw err
+                hostServer.start(port = 0, hostIp = resolvedIp)
+            }
         } catch (err: Throwable) {
             if (startedHotspot) {
                 runCatching { hotspotController.stopLocalOnlyHotspot() }
@@ -450,6 +456,7 @@ class SyncDiscoveryCoordinator(
 
     companion object {
         const val MDNS_SERVICE_TYPE: String = "_yawave._tcp"
+        const val DEFAULT_HOST_PORT: Int = 41731
         private const val DEFAULT_FALLBACK_HOST_IP: String = "127.0.0.1"
 
         private fun buildMdnsServiceName(roomId: String): String {

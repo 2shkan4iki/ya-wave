@@ -6,6 +6,8 @@ import com.yawave.app.sync.clock.SystemMonotonicSyncClock
 import com.yawave.app.sync.protocol.SyncMessage
 import com.yawave.app.sync.protocol.SyncProtocolCodec
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
@@ -76,6 +78,11 @@ class LocalWebSocketRoomTransport(
             stopping = false
             _connectionState.value = TransportConnectionState.Connecting
             val client = httpClient ?: HttpClient {
+                install(HttpTimeout) {
+                    connectTimeoutMillis = INITIAL_CONNECT_TIMEOUT_MS
+                    socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                    requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                }
                 install(WebSockets)
             }.also { ownedClient = it }
 
@@ -207,10 +214,20 @@ class LocalWebSocketRoomTransport(
             }
 
             attempt++
-            if (attempt > maxReconnectAttempts) {
-                val failure = IllegalStateException("WebSocket reconnect failed after $maxReconnectAttempts attempts: $dropReason")
+            val allowedAttempts = if (initialReady.isCompleted) {
+                maxReconnectAttempts
+            } else {
+                minOf(maxReconnectAttempts, DEFAULT_MAX_INITIAL_CONNECT_ATTEMPTS)
+            }
+            if (attempt > allowedAttempts) {
+                val message = if (initialReady.isCompleted) {
+                    "Соединение потеряно после $allowedAttempts попыток: $dropReason"
+                } else {
+                    formatInitialConnectFailure(dropReason)
+                }
+                val failure = IllegalStateException(message)
                 _connectionState.value = TransportConnectionState.Failed(
-                    message = dropReason,
+                    message = message,
                     recoverable = true,
                 )
                 if (!initialReady.isCompleted) {
@@ -228,6 +245,19 @@ class LocalWebSocketRoomTransport(
         }
     }
 
+    private fun formatInitialConnectFailure(dropReason: String): String {
+        val lower = dropReason.lowercase()
+        val endpoint = "$hostIp:$port"
+        return when {
+            lower.contains("timed out") || lower.contains("timeout") || lower.contains("failed to connect") ->
+                "Нет ответа от хоста $endpoint ($dropReason). Проверьте фаервол на ПК (разрешите YaWave или входящий TCP-порт $port), изоляцию клиентов на роутере (AP Isolation) и доступ к локальной сети."
+            lower.contains("refused") ->
+                "Хост $endpoint отклонил подключение ($dropReason). Убедитесь, что комната открыта и порт $port доступен."
+            else ->
+                "Не удалось подключиться к $endpoint: $dropReason"
+        }
+    }
+
     private fun buildWsUrl(): String {
         val normalizedPath = if (wsPath.startsWith('/')) wsPath else "/$wsPath"
         val formattedHost = if (hostIp.contains(':') && !hostIp.startsWith('[')) "[$hostIp]" else hostIp
@@ -236,6 +266,8 @@ class LocalWebSocketRoomTransport(
 
     companion object {
         const val HOST_PEER_ID: String = "host"
+        const val INITIAL_CONNECT_TIMEOUT_MS: Long = 5_000L
+        const val DEFAULT_MAX_INITIAL_CONNECT_ATTEMPTS: Int = 1
         const val DEFAULT_MAX_RECONNECT_ATTEMPTS: Int = 5
         const val DEFAULT_INITIAL_BACKOFF_MS: Long = 500L
         const val DEFAULT_MAX_BACKOFF_MS: Long = 4_000L
