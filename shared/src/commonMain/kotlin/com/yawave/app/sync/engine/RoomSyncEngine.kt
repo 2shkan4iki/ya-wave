@@ -207,7 +207,13 @@ class RoomSyncEngine(
 
         incomingJob = engineScope.launch(start = CoroutineStart.UNDISPATCHED) {
             transport.incoming.collect { envelope ->
-                handleIncoming(role, envelope)
+                try {
+                    handleIncoming(role, envelope)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (err: Throwable) {
+                    _state.update { it.copy(errorMessage = err.message ?: err::class.simpleName) }
+                }
             }
         }
 
@@ -221,8 +227,9 @@ class RoomSyncEngine(
         var lastConnectedPeerCount = 0
         connectionStateJob = engineScope.launch(start = CoroutineStart.UNDISPATCHED) {
             transport.connectionState.collect { connState ->
-                _state.update { it.copy(transportState = connState) }
-                if (connState is TransportConnectionState.Connected) {
+                try {
+                    _state.update { it.copy(transportState = connState) }
+                    if (connState is TransportConnectionState.Connected) {
                     val prevPeerCount = lastConnectedPeerCount
                     lastConnectedPeerCount = connState.peerCount
                     if (role == SyncRole.HOST) {
@@ -415,6 +422,11 @@ class RoomSyncEngine(
                         }
                         recomputeAllDevicesOnlineLocked()
                     }
+                }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (err: Throwable) {
+                    _state.update { it.copy(errorMessage = err.message ?: err::class.simpleName) }
                 }
             }
         }

@@ -43,3 +43,13 @@
 -keepclassmembers class kotlinx.coroutines.flow.ReadonlyStateFlow {
     kotlinx.coroutines.Job job;
 }
+
+# Preserve enum values()/valueOf() for reflection (e.g. EnumMap in JmDNS ServiceInfo$Fields,
+# Ktor, OkHttp, and app enums).
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+# JmDNS resolves ServiceInfo$Fields via EnumMap and performs internal mDNS state/record lookups.
+-keep class javax.jmdns.** { *; }

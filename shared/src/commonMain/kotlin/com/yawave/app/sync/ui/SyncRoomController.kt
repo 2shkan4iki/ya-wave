@@ -2359,7 +2359,7 @@ class SyncRoomController(
         server: LocalSyncHostServer,
         trackId: String,
         localPath: String,
-    ): Pair<String, Long> {
+    ): Pair<String, Long>? {
         val ext = hostLocalTrackExtensions.value[trackId]
             ?: offlineMusicStore.trackMeta(trackId, accountUidProvider())
                 ?.fileName
@@ -2376,11 +2376,17 @@ class SyncRoomController(
                 source.close()
             }
         }.getOrDefault(0L)
-        val transferPath = server.registerTrackForTransfer(
-            trackId = trackId,
-            filePath = localPath,
-            contentType = contentType,
-        )
+        val transferPath = try {
+            server.registerTrackForTransfer(
+                trackId = trackId,
+                filePath = localPath,
+                contentType = contentType,
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            return null
+        }
         return transferPath to fileSizeBytes
     }
 
