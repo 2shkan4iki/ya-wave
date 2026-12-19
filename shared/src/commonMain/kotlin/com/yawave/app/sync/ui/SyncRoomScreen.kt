@@ -903,8 +903,8 @@ private fun TelemetryCalibrationCard(
                 modifier = Modifier.weight(1f),
             )
             TelemetryTile(
-                label = "Сдвиг часов",
-                value = "${state.clockOffsetMs} мс",
+                label = "Джиттер",
+                value = "±${state.clockJitterMs} мс",
                 modifier = Modifier.weight(1f),
             )
         }

@@ -67,6 +67,7 @@ data class SyncRoomUiState(
     val transportKind: TransportKind? = null,
     val connectedPeers: Int = 0,
     val clockOffsetMs: Long = 0L,
+    val clockJitterMs: Long = 0L,
     val rttMs: Long = 0L,
     val driftMs: Long = 0L,
     val playbackRate: Float = 1.0f,
