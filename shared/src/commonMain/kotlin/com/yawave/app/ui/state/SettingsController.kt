@@ -795,6 +795,7 @@ internal class SettingsController(
     fun setOfflineRoomTransportMode(mode: OfflineRoomTransportMode) {
         val effective = effectiveOfflineRoomTransport(mode, getPlatform().isMobile)
         store._state.update { it.copy(offlineRoomTransportMode = effective) }
+        store.syncRoomController.clearError()
         store.persistSettingsNow()
     }
 

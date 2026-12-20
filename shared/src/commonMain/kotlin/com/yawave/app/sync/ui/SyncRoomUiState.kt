@@ -102,5 +102,6 @@ data class SyncRoomUiState(
     val allDevicesOnline: Boolean = false,
     val compatibility: RoomNegotiatedCompatibility = RoomNegotiatedCompatibility(),
     val errorMessage: String? = null,
+    val errorRequiresSettings: Boolean = false,
     val statusMessage: String? = null,
 )

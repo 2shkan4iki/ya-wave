@@ -20,6 +20,9 @@ import com.yawave.app.sync.discovery.PlatformMdnsDiscovery
 import com.yawave.app.sync.discovery.ProximityRoomCandidate
 import com.yawave.app.sync.discovery.SYNC_BLE_SERVICE_UUID
 import com.yawave.app.sync.discovery.SyncDiscoveryCoordinator
+import com.yawave.app.sync.discovery.SyncPermissionRequiredException
+import com.yawave.app.sync.discovery.SyncPermissionStatus
+import com.yawave.app.sync.discovery.ensureBlePermissions
 import com.yawave.app.sync.discovery.ensureLocalNetworkPermission
 import com.yawave.app.sync.discovery.hostCapabilities
 import com.yawave.app.sync.discovery.txtValue
@@ -150,6 +153,7 @@ class SyncRoomController(
     initialDjSettings: SyncRoomDjSettings = SyncRoomDjSettings(),
     private val transferHttpClient: HttpClient? = null,
     private val localCapabilities: OfflineRoomCapabilities = OfflineRoomVersion.LOCAL_CAPABILITIES,
+    private val blePermissionsRequester: suspend (forHost: Boolean) -> SyncPermissionStatus = ::ensureBlePermissions,
 ) {
     private val controllerScope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]),
@@ -164,6 +168,7 @@ class SyncRoomController(
         mdnsDiscovery = mdnsDiscovery,
         clock = clock,
         parentScope = controllerScope,
+        blePermissionsRequester = blePermissionsRequester,
     )
     private val proximityScanner = BleProximityScanner(bleLink = bleLink, clock = clock)
     private val lifecycleMutex = Mutex()
@@ -299,6 +304,17 @@ class SyncRoomController(
                 roomActionJob?.isActive == true
             ) {
                 leaveRoom()
+            } else {
+                resetUiStateToIdle(clearStatus = true)
+            }
+            _state.update {
+                it.copy(
+                    featureEnabled = false,
+                    errorMessage = null,
+                    errorRequiresSettings = false,
+                    statusMessage = null,
+                    nearbyHosts = emptyList(),
+                )
             }
         } else {
             maybeStartProximityScanner()
@@ -359,7 +375,7 @@ class SyncRoomController(
         if (!featureEnabled || released) return
         proximityScanner.stop()
         val player = audioPlayer ?: run {
-            _state.update { it.copy(errorMessage = "Аудиоплеер недоступен") }
+            _state.update { it.copy(errorMessage = "Аудиоплеер недоступен", errorRequiresSettings = false) }
             maybeStartProximityScanner()
             return
         }
@@ -396,6 +412,7 @@ class SyncRoomController(
                             roomId = createdRoomId,
                             phase = SyncSessionPhase.CONNECTING,
                             errorMessage = null,
+                            errorRequiresSettings = false,
                             statusMessage = "Запуск локальной комнаты…",
                             pendingManualWifi = null,
                         )
@@ -428,6 +445,7 @@ class SyncRoomController(
                                     phase = SyncSessionPhase.ERROR,
                                     statusMessage = null,
                                     errorMessage = err.message ?: "Не удалось создать офлайн-комнату",
+                                    errorRequiresSettings = (err as? SyncPermissionRequiredException)?.requiresSettings == true,
                                 )
                             }
                             maybeStartProximityScanner()
@@ -517,6 +535,7 @@ class SyncRoomController(
                                 hostEndpointLabel = endpointLabel,
                                 statusMessage = statusMsg,
                                 errorMessage = null,
+                                errorRequiresSettings = false,
                             )
                         }
                         syncHostBlePreviewIfNeeded(_state.value)
@@ -548,6 +567,7 @@ class SyncRoomController(
                                 roomId = null,
                                 phase = SyncSessionPhase.ERROR,
                                 errorMessage = err.message ?: "Не удалось запустить транспорт комнаты",
+                                errorRequiresSettings = (err as? SyncPermissionRequiredException)?.requiresSettings == true,
                             )
                         }
                         maybeStartProximityScanner()
@@ -584,7 +604,7 @@ class SyncRoomController(
             return
         }
 
-        _state.update { it.copy(isDiscoveringHosts = true, errorMessage = null) }
+        _state.update { it.copy(isDiscoveringHosts = true, errorMessage = null, errorRequiresSettings = false) }
         discoveryJob = controllerScope.launch {
             discoveryCoordinator.observeNearbyHosts()
                 .catch { err ->
@@ -593,6 +613,7 @@ class SyncRoomController(
                         it.copy(
                             isDiscoveringHosts = false,
                             errorMessage = err.message ?: "Ошибка поиска устройств рядом",
+                            errorRequiresSettings = false,
                         )
                     }
                 }
@@ -613,7 +634,10 @@ class SyncRoomController(
         val token = service.txtValue("token").orEmpty()
         if (token.isBlank()) {
             _state.update {
-                it.copy(errorMessage = "У найденного устройства отсутствует токен комнаты")
+                it.copy(
+                    errorMessage = "У найденного устройства отсутствует токен комнаты",
+                    errorRequiresSettings = false,
+                )
             }
             return
         }
@@ -638,7 +662,10 @@ class SyncRoomController(
         val trimmed = uri.trim()
         val invite = runCatching { SyncInvitePayload.fromUri(trimmed) }.getOrElse { err ->
             _state.update {
-                it.copy(errorMessage = err.message ?: "Некорректная ссылка приглашения")
+                it.copy(
+                    errorMessage = err.message ?: "Некорректная ссылка приглашения",
+                    errorRequiresSettings = false,
+                )
             }
             maybeStartProximityScanner()
             return
@@ -652,7 +679,10 @@ class SyncRoomController(
         val cleanToken = token.trim()
         if (cleanIp.isBlank() || port !in 1..65535 || cleanToken.isBlank()) {
             _state.update {
-                it.copy(errorMessage = "Укажите корректный IP, порт (1..65535) и токен")
+                it.copy(
+                    errorMessage = "Укажите корректный IP, порт (1..65535) и токен",
+                    errorRequiresSettings = false,
+                )
             }
             return
         }
@@ -676,7 +706,10 @@ class SyncRoomController(
         val port = invite.port?.takeIf { it in 1..65535 }
         if (hostIp == null || port == null) {
             _state.update {
-                it.copy(errorMessage = "В приглашении отсутствуют адрес или порт хоста")
+                it.copy(
+                    errorMessage = "В приглашении отсутствуют адрес или порт хоста",
+                    errorRequiresSettings = false,
+                )
             }
             return
         }
@@ -696,7 +729,8 @@ class SyncRoomController(
         launchGuestJoin(roomIdHint = invite.roomId) {
             if (!ensureLocalNetworkPermission()) {
                 GuestJoinOutcome.Failed(
-                    "Нет разрешения на доступ к локальной сети. Разрешите его в настройках приложения.",
+                    message = "Нет разрешения на доступ к локальной сети. Разрешите его в настройках приложения.",
+                    requiresSettings = true,
                 )
             } else {
                 GuestJoinOutcome.Connected(transport = transport, endpoint = endpoint)
@@ -867,14 +901,24 @@ class SyncRoomController(
 
     fun clearError() {
         _state.update { cur ->
+            val nextPhase = if (!cur.isActive && cur.phase == SyncSessionPhase.ERROR) {
+                SyncSessionPhase.IDLE
+            } else {
+                cur.phase
+            }
             if (!cur.isActive && !cur.compatibility.isCompatible) {
                 cur.copy(
                     errorMessage = null,
+                    errorRequiresSettings = false,
                     compatibility = OfflineRoomNegotiator.evaluateRoom(localCapabilities, emptyList()),
-                    phase = if (cur.phase == SyncSessionPhase.ERROR) SyncSessionPhase.IDLE else cur.phase,
+                    phase = nextPhase,
                 )
             } else {
-                cur.copy(errorMessage = null)
+                cur.copy(
+                    errorMessage = null,
+                    errorRequiresSettings = false,
+                    phase = nextPhase,
+                )
             }
         }
     }
@@ -1007,7 +1051,10 @@ class SyncRoomController(
             } catch (err: Throwable) {
                 if (err is CancellationException) throw err
                 _state.update {
-                    it.copy(errorMessage = err.message ?: "Не удалось подготовить трек для комнаты")
+                    it.copy(
+                        errorMessage = err.message ?: "Не удалось подготовить трек для комнаты",
+                        errorRequiresSettings = false,
+                    )
                 }
             } finally {
                 hostTransitioning = false
@@ -1026,7 +1073,12 @@ class SyncRoomController(
                 engine.hostPlay()
             } catch (err: Throwable) {
                 if (err is CancellationException) throw err
-                _state.update { it.copy(errorMessage = err.message ?: "Ошибка синхронного запуска") }
+                _state.update {
+                    it.copy(
+                        errorMessage = err.message ?: "Ошибка синхронного запуска",
+                        errorRequiresSettings = false,
+                    )
+                }
             } finally {
                 hostTransitioning = false
             }
@@ -1043,7 +1095,12 @@ class SyncRoomController(
                 engine.hostPause()
             } catch (err: Throwable) {
                 if (err is CancellationException) throw err
-                _state.update { it.copy(errorMessage = err.message ?: "Ошибка синхронной паузы") }
+                _state.update {
+                    it.copy(
+                        errorMessage = err.message ?: "Ошибка синхронной паузы",
+                        errorRequiresSettings = false,
+                    )
+                }
             }
         }
     }
@@ -1060,7 +1117,12 @@ class SyncRoomController(
                 engine.hostSeek(targetPositionMs = positionMs.coerceAtLeast(0L))
             } catch (err: Throwable) {
                 if (err is CancellationException) throw err
-                _state.update { it.copy(errorMessage = err.message ?: "Ошибка перемотки") }
+                _state.update {
+                    it.copy(
+                        errorMessage = err.message ?: "Ошибка перемотки",
+                        errorRequiresSettings = false,
+                    )
+                }
             } finally {
                 hostTransitioning = false
             }
@@ -1159,7 +1221,10 @@ class SyncRoomController(
             } catch (err: Throwable) {
                 if (err is CancellationException) throw err
                 _state.update {
-                    it.copy(errorMessage = err.message ?: "Не удалось предзагрузить следующий трек")
+                    it.copy(
+                        errorMessage = err.message ?: "Не удалось предзагрузить следующий трек",
+                        errorRequiresSettings = false,
+                    )
                 }
             }
         }
@@ -1210,7 +1275,10 @@ class SyncRoomController(
             } catch (err: Throwable) {
                 if (err is CancellationException) throw err
                 _state.update {
-                    it.copy(errorMessage = err.message ?: "Не удалось запустить синхронный переход")
+                    it.copy(
+                        errorMessage = err.message ?: "Не удалось запустить синхронный переход",
+                        errorRequiresSettings = false,
+                    )
                 }
             }
         }
@@ -1268,6 +1336,7 @@ class SyncRoomController(
                     phase = SyncSessionPhase.ERROR,
                     compatibility = preCheck,
                     errorMessage = formatIncompatibilityFallbackMessage(preCheck),
+                    errorRequiresSettings = false,
                     statusMessage = null,
                 )
             }
@@ -1294,7 +1363,7 @@ class SyncRoomController(
         if (!featureEnabled || released) return
         proximityScanner.stop()
         val player = audioPlayer ?: run {
-            _state.update { it.copy(errorMessage = "Аудиоплеер недоступен") }
+            _state.update { it.copy(errorMessage = "Аудиоплеер недоступен", errorRequiresSettings = false) }
             maybeStartProximityScanner()
             return
         }
@@ -1323,6 +1392,7 @@ class SyncRoomController(
                             phase = SyncSessionPhase.CONNECTING,
                             pendingManualWifi = null,
                             errorMessage = null,
+                            errorRequiresSettings = false,
                             statusMessage = "Подключение к комнате…",
                         )
                     }
@@ -1394,6 +1464,7 @@ class SyncRoomController(
                                         pendingManualWifi = null,
                                         statusMessage = "Подключено к комнате",
                                         errorMessage = null,
+                                        errorRequiresSettings = false,
                                     )
                                 }
                                 handled = true
@@ -1427,6 +1498,7 @@ class SyncRoomController(
                                         roomId = null,
                                         phase = SyncSessionPhase.ERROR,
                                         errorMessage = err.message ?: "Не удалось подключиться к комнате",
+                                        errorRequiresSettings = (err as? SyncPermissionRequiredException)?.requiresSettings == true,
                                     )
                                 }
                                 maybeStartProximityScanner()
@@ -1443,6 +1515,7 @@ class SyncRoomController(
                                     phase = SyncSessionPhase.IDLE,
                                     statusMessage = "Подключитесь к Wi-Fi сети хоста и нажмите «Войти в комнату»",
                                     errorMessage = null,
+                                    errorRequiresSettings = false,
                                     pendingManualWifi = PendingManualWifiUi(
                                         wifiQrPayload = outcome.wifiQrPayload,
                                         ssid = outcome.ssid,
@@ -1464,6 +1537,7 @@ class SyncRoomController(
                                     phase = SyncSessionPhase.ERROR,
                                     statusMessage = null,
                                     errorMessage = outcome.message,
+                                    errorRequiresSettings = outcome.requiresSettings,
                                 )
                             }
                             maybeStartProximityScanner()
@@ -1658,6 +1732,27 @@ class SyncRoomController(
             )
             val trackChanged = mergedTrack?.trackId != cur.currentTrack?.trackId
             val trackTitle = mergedTrack?.let(::formatTrackTitle)
+            val nextError = rs.errorMessage
+                ?: transportError
+                ?: if (guestIncompatible) {
+                    cur.errorMessage ?: formatIncompatibilityFallbackMessage(rs.compatibility)
+                } else if (rs.phase == SyncSessionPhase.LOADING_TRACK ||
+                    rs.phase == SyncSessionPhase.READY ||
+                    rs.phase == SyncSessionPhase.PLAYING
+                ) {
+                    null
+                } else {
+                    cur.errorMessage
+                }
+            val nextErrorRequiresSettings = if (nextError == null ||
+                rs.errorMessage != null ||
+                transportError != null ||
+                guestIncompatible
+            ) {
+                false
+            } else {
+                cur.errorRequiresSettings
+            }
             cur.copy(
                 role = rs.role ?: cur.role,
                 phase = rs.phase,
@@ -1691,18 +1786,8 @@ class SyncRoomController(
                     null
                 },
                 statusMessage = if (guestIncompatible) null else cur.statusMessage,
-                errorMessage = rs.errorMessage
-                    ?: transportError
-                    ?: if (guestIncompatible) {
-                        cur.errorMessage ?: formatIncompatibilityFallbackMessage(rs.compatibility)
-                    } else if (rs.phase == SyncSessionPhase.LOADING_TRACK ||
-                        rs.phase == SyncSessionPhase.READY ||
-                        rs.phase == SyncSessionPhase.PLAYING
-                    ) {
-                        null
-                    } else {
-                        cur.errorMessage
-                    },
+                errorMessage = nextError,
+                errorRequiresSettings = nextErrorRequiresSettings,
             )
         }
         syncHostBlePreviewIfNeeded(_state.value)
@@ -1985,6 +2070,7 @@ class SyncRoomController(
                 compatibility = OfflineRoomNegotiator.evaluateRoom(localCapabilities, emptyList()),
                 statusMessage = if (clearStatus) null else cur.statusMessage,
                 errorMessage = if (clearStatus) null else cur.errorMessage,
+                errorRequiresSettings = if (clearStatus) false else cur.errorRequiresSettings,
             )
         }
     }
@@ -2047,6 +2133,7 @@ class SyncRoomController(
                 phase = SyncSessionPhase.ERROR,
                 compatibility = compat,
                 errorMessage = formatIncompatibilityFallbackMessage(compat),
+                errorRequiresSettings = false,
                 statusMessage = null,
                 connectedPeers = 0,
                 currentTrack = null,
@@ -2102,6 +2189,7 @@ class SyncRoomController(
                 it.copy(
                     statusMessage = message.ifBlank { "Хост закрыл комнату" },
                     errorMessage = null,
+                    errorRequiresSettings = false,
                 )
             }
 

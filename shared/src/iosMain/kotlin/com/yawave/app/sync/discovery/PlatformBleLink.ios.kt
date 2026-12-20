@@ -32,15 +32,15 @@ import platform.CoreBluetooth.CBCentral
 import platform.CoreBluetooth.CBCentralManager
 import platform.CoreBluetooth.CBCentralManagerDelegateProtocol
 import platform.CoreBluetooth.CBCentralManagerScanOptionAllowDuplicatesKey
-import platform.CoreBluetooth.CBCentralManagerStatePoweredOn
-import platform.CoreBluetooth.CBCentralManagerStateUnauthorized
-import platform.CoreBluetooth.CBCentralManagerStateUnsupported
 import platform.CoreBluetooth.CBCharacteristic
 import platform.CoreBluetooth.CBCharacteristicPropertyNotify
 import platform.CoreBluetooth.CBCharacteristicPropertyRead
 import platform.CoreBluetooth.CBCharacteristicPropertyWrite
 import platform.CoreBluetooth.CBCharacteristicPropertyWriteWithoutResponse
 import platform.CoreBluetooth.CBCharacteristicWriteWithResponse
+import platform.CoreBluetooth.CBManager
+import platform.CoreBluetooth.CBManagerAuthorizationAllowedAlways
+import platform.CoreBluetooth.CBManagerAuthorizationNotDetermined
 import platform.CoreBluetooth.CBManagerStatePoweredOff
 import platform.CoreBluetooth.CBManagerStatePoweredOn
 import platform.CoreBluetooth.CBManagerStateUnauthorized
@@ -88,8 +88,10 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     private class HandshakeResult(val bytes: ByteArray?)
 
     // Host (Peripheral) state
+    private val managerLock = NSLock()
     private val subscribedCentralsLock = NSLock()
     private val subscribedCentrals = LinkedHashMap<String, CBCentral>()
+    private val peripheralStateWaiters = mutableListOf<CompletableDeferred<Long>>()
 
     private inline fun <T> withSubscribedCentralsLock(block: () -> T): T {
         subscribedCentralsLock.lock()
@@ -101,8 +103,6 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     }
     @Volatile
     private var peripheralManager: CBPeripheralManager? = null
-    @Volatile
-    private var peripheralStateDeferred: CompletableDeferred<Long>? = null
     @Volatile
     private var addServiceDeferred: CompletableDeferred<Result<Unit>>? = null
     @Volatile
@@ -119,12 +119,15 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     // Guest (Central) state
     private val previewReadMutex = Mutex()
     private val discoveredPeripherals = LinkedHashMap<String, CBPeripheral>()
+    private val centralStateWaiters = mutableListOf<CompletableDeferred<Long>>()
     @Volatile
     private var centralManager: CBCentralManager? = null
     @Volatile
-    private var centralStateDeferred: CompletableDeferred<Long>? = null
+    private var proximityScanListener: ((BleDiscoveredPeer, CBPeripheral) -> Unit)? = null
     @Volatile
-    private var scanListener: ((BleDiscoveredPeer, CBPeripheral) -> Unit)? = null
+    private var proximityScanServiceUuid: String? = null
+    @Volatile
+    private var connectScanListener: ((BleDiscoveredPeer, CBPeripheral) -> Unit)? = null
     @Volatile
     private var targetServiceUuid: String = SYNC_BLE_SERVICE_UUID
     @Volatile
@@ -150,7 +153,11 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             if (state == CBManagerStateUnsupported) {
                 supportedFlag = false
             }
-            peripheralStateDeferred?.complete(state)
+            if (isTerminalManagerState(state)) {
+                val waiters = peripheralStateWaiters.toList()
+                peripheralStateWaiters.clear()
+                waiters.forEach { it.complete(state) }
+            }
         }
 
         override fun peripheralManager(peripheral: CBPeripheralManager, didAddService: CBService, error: NSError?) {
@@ -406,10 +413,14 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     private val centralManagerDelegate = object : NSObject(), CBCentralManagerDelegateProtocol {
         override fun centralManagerDidUpdateState(central: CBCentralManager) {
             val state = central.state
-            if (state == CBCentralManagerStateUnsupported) {
+            if (state == CBManagerStateUnsupported) {
                 supportedFlag = false
             }
-            centralStateDeferred?.complete(state)
+            if (isTerminalManagerState(state)) {
+                val waiters = centralStateWaiters.toList()
+                centralStateWaiters.clear()
+                waiters.forEach { it.complete(state) }
+            }
         }
 
         override fun centralManager(
@@ -438,7 +449,8 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
                 rssiDbm = rssiDbm,
                 serviceData = serviceData,
             )
-            scanListener?.invoke(peer, didDiscoverPeripheral)
+            proximityScanListener?.invoke(peer, didDiscoverPeripheral)
+            connectScanListener?.invoke(peer, didDiscoverPeripheral)
         }
 
         override fun centralManager(central: CBCentralManager, didConnectPeripheral: CBPeripheral) {
@@ -511,7 +523,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         val pm = ensurePeripheralManager()
         val state = awaitPeripheralManagerPoweredOn(pm)
         if (state != CBManagerStatePoweredOn) {
-            return@withLock Result.failure(IllegalStateException(describeManagerState("Peripheral", state)))
+            return@withLock Result.failure(stateFailureException(state))
         }
 
         stopAdvertisingLocked()
@@ -621,6 +633,10 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     }
 
     actual override fun scanPeers(serviceUuid: String): Flow<BleDiscoveredPeer> = callbackFlow {
+        if (CBManager.authorization != CBManagerAuthorizationAllowedAlways) {
+            close()
+            return@callbackFlow
+        }
         val cm = ensureCentralManager()
         val state = awaitCentralManagerPoweredOn(cm)
         if (state != CBManagerStatePoweredOn) {
@@ -628,9 +644,11 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             return@callbackFlow
         }
 
-        scanListener = { peer, _ ->
+        val listener: (BleDiscoveredPeer, CBPeripheral) -> Unit = { peer, _ ->
             trySend(peer)
         }
+        proximityScanServiceUuid = serviceUuid
+        proximityScanListener = listener
         dispatch_async(bleQueue) {
             cm.scanForPeripheralsWithServices(
                 serviceUUIDs = listOf(CBUUID.UUIDWithString(serviceUuid)),
@@ -639,9 +657,14 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         }
 
         awaitClose {
-            scanListener = null
-            dispatch_async(bleQueue) {
-                cm.stopScan()
+            if (proximityScanListener === listener) {
+                proximityScanListener = null
+                proximityScanServiceUuid = null
+                dispatch_async(bleQueue) {
+                    if (connectScanListener == null) {
+                        cm.stopScan()
+                    }
+                }
             }
         }
     }
@@ -650,32 +673,44 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         val cm = ensureCentralManager()
         val state = awaitCentralManagerPoweredOn(cm)
         if (state != CBManagerStatePoweredOn) {
-            return@withLock Result.failure(IllegalStateException(describeManagerState("Central", state)))
+            return@withLock Result.failure(stateFailureException(state))
         }
 
         closeClientLocked()
         targetServiceUuid = serviceUuid
 
         val discoveredDeferred = CompletableDeferred<CBPeripheral>()
-        scanListener = { _, peripheral ->
+        connectScanListener = { _, peripheral ->
             if (!discoveredDeferred.isCompleted) {
                 discoveredDeferred.complete(peripheral)
             }
         }
-        dispatch_async(bleQueue) {
-            cm.scanForPeripheralsWithServices(
-                serviceUUIDs = listOf(CBUUID.UUIDWithString(serviceUuid)),
-                options = null,
-            )
-        }
-
-        val targetPeripheral = withTimeoutOrNull(BLE_CONNECT_TIMEOUT_MS) { discoveredDeferred.await() }
-        scanListener = null
-        dispatch_async(bleQueue) {
-            cm.stopScan()
+        val targetPeripheral = try {
+            dispatch_async(bleQueue) {
+                cm.scanForPeripheralsWithServices(
+                    serviceUUIDs = listOf(CBUUID.UUIDWithString(serviceUuid)),
+                    options = null,
+                )
+            }
+            withTimeoutOrNull(BLE_CONNECT_TIMEOUT_MS) { discoveredDeferred.await() }
+        } finally {
+            connectScanListener = null
+            dispatch_async(bleQueue) {
+                val activeProximityUuid = proximityScanServiceUuid
+                if (proximityScanListener == null || activeProximityUuid == null) {
+                    cm.stopScan()
+                } else {
+                    cm.scanForPeripheralsWithServices(
+                        serviceUUIDs = listOf(CBUUID.UUIDWithString(activeProximityUuid)),
+                        options = mapOf<Any?, Any?>(CBCentralManagerScanOptionAllowDuplicatesKey to true),
+                    )
+                }
+            }
         }
         if (targetPeripheral == null) {
-            return@withLock Result.failure(IllegalStateException("No matching BLE sync host found"))
+            return@withLock Result.failure(
+                IllegalStateException("Не удалось найти хост комнаты по Bluetooth LE. Убедитесь, что хост открыт рядом."),
+            )
         }
 
         val connectDeferred = CompletableDeferred<HandshakeResult>()
@@ -779,49 +814,77 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     }
 
     private fun ensurePeripheralManager(): CBPeripheralManager {
-        peripheralManager?.let { return it }
-        return CBPeripheralManager(delegate = peripheralManagerDelegate, queue = bleQueue).also {
-            peripheralManager = it
+        managerLock.lock()
+        return try {
+            peripheralManager ?: CBPeripheralManager(delegate = peripheralManagerDelegate, queue = bleQueue).also {
+                peripheralManager = it
+            }
+        } finally {
+            managerLock.unlock()
         }
     }
 
     private fun ensureCentralManager(): CBCentralManager {
-        centralManager?.let { return it }
-        return CBCentralManager(delegate = centralManagerDelegate, queue = bleQueue).also {
-            centralManager = it
+        managerLock.lock()
+        return try {
+            centralManager ?: CBCentralManager(delegate = centralManagerDelegate, queue = bleQueue).also {
+                centralManager = it
+            }
+        } finally {
+            managerLock.unlock()
         }
     }
 
-    private suspend fun awaitPeripheralManagerPoweredOn(pm: CBPeripheralManager): Long {
-        val current = pm.state
-        if (current == CBManagerStatePoweredOn ||
-            current == CBManagerStateUnauthorized ||
-            current == CBManagerStateUnsupported ||
-            current == CBManagerStatePoweredOff
-        ) {
-            return current
-        }
-        val deferred = CompletableDeferred<Long>()
-        peripheralStateDeferred = deferred
-        val resolved = withTimeoutOrNull(BLE_OP_TIMEOUT_MS) { deferred.await() } ?: pm.state
-        peripheralStateDeferred = null
-        return resolved
-    }
+    private fun isTerminalManagerState(state: Long): Boolean =
+        state == CBManagerStatePoweredOn ||
+            state == CBManagerStateUnauthorized ||
+            state == CBManagerStateUnsupported ||
+            state == CBManagerStatePoweredOff
 
-    private suspend fun awaitCentralManagerPoweredOn(cm: CBCentralManager): Long {
-        val current = cm.state
-        if (current == CBCentralManagerStatePoweredOn ||
-            current == CBCentralManagerStateUnauthorized ||
-            current == CBCentralManagerStateUnsupported ||
-            current == CBManagerStatePoweredOff
-        ) {
-            return current
-        }
+    private suspend fun awaitPeripheralManagerPoweredOn(pm: CBPeripheralManager): Long =
+        awaitManagerTerminalState(
+            waiters = peripheralStateWaiters,
+            stateProvider = { pm.state },
+        )
+
+    private suspend fun awaitCentralManagerPoweredOn(cm: CBCentralManager): Long =
+        awaitManagerTerminalState(
+            waiters = centralStateWaiters,
+            stateProvider = { cm.state },
+        )
+
+    private suspend fun awaitManagerTerminalState(
+        waiters: MutableList<CompletableDeferred<Long>>,
+        stateProvider: () -> Long,
+    ): Long {
         val deferred = CompletableDeferred<Long>()
-        centralStateDeferred = deferred
-        val resolved = withTimeoutOrNull(BLE_OP_TIMEOUT_MS) { deferred.await() } ?: cm.state
-        centralStateDeferred = null
-        return resolved
+        val waitMs = if (CBManager.authorization == CBManagerAuthorizationNotDetermined) {
+            BLE_AUTH_WAIT_TIMEOUT_MS
+        } else {
+            BLE_OP_TIMEOUT_MS
+        }
+        dispatch_async(bleQueue) {
+            val current = stateProvider()
+            if (isTerminalManagerState(current)) {
+                deferred.complete(current)
+            } else {
+                waiters.add(deferred)
+            }
+        }
+        return try {
+            withTimeoutOrNull(waitMs) { deferred.await() } ?: run {
+                val fallback = CompletableDeferred<Long>()
+                dispatch_async(bleQueue) {
+                    waiters.remove(deferred)
+                    fallback.complete(stateProvider())
+                }
+                fallback.await()
+            }
+        } finally {
+            dispatch_async(bleQueue) {
+                waiters.remove(deferred)
+            }
+        }
     }
 
     private fun stopAdvertisingLocked() {
@@ -843,7 +906,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
     }
 
     private fun closeClientLocked() {
-        scanListener = null
+        connectScanListener = null
         pendingConnectDeferred?.cancel()
         pendingConnectDeferred = null
         pendingWriteDeferred?.cancel()
@@ -855,7 +918,9 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         clientHandshakeChar = null
         if (cm != null) {
             dispatch_async(bleQueue) {
-                cm.stopScan()
+                if (proximityScanListener == null) {
+                    cm.stopScan()
+                }
                 if (peripheral != null) {
                     cm.cancelPeripheralConnection(peripheral)
                 }
@@ -864,11 +929,24 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         framer.clearPeer(HOST_PEER_ID)
     }
 
-    private fun describeManagerState(role: String, state: Long): String = when (state) {
-        CBManagerStateUnauthorized -> "$role Bluetooth permission unauthorized"
-        CBManagerStateUnsupported -> "$role Bluetooth LE unsupported"
-        CBManagerStatePoweredOff -> "$role Bluetooth is powered off"
-        else -> "$role Bluetooth not ready (state=$state)"
+    private fun stateFailureException(state: Long): Throwable {
+        val message = describeManagerState(state)
+        return if (state == CBManagerStateUnauthorized) {
+            SyncPermissionRequiredException(message, requiresSettings = true)
+        } else {
+            IllegalStateException(message)
+        }
+    }
+
+    private fun describeManagerState(state: Long): String = when (state) {
+        CBManagerStateUnauthorized ->
+            "Доступ к Bluetooth запрещён. Разрешите доступ в настройках приложения."
+        CBManagerStateUnsupported ->
+            "Устройство не поддерживает Bluetooth LE."
+        CBManagerStatePoweredOff ->
+            "Bluetooth выключен. Включите Bluetooth и повторите попытку."
+        else ->
+            "Bluetooth не готов к работе (состояние $state)."
     }
 
     private fun ByteArray.toNSData(): NSData {
@@ -893,6 +971,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         private const val HOST_PEER_ID = "host"
         private const val MIN_ATT_CHUNK_SIZE = 20
         private const val BLE_OP_TIMEOUT_MS = 10_000L
+        private const val BLE_AUTH_WAIT_TIMEOUT_MS = 60_000L
         private const val BLE_CONNECT_TIMEOUT_MS = 15_000L
         private const val BLE_WRITE_TIMEOUT_MS = 2_000L
         private const val BLE_PREVIEW_READ_TIMEOUT_MS = 4_000L

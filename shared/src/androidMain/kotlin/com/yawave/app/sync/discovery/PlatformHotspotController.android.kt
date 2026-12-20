@@ -31,6 +31,21 @@ actual class PlatformHotspotController actual constructor() {
     private var activeNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
     actual suspend fun startLocalOnlyHotspot(): Result<LocalHotspotInfo> {
+        when (ensureHotspotPermissions()) {
+            SyncPermissionStatus.Granted -> Unit
+            SyncPermissionStatus.Denied -> return Result.failure(
+                SyncPermissionRequiredException(
+                    "Нужен доступ к устройствам поблизости для запуска точки доступа.",
+                    requiresSettings = false,
+                ),
+            )
+            SyncPermissionStatus.PermanentlyDenied -> return Result.failure(
+                SyncPermissionRequiredException(
+                    "Доступ к устройствам поблизости запрещён. Разрешите его в настройках приложения.",
+                    requiresSettings = true,
+                ),
+            )
+        }
         val context = PlatformAssetStorage.contextOrNull()?.applicationContext
             ?: return Result.failure(IllegalStateException("Android application context is not initialized"))
         val wifiManager = context.getSystemService(Context.WIFI_SERVICE) as? WifiManager

@@ -54,6 +54,7 @@ import com.yawave.app.sync.discovery.HotspotFallbackReason
 import com.yawave.app.sync.discovery.MdnsServiceInfo
 import com.yawave.app.sync.discovery.QrCodeEncoder
 import com.yawave.app.sync.discovery.hostCapabilities
+import com.yawave.app.sync.discovery.openAppSystemSettings
 import com.yawave.app.sync.discovery.txtValue
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
@@ -212,23 +213,37 @@ internal fun SyncRoomControlsContent(
         null
     }
 
+    val showBanners = resolvedUiState.offlineRoomEnabled || syncState.isActive || syncState.pendingManualWifi != null
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        (compatibilityError ?: syncState.errorMessage)?.let { error ->
-            SyncBannerCard(
-                text = error,
-                accentColor = colors.messageColorErrorTextEnabled,
-                onDismiss = if (!syncState.isActive || compatibilityError == null) controller::clearError else null,
-            )
-        }
+        if (showBanners) {
+            (compatibilityError ?: syncState.errorMessage)?.let { error ->
+                SyncBannerCard(
+                    text = error,
+                    accentColor = colors.messageColorErrorTextEnabled,
+                    onDismiss = if (!syncState.isActive || compatibilityError == null) controller::clearError else null,
+                    actionLabel = if (syncState.errorRequiresSettings && compatibilityError == null) {
+                        strings.offlineRoomOpenAppSettingsButton
+                    } else {
+                        null
+                    },
+                    onAction = if (syncState.errorRequiresSettings && compatibilityError == null) {
+                        { openAppSystemSettings() }
+                    } else {
+                        null
+                    },
+                )
+            }
 
-        syncState.statusMessage?.let { status ->
-            SyncBannerCard(
-                text = status,
-                accentColor = colors.controlsColorPrimaryDefaultEnabled,
-            )
+            syncState.statusMessage?.let { status ->
+                SyncBannerCard(
+                    text = status,
+                    accentColor = colors.controlsColorPrimaryDefaultEnabled,
+                )
+            }
         }
 
         when {
@@ -367,6 +382,16 @@ internal fun OfflineRoomJoinOverlayContent(
                 text = error,
                 accentColor = colors.messageColorErrorTextEnabled,
                 onDismiss = controller::clearError,
+                actionLabel = if (syncState.errorRequiresSettings && compatibilityError == null) {
+                    strings.offlineRoomOpenAppSettingsButton
+                } else {
+                    null
+                },
+                onAction = if (syncState.errorRequiresSettings && compatibilityError == null) {
+                    { openAppSystemSettings() }
+                } else {
+                    null
+                },
             )
         }
 
@@ -599,6 +624,8 @@ private fun SyncBannerCard(
     text: String,
     accentColor: Color,
     onDismiss: (() -> Unit)? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
     val colors = YaWaveTheme.colors
     Row(
@@ -611,13 +638,35 @@ private fun SyncBannerCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = text,
-            color = colors.controlsColorPrimaryTextEnabledVariant,
-            fontSize = 14.sp,
-            lineHeight = 19.sp,
+        Column(
             modifier = Modifier.weight(1f),
-        )
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = text,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
+            )
+            if (actionLabel != null && onAction != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(100.dp))
+                        .background(accentColor.copy(alpha = 0.22f))
+                        .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(100.dp))
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(onClick = onAction)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = actionLabel,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
         if (onDismiss != null) {
             YaCircleButton(
                 icon = YaIconId.CloseSmall,

@@ -750,6 +750,7 @@ interface AppStrings {
     val offlineRoomJoinOverlayTitle: String
     val offlineRoomDisabledHint: String
     val offlineRoomOpenSettingsButton: String
+    val offlineRoomOpenAppSettingsButton: String
     val offlineRoomProximityHostHint: String
     val shareOfflineRoomTitle: String
     val shareOfflineRoomSubtitleWifi: String

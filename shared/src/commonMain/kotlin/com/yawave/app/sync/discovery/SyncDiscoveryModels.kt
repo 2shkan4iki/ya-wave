@@ -44,3 +44,22 @@ fun MdnsServiceInfo.hostCapabilities(): OfflineRoomCapabilities =
 expect fun resolveActiveLanIpAddress(): String?
 
 expect suspend fun ensureLocalNetworkPermission(): Boolean
+
+enum class SyncPermissionStatus {
+    Granted,
+    Denied,
+    PermanentlyDenied,
+}
+
+class SyncPermissionRequiredException(
+    message: String,
+    val requiresSettings: Boolean = false,
+) : IllegalStateException(message)
+
+expect suspend fun ensureBlePermissions(forHost: Boolean): SyncPermissionStatus
+
+expect fun isBlePermissionGranted(): Boolean
+
+expect suspend fun ensureHotspotPermissions(): SyncPermissionStatus
+
+expect fun openAppSystemSettings(): Boolean

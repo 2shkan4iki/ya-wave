@@ -47,7 +47,10 @@ sealed interface GuestJoinOutcome {
         val reason: HotspotFallbackReason,
     ) : GuestJoinOutcome
 
-    data class Failed(val message: String) : GuestJoinOutcome
+    data class Failed(
+        val message: String,
+        val requiresSettings: Boolean = false,
+    ) : GuestJoinOutcome
 }
 
 /**
@@ -61,6 +64,8 @@ class SyncDiscoveryCoordinator(
     private val lanIpProvider: () -> String? = ::resolveActiveLanIpAddress,
     private val clock: SyncClock = SystemMonotonicSyncClock,
     private val parentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val blePermissionsRequester: suspend (forHost: Boolean) -> SyncPermissionStatus = ::ensureBlePermissions,
+    private val blePermissionGrantedChecker: () -> Boolean = ::isBlePermissionGranted,
 ) {
     private val stateMutex = Mutex()
     private val previewJson = Json {
@@ -85,6 +90,21 @@ class SyncDiscoveryCoordinator(
         stopAllLocked()
 
         if (preferBleOnly && bleLink.isSupported) {
+            when (blePermissionsRequester(true)) {
+                SyncPermissionStatus.Granted -> Unit
+                SyncPermissionStatus.Denied -> return@withLock Result.failure(
+                    SyncPermissionRequiredException(
+                        "Нужен доступ к Bluetooth («Устройства поблизости») для создания комнаты по Bluetooth LE.",
+                        requiresSettings = false,
+                    ),
+                )
+                SyncPermissionStatus.PermanentlyDenied -> return@withLock Result.failure(
+                    SyncPermissionRequiredException(
+                        "Доступ к Bluetooth («Устройства поблизости») запрещён. Откройте настройки приложения и разрешите доступ.",
+                        requiresSettings = true,
+                    ),
+                )
+            }
             val sessionToken = SessionTokenValidator.generateToken()
             val invite = SyncInvitePayload(
                 protocolVersion = localCapabilities.roomVersion,
@@ -136,12 +156,14 @@ class SyncDiscoveryCoordinator(
         }
 
         var hotspotInfo: LocalHotspotInfo? = null
+        var hotspotError: Throwable? = null
         var usedFallbackToLan = false
         var lanIp: String? = null
         if (preferHotspot) {
             if (hotspotController.canStartProgrammaticHotspot) {
                 val hotspotResult = hotspotController.startLocalOnlyHotspot()
                 hotspotInfo = hotspotResult.getOrNull()
+                hotspotError = hotspotResult.exceptionOrNull()
                 if (hotspotInfo != null) {
                     startedHotspot = true
                 } else {
@@ -158,10 +180,15 @@ class SyncDiscoveryCoordinator(
             if (lanIp == null && hotspotController.canStartProgrammaticHotspot) {
                 val hotspotResult = hotspotController.startLocalOnlyHotspot()
                 hotspotInfo = hotspotResult.getOrNull()
+                hotspotError = hotspotResult.exceptionOrNull()
                 if (hotspotInfo != null) {
                     startedHotspot = true
                 }
             }
+        }
+
+        if (hotspotInfo == null && lanIp == null && hotspotError is SyncPermissionRequiredException) {
+            return@withLock Result.failure(hotspotError)
         }
 
         val resolvedIp = hotspotInfo?.hostIp
@@ -235,7 +262,7 @@ class SyncDiscoveryCoordinator(
         )
         val inviteUri = invite.toUri()
 
-        if (bleLink.isSupported) {
+        if (bleLink.isSupported && blePermissionGrantedChecker()) {
             val beacon = buildProximityBeacon(
                 roomId = roomId,
                 hostPlatform = hostPlatform,
@@ -284,14 +311,26 @@ class SyncDiscoveryCoordinator(
             if (!bleLink.isSupported) {
                 GuestJoinOutcome.Failed("BLE is not supported on this device")
             } else {
-                val transport = BleRoomTransport(
-                    role = BleRole.GUEST,
-                    serviceUuid = invite.bleServiceUuid ?: SYNC_BLE_SERVICE_UUID,
-                    bleLink = bleLink,
-                    clock = clock,
-                    parentScope = parentScope,
-                )
-                GuestJoinOutcome.Connected(transport = transport, endpoint = null)
+                when (blePermissionsRequester(false)) {
+                    SyncPermissionStatus.Granted -> {
+                        val transport = BleRoomTransport(
+                            role = BleRole.GUEST,
+                            serviceUuid = invite.bleServiceUuid ?: SYNC_BLE_SERVICE_UUID,
+                            bleLink = bleLink,
+                            clock = clock,
+                            parentScope = parentScope,
+                        )
+                        GuestJoinOutcome.Connected(transport = transport, endpoint = null)
+                    }
+                    SyncPermissionStatus.Denied -> GuestJoinOutcome.Failed(
+                        message = "Нужен доступ к Bluetooth для подключения к комнате по Bluetooth LE.",
+                        requiresSettings = false,
+                    )
+                    SyncPermissionStatus.PermanentlyDenied -> GuestJoinOutcome.Failed(
+                        message = "Доступ к Bluetooth запрещён. Откройте настройки приложения и разрешите доступ.",
+                        requiresSettings = true,
+                    )
+                }
             }
         }
 
@@ -409,7 +448,8 @@ class SyncDiscoveryCoordinator(
     ): GuestJoinOutcome {
         if (!ensureLocalNetworkPermission()) {
             return GuestJoinOutcome.Failed(
-                "Нет разрешения на доступ к локальной сети. Разрешите его в настройках приложения.",
+                message = "Нет разрешения на доступ к локальной сети. Разрешите его в настройках приложения.",
+                requiresSettings = true,
             )
         }
         val hostIp = invite.hostIp?.takeIf { it.isNotBlank() }

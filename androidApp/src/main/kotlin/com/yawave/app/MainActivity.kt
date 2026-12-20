@@ -39,7 +39,13 @@ class MainActivity : AppCompatActivity() {
             AndroidSyncPermissions.dispatchLocalNetworkResult(granted)
         }
 
+    private val requestMultipleSyncPermissions =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+            AndroidSyncPermissions.dispatchPermissionsResult(results)
+        }
+
     private var localNetworkRequesterHandle: (() -> Unit)? = null
+    private var multiplePermissionsRequesterHandle: ((Array<String>) -> Unit)? = null
 
     private val requestNotificationsPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -120,6 +126,14 @@ class MainActivity : AppCompatActivity() {
         }
         localNetworkRequesterHandle = localNetRequester
         AndroidSyncPermissions.registerLocalNetworkRequester(localNetRequester)
+        val multiPermsRequester: (Array<String>) -> Unit = { perms ->
+            requestMultipleSyncPermissions.launch(perms)
+        }
+        multiplePermissionsRequesterHandle = multiPermsRequester
+        AndroidSyncPermissions.registerPermissionsRequester(
+            requester = multiPermsRequester,
+            rationaleChecker = { perm -> shouldShowRequestPermissionRationale(perm) },
+        )
         PlatformAssetStorage.init(applicationContext)
         val initialSettings = createAppSettingsStorage().load()
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -190,8 +204,15 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         notificationPermissionRequester = null
         AndroidAudioVisualizerPermission.registerRequester(null)
-        localNetworkRequesterHandle?.let { AndroidSyncPermissions.unregisterLocalNetworkRequester(it) }
+        val cancelPending = !isChangingConfigurations
+        localNetworkRequesterHandle?.let {
+            AndroidSyncPermissions.unregisterLocalNetworkRequester(it, cancelPending = cancelPending)
+        }
         localNetworkRequesterHandle = null
+        multiplePermissionsRequesterHandle?.let {
+            AndroidSyncPermissions.unregisterPermissionsRequester(it, cancelPending = cancelPending)
+        }
+        multiplePermissionsRequesterHandle = null
         super.onDestroy()
     }
 

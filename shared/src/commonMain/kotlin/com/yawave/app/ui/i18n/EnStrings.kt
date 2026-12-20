@@ -902,6 +902,7 @@ object EnStrings : AppStrings {
     override val offlineRoomJoinOverlayTitle: String = "Connect to room"
     override val offlineRoomDisabledHint: String = "Offline room is disabled in Settings"
     override val offlineRoomOpenSettingsButton: String = "Open settings"
+    override val offlineRoomOpenAppSettingsButton: String = "Open settings"
     override val offlineRoomProximityHostHint: String = "Hold another device nearby to connect"
     override val shareOfflineRoomTitle: String = "To offline room"
     override val shareOfflineRoomSubtitleWifi: String = "Send track and listen together over Wi-Fi"

@@ -100,3 +100,11 @@ fun selectActiveLanInterface(): Pair<NetworkInterface, Inet4Address>? = selectAc
 actual fun resolveActiveLanIpAddress(): String? = selectActiveLanInterface()?.second?.hostAddress
 
 actual suspend fun ensureLocalNetworkPermission(): Boolean = true
+
+actual suspend fun ensureBlePermissions(forHost: Boolean): SyncPermissionStatus = SyncPermissionStatus.Granted
+
+actual fun isBlePermissionGranted(): Boolean = false
+
+actual suspend fun ensureHotspotPermissions(): SyncPermissionStatus = SyncPermissionStatus.Granted
+
+actual fun openAppSystemSettings(): Boolean = false

@@ -14,11 +14,13 @@ import com.yawave.app.sync.discovery.BleLinkAdapter
 import com.yawave.app.sync.discovery.BlePacket
 import com.yawave.app.sync.discovery.BleProximityBeacon
 import com.yawave.app.sync.discovery.BleRoomPreviewInfo
+import com.yawave.app.sync.discovery.GuestJoinOutcome
 import com.yawave.app.sync.discovery.HotspotFallbackReason
 import com.yawave.app.sync.discovery.MdnsServiceInfo
 import com.yawave.app.sync.discovery.PlatformHotspotController
 import com.yawave.app.sync.discovery.PlatformMdnsDiscovery
 import com.yawave.app.sync.discovery.SyncDiscoveryCoordinator
+import com.yawave.app.sync.discovery.SyncPermissionStatus
 import com.yawave.app.sync.engine.ResolvedSyncTrack
 import com.yawave.app.sync.engine.SyncRole
 import com.yawave.app.sync.engine.SyncSessionPhase
@@ -33,6 +35,7 @@ import com.yawave.app.sync.protocol.GuestRequestedTrack
 import com.yawave.app.sync.protocol.InviteTransportMode
 import com.yawave.app.sync.protocol.OfflineRoomCapabilities
 import com.yawave.app.sync.protocol.OfflineRoomFeature
+import com.yawave.app.sync.protocol.OfflineRoomTransportMode
 import com.yawave.app.sync.protocol.OfflineRoomVersion
 import com.yawave.app.sync.protocol.RoomCompatibilityStatus
 import com.yawave.app.sync.protocol.RoomIncompatibilityReason
@@ -1833,5 +1836,262 @@ class SyncRoomControllerTest {
             guestController.release()
             hostController.release()
         }
+    }
+
+    @Test
+    fun disablingFeatureClearsPreviousHostErrorAndResetsPhase() = runTest {
+        val clock = SchedulerClock(testScheduler)
+        val failingBle = object : BleLinkAdapter {
+            override val isSupported: Boolean = true
+            override val incomingGattPackets: Flow<BlePacket> = emptyFlow()
+            override val connectedPeerCount: StateFlow<Int> = MutableStateFlow(0)
+            override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit> =
+                Result.failure(IllegalStateException("BLE advertise failed"))
+            override suspend fun stopAdvertising() = Unit
+            override fun scanPeers(serviceUuid: String): Flow<BleDiscoveredPeer> = emptyFlow()
+            override suspend fun connectAsCentral(serviceUuid: String): Result<ByteArray?> =
+                Result.failure(IllegalStateException("BLE connect failed"))
+            override suspend fun sendGattPacket(bytes: ByteArray, targetPeerId: String?) = Unit
+            override suspend fun close() = Unit
+        }
+
+        val controller = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "u-disable-clear" },
+            clock = clock,
+            bleLink = failingBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            blePermissionsRequester = { SyncPermissionStatus.Granted },
+        )
+
+        controller.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        assertFalse(controller.state.value.isActive)
+        assertEquals(SyncSessionPhase.ERROR, controller.state.value.phase)
+        assertNotNull(controller.state.value.errorMessage)
+
+        controller.setFeatureEnabled(false)
+        runCurrent()
+        assertFalse(controller.state.value.featureEnabled)
+        assertNull(controller.state.value.errorMessage)
+        assertFalse(controller.state.value.errorRequiresSettings)
+        assertNull(controller.state.value.statusMessage)
+        assertEquals(SyncSessionPhase.IDLE, controller.state.value.phase)
+
+        controller.release()
+    }
+
+    @Test
+    fun bleHostPermissionDeniedAndPermanentlyDeniedSetErrorAndSettingsFlag() = runTest {
+        val clock = SchedulerClock(testScheduler)
+        val blePair = InMemoryBlePair()
+        var currentPermissionStatus = SyncPermissionStatus.Denied
+
+        val controller = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "u-ble-perm" },
+            clock = clock,
+            bleLink = blePair.hostBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            blePermissionsRequester = { currentPermissionStatus },
+        )
+
+        controller.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        assertFalse(controller.state.value.isActive)
+        assertEquals(SyncSessionPhase.ERROR, controller.state.value.phase)
+        val deniedMessage = assertNotNull(controller.state.value.errorMessage)
+        assertTrue(deniedMessage.contains("Bluetooth"))
+        assertFalse(controller.state.value.errorRequiresSettings)
+
+        controller.clearError()
+        assertNull(controller.state.value.errorMessage)
+        assertFalse(controller.state.value.errorRequiresSettings)
+        assertEquals(SyncSessionPhase.IDLE, controller.state.value.phase)
+
+        currentPermissionStatus = SyncPermissionStatus.PermanentlyDenied
+        controller.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        assertFalse(controller.state.value.isActive)
+        assertEquals(SyncSessionPhase.ERROR, controller.state.value.phase)
+        val permDeniedMessage = assertNotNull(controller.state.value.errorMessage)
+        assertTrue(permDeniedMessage.contains("Bluetooth"))
+        assertTrue(controller.state.value.errorRequiresSettings)
+
+        controller.clearError()
+        assertNull(controller.state.value.errorMessage)
+        assertFalse(controller.state.value.errorRequiresSettings)
+        assertEquals(SyncSessionPhase.IDLE, controller.state.value.phase)
+
+        controller.release()
+    }
+
+    @Test
+    fun bleGuestPermissionPermanentlyDeniedReturnsFailedWithSettingsFlag() = runTest {
+        val clock = SchedulerClock(testScheduler)
+        val blePair = InMemoryBlePair()
+        val coordinator = SyncDiscoveryCoordinator(
+            bleLink = blePair.guestBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            clock = clock,
+            parentScope = backgroundScope,
+            blePermissionsRequester = { SyncPermissionStatus.PermanentlyDenied },
+        )
+
+        val invite = SyncInvitePayload(
+            roomId = "room-ble-perm",
+            hostPlatform = "android",
+            transportMode = InviteTransportMode.BLE_ONLY,
+            sessionToken = "tok-ble",
+        )
+        val outcome = coordinator.joinFromInvite(invite)
+        assertTrue(outcome is GuestJoinOutcome.Failed)
+        assertTrue(outcome.requiresSettings)
+        assertTrue(outcome.message.contains("Bluetooth"))
+
+        val controller = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "u-guest-ble-perm" },
+            clock = clock,
+            bleLink = blePair.guestBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            blePermissionsRequester = { SyncPermissionStatus.PermanentlyDenied },
+        )
+        controller.joinByInviteUri(invite.toUri())
+        runCurrent()
+        assertFalse(controller.state.value.isActive)
+        assertEquals(SyncSessionPhase.ERROR, controller.state.value.phase)
+        assertTrue(controller.state.value.errorRequiresSettings)
+        assertTrue(assertNotNull(controller.state.value.errorMessage).contains("Bluetooth"))
+
+        controller.release()
+    }
+
+    @Test
+    fun switchingOfflineRoomTransportModeClearsExistingError() = runTest {
+        val client = HttpClient(MockEngine { respondOk("{}") })
+        val store = AppStore(api = YaMusicApi(client = client), scope = backgroundScope)
+        try {
+            store.setOfflineRoomEnabled(true)
+            store.syncRoomController.joinByInviteUri("invalid-invite")
+            assertNotNull(store.syncRoomController.state.value.errorMessage)
+
+            store.setOfflineRoomTransportMode(OfflineRoomTransportMode.WIFI)
+            assertNull(store.syncRoomController.state.value.errorMessage)
+            assertFalse(store.syncRoomController.state.value.errorRequiresSettings)
+            assertEquals(SyncSessionPhase.IDLE, store.syncRoomController.state.value.phase)
+        } finally {
+            store.release()
+            client.close()
+        }
+    }
+
+    @Test
+    fun nonPermissionErrorAfterPermanentBleDenialClearsSettingsFlag() = runTest {
+        val clock = SchedulerClock(testScheduler)
+        val blePair = InMemoryBlePair()
+        val controller = SyncRoomController(
+            audioPlayer = FakeAudioPlayer(),
+            parentScope = backgroundScope,
+            accountUidProvider = { "u-nonperm-after-perm" },
+            clock = clock,
+            bleLink = blePair.hostBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            initialFeatureEnabled = true,
+            blePermissionsRequester = { SyncPermissionStatus.PermanentlyDenied },
+        )
+
+        controller.startHostRoom(preferBleOnly = true)
+        runCurrent()
+        assertTrue(controller.state.value.errorRequiresSettings)
+        assertNotNull(controller.state.value.errorMessage)
+
+        controller.joinByInviteUri("invalid-invite")
+        assertNotNull(controller.state.value.errorMessage)
+        assertFalse(controller.state.value.errorRequiresSettings)
+
+        controller.release()
+    }
+
+    @Test
+    fun wifiHostCreationSkipsProximityBeaconUnlessBlePermissionAlreadyGranted() = runTest {
+        var advertiseCalls = 0
+        val trackingBle = object : BleLinkAdapter {
+            override val isSupported: Boolean = true
+            override val incomingGattPackets: Flow<BlePacket> = emptyFlow()
+            override val connectedPeerCount: StateFlow<Int> = MutableStateFlow(0)
+            override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit> {
+                advertiseCalls++
+                return Result.success(Unit)
+            }
+            override suspend fun startAdvertisingWithBeacon(
+                serviceUuid: String,
+                handshakePayload: ByteArray,
+                beacon: BleProximityBeacon?,
+                roomPreviewJson: ByteArray?,
+            ): Result<Unit> {
+                advertiseCalls++
+                return Result.success(Unit)
+            }
+            override suspend fun stopAdvertising() = Unit
+            override fun scanPeers(serviceUuid: String): Flow<BleDiscoveredPeer> = emptyFlow()
+            override suspend fun connectAsCentral(serviceUuid: String): Result<ByteArray?> =
+                Result.failure(UnsupportedOperationException("unused"))
+            override suspend fun sendGattPacket(bytes: ByteArray, targetPeerId: String?) = Unit
+            override suspend fun close() = Unit
+        }
+
+        val coordinatorWithoutBlePerm = SyncDiscoveryCoordinator(
+            bleLink = trackingBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            lanIpProvider = { "127.0.0.1" },
+            clock = fixedClock,
+            parentScope = backgroundScope,
+            blePermissionGrantedChecker = { false },
+        )
+        val server1 = LocalSyncHostServer(clock = fixedClock)
+        val res1 = coordinatorWithoutBlePerm.startHost(
+            roomId = "room-wifi-no-ble",
+            hostPlatform = "ios",
+            preferBleOnly = false,
+            preferHotspot = false,
+            hostServer = server1,
+        )
+        assertTrue(res1.isSuccess)
+        assertEquals(0, advertiseCalls)
+        coordinatorWithoutBlePerm.stopAll()
+
+        val coordinatorWithBlePerm = SyncDiscoveryCoordinator(
+            bleLink = trackingBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            lanIpProvider = { "127.0.0.1" },
+            clock = fixedClock,
+            parentScope = backgroundScope,
+            blePermissionGrantedChecker = { true },
+        )
+        val server2 = LocalSyncHostServer(clock = fixedClock)
+        val res2 = coordinatorWithBlePerm.startHost(
+            roomId = "room-wifi-with-ble",
+            hostPlatform = "ios",
+            preferBleOnly = false,
+            preferHotspot = false,
+            hostServer = server2,
+        )
+        assertTrue(res2.isSuccess)
+        assertEquals(1, advertiseCalls)
+        coordinatorWithBlePerm.stopAll()
     }
 }

@@ -132,10 +132,20 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         val ctx = PlatformAssetStorage.contextOrNull()
             ?: return@withLock Result.failure(IllegalStateException("Android Context is not initialized"))
         if (!hasAdvertisePermission(ctx)) {
-            return@withLock Result.failure(SecurityException("Missing BLUETOOTH_ADVERTISE permission"))
+            return@withLock Result.failure(
+                SyncPermissionRequiredException(
+                    "Нужен доступ к Bluetooth («Устройства поблизости») для работы офлайн-комнаты по BLE.",
+                    requiresSettings = true,
+                ),
+            )
         }
         if (!hasConnectPermission(ctx)) {
-            return@withLock Result.failure(SecurityException("Missing BLUETOOTH_CONNECT permission"))
+            return@withLock Result.failure(
+                SyncPermissionRequiredException(
+                    "Нужен доступ к Bluetooth («Устройства поблизости») для работы офлайн-комнаты по BLE.",
+                    requiresSettings = true,
+                ),
+            )
         }
 
         val manager = ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -143,10 +153,10 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         val adapter = manager.adapter
             ?: return@withLock Result.failure(IllegalStateException("BluetoothAdapter unavailable"))
         if (!adapter.isEnabled) {
-            return@withLock Result.failure(IllegalStateException("Bluetooth is disabled"))
+            return@withLock Result.failure(IllegalStateException("Bluetooth выключен. Включите Bluetooth и повторите попытку."))
         }
         val leAdvertiser = adapter.bluetoothLeAdvertiser
-            ?: return@withLock Result.failure(UnsupportedOperationException("BLE advertising is not supported on this device"))
+            ?: return@withLock Result.failure(UnsupportedOperationException("Устройство не поддерживает раздачу Bluetooth LE (BLE Advertising)."))
 
         stopAdvertisingLocked()
         handshakeBytes = handshakePayload.copyOf()
@@ -536,10 +546,20 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         val ctx = PlatformAssetStorage.contextOrNull()
             ?: return@withLock Result.failure(IllegalStateException("Android Context is not initialized"))
         if (!hasScanPermission(ctx)) {
-            return@withLock Result.failure(SecurityException("Missing BLUETOOTH_SCAN permission"))
+            val message = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                "Нужен доступ к Bluetooth («Устройства поблизости») для поиска и подключения по BLE."
+            } else {
+                "Нужен доступ к геолокации для поиска устройств Bluetooth LE на Android 8–11."
+            }
+            return@withLock Result.failure(SyncPermissionRequiredException(message, requiresSettings = true))
         }
         if (!hasConnectPermission(ctx)) {
-            return@withLock Result.failure(SecurityException("Missing BLUETOOTH_CONNECT permission"))
+            return@withLock Result.failure(
+                SyncPermissionRequiredException(
+                    "Нужен доступ к Bluetooth («Устройства поблизости») для поиска и подключения по BLE.",
+                    requiresSettings = true,
+                ),
+            )
         }
 
         val manager = ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -547,7 +567,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         val adapter = manager.adapter
             ?: return@withLock Result.failure(IllegalStateException("BluetoothAdapter unavailable"))
         if (!adapter.isEnabled) {
-            return@withLock Result.failure(IllegalStateException("Bluetooth is disabled"))
+            return@withLock Result.failure(IllegalStateException("Bluetooth выключен. Включите Bluetooth и повторите попытку."))
         }
         val scanner = adapter.bluetoothLeScanner
             ?: return@withLock Result.failure(IllegalStateException("BluetoothLeScanner unavailable"))
@@ -559,7 +579,9 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
 
         val foundDevice = withTimeoutOrNull(SCAN_CONNECT_TIMEOUT_MS) {
             scanFirstDevice(scanner, parsedServiceUuid).firstOrNull()
-        } ?: return@withLock Result.failure(IllegalStateException("No matching BLE sync host found"))
+        } ?: return@withLock Result.failure(
+            IllegalStateException("Не удалось найти хост комнаты по Bluetooth LE. Убедитесь, что хост открыт рядом."),
+        )
 
         val connectDeferred = CompletableDeferred<HandshakeResult>()
         pendingConnectDeferred = connectDeferred
@@ -945,8 +967,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             context.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
         } else {
-            context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-                context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         }
 
     companion object {

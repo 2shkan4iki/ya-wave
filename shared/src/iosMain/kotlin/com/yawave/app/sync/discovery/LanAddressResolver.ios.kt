@@ -12,6 +12,16 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
+import platform.CoreBluetooth.CBManager
+import platform.CoreBluetooth.CBManagerAuthorizationAllowedAlways
+import platform.CoreBluetooth.CBManagerAuthorizationDenied
+import platform.CoreBluetooth.CBManagerAuthorizationRestricted
+import platform.Foundation.NSThread
+import platform.Foundation.NSURL
+import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationOpenSettingsURLString
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 import platform.darwin.freeifaddrs
 import platform.darwin.getifaddrs
 import platform.darwin.ifaddrs
@@ -103,3 +113,33 @@ actual fun resolveActiveLanIpAddress(): String? = memScoped {
 }
 
 actual suspend fun ensureLocalNetworkPermission(): Boolean = true
+
+actual suspend fun ensureBlePermissions(forHost: Boolean): SyncPermissionStatus =
+    when (CBManager.authorization) {
+        CBManagerAuthorizationDenied,
+        CBManagerAuthorizationRestricted,
+        -> SyncPermissionStatus.PermanentlyDenied
+        else -> SyncPermissionStatus.Granted
+    }
+
+actual fun isBlePermissionGranted(): Boolean =
+    CBManager.authorization == CBManagerAuthorizationAllowedAlways
+
+actual suspend fun ensureHotspotPermissions(): SyncPermissionStatus = SyncPermissionStatus.Granted
+
+actual fun openAppSystemSettings(): Boolean {
+    val nsUrl = NSURL.URLWithString(UIApplicationOpenSettingsURLString) ?: return false
+    val openAction = {
+        UIApplication.sharedApplication.openURL(
+            nsUrl,
+            options = emptyMap<Any?, Any?>(),
+            completionHandler = null,
+        )
+    }
+    if (NSThread.isMainThread) {
+        openAction()
+    } else {
+        dispatch_async(dispatch_get_main_queue(), openAction)
+    }
+    return true
+}
