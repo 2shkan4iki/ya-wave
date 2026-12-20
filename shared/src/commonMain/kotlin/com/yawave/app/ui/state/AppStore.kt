@@ -4147,6 +4147,7 @@ class AppStore(
         gen: Long,
     ) {
         val player = audioPlayer ?: return
+        if (syncRoomController.isActiveGuest) return
         val st = _state.value
         val shouldPlay = st.player.isPlaying
         val isHost = syncRoomController.isActiveHost
@@ -4573,7 +4574,9 @@ class AppStore(
         syncGuestObserverJob = scope.launch {
             val guestTrackColorCache = LinkedHashMap<String, RgbColor>()
             syncRoomController.state.collect { syncState ->
-                val isGuest = syncState.isActive && syncState.role == SyncRole.GUEST
+                val isGuest = syncState.isActive &&
+                    syncState.role == SyncRole.GUEST &&
+                    syncState.transportKind != null
                 if (isGuest) {
                     if (!isProjectingGuestQueue) {
                         streamLoadJob?.cancel()

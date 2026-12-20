@@ -230,6 +230,7 @@ class SyncRoomController(
         val hostServer: LocalSyncHostServer?,
         val trackResolver: OfflineSyncTrackResolver?,
         val roomId: String?,
+        val guestAudioAlreadyStopped: Boolean = false,
     ) {
         val hasResources: Boolean
             get() = engine != null || hostServer != null || trackResolver != null || roomId != null
@@ -245,6 +246,7 @@ class SyncRoomController(
     private var allDevicesOnlineJob: Job? = null
     private var compatibilityJob: Job? = null
     private var guestActionResponsesJob: Job? = null
+    @Volatile
     private var roomActionJob: Job? = null
     private var hostPlaybackJob: Job? = null
     private var hostPreloadJob: Job? = null
@@ -291,7 +293,11 @@ class SyncRoomController(
             proximityScanner.stop()
             stopNearbyDiscovery()
             clearPendingHostRequests()
-            if (_state.value.isActive || _state.value.pendingManualWifi != null || activeEngine != null) {
+            if (_state.value.isActive ||
+                _state.value.pendingManualWifi != null ||
+                activeEngine != null ||
+                roomActionJob?.isActive == true
+            ) {
                 leaveRoom()
             }
         } else {
@@ -373,7 +379,7 @@ class SyncRoomController(
                             teardownDetachedResourcesLocked(prior, stopDiscovery = true)
                         }
                     }
-                    if (sessionGeneration.load() != myGen || released) return@withLock
+                    if (sessionGeneration.load() != myGen || released || !featureEnabled) return@withLock
 
                     val createdRoomId = generateRoomId()
                     roomId = createdRoomId
@@ -404,7 +410,7 @@ class SyncRoomController(
                         hostDisplayName = hostDisplayNameProvider(),
                         localCapabilities = localCapabilities,
                     )
-                    if (sessionGeneration.load() != myGen || released) return@withLock
+                    if (sessionGeneration.load() != myGen || released || !featureEnabled) return@withLock
 
                     val session = sessionResult.getOrElse { err ->
                         if (err is CancellationException) throw err
@@ -433,7 +439,7 @@ class SyncRoomController(
                         withContext(ioDispatcher + NonCancellable) {
                             runCatching { createdHostServer.stop() }
                         }
-                        if (sessionGeneration.load() != myGen || released) return@withLock
+                        if (sessionGeneration.load() != myGen || released || !featureEnabled) return@withLock
                         BleRoomTransport(
                             role = BleRole.HOST,
                             serviceUuid = session.invite.bleServiceUuid ?: SYNC_BLE_SERVICE_UUID,
@@ -474,11 +480,11 @@ class SyncRoomController(
 
                     try {
                         createdEngine.start(SyncRole.HOST)
-                        if (sessionGeneration.load() != myGen || released) return@withLock
+                        if (sessionGeneration.load() != myGen || released || !featureEnabled) return@withLock
                         createdEngine.hostUpdateGuestPermissions(hostGuestPermissions)
-                        if (sessionGeneration.load() != myGen || released) return@withLock
+                        if (sessionGeneration.load() != myGen || released || !featureEnabled) return@withLock
                         createdEngine.hostUpdateDjSettings(hostDjSettings)
-                        if (sessionGeneration.load() != myGen || released) return@withLock
+                        if (sessionGeneration.load() != myGen || released || !featureEnabled) return@withLock
 
                         val endpointLabel = session.endpoint?.let { "${it.hostIp}:${it.port}" }
                         val mdnsWarning = if (
@@ -516,7 +522,7 @@ class SyncRoomController(
                         syncHostBlePreviewIfNeeded(_state.value)
                         handled = true
                     } catch (err: Throwable) {
-                        if (err is CancellationException || sessionGeneration.load() != myGen || released) {
+                        if (err is CancellationException || sessionGeneration.load() != myGen || released || !featureEnabled) {
                             throw err
                         }
                         handled = true
@@ -547,7 +553,7 @@ class SyncRoomController(
                         maybeStartProximityScanner()
                     }
                 } finally {
-                    if (!handled && (sessionGeneration.load() != myGen || released)) {
+                    if (!handled && (sessionGeneration.load() != myGen || released || !featureEnabled)) {
                         withContext(ioDispatcher + NonCancellable) {
                             if (activeEngine === engine || activeHostServer === hostServer || activeTrackResolver === resolver) {
                                 cancelSessionJobsAndBookkeeping()
@@ -1308,7 +1314,7 @@ class SyncRoomController(
                             teardownDetachedResourcesLocked(prior, stopDiscovery = true)
                         }
                     }
-                    if (sessionGeneration.load() != myGen || released) return@withLock
+                    if (sessionGeneration.load() != myGen || released || !featureEnabled) return@withLock
 
                     _state.update {
                         it.copy(
@@ -1322,7 +1328,7 @@ class SyncRoomController(
                     }
 
                     val outcome = outcomeProvider()
-                    if (sessionGeneration.load() != myGen || released) {
+                    if (sessionGeneration.load() != myGen || released || !featureEnabled) {
                         if (outcome is GuestJoinOutcome.Connected) {
                             transportToStop = outcome.transport
                         }
@@ -1367,7 +1373,7 @@ class SyncRoomController(
 
                             try {
                                 createdEngine.start(SyncRole.GUEST)
-                                if (sessionGeneration.load() != myGen || released) return@withLock
+                                if (sessionGeneration.load() != myGen || released || !featureEnabled) return@withLock
                                 val postStartCompat = createdEngine.compatibility.value
                                 if (!postStartCompat.isCompatible) {
                                     handled = true
@@ -1392,10 +1398,12 @@ class SyncRoomController(
                                 }
                                 handled = true
                             } catch (err: Throwable) {
-                                if (err is CancellationException || sessionGeneration.load() != myGen || released) {
+                                if (err is CancellationException || sessionGeneration.load() != myGen || released || !featureEnabled) {
                                     throw err
                                 }
                                 handled = true
+                                createdEngine.cancelActiveOperations()
+                                player.stop()
                                 withContext(ioDispatcher + NonCancellable) {
                                     cancelSessionJobsAndBookkeeping()
                                     clearActiveSessionRefsIfMatching(createdEngine, null, createdResolver, resolvedRoomId)
@@ -1406,6 +1414,7 @@ class SyncRoomController(
                                             hostServer = null,
                                             trackResolver = createdResolver,
                                             roomId = resolvedRoomId,
+                                            guestAudioAlreadyStopped = true,
                                         ),
                                         stopDiscovery = true,
                                     )
@@ -1461,13 +1470,18 @@ class SyncRoomController(
                         }
                     }
                 } finally {
-                    if (!handled && (sessionGeneration.load() != myGen || released)) {
+                    if (!handled && (sessionGeneration.load() != myGen || released || !featureEnabled)) {
                         withContext(ioDispatcher + NonCancellable) {
-                            if (activeEngine === engine || activeTrackResolver === resolver) {
+                            val wasStillActiveEngine = activeEngine === engine
+                            if (wasStillActiveEngine || activeTrackResolver === resolver) {
                                 cancelSessionJobsAndBookkeeping()
                                 clearActiveSessionRefsIfMatching(engine, null, resolver, roomId)
                             }
                             if (engine != null) {
+                                engine.cancelActiveOperations()
+                                if (wasStillActiveEngine) {
+                                    player.stop()
+                                }
                                 teardownDetachedResourcesLocked(
                                     DetachedSyncSession(
                                         generation = myGen,
@@ -1475,6 +1489,7 @@ class SyncRoomController(
                                         hostServer = null,
                                         trackResolver = resolver,
                                         roomId = roomId,
+                                        guestAudioAlreadyStopped = true,
                                     ),
                                     stopDiscovery = true,
                                 )
@@ -1500,7 +1515,7 @@ class SyncRoomController(
                 if (rs.role == SyncRole.GUEST &&
                     rs.compatibility.isCompatible &&
                     ts is TransportConnectionState.Failed &&
-                    !ts.recoverable &&
+                    ts.hostClosedRoom &&
                     activeEngine === engine
                 ) {
                     controllerScope.launch {
@@ -1862,6 +1877,7 @@ class SyncRoomController(
             hostServer = hostServer,
             trackResolver = resolver,
             roomId = roomId,
+            guestAudioAlreadyStopped = wasGuest,
         )
     }
 
@@ -2045,6 +2061,7 @@ class SyncRoomController(
             hostServer = hostServer,
             trackResolver = resolver,
             roomId = roomId,
+            guestAudioAlreadyStopped = true,
         )
         withContext(ioDispatcher + NonCancellable) {
             teardownDetachedResourcesLocked(detached, stopDiscovery = true)
@@ -2062,6 +2079,7 @@ class SyncRoomController(
             if (released) return
             val engine = activeEngine ?: return
             if (engine !== expectedEngine) return
+            if (!engine.compatibility.value.isCompatible) return
 
             val gen = sessionGeneration.incrementAndFetch()
             roomActionJob?.cancel()
@@ -2093,6 +2111,7 @@ class SyncRoomController(
                 hostServer = hostServer,
                 trackResolver = resolver,
                 roomId = roomId,
+                guestAudioAlreadyStopped = true,
             )
             withContext(ioDispatcher + NonCancellable) {
                 teardownDetachedResourcesLocked(detached, stopDiscovery = true)
@@ -2108,7 +2127,7 @@ class SyncRoomController(
         stopDiscovery: Boolean,
     ) {
         detached.engine?.let { engine ->
-            runCatching { engine.stop() }
+            runCatching { engine.stop(stopGuestAudio = !detached.guestAudioAlreadyStopped) }
             runCatching { engine.release() }
         }
         detached.trackResolver?.let { resolver ->

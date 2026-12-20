@@ -19,7 +19,11 @@ sealed interface TransportConnectionState {
         val connectedPeerIds: Set<String> = emptySet(),
     ) : TransportConnectionState
     data class Reconnecting(val attempt: Int, val reason: String) : TransportConnectionState
-    data class Failed(val message: String, val recoverable: Boolean) : TransportConnectionState
+    data class Failed(
+        val message: String,
+        val recoverable: Boolean,
+        val hostClosedRoom: Boolean = false,
+    ) : TransportConnectionState
 }
 
 data class IncomingSyncEnvelope(

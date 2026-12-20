@@ -140,22 +140,38 @@ class RoomSyncEngine(
     private var lastLoadTrackMessage: SyncMessage.LoadTrack? = null
     private val peerSyncedTrackCommandId = HashMap<String, String>()
     private val catchupCommandIds = HashMap<String, String>()
+    @Volatile
     private var incomingJob: Job? = null
+    @Volatile
     private var connectionStateJob: Job? = null
+    @Volatile
     private var clockSyncJob: Job? = null
+    @Volatile
     private var heartbeatJob: Job? = null
+    @Volatile
     private var scheduledPlayJob: Job? = null
+    @Volatile
     private var guestLoadJob: Job? = null
+    @Volatile
     private var guestPreloadJob: Job? = null
+    @Volatile
     private var guestSeekJob: Job? = null
+    @Volatile
     private var guestPauseJob: Job? = null
+    @Volatile
     private var localTransitionClearJob: Job? = null
+    @Volatile
     private var transitionJob: Job? = null
+    @Volatile
+    private var operationsCancelled: Boolean = false
+    @Volatile
+    private var guestAudioStopped: Boolean = false
     private var guestTransitionEventCounter: Long = 0L
 
     private var activeLoadCommandId: String? = null
     private var activeLoadTrackId: String? = null
     private var activeLoadExpectedPeers: Int = 0
+    @Volatile
     private var activeLoadReadyDeferred: CompletableDeferred<Unit>? = null
     private var pendingStartPositionMs: Long? = null
 
@@ -170,6 +186,8 @@ class RoomSyncEngine(
 
     suspend fun start(role: SyncRole) {
         stopInternal(stopTransport = false)
+        operationsCancelled = false
+        guestAudioStopped = false
         driftController.reset()
         _queueState.value = RoomQueueState()
         _guestPermissions.value = GuestPlaybackPermissions()
@@ -411,7 +429,10 @@ class RoomSyncEngine(
                         cancelGuestPlaybackJobs()
                         driftController.reset()
                         clearPreloadAndTransitionState()
-                        audioPlayer.stop()
+                        if (!guestAudioStopped) {
+                            guestAudioStopped = true
+                            audioPlayer.stop()
+                        }
                     }
                     syncMapMutex.withLock {
                         peerSyncedTrackCommandId.clear()
@@ -470,8 +491,8 @@ class RoomSyncEngine(
         }
     }
 
-    suspend fun stop() {
-        stopInternal(stopTransport = true)
+    suspend fun stop(stopGuestAudio: Boolean = true) {
+        stopInternal(stopTransport = true, stopGuestAudio = stopGuestAudio)
     }
 
     /**
@@ -479,6 +500,7 @@ class RoomSyncEngine(
      * can race with an immediate leave/teardown audio stop.
      */
     fun cancelActiveOperations() {
+        operationsCancelled = true
         cancelGuestPlaybackJobs()
         heartbeatJob?.cancel()
         heartbeatJob = null
@@ -1116,12 +1138,20 @@ class RoomSyncEngine(
         }
     }
 
-    private suspend fun stopInternal(stopTransport: Boolean) {
+    private suspend fun stopInternal(
+        stopTransport: Boolean,
+        stopGuestAudio: Boolean = true,
+    ) {
         val wasGuest = _state.value.role == SyncRole.GUEST
         val wasTransitionActive = _state.value.isTransitionActive
         cancelActiveOperations()
         if (stopTransport && wasGuest) {
-            audioPlayer.stop()
+            if (stopGuestAudio && !guestAudioStopped) {
+                guestAudioStopped = true
+                audioPlayer.stop()
+            } else {
+                guestAudioStopped = true
+            }
         } else if (wasTransitionActive) {
             audioPlayer.cancelSyncTransition(keepIncoming = false)
         }
@@ -1669,6 +1699,7 @@ class RoomSyncEngine(
     }
 
     private suspend fun handleGuestIncoming(envelope: IncomingSyncEnvelope) {
+        if (operationsCancelled) return
         when (val msg = envelope.message) {
             is SyncMessage.Pong -> {
                 handleGuestPong(msg)
@@ -1927,7 +1958,7 @@ class RoomSyncEngine(
         clearPreloadAndTransitionState()
         driftController.reset()
         if (audioPlayer.supportsPlaybackRateControl) {
-            audioPlayer.setPlaybackRate(1.0f, preservePitch = true)
+            audioPlayer.setPlaybackRate(1.0f, preservePitch = DRIFT_PRESERVE_PITCH)
         }
         val prevTrackId = _state.value.currentTrack?.trackId
         val wasPlayingOtherTrack = (_state.value.phase == SyncSessionPhase.PLAYING ||
@@ -2009,6 +2040,7 @@ class RoomSyncEngine(
                 }.coerceAtLeast(0.5f)
                 val elapsedResolveMs = (clock.nowMs() - resolveStartMs).coerceAtLeast(0L)
                 val seekToSec = ((msg.startPositionMs + elapsedResolveMs) / 1000f).coerceAtLeast(0f)
+                if (operationsCancelled) return
                 audioPlayer.crossfadeTo(
                     url = resolved.localUrlOrPath,
                     userAgent = resolved.userAgent,
@@ -2053,7 +2085,7 @@ class RoomSyncEngine(
                         }
                     }
                 }
-                transport.send(
+                sendGuestMessageSafely(
                     SyncMessage.Ready(
                         protocolVersion = localCapabilities.roomVersion,
                         seq = nextSeq(),
@@ -2068,6 +2100,7 @@ class RoomSyncEngine(
             }
         }
 
+        if (operationsCancelled) return
         audioPlayer.load(
             url = resolved.localUrlOrPath,
             userAgent = resolved.userAgent,
@@ -2093,13 +2126,15 @@ class RoomSyncEngine(
         } else {
             msg.startPositionMs
         }
+        if (operationsCancelled) return
         if (targetPosMs > 0L) {
             audioPlayer.seekTo(targetPosMs / 1000f)
         }
         if (msg.autoPlayOnReady) {
+            if (operationsCancelled) return
             driftController.reset()
             if (audioPlayer.supportsPlaybackRateControl) {
-                audioPlayer.setPlaybackRate(1.0f, preservePitch = true)
+                audioPlayer.setPlaybackRate(1.0f, preservePitch = DRIFT_PRESERVE_PITCH)
             }
             driftGraceUntilMonoMs = clock.nowMs() + CONTROL_SETTLE_GRACE_MS
             audioPlayer.play()
@@ -2112,10 +2147,11 @@ class RoomSyncEngine(
             }
         }
 
+        if (operationsCancelled) return
         _state.update {
             it.copy(phase = if (msg.autoPlayOnReady) SyncSessionPhase.PLAYING else SyncSessionPhase.READY)
         }
-        transport.send(
+        sendGuestMessageSafely(
             SyncMessage.Ready(
                 protocolVersion = localCapabilities.roomVersion,
                 seq = nextSeq(),
@@ -2129,12 +2165,13 @@ class RoomSyncEngine(
     }
 
     private suspend fun handleGuestScheduledPlay(msg: SyncMessage.ScheduledPlay) {
+        if (operationsCancelled) return
         val currentTrack = _state.value.currentTrack ?: return
         if (msg.trackId != currentTrack.trackId) return
 
         driftController.reset()
         if (audioPlayer.supportsPlaybackRateControl) {
-            audioPlayer.setPlaybackRate(1.0f, preservePitch = true)
+            audioPlayer.setPlaybackRate(1.0f, preservePitch = DRIFT_PRESERVE_PITCH)
         }
 
         if (!clockSynchronizer.snapshot.value.isSynced) {
@@ -2168,6 +2205,7 @@ class RoomSyncEngine(
             }
         }
 
+        if (operationsCancelled) return
         driftGraceUntilMonoMs = clock.nowMs() + CONTROL_SETTLE_GRACE_MS
         audioPlayer.play()
         _state.update {
@@ -2181,6 +2219,7 @@ class RoomSyncEngine(
     }
 
     private fun handleGuestPause(msg: SyncMessage.Pause) {
+        if (operationsCancelled) return
         val currentTrack = _state.value.currentTrack ?: return
         if (msg.trackId != currentTrack.trackId) return
 
@@ -2189,7 +2228,7 @@ class RoomSyncEngine(
         localTransitionUntilMonoMs = 0L
         audioPlayer.pause()
         if (audioPlayer.supportsPlaybackRateControl && driftController.activeRate != 1.0f) {
-            audioPlayer.setPlaybackRate(1.0f, preservePitch = true)
+            audioPlayer.setPlaybackRate(1.0f, preservePitch = DRIFT_PRESERVE_PITCH)
         }
         driftController.reset()
         if (abs(audioPlayer.exactPositionMs() - msg.positionMs) > PAUSE_ALIGN_THRESHOLD_MS) {
@@ -2208,6 +2247,7 @@ class RoomSyncEngine(
     }
 
     private suspend fun handleGuestSeek(msg: SyncMessage.Seek) {
+        if (operationsCancelled) return
         val currentTrack = _state.value.currentTrack ?: return
         if (msg.trackId != currentTrack.trackId) return
 
@@ -2216,7 +2256,7 @@ class RoomSyncEngine(
         localTransitionUntilMonoMs = 0L
         driftController.reset()
         if (audioPlayer.supportsPlaybackRateControl) {
-            audioPlayer.setPlaybackRate(1.0f, preservePitch = true)
+            audioPlayer.setPlaybackRate(1.0f, preservePitch = DRIFT_PRESERVE_PITCH)
         }
         _state.update { it.copy(isTransitionActive = false, activeTransitionEvent = null) }
         val clampedTargetMs = msg.targetPositionMs.coerceAtLeast(0L)
@@ -2239,6 +2279,7 @@ class RoomSyncEngine(
                 }
                 audioPlayer.seekTo(compensatedMs / 1000f)
             }
+            if (operationsCancelled) return
             driftGraceUntilMonoMs = clock.nowMs() + CONTROL_SETTLE_GRACE_MS
             audioPlayer.play()
             _state.update {
@@ -2252,6 +2293,7 @@ class RoomSyncEngine(
                 )
             }
         } else {
+            if (operationsCancelled) return
             audioPlayer.pause()
             audioPlayer.seekTo(clampedTargetMs / 1000f)
             _state.update {
@@ -2268,6 +2310,7 @@ class RoomSyncEngine(
     }
 
     private fun handleGuestHeartbeat(envelope: IncomingSyncEnvelope, msg: SyncMessage.Heartbeat) {
+        if (operationsCancelled) return
         val currentTrack = _state.value.currentTrack ?: return
         if (msg.trackId != currentTrack.trackId) return
         if (msg.seq <= lastControlSeq || msg.hostMonoMs < lastControlHostMonoMs) return
@@ -2287,7 +2330,7 @@ class RoomSyncEngine(
                 scheduledPlayJob = null
                 audioPlayer.pause()
                 if (audioPlayer.supportsPlaybackRateControl && driftController.activeRate != 1.0f) {
-                    audioPlayer.setPlaybackRate(1.0f, preservePitch = true)
+                    audioPlayer.setPlaybackRate(1.0f, preservePitch = DRIFT_PRESERVE_PITCH)
                 }
                 driftController.reset()
                 if (abs(audioPlayer.exactPositionMs() - msg.positionMs) > PAUSE_ALIGN_THRESHOLD_MS) {
@@ -2337,11 +2380,11 @@ class RoomSyncEngine(
         when (action) {
             DriftCorrectionAction.None -> Unit
             is DriftCorrectionAction.AdjustRate -> {
-                audioPlayer.setPlaybackRate(action.rate, preservePitch = true)
+                audioPlayer.setPlaybackRate(action.rate, preservePitch = DRIFT_PRESERVE_PITCH)
             }
             is DriftCorrectionAction.HardSeek -> {
                 if (audioPlayer.supportsPlaybackRateControl && previousRate != 1.0f) {
-                    audioPlayer.setPlaybackRate(1.0f, preservePitch = true)
+                    audioPlayer.setPlaybackRate(1.0f, preservePitch = DRIFT_PRESERVE_PITCH)
                 }
                 audioPlayer.seekTo(action.targetPositionMs / 1000f)
                 driftGraceUntilMonoMs = clock.nowMs() + HARD_SEEK_SETTLE_GRACE_MS
@@ -2359,12 +2402,14 @@ class RoomSyncEngine(
     }
 
     private suspend fun handleGuestPreloadNextTrack(msg: SyncMessage.PreloadNextTrack) {
+        if (operationsCancelled) return
         val resolved = try {
             trackResolver.resolveTrack(msg.nextTrack, SyncRole.GUEST)
         } catch (err: Throwable) {
             if (err is CancellationException) throw err
             return
         }
+        if (operationsCancelled) return
         val expectFlac = if (resolved.source == TrackReadySource.DOWNLOADED_FROM_HOST) {
             resolved.expectFlac || msg.nextTrack.audioExtension.equals("flac", ignoreCase = true)
         } else {
@@ -2382,7 +2427,7 @@ class RoomSyncEngine(
                 expectFlac = expectFlac,
             )
         }
-        transport.send(
+        sendGuestMessageSafely(
             SyncMessage.NextTrackReady(
                 protocolVersion = localCapabilities.roomVersion,
                 seq = nextSeq(),
@@ -2392,6 +2437,17 @@ class RoomSyncEngine(
                 source = sanitizeReadySourceForWire(resolved.source),
             ),
         )
+    }
+
+    private suspend fun sendGuestMessageSafely(message: SyncMessage) {
+        if (operationsCancelled) return
+        try {
+            transport.send(message)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Transport closed/disconnected concurrently while leaving or shutting down room.
+        }
     }
 
     private fun handleGuestScheduleTransition(msg: SyncMessage.ScheduleTransition) {
@@ -2453,6 +2509,7 @@ class RoomSyncEngine(
             )
             _state.update { it.copy(activeTransitionEvent = transitionEvent) }
 
+            if (operationsCancelled) return
             if (!audioPlayer.supportsSyncDualDeck) {
                 val fallbackUrl = preloadedNextTrackUrl
                 if (fallbackUrl != null) {
@@ -2470,7 +2527,7 @@ class RoomSyncEngine(
             } else {
                 audioPlayer.startSyncDeckB()
                 val safeDurationMs = params.durationMs.coerceAtLeast(1L)
-                while (currentCoroutineContext().isActive) {
+                while (currentCoroutineContext().isActive && !operationsCancelled) {
                     val nowHostMonoMs = clockSynchronizer.localToHostMs(
                         clock.nowMs() + _state.value.bluetoothLatencyOffsetMs,
                     )
@@ -2487,6 +2544,7 @@ class RoomSyncEngine(
                     if (t >= 1.0f) break
                     delay(TRANSITION_FRAME_INTERVAL_MS)
                 }
+                if (operationsCancelled) return
                 audioPlayer.completeSyncTransition()
                 completed = true
             }
@@ -2734,5 +2792,9 @@ class RoomSyncEngine(
         private const val PAUSE_ALIGN_THRESHOLD_MS: Long = 40L
         private const val HARD_SEEK_SETTLE_GRACE_MS: Long = 1_200L
         private const val CONTROL_SETTLE_GRACE_MS: Long = 1_500L
+        // Micro-rate sync drift (<= ±2%) uses pure varispeed resampling rather than speech-oriented
+        // WSOLA pitch preservation (Android Sonic, iOS TimeDomain, mpv scaletempo2) to avoid
+        // audible buzzing/crackling and live filter-graph reinitialization glitches on music.
+        private const val DRIFT_PRESERVE_PITCH: Boolean = false
     }
 }

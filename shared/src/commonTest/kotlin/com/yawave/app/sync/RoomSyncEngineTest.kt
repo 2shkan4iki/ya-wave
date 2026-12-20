@@ -452,6 +452,10 @@ class RoomSyncEngineTest {
         val rateAction = assertIs<DriftCorrectionAction.AdjustRate>(guestEngine.state.value.lastCorrectionAction)
         assertTrue(rateAction.rate > 1.0f)
         assertTrue(guestPlayer.rateChanges.last() > 1.0f)
+        assertTrue(
+            guestPlayer.preservePitchChanges.isNotEmpty() && guestPlayer.preservePitchChanges.all { !it },
+            "Sync drift rate adjustments must use varispeed resampling (preservePitch = false) to avoid WSOLA buzzing",
+        )
 
         // Inject large -300ms drift -> HardSeek after 2 consecutive samples
         guestPlayer.injectDriftMs(-300L)

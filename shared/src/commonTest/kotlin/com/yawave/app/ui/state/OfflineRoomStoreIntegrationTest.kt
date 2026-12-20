@@ -1921,12 +1921,20 @@ class OfflineRoomStoreIntegrationTest {
                     guestStore.state.value.player.isPlaying
             }
 
-            // 1. Guest clicks "Leave room" -> guest audio player stops synchronously
+            // 1. Guest clicks "Leave room" -> guest audio player stops synchronously, and async teardown does not double-stop new local playback
             val stopsBeforeLeave = guestPlayer.stopCalls
             guestStore.syncRoomController.leaveRoom()
             assertEquals(PlaybackStatus.Idle, guestPlayer.state.value.status)
-            assertTrue(guestPlayer.stopCalls > stopsBeforeLeave)
+            assertEquals(stopsBeforeLeave + 1, guestPlayer.stopCalls)
             awaitUntil { !guestStore.state.value.isSyncRoomGuest && !guestStore.state.value.player.isPlaying }
+            // Immediately starting local playback must stay Playing even after async teardown completes
+            guestStore.playQueue(listOf(sampleTrack("99", "Local Track")), startIndex = 0)
+            awaitUntil {
+                guestPlayer.state.value.status == PlaybackStatus.Playing &&
+                    guestStore.state.value.player.currentTrack?.id == "99"
+            }
+            withContext(Dispatchers.Default) { delay(100L) }
+            assertEquals(PlaybackStatus.Playing, guestPlayer.state.value.status)
 
             // 2. Rejoin guest, then disable rooms feature -> guest audio player stops synchronously
             guestStore.syncRoomController.joinByInviteUri(inviteUri)
@@ -1937,7 +1945,7 @@ class OfflineRoomStoreIntegrationTest {
             val stopsBeforeDisable = guestPlayer.stopCalls
             guestStore.setOfflineRoomEnabled(false)
             assertEquals(PlaybackStatus.Idle, guestPlayer.state.value.status)
-            assertTrue(guestPlayer.stopCalls > stopsBeforeDisable)
+            assertEquals(stopsBeforeDisable + 1, guestPlayer.stopCalls)
             assertFalse(guestStore.syncRoomController.state.value.isActive)
             awaitUntil { !guestStore.state.value.isSyncRoomGuest && !guestStore.state.value.player.isPlaying }
 

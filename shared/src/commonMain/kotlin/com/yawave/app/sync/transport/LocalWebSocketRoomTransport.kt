@@ -15,6 +15,7 @@ import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -64,7 +65,9 @@ class LocalWebSocketRoomTransport(
     private var ownedClient: HttpClient? = null
     private var connectionJob: Job? = null
     private var activeSession: DefaultClientWebSocketSession? = null
+    @Volatile
     private var stopping = false
+    @Volatile
     private var permanentlyClosed = false
 
     override suspend fun start() {
@@ -254,6 +257,7 @@ class LocalWebSocketRoomTransport(
                 _connectionState.value = TransportConnectionState.Failed(
                     message = dropReason,
                     recoverable = false,
+                    hostClosedRoom = true,
                 )
                 if (!initialReady.isCompleted) {
                     initialReady.completeExceptionally(failure)

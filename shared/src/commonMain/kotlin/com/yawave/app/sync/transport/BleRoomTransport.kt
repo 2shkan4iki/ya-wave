@@ -196,8 +196,9 @@ class BleRoomTransport(
                             )
                         } else if (guestSawConnectedPeer) {
                             _connectionState.value = TransportConnectionState.Failed(
-                                message = "BLE host disconnected",
-                                recoverable = true,
+                                message = "Хост закрыл комнату",
+                                recoverable = false,
+                                hostClosedRoom = true,
                             )
                         }
                     }
