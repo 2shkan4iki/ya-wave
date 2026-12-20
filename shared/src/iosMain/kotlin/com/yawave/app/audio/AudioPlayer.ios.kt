@@ -77,7 +77,7 @@ import platform.AVFAudio.AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
 import platform.AVFAudio.outputLatency
 import platform.AVFAudio.setActive
 import platform.AVFoundation.AVAssetTrack
-import platform.AVFoundation.AVAudioTimePitchAlgorithmTimeDomain
+import platform.AVFoundation.AVAudioTimePitchAlgorithmSpectral
 import platform.AVFoundation.AVAudioTimePitchAlgorithmVarispeed
 import platform.AVFoundation.AVMediaTypeAudio
 import platform.AVFoundation.AVMutableAudioMix
@@ -198,13 +198,13 @@ internal class IosAudioPlayer : AudioPlayer {
     private var incomingTrimLatched: Boolean = false
     private var pendingCueInSec: Float = 0f
     private var lastIncomingRate: Float = 1f
-    private var lastIncomingPreservePitch: Boolean = true
+    private var lastIncomingPreservePitch: Boolean = false
     private var lastIncomingRateUpdateMark: TimeMark? = null
     private var lastOutgoingRate: Float = 1f
-    private var lastOutgoingPreservePitch: Boolean = true
+    private var lastOutgoingPreservePitch: Boolean = false
     private var lastOutgoingRateUpdateMark: TimeMark? = null
     private var syncPlaybackRate: Float = 1f
-    private var syncPreservePitch: Boolean = true
+    private var syncPreservePitch: Boolean = false
     private var incomingGain = 1f
     private var outgoingGain = 1f
     private var endObserver: NSObjectProtocol? = null
@@ -300,9 +300,9 @@ internal class IosAudioPlayer : AudioPlayer {
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
         pendingCueInSec = 0f
         syncPlaybackRate = 1f
-        syncPreservePitch = true
+        syncPreservePitch = false
         lastIncomingRate = 1f
-        lastIncomingPreservePitch = true
+        lastIncomingPreservePitch = false
         lastIncomingRateUpdateMark = null
         beginLoad(url, userAgent, autoPlay, expectFlac, preserveOutgoing = false)
     }
@@ -391,10 +391,10 @@ internal class IosAudioPlayer : AudioPlayer {
         }
         pendingCueInSec = if (seekToSec.isFinite() && seekToSec > 0f) seekToSec else 0f
         lastIncomingRate = 1f
-        lastIncomingPreservePitch = true
+        lastIncomingPreservePitch = false
         lastIncomingRateUpdateMark = null
         lastOutgoingRate = 1f
-        lastOutgoingPreservePitch = true
+        lastOutgoingPreservePitch = false
         lastOutgoingRateUpdateMark = null
         DjTelemetryBus.resetTrack()
         outgoingPlayer = current
@@ -586,7 +586,7 @@ internal class IosAudioPlayer : AudioPlayer {
             AVPlayerItem.playerItemWithURL(nsUrl)
         }
         item.preferredForwardBufferDuration = forwardBufferDurationSec
-        item.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
+        item.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmVarispeed
         return item
     }
 
@@ -965,16 +965,19 @@ internal class IosAudioPlayer : AudioPlayer {
         val prevPreserve = if (isIncoming) lastIncomingPreservePitch else lastOutgoingPreservePitch
         val rateDiffersFromCached = abs(targetRate - prevRate) >= minDelta
         val rateDiffersFromPlayer = avPlayer.rate > 0f && abs(targetRate - avPlayer.rate) >= minDelta
-        if (!forcePitchAlgorithm && !rateDiffersFromCached && !rateDiffersFromPlayer && preservePitch == prevPreserve) return
+        val effectiveUnity = abs(targetRate - 1f) < 0.0005f && abs(prevRate - 1f) < 0.0005f
+        if (!forcePitchAlgorithm && !rateDiffersFromCached && !rateDiffersFromPlayer && (effectiveUnity || preservePitch == prevPreserve)) {
+            return
+        }
 
         val pitchChanged = preservePitch != prevPreserve
         val item = avPlayer.currentItem
-        if (item != null && (pitchChanged || forcePitchAlgorithm)) {
-            val targetAlg = if (preservePitch) {
-                AVAudioTimePitchAlgorithmTimeDomain
-            } else {
-                AVAudioTimePitchAlgorithmVarispeed
-            }
+        val targetAlg = if (preservePitch) {
+            AVAudioTimePitchAlgorithmSpectral
+        } else {
+            AVAudioTimePitchAlgorithmVarispeed
+        }
+        if (item != null && (forcePitchAlgorithm || (!effectiveUnity && (pitchChanged || item.audioTimePitchAlgorithm != targetAlg)))) {
             if (item.audioTimePitchAlgorithm != targetAlg) {
                 item.audioTimePitchAlgorithm = targetAlg
             }
@@ -1017,7 +1020,7 @@ internal class IosAudioPlayer : AudioPlayer {
             playbackStartedGen = gen
             if (outgoingPlayer != null && fadeDjMode) {
                 applyCrossfadeProgress(currentCrossfadeProgress())
-            } else if (outgoingPlayer == null && (abs(syncPlaybackRate - 1f) >= 0.001f || !syncPreservePitch)) {
+            } else if (outgoingPlayer == null && abs(syncPlaybackRate - 1f) >= 0.001f) {
                 applyPlayerRateAndPitch(
                     avPlayer = avPlayer,
                     rate = syncPlaybackRate,
@@ -1101,15 +1104,16 @@ internal class IosAudioPlayer : AudioPlayer {
         incomingGain = 1f
         outgoingGain = 1f
         lastIncomingRate = 1f
-        lastIncomingPreservePitch = true
+        lastIncomingPreservePitch = false
         lastIncomingRateUpdateMark = null
         lastOutgoingRate = 1f
-        lastOutgoingPreservePitch = true
+        lastOutgoingPreservePitch = false
         lastOutgoingRateUpdateMark = null
         fadeIncomingBpm = null
         player?.let { current ->
-            val targetAlg = if (syncPreservePitch) {
-                AVAudioTimePitchAlgorithmTimeDomain
+            val hasCustomSyncRate = abs(syncPlaybackRate - 1f) >= 0.001f
+            val targetAlg = if (hasCustomSyncRate && syncPreservePitch) {
+                AVAudioTimePitchAlgorithmSpectral
             } else {
                 AVAudioTimePitchAlgorithmVarispeed
             }
@@ -1118,7 +1122,7 @@ internal class IosAudioPlayer : AudioPlayer {
                     curItem.audioTimePitchAlgorithm = targetAlg
                 }
             }
-            if (abs(syncPlaybackRate - 1f) >= 0.001f || !syncPreservePitch) {
+            if (hasCustomSyncRate) {
                 if (current.rate > 0f && abs(current.rate - syncPlaybackRate) >= 0.001f) {
                     current.rate = syncPlaybackRate
                 }
@@ -1173,7 +1177,7 @@ internal class IosAudioPlayer : AudioPlayer {
             if (itemReady) {
                 startReadyPlayer(avPlayer, item, loadGeneration)
                 if (playbackStartedGen == loadGeneration && outgoingPlayer == null &&
-                    (abs(syncPlaybackRate - 1f) >= 0.001f || !syncPreservePitch)
+                    abs(syncPlaybackRate - 1f) >= 0.001f
                 ) {
                     applyPlayerRateAndPitch(
                         avPlayer = avPlayer,
@@ -1230,40 +1234,42 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun stop() {
-        pendingCueInSec = 0f
-        syncPlaybackRate = 1f
-        syncPreservePitch = true
-        finishCrossfade()
-        releaseSyncDeckBOnly()
-        syncTransitionActive = false
-        clearPreload()
-        loadGeneration++
-        playbackStartedGen = -1L
-        pendingSeekGen = -1L
-        pendingSeekSeqGen.incrementAndFetch()
-        pendingSeek = null
-        cueInAppliedGen = -1L
-        tapDisabledForGen = -1L
-        tapFreeRetryAttemptedForGen = -1L
-        stalledPlayRetryGen = -1L
-        lastProbeSucceededForGen = -1L
-        prepareJob?.cancel()
-        prepareJob = null
-        wasPlayingBeforeInterruption = false
-        desiredPlaying = false
-        OfflineDownloadBridge.isMusicPlaying = false
-        clearItemObservers()
-        activeTapState?.isActive = false
-        activeTapState = null
-        BassMeterBus.reset()
-        player?.pause()
-        player?.currentItem?.let(::evictPlayerItem)
-        player?.replaceCurrentItemWithPlayerItem(null)
-        deleteTempFile(lastTempFilePath)
-        lastTempFilePath = null
-        deleteTempFile(outgoingTempFilePath)
-        outgoingTempFilePath = null
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = loadGeneration)
+        runOnMain {
+            pendingCueInSec = 0f
+            syncPlaybackRate = 1f
+            syncPreservePitch = false
+            finishCrossfade()
+            releaseSyncDeckBOnly()
+            syncTransitionActive = false
+            clearPreload()
+            loadGeneration++
+            playbackStartedGen = -1L
+            pendingSeekGen = -1L
+            pendingSeekSeqGen.incrementAndFetch()
+            pendingSeek = null
+            cueInAppliedGen = -1L
+            tapDisabledForGen = -1L
+            tapFreeRetryAttemptedForGen = -1L
+            stalledPlayRetryGen = -1L
+            lastProbeSucceededForGen = -1L
+            prepareJob?.cancel()
+            prepareJob = null
+            wasPlayingBeforeInterruption = false
+            desiredPlaying = false
+            OfflineDownloadBridge.isMusicPlaying = false
+            clearItemObservers()
+            activeTapState?.isActive = false
+            activeTapState = null
+            BassMeterBus.reset()
+            player?.pause()
+            player?.currentItem?.let(::evictPlayerItem)
+            player?.replaceCurrentItemWithPlayerItem(null)
+            deleteTempFile(lastTempFilePath)
+            lastTempFilePath = null
+            deleteTempFile(outgoingTempFilePath)
+            outgoingTempFilePath = null
+            _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = loadGeneration)
+        }
     }
 
     override fun seekTo(positionSec: Float) {
@@ -1343,7 +1349,8 @@ internal class IosAudioPlayer : AudioPlayer {
             if (outgoingPlayer != null || fadeJob?.isActive == true) return@runOnMain
             val avPlayer = player ?: return@runOnMain
             if (avPlayer.currentItem == null) return@runOnMain
-            val isResetToNormal = clamped == 1f && (lastIncomingRate != 1f || (avPlayer.rate > 0f && abs(avPlayer.rate - 1f) >= 0.0005f))
+            val isResetToNormal = abs(clamped - 1f) < 0.0005f &&
+                (abs(lastIncomingRate - 1f) >= 0.0005f || (avPlayer.rate > 0f && abs(avPlayer.rate - 1f) >= 0.0005f))
             applyPlayerRateAndPitch(
                 avPlayer = avPlayer,
                 rate = clamped,
@@ -1802,10 +1809,10 @@ internal class IosAudioPlayer : AudioPlayer {
         syncDeckBUrl = url
         syncDeckBCueInSec = if (cueInSec.isFinite() && cueInSec > 0f) cueInSec else 0f
         lastIncomingRate = 1f
-        lastIncomingPreservePitch = true
+        lastIncomingPreservePitch = false
         lastIncomingRateUpdateMark = null
         lastOutgoingRate = 1f
-        lastOutgoingPreservePitch = true
+        lastOutgoingPreservePitch = false
         lastOutgoingRateUpdateMark = null
 
         if (activeTapState == null) {
@@ -2037,16 +2044,16 @@ internal class IosAudioPlayer : AudioPlayer {
             audioTapAttachedGen = if (newTap != null) gen else -1L
             audioTapAttemptedGen = if (newTap != null) gen else -1L
             syncPlaybackRate = 1f
-            syncPreservePitch = true
+            syncPreservePitch = false
             lastIncomingRate = 1f
-            lastIncomingPreservePitch = true
+            lastIncomingPreservePitch = false
             lastIncomingRateUpdateMark = null
             lastOutgoingRate = 1f
-            lastOutgoingPreservePitch = true
+            lastOutgoingPreservePitch = false
             lastOutgoingRateUpdateMark = null
 
-            if (newItem.audioTimePitchAlgorithm != AVAudioTimePitchAlgorithmTimeDomain) {
-                newItem.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
+            if (newItem.audioTimePitchAlgorithm != AVAudioTimePitchAlgorithmVarispeed) {
+                newItem.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmVarispeed
             }
             if (newDeck.rate > 0f && abs(newDeck.rate - 1f) >= 0.001f) {
                 newDeck.rate = 1f
@@ -2090,17 +2097,17 @@ internal class IosAudioPlayer : AudioPlayer {
     private fun restoreDeckAAfterSyncCancel() {
         activeTapState?.clearDjFrame(smooth = false)
         syncPlaybackRate = 1f
-        syncPreservePitch = true
+        syncPreservePitch = false
         lastIncomingRate = 1f
-        lastIncomingPreservePitch = true
+        lastIncomingPreservePitch = false
         lastIncomingRateUpdateMark = null
         lastOutgoingRate = 1f
-        lastOutgoingPreservePitch = true
+        lastOutgoingPreservePitch = false
         lastOutgoingRateUpdateMark = null
         player?.let { p ->
             p.currentItem?.let { curItem ->
-                if (curItem.audioTimePitchAlgorithm != AVAudioTimePitchAlgorithmTimeDomain) {
-                    curItem.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
+                if (curItem.audioTimePitchAlgorithm != AVAudioTimePitchAlgorithmVarispeed) {
+                    curItem.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmVarispeed
                 }
             }
             if (p.rate > 0f && abs(p.rate - 1f) >= 0.001f) {

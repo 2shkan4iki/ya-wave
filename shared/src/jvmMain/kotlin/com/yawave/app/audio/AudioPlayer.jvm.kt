@@ -618,8 +618,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     pitchCorrectionApplied = lastPreservePitch
                     sendCommand("set_property", "speed", lastRate.toDouble())
                 } else {
-                    sendCommand("set_property", "audio-pitch-correction", true)
-                    pitchCorrectionApplied = true
+                    sendCommand("set_property", "audio-pitch-correction", false)
+                    pitchCorrectionApplied = false
                     sendCommand("set_property", "speed", 1.0)
                 }
                 if (cleanStartSec > 0.05f) {
@@ -777,8 +777,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     sendCommand("set_property", "start", "none")
                 }
                 sendCommand("set_property", "speed", 1.0)
-                sendCommand("set_property", "audio-pitch-correction", true)
-                pitchCorrectionApplied = true
+                sendCommand("set_property", "audio-pitch-correction", false)
+                pitchCorrectionApplied = false
                 sendCommand("set_property", "replaygain", if (normalizeVolume) "track" else "no")
                 sendCommand("set_property", "pause", if (expectFlac || !desiredPlaying) true else false)
                 sendCommand("playlist-clear")
@@ -1460,7 +1460,12 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
     override fun setPlaybackRate(rate: Float, preservePitch: Boolean) {
         if (released.get()) return
         val clamped = if (rate.isFinite()) rate.coerceIn(0.5f, 2.0f) else 1f
-        if (abs(clamped - syncPlaybackRate) < 0.001f && preservePitch == syncPreservePitch) return
+        val prevWantPitch = abs(syncPlaybackRate - 1f) >= 0.001f && syncPreservePitch
+        val nextWantPitch = abs(clamped - 1f) >= 0.001f && preservePitch
+        if (abs(clamped - syncPlaybackRate) < 0.001f && prevWantPitch == nextWantPitch) {
+            syncPreservePitch = preservePitch
+            return
+        }
         val currentMs = exactPositionMs()
         posSnapshot = PosSnapshot(
             positionSec = currentMs / 1000.0,
@@ -1793,7 +1798,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             sendSyncDeckBCommand(session, formatMpvCommandJson("set_property", "mute", true))
             sendSyncDeckBCommand(session, formatMpvCommandJson("set_property", "volume-gain", -60.0))
             sendSyncDeckBCommand(session, formatMpvCommandJson("set_property", "replaygain", if (normalizeVolume) "track" else "no"))
-            sendSyncDeckBCommand(session, formatMpvCommandJson("set_property", "audio-pitch-correction", true))
+            sendSyncDeckBCommand(session, formatMpvCommandJson("set_property", "audio-pitch-correction", false))
             sendSyncDeckBCommand(session, formatMpvCommandJson("set_property", "speed", 1.0))
             if (cleanCue > 0.05f) {
                 sendSyncDeckBCommand(session, formatMpvCommandJson("set_property", "start", String.format(Locale.US, "%.3f", cleanCue)))
@@ -1932,15 +1937,19 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 }
             }
             val targetRate = (outgoing.playbackRate * outMult).coerceIn(0.5f, 2.0f)
-            val pitchChanged = outgoing.preservePitch != lastSyncAPreservePitch
+            val wantPitch = abs(targetRate - 1f) >= 0.001f && outgoing.preservePitch
+            val prevWantPitch = abs(lastSyncARate - 1f) >= 0.001f && lastSyncAPreservePitch
+            val pitchChanged = wantPitch != prevWantPitch
             if (pitchChanged ||
                 (abs(targetRate - lastSyncARate) >= 0.015f && (lastSyncASpeedUpdateMs == 0L || nowMs - lastSyncASpeedUpdateMs >= 85L))
             ) {
                 lastSyncARate = targetRate
                 lastSyncAPreservePitch = outgoing.preservePitch
                 lastSyncASpeedUpdateMs = nowMs
-                sendCommand("set_property", "audio-pitch-correction", outgoing.preservePitch)
-                pitchCorrectionApplied = outgoing.preservePitch
+                if (wantPitch != pitchCorrectionApplied) {
+                    sendCommand("set_property", "audio-pitch-correction", wantPitch)
+                    pitchCorrectionApplied = wantPitch
+                }
                 sendCommand("set_property", "speed", targetRate.toDouble())
             }
         }
@@ -1977,14 +1986,18 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             }
         }
         val targetRateB = (incoming.playbackRate * inMult).coerceIn(0.5f, 2.0f)
-        val pitchChangedB = incoming.preservePitch != sessionB.lastPreservePitch
+        val wantPitchB = abs(targetRateB - 1f) >= 0.001f && incoming.preservePitch
+        val prevWantPitchB = abs(sessionB.lastRate - 1f) >= 0.001f && sessionB.lastPreservePitch
+        val pitchChangedB = wantPitchB != prevWantPitchB
         if (pitchChangedB ||
             (abs(targetRateB - sessionB.lastRate) >= 0.015f && (sessionB.lastSpeedUpdateMs == 0L || nowMs - sessionB.lastSpeedUpdateMs >= 85L))
         ) {
             sessionB.lastRate = targetRateB
             sessionB.lastPreservePitch = incoming.preservePitch
             sessionB.lastSpeedUpdateMs = nowMs
-            sendSyncDeckBCommand(sessionB, formatMpvCommandJson("set_property", "audio-pitch-correction", incoming.preservePitch))
+            if (pitchChangedB) {
+                sendSyncDeckBCommand(sessionB, formatMpvCommandJson("set_property", "audio-pitch-correction", wantPitchB))
+            }
             sendSyncDeckBCommand(sessionB, formatMpvCommandJson("set_property", "speed", targetRateB.toDouble()))
         }
     }
@@ -2656,6 +2669,9 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
     private var paused = false
 
     @Volatile
+    private var playRequestedNano: Long = 0L
+
+    @Volatile
     private var volume = 0.8f
 
     @Volatile
@@ -2872,6 +2888,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         }
         teardownActive(keepOutgoingDeck = detachedDeck != null, keepLine = reusedLine != null)
         paused = false
+        playRequestedNano = 0L
         if (isV2) {
             DjTelemetryBus.onTransitionState(active = true, progress = 0f, style = cleanDj.transitionStyle)
         } else {
@@ -2918,6 +2935,9 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             return
         }
         pauseLock.withLock {
+            if (paused && _state.value.status == PlaybackStatus.Loading && playRequestedNano == 0L) {
+                playRequestedNano = System.nanoTime()
+            }
             paused = false
             activeLine?.start()
             pauseCondition.signalAll()
@@ -2929,6 +2949,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         if (released.get()) return
         pauseLock.withLock {
             paused = true
+            playRequestedNano = 0L
             captureRenderedPositionMs()?.let { exactPosMs.set(it) }
             activeLine?.stop()
         }
@@ -2942,6 +2963,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
 
     override fun stop() {
         generation.incrementAndGet()
+        playRequestedNano = 0L
         exactPosMs.set(0L)
         DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
         teardownActive()
@@ -3022,6 +3044,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         val streamStartNano = System.nanoTime()
         teardownActive()
         paused = !autoPlay
+        playRequestedNano = 0L
         exactPosMs.set((startSec * 1000f).toLong().coerceAtLeast(0L))
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
@@ -3304,8 +3327,14 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
 
                 if (!started) {
                     if (aligned == 0) continue
-                    if (catchUpStartupDelay && !paused) {
-                        val startupElapsedMs = ((System.nanoTime() - streamStartNano) / 1_000_000L).coerceIn(0L, 5_000L)
+                    val startupOriginNano = when {
+                        catchUpStartupDelay -> streamStartNano
+                        playRequestedNano > 0L -> playRequestedNano
+                        else -> 0L
+                    }
+                    playRequestedNano = 0L
+                    if (startupOriginNano > 0L && !paused) {
+                        val startupElapsedMs = ((System.nanoTime() - startupOriginNano) / 1_000_000L).coerceIn(0L, 5_000L)
                         if (startupElapsedMs >= 40L) {
                             var remainingSkipFrames = (startupElapsedMs * sampleRate / 1000.0).toLong()
                             val skipDeadlineNano = System.nanoTime() + 400_000_000L
@@ -3351,6 +3380,9 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                         }
                         while (paused && generation.get() == gen && !released.get()) {
                             pauseCondition.await(200L, TimeUnit.MILLISECONDS)
+                        }
+                        if (!paused && generation.get() == gen && !released.get() && !line.isRunning) {
+                            line.start()
                         }
                     }
                     if (generation.get() != gen || released.get()) break

@@ -637,4 +637,59 @@ class AudioTransitionCracklingFixTest {
             player.release()
         }
     }
+
+    @Test
+    fun mpvSyncDriftVarispeedDoesNotEnableAudioPitchCorrectionOrEmitNoOpUnityCommands() {
+        val player = MpvAudioPlayer()
+        val commands = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val lineWriter = BufferedWriter(object : Writer() {
+            private val buf = StringBuilder()
+            override fun write(cbuf: CharArray, off: Int, len: Int) {
+                synchronized(commands) { buf.appendRange(cbuf, off, off + len) }
+            }
+            override fun flush() {
+                synchronized(commands) {
+                    var idx = buf.indexOf('\n')
+                    while (idx >= 0) {
+                        val line = buf.substring(0, idx).trim()
+                        if (line.isNotEmpty()) commands.add(line)
+                        buf.delete(0, idx + 1)
+                        idx = buf.indexOf('\n')
+                    }
+                }
+            }
+            override fun close() = flush()
+        })
+
+        val writerField = MpvAudioPlayer::class.java.getDeclaredField("writer").apply { isAccessible = true }
+        val executorField = MpvAudioPlayer::class.java.getDeclaredField("commandExecutor").apply { isAccessible = true }
+        try {
+            writerField.set(player, lineWriter)
+            val executor = executorField.get(player) as java.util.concurrent.ExecutorService
+
+            // Calling 1.0f with preservePitch=false when already at 1.0f must emit zero IPC commands
+            player.setPlaybackRate(1.0f, preservePitch = false)
+            executor.submit {}.get(2, TimeUnit.SECONDS)
+            assertTrue(commands.isEmpty(), "No-op unity rate call must not emit IPC commands: $commands")
+
+            // Sync drift varispeed adjustment (1.015x, preservePitch=false) must only set speed, never audio-pitch-correction
+            player.setPlaybackRate(1.015f, preservePitch = false)
+            player.setPlaybackRate(1.0f, preservePitch = false)
+            executor.submit {}.get(2, TimeUnit.SECONDS)
+
+            val snapshot = synchronized(commands) { commands.toList() }
+            assertTrue(
+                snapshot.none { it.contains("audio-pitch-correction") },
+                "Varispeed sync drift must never toggle audio-pitch-correction (scaletempo2): $snapshot",
+            )
+            assertEquals(
+                2,
+                snapshot.count { it.contains(""""set_property","speed"""") },
+                "Expected speed change to 1.015 and return to 1.0: $snapshot",
+            )
+        } finally {
+            writerField.set(player, null)
+            player.release()
+        }
+    }
 }
