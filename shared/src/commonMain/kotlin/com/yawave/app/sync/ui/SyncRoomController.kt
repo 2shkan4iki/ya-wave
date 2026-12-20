@@ -291,7 +291,7 @@ class SyncRoomController(
             proximityScanner.stop()
             stopNearbyDiscovery()
             clearPendingHostRequests()
-            if (_state.value.isActive || _state.value.pendingManualWifi != null) {
+            if (_state.value.isActive || _state.value.pendingManualWifi != null || activeEngine != null) {
                 leaveRoom()
             }
         } else {
@@ -1354,6 +1354,7 @@ class SyncRoomController(
                             activeTrackResolver = createdResolver
                             activeEngine = createdEngine
 
+                            player.stop()
                             observeEngineState(createdEngine)
                             PlatformSyncSessionKeeper.acquireGuestSession(resolvedRoomId)
                             PlatformSyncSessionKeeper.setLifecycleListener { event ->
@@ -1495,6 +1496,20 @@ class SyncRoomController(
         stateCollectorJob = controllerScope.launch {
             engine.state.collect { rs ->
                 applyEngineState(rs)
+                val ts = rs.transportState
+                if (rs.role == SyncRole.GUEST &&
+                    rs.compatibility.isCompatible &&
+                    ts is TransportConnectionState.Failed &&
+                    !ts.recoverable &&
+                    activeEngine === engine
+                ) {
+                    controllerScope.launch {
+                        handleGuestHostClosedSession(
+                            message = ts.message,
+                            expectedEngine = engine,
+                        )
+                    }
+                }
             }
         }
         queueStateCollectorJob?.cancel()
@@ -1822,10 +1837,15 @@ class SyncRoomController(
         val gen = sessionGeneration.incrementAndFetch()
         roomActionJob?.cancel()
         roomActionJob = null
+        val wasGuest = _state.value.role == SyncRole.GUEST || activeEngine?.state?.value?.role == SyncRole.GUEST
         cancelSessionJobsAndBookkeeping()
 
         val engine = activeEngine
         activeEngine = null
+        engine?.cancelActiveOperations()
+        if (wasGuest) {
+            audioPlayer?.stop()
+        }
         val hostServer = activeHostServer
         activeHostServer = null
         val resolver = activeTrackResolver
@@ -1992,6 +2012,8 @@ class SyncRoomController(
         cancelSessionJobsAndBookkeeping()
 
         activeEngine = null
+        engine.cancelActiveOperations()
+        audioPlayer?.stop()
         val hostServer = activeHostServer
         activeHostServer = null
         val resolver = activeTrackResolver
@@ -2029,6 +2051,55 @@ class SyncRoomController(
         }
         if (sessionGeneration.load() == gen && !released && !_state.value.isActive) {
             maybeStartProximityScanner()
+        }
+    }
+
+    private suspend fun handleGuestHostClosedSession(
+        message: String,
+        expectedEngine: RoomSyncEngine,
+    ) {
+        lifecycleMutex.withLock {
+            if (released) return
+            val engine = activeEngine ?: return
+            if (engine !== expectedEngine) return
+
+            val gen = sessionGeneration.incrementAndFetch()
+            roomActionJob?.cancel()
+            roomActionJob = null
+            cancelSessionJobsAndBookkeeping()
+
+            activeEngine = null
+            engine.cancelActiveOperations()
+            audioPlayer?.stop()
+            val hostServer = activeHostServer
+            activeHostServer = null
+            val resolver = activeTrackResolver
+            activeTrackResolver = null
+            val roomId = activeRoomId
+            activeRoomId = null
+            activeGuestEndpoint = null
+
+            resetUiStateToIdle(clearStatus = true)
+            _state.update {
+                it.copy(
+                    statusMessage = message.ifBlank { "Хост закрыл комнату" },
+                    errorMessage = null,
+                )
+            }
+
+            val detached = DetachedSyncSession(
+                generation = gen,
+                engine = engine,
+                hostServer = hostServer,
+                trackResolver = resolver,
+                roomId = roomId,
+            )
+            withContext(ioDispatcher + NonCancellable) {
+                teardownDetachedResourcesLocked(detached, stopDiscovery = true)
+            }
+            if (sessionGeneration.load() == gen && !released && !_state.value.isActive) {
+                maybeStartProximityScanner()
+            }
         }
     }
 

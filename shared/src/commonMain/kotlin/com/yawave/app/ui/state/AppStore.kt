@@ -4575,6 +4575,14 @@ class AppStore(
             syncRoomController.state.collect { syncState ->
                 val isGuest = syncState.isActive && syncState.role == SyncRole.GUEST
                 if (isGuest) {
+                    if (!isProjectingGuestQueue) {
+                        streamLoadJob?.cancel()
+                        streamLoadJob = null
+                        playbackWatchdog?.cancel()
+                        playbackWatchdog = null
+                        activeAudioGen = -1L
+                        expectedAudioInstance = 0L
+                    }
                     queueExpandJob?.cancel()
                     queueExpandJob = null
                     isProjectingGuestQueue = true

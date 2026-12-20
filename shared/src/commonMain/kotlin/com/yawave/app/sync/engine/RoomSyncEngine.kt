@@ -407,6 +407,12 @@ class RoomSyncEngine(
                     if (role == SyncRole.GUEST && !guestRejectedByIncompatibleHost) {
                         hostCapabilitiesForGuest = null
                     }
+                    if (role == SyncRole.GUEST && connState is TransportConnectionState.Failed && !connState.recoverable) {
+                        cancelGuestPlaybackJobs()
+                        driftController.reset()
+                        clearPreloadAndTransitionState()
+                        audioPlayer.stop()
+                    }
                     syncMapMutex.withLock {
                         peerSyncedTrackCommandId.clear()
                         catchupCommandIds.clear()
@@ -468,18 +474,43 @@ class RoomSyncEngine(
         stopInternal(stopTransport = true)
     }
 
-    fun release() {
-        incomingJob?.cancel()
-        connectionStateJob?.cancel()
-        clockSyncJob?.cancel()
+    /**
+     * Synchronously cancels all in-flight sync jobs so no background load/play/seek coroutine
+     * can race with an immediate leave/teardown audio stop.
+     */
+    fun cancelActiveOperations() {
+        cancelGuestPlaybackJobs()
         heartbeatJob?.cancel()
-        scheduledPlayJob?.cancel()
-        guestLoadJob?.cancel()
-        guestPreloadJob?.cancel()
-        guestSeekJob?.cancel()
-        guestPauseJob?.cancel()
-        localTransitionClearJob?.cancel()
+        heartbeatJob = null
+        incomingJob?.cancel()
+        incomingJob = null
+        connectionStateJob?.cancel()
+        connectionStateJob = null
+        clockSyncJob?.cancel()
+        clockSyncJob = null
+        activeLoadReadyDeferred?.cancel()
+        activeLoadReadyDeferred = null
+    }
+
+    private fun cancelGuestPlaybackJobs() {
         transitionJob?.cancel()
+        transitionJob = null
+        guestPreloadJob?.cancel()
+        guestPreloadJob = null
+        scheduledPlayJob?.cancel()
+        scheduledPlayJob = null
+        guestLoadJob?.cancel()
+        guestLoadJob = null
+        guestSeekJob?.cancel()
+        guestSeekJob = null
+        guestPauseJob?.cancel()
+        guestPauseJob = null
+        localTransitionClearJob?.cancel()
+        localTransitionClearJob = null
+    }
+
+    fun release() {
+        cancelActiveOperations()
         engineScope.cancel()
     }
 
@@ -1086,34 +1117,15 @@ class RoomSyncEngine(
     }
 
     private suspend fun stopInternal(stopTransport: Boolean) {
-        transitionJob?.cancel()
-        transitionJob = null
-        guestPreloadJob?.cancel()
-        guestPreloadJob = null
-        if (_state.value.isTransitionActive) {
+        val wasGuest = _state.value.role == SyncRole.GUEST
+        val wasTransitionActive = _state.value.isTransitionActive
+        cancelActiveOperations()
+        if (stopTransport && wasGuest) {
+            audioPlayer.stop()
+        } else if (wasTransitionActive) {
             audioPlayer.cancelSyncTransition(keepIncoming = false)
         }
         clearPreloadAndTransitionState()
-        scheduledPlayJob?.cancel()
-        scheduledPlayJob = null
-        heartbeatJob?.cancel()
-        heartbeatJob = null
-        guestLoadJob?.cancel()
-        guestLoadJob = null
-        guestSeekJob?.cancel()
-        guestSeekJob = null
-        guestPauseJob?.cancel()
-        guestPauseJob = null
-        localTransitionClearJob?.cancel()
-        localTransitionClearJob = null
-        incomingJob?.cancel()
-        incomingJob = null
-        connectionStateJob?.cancel()
-        connectionStateJob = null
-        clockSyncJob?.cancel()
-        clockSyncJob = null
-        activeLoadReadyDeferred?.cancel()
-        activeLoadReadyDeferred = null
         activeLoadCommandId = null
         activeLoadTrackId = null
         pendingStartPositionMs = null

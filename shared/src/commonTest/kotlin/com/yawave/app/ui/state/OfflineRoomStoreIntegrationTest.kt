@@ -1870,4 +1870,101 @@ class OfflineRoomStoreIntegrationTest {
             hostStore.release()
         }
     }
+
+    @Test
+    fun guestStopsPlaybackOnLeaveRoomFeatureDisableAndHostClose() = runTest {
+        val runtimeJob = SupervisorJob()
+        val runtimeScope = CoroutineScope(runtimeJob + Dispatchers.Default)
+        val hostPlayer = FakeAudioPlayer()
+        val guestPlayer = FakeAudioPlayer()
+        val hostStore = AppStore(
+            api = mockApi(Dispatchers.Default),
+            scope = runtimeScope,
+            initialAccount = AccountStatusResult(
+                account = AccountInfo(uid = 42L, login = "host"),
+                plus = PlusInfo(hasPlus = true),
+            ),
+            audioPlayer = hostPlayer,
+            settingsStorage = FakeSettingsStorage(PersistedSettings(offlineRoomEnabled = true)),
+            initialNetworkAvailable = true,
+        )
+        val guestStore = AppStore(
+            api = mockApi(Dispatchers.Default),
+            scope = runtimeScope,
+            initialAccount = AccountStatusResult(
+                account = AccountInfo(uid = 43L, login = "guest"),
+                plus = PlusInfo(hasPlus = true),
+            ),
+            audioPlayer = guestPlayer,
+            settingsStorage = FakeSettingsStorage(PersistedSettings(offlineRoomEnabled = true)),
+            initialNetworkAvailable = true,
+        )
+        try {
+            val track = sampleTrack("1", "Room Track")
+            hostStore.syncRoomController.startHostRoom(preferBleOnly = false)
+            awaitUntil {
+                hostStore.syncRoomController.state.value.let {
+                    it.isActive && it.role == SyncRole.HOST && !it.inviteUri.isNullOrBlank()
+                }
+            }
+            val inviteUri = hostStore.syncRoomController.state.value.inviteUri!!
+            guestStore.syncRoomController.joinByInviteUri(inviteUri)
+            awaitUntil {
+                guestStore.state.value.isSyncRoomGuest &&
+                    guestStore.syncRoomController.state.value.connectedPeers >= 1
+            }
+
+            hostStore.playQueue(listOf(track), startIndex = 0)
+            awaitUntil {
+                hostPlayer.state.value.status == PlaybackStatus.Playing &&
+                    guestPlayer.state.value.status == PlaybackStatus.Playing &&
+                    guestStore.state.value.player.isPlaying
+            }
+
+            // 1. Guest clicks "Leave room" -> guest audio player stops synchronously
+            val stopsBeforeLeave = guestPlayer.stopCalls
+            guestStore.syncRoomController.leaveRoom()
+            assertEquals(PlaybackStatus.Idle, guestPlayer.state.value.status)
+            assertTrue(guestPlayer.stopCalls > stopsBeforeLeave)
+            awaitUntil { !guestStore.state.value.isSyncRoomGuest && !guestStore.state.value.player.isPlaying }
+
+            // 2. Rejoin guest, then disable rooms feature -> guest audio player stops synchronously
+            guestStore.syncRoomController.joinByInviteUri(inviteUri)
+            awaitUntil {
+                guestStore.state.value.isSyncRoomGuest &&
+                    guestPlayer.state.value.status == PlaybackStatus.Playing
+            }
+            val stopsBeforeDisable = guestPlayer.stopCalls
+            guestStore.setOfflineRoomEnabled(false)
+            assertEquals(PlaybackStatus.Idle, guestPlayer.state.value.status)
+            assertTrue(guestPlayer.stopCalls > stopsBeforeDisable)
+            assertFalse(guestStore.syncRoomController.state.value.isActive)
+            awaitUntil { !guestStore.state.value.isSyncRoomGuest && !guestStore.state.value.player.isPlaying }
+
+            // 3. Re-enable & rejoin guest, then Host disables rooms -> guest exits & stops while host keeps playing
+            guestStore.setOfflineRoomEnabled(true)
+            guestStore.syncRoomController.joinByInviteUri(inviteUri)
+            awaitUntil {
+                guestStore.state.value.isSyncRoomGuest &&
+                    guestPlayer.state.value.status == PlaybackStatus.Playing
+            }
+            val hostStopsBeforeClose = hostPlayer.stopCalls
+            hostStore.setOfflineRoomEnabled(false)
+            awaitUntil(onTimeout = {
+                "hostClose: guestActive=${guestStore.syncRoomController.state.value.isActive}, guestStatus=${guestPlayer.state.value.status}"
+            }) {
+                !guestStore.syncRoomController.state.value.isActive &&
+                    !guestStore.state.value.isSyncRoomGuest &&
+                    guestPlayer.state.value.status == PlaybackStatus.Idle
+            }
+            assertEquals(PlaybackStatus.Idle, guestPlayer.state.value.status)
+            assertFalse(guestStore.state.value.player.isPlaying)
+            assertEquals(PlaybackStatus.Playing, hostPlayer.state.value.status)
+            assertEquals(hostStopsBeforeClose, hostPlayer.stopCalls)
+        } finally {
+            guestStore.release()
+            hostStore.release()
+            runtimeJob.cancel()
+        }
+    }
 }

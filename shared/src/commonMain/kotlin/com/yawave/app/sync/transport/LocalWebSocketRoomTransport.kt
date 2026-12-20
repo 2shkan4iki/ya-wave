@@ -65,6 +65,7 @@ class LocalWebSocketRoomTransport(
     private var connectionJob: Job? = null
     private var activeSession: DefaultClientWebSocketSession? = null
     private var stopping = false
+    private var permanentlyClosed = false
 
     override suspend fun start() {
         val ready = CompletableDeferred<Unit>()
@@ -76,6 +77,7 @@ class LocalWebSocketRoomTransport(
                 return@withLock
             }
             stopping = false
+            permanentlyClosed = false
             _connectionState.value = TransportConnectionState.Connecting
             val client = httpClient ?: HttpClient {
                 install(HttpTimeout) {
@@ -97,7 +99,7 @@ class LocalWebSocketRoomTransport(
         val ready = CompletableDeferred<Unit>()
         var started = false
         lifecycleMutex.withLock {
-            if (stopping || connectionJob?.isActive == true) {
+            if (stopping || permanentlyClosed || connectionJob?.isActive == true) {
                 return@withLock
             }
             val client = httpClient ?: ownedClient ?: HttpClient {
@@ -175,6 +177,7 @@ class LocalWebSocketRoomTransport(
 
         while (transportScope.isActive && !stopping) {
             var rejectedByPolicy = false
+            var closedByHost = false
             var dropReason = "Connection closed"
             try {
                 client.webSocket(urlString = wsUrl) {
@@ -213,6 +216,9 @@ class LocalWebSocketRoomTransport(
                     if (reason?.code == CloseReason.Codes.VIOLATED_POLICY.code) {
                         rejectedByPolicy = true
                         dropReason = reason.message.ifBlank { "Rejected by host policy" }
+                    } else if (reason?.code == CloseReason.Codes.GOING_AWAY.code) {
+                        closedByHost = true
+                        dropReason = "Хост закрыл комнату"
                     } else if (reason != null && reason.message.isNotBlank()) {
                         dropReason = reason.message
                     }
@@ -230,7 +236,21 @@ class LocalWebSocketRoomTransport(
             if (stopping) break
 
             if (rejectedByPolicy) {
+                permanentlyClosed = true
                 val failure = IllegalStateException("WebSocket rejected by host: $dropReason")
+                _connectionState.value = TransportConnectionState.Failed(
+                    message = dropReason,
+                    recoverable = false,
+                )
+                if (!initialReady.isCompleted) {
+                    initialReady.completeExceptionally(failure)
+                }
+                break
+            }
+
+            if (closedByHost) {
+                permanentlyClosed = true
+                val failure = IllegalStateException(dropReason)
                 _connectionState.value = TransportConnectionState.Failed(
                     message = dropReason,
                     recoverable = false,

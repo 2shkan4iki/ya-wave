@@ -174,9 +174,11 @@ class RoomSyncEngineTest {
         val crossfadeCalls = mutableListOf<CrossfadeInvocation>()
         var playCalls = 0
         var pauseCalls = 0
+        var stopCalls = 0
         var playTimestampMs: Long? = null
         val seeksMs = mutableListOf<Long>()
         val rateChanges = mutableListOf<Float>()
+        val preservePitchChanges = mutableListOf<Boolean>()
         var currentPlaybackRate = 1.0f
         val preparedDeckBUrls = mutableListOf<Pair<String, Float>>()
         val preparedDeckBExpectFlac = mutableListOf<Boolean>()
@@ -287,6 +289,7 @@ class RoomSyncEngineTest {
         }
 
         override fun stop() {
+            stopCalls++
             basePositionMs = 0L
             driftOffsetMs = 0L
             playStartClockMs = null
@@ -312,6 +315,7 @@ class RoomSyncEngineTest {
         override fun setPlaybackRate(rate: Float, preservePitch: Boolean) {
             currentPlaybackRate = rate
             rateChanges += rate
+            preservePitchChanges += preservePitch
         }
 
         override fun exactPositionMs(): Long {
@@ -3738,5 +3742,60 @@ class RoomSyncEngineTest {
 
         hostEngine.stop()
         guestEngine.stop()
+    }
+
+    @Test
+    fun stoppingGuestEngineStopsGuestAudioWhileStoppingHostEngineKeepsHostPlaying() = runTest {
+        val hostClock = SchedulerSyncClock(testScheduler, offsetMs = 1_000L)
+        val guestClock = SchedulerSyncClock(testScheduler, offsetMs = 0L)
+        val bus = InMemoryRoomBus(hostClock = hostClock, guestClock = guestClock)
+        val hostPlayer = SyncTestAudioPlayer(supportsPlaybackRateControl = true, clock = hostClock)
+        val guestPlayer = SyncTestAudioPlayer(supportsPlaybackRateControl = true, clock = guestClock)
+        val resolver = object : SyncTrackResolver {
+            override suspend fun resolveTrack(track: SyncTrackMetadata, role: SyncRole) = ResolvedSyncTrack(
+                localUrlOrPath = "file:///cache/${track.trackId}.mp3",
+                source = TrackReadySource.LOCAL_CACHE,
+            )
+        }
+
+        val hostEngine = RoomSyncEngine(
+            transport = bus.hostTransport,
+            audioPlayer = hostPlayer,
+            trackResolver = resolver,
+            clock = hostClock,
+            localPeerId = "host",
+            parentScope = backgroundScope,
+        )
+        val guestEngine = RoomSyncEngine(
+            transport = bus.guestTransport,
+            audioPlayer = guestPlayer,
+            trackResolver = resolver,
+            clock = guestClock,
+            clockSynchronizer = NtpClockSynchronizer(bus.guestTransport, guestClock, interPingDelayMs = 0L),
+            localPeerId = "guest-1",
+            parentScope = backgroundScope,
+        )
+
+        hostEngine.start(SyncRole.HOST)
+        guestEngine.start(SyncRole.GUEST)
+        runCurrent()
+
+        val track = SyncTrackMetadata("tr-stop", "Stop Track", "Artist", 180_000L, 0L, "mp3")
+        hostEngine.hostLoadTrack(track)
+        runCurrent()
+        hostEngine.hostPlay(leadTimeMs = 100L)
+        runCurrent()
+
+        assertEquals(PlaybackStatus.Playing, hostPlayer.state.value.status)
+        assertEquals(PlaybackStatus.Playing, guestPlayer.state.value.status)
+
+        guestEngine.stop()
+        assertEquals(PlaybackStatus.Idle, guestPlayer.state.value.status)
+        assertTrue(guestPlayer.stopCalls >= 1)
+
+        val hostStopsBefore = hostPlayer.stopCalls
+        hostEngine.stop()
+        assertEquals(PlaybackStatus.Playing, hostPlayer.state.value.status)
+        assertEquals(hostStopsBefore, hostPlayer.stopCalls)
     }
 }
