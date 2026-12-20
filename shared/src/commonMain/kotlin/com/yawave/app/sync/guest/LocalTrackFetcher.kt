@@ -1,5 +1,6 @@
 package com.yawave.app.sync.guest
 
+import com.yawave.app.sync.transport.createLocalLanHttpClient
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutConfig
@@ -21,15 +22,16 @@ class SyncTrackDownloadException(
 ) : IllegalStateException(message, cause)
 
 class LocalTrackFetcher(
-    private val httpClient: HttpClient = HttpClient {
+    httpClient: HttpClient? = null,
+    private val ownsHttpClient: Boolean = httpClient == null,
+) {
+    private val resolvedClient: HttpClient = httpClient ?: createLocalLanHttpClient {
         install(HttpTimeout) {
             connectTimeoutMillis = 10_000L
             socketTimeoutMillis = 30_000L
             requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
         }
-    },
-    private val ownsHttpClient: Boolean = true,
-) {
+    }
     private data class ContentRangeHeader(
         val start: Long,
         val endInclusive: Long,
@@ -69,7 +71,7 @@ class LocalTrackFetcher(
         var totalBytes = expectedSizeBytes.takeIf { it > 0L } ?: -1L
         var completedBy416 = false
 
-        httpClient.prepareGet(url) {
+        resolvedClient.prepareGet(url) {
             header(HttpHeaders.AcceptEncoding, "identity")
             if (!authToken.isNullOrBlank()) {
                 header("X-Sync-Token", authToken)
@@ -178,7 +180,7 @@ class LocalTrackFetcher(
 
     fun close() {
         if (ownsHttpClient) {
-            httpClient.close()
+            resolvedClient.close()
         }
     }
 

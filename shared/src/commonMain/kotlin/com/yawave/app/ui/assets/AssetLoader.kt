@@ -6,11 +6,18 @@ import androidx.compose.ui.text.font.FontWeight
 import coil3.ComponentRegistry
 import coil3.ImageLoader
 import coil3.PlatformContext
+import coil3.Uri
+import coil3.fetch.Fetcher
 import coil3.memory.MemoryCache
+import coil3.network.ConnectivityChecker
 import coil3.network.ktor3.KtorNetworkFetcherFactory
+import coil3.request.Options
 import coil3.svg.SvgDecoder
 import com.yawave.app.network.HttpClientFactory
+import com.yawave.app.sync.transport.createLocalLanHttpClient
+import com.yawave.app.sync.transport.isLocalLanCoverUrl
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.http.isSuccess
@@ -418,8 +425,40 @@ fun createYaWaveImageLoader(
             .build()
     }
     .components {
+        add(LocalLanCoverFetcherFactory())
         add(KtorNetworkFetcherFactory(httpClient = { httpClient }))
         add(SvgDecoder.Factory(renderToBitmap = com.yawave.app.getPlatform().isAndroid))
         addPlatformImageDecoders()
     }
     .build()
+
+@OptIn(coil3.annotation.ExperimentalCoilApi::class)
+private class LocalLanCoverFetcherFactory : Fetcher.Factory<Uri> {
+    private val delegateFactory: Fetcher.Factory<Uri> by lazy {
+        KtorNetworkFetcherFactory(
+            httpClient = { LocalLanCoverClientHolder.client },
+            connectivityChecker = { ConnectivityChecker.ONLINE },
+        )
+    }
+
+    override fun create(
+        data: Uri,
+        options: Options,
+        imageLoader: ImageLoader,
+    ): Fetcher? {
+        if (!isLocalLanCoverUrl(data.toString())) return null
+        return delegateFactory.create(data, options, imageLoader)
+    }
+}
+
+private object LocalLanCoverClientHolder {
+    val client: HttpClient by lazy {
+        createLocalLanHttpClient {
+            install(HttpTimeout) {
+                connectTimeoutMillis = 5_000L
+                socketTimeoutMillis = 15_000L
+                requestTimeoutMillis = 20_000L
+            }
+        }
+    }
+}

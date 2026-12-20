@@ -10,6 +10,12 @@ import com.yawave.app.sync.protocol.SyncMessage
 import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.transport.LocalWebSocketRoomTransport
 import com.yawave.app.sync.transport.TransportConnectionState
+import com.yawave.app.sync.transport.extractFailureReason
+import com.yawave.app.sync.transport.formatInitialConnectFailure
+import com.yawave.app.sync.transport.isLocalLanCoverUrl
+import com.yawave.app.sync.transport.isLocalLanHost
+import com.yawave.app.sync.transport.isLoopbackHost
+import com.yawave.app.sync.transport.isPrivateOrLinkLocalIpv4
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -19,14 +25,19 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import java.net.ConnectException
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -158,7 +169,7 @@ class LocalSyncHostServerTest {
 
             val hostGotPing = CompletableDeferred<Pair<String, SyncMessage.Ping>>()
             val hostGotReady = CompletableDeferred<SyncMessage.Ready>()
-            val hostCollector = launch {
+            val hostCollector = launch(start = CoroutineStart.UNDISPATCHED) {
                 hostTransport.incoming.collect { env ->
                     when (val msg = env.message) {
                         is SyncMessage.Ping -> hostGotPing.complete(env.senderPeerId to msg)
@@ -170,7 +181,7 @@ class LocalSyncHostServerTest {
 
             val guestGotPong = CompletableDeferred<SyncMessage.Pong>()
             val guestGotLoad = CompletableDeferred<SyncMessage.LoadTrack>()
-            val guestCollector = launch {
+            val guestCollector = launch(start = CoroutineStart.UNDISPATCHED) {
                 guestTransport.incoming.collect { env ->
                     when (val msg = env.message) {
                         is SyncMessage.Pong -> guestGotPong.complete(msg)
@@ -302,6 +313,192 @@ class LocalSyncHostServerTest {
             server.stop()
             Files.deleteIfExists(pngFile)
             Files.deleteIfExists(jpgFile)
+        }
+    }
+
+    @Test
+    fun lanClientsBypassSystemHttpProxy() = runBlocking {
+        val prevProxyHost = System.getProperty("http.proxyHost")
+        val prevProxyPort = System.getProperty("http.proxyPort")
+        val prevNonProxyHosts = System.getProperty("http.nonProxyHosts")
+
+        var tempFile: java.nio.file.Path? = null
+        val sessionId = "test-proxy-bypass-${System.nanoTime()}"
+        val clock = FixedClock(2_000L)
+        val server = LocalSyncHostServer(clock = clock)
+        val fetcher = LocalTrackFetcher()
+        val hostTransport = server.asRoomTransport()
+        var guestTransport: LocalWebSocketRoomTransport? = null
+
+        try {
+            val closedSocket = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+            val closedProxyPort = closedSocket.localPort
+            closedSocket.close()
+
+            System.setProperty("http.proxyHost", "127.0.0.1")
+            System.setProperty("http.proxyPort", closedProxyPort.toString())
+            System.setProperty("http.nonProxyHosts", "")
+
+            val file = Files.createTempFile("sync-proxy-bypass-", ".mp3").also { tempFile = it }
+            val payload = deterministicBytes(16 * 1024)
+            Files.write(file, payload)
+
+            val endpoint = server.start(port = 0, hostIp = "127.0.0.1")
+            val transferPath = server.registerTrackForTransfer(
+                trackId = "track-proxy-bypass",
+                filePath = file.toAbsolutePath().toString(),
+                contentType = audioContentTypeForExtension("mp3"),
+            )
+
+            hostTransport.start()
+            val guest = LocalWebSocketRoomTransport(
+                hostIp = endpoint.hostIp,
+                port = endpoint.port,
+                sessionToken = endpoint.sessionToken,
+                wsPath = endpoint.wsPath,
+                clock = clock,
+            ).also { guestTransport = it }
+
+            guest.start()
+            assertTrue(
+                guest.connectionState.value is TransportConnectionState.Connected,
+                "Expected WebSocket transport to connect bypassing system proxy",
+            )
+
+            val hostGotPing = CompletableDeferred<Pair<String, SyncMessage.Ping>>()
+            val guestGotPong = CompletableDeferred<SyncMessage.Pong>()
+            val hostCollector = launch(start = CoroutineStart.UNDISPATCHED) {
+                hostTransport.incoming.collect { env ->
+                    val ping = env.message as? SyncMessage.Ping ?: return@collect
+                    hostGotPing.complete(env.senderPeerId to ping)
+                }
+            }
+            val guestCollector = launch(start = CoroutineStart.UNDISPATCHED) {
+                guest.incoming.collect { env ->
+                    val pong = env.message as? SyncMessage.Pong ?: return@collect
+                    guestGotPong.complete(pong)
+                }
+            }
+            try {
+                guest.send(SyncMessage.Ping(seq = 10L, clientSendMonoMs = 999L))
+                val (peerId, ping) = withTimeout(5_000L) { hostGotPing.await() }
+                hostTransport.send(
+                    SyncMessage.Pong(
+                        seq = ping.seq,
+                        clientSendMonoMs = ping.clientSendMonoMs,
+                        hostRecvMonoMs = 2_000L,
+                        hostSendMonoMs = 2_001L,
+                    ),
+                    targetPeerId = peerId,
+                )
+                val pong = withTimeout(5_000L) { guestGotPong.await() }
+                assertEquals(10L, pong.seq)
+            } finally {
+                hostCollector.cancel()
+                guestCollector.cancel()
+            }
+
+            val downloadedPath = fetcher.fetchTrack(
+                hostIp = endpoint.hostIp,
+                port = endpoint.port,
+                transferPath = transferPath,
+                sessionId = sessionId,
+                trackId = "track-proxy-bypass",
+                extension = "mp3",
+                expectedSizeBytes = payload.size.toLong(),
+            )
+            assertContentEquals(payload, Files.readAllBytes(java.nio.file.Paths.get(downloadedPath)))
+        } finally {
+            guestTransport?.stop()
+            hostTransport.stop()
+            fetcher.close()
+            SyncTempCache.clearSession(sessionId)
+            server.stop()
+            tempFile?.let { Files.deleteIfExists(it) }
+            restoreSystemProperty("http.proxyHost", prevProxyHost)
+            restoreSystemProperty("http.proxyPort", prevProxyPort)
+            restoreSystemProperty("http.nonProxyHosts", prevNonProxyHosts)
+        }
+    }
+
+    @Test
+    fun webSocketFailureDiagnosticsClassifyRefusedUnreachableAndTimeout() {
+        val cause = ConnectException("connect failed: ECONNREFUSED (Connection refused)")
+        val outer = ConnectException("Failed to connect to /172.20.10.1:41731").apply {
+            initCause(cause)
+        }
+        val reason = extractFailureReason(outer)
+        assertTrue(reason.contains("Failed to connect to /172.20.10.1:41731"), reason)
+        assertTrue(reason.contains("ECONNREFUSED"), reason)
+
+        val refusedMessage = formatInitialConnectFailure("172.20.10.1", 41731, reason)
+        assertTrue(refusedMessage.contains("отклонил подключение"), refusedMessage)
+        assertFalse(refusedMessage.contains("фаервол"), refusedMessage)
+
+        val timeoutMessage = formatInitialConnectFailure(
+            "192.168.1.50",
+            41731,
+            "Failed to connect to /192.168.1.50:41731: connect timed out",
+        )
+        assertTrue(timeoutMessage.contains("Нет ответа от хоста 192.168.1.50:41731"), timeoutMessage)
+        assertTrue(timeoutMessage.contains("комната открыта на хосте"), timeoutMessage)
+
+        val unreachableMessage = formatInitialConnectFailure(
+            "172.20.10.1",
+            41731,
+            "connect failed: ENETUNREACH (Network is unreachable)",
+        )
+        assertTrue(unreachableMessage.contains("Нет маршрута к хосту 172.20.10.1:41731"), unreachableMessage)
+    }
+
+    @Test
+    fun lanHostAndCoverUrlHelpersMatchExpectedAddresses() {
+        assertTrue(isPrivateOrLinkLocalIpv4("10.0.0.1"))
+        assertTrue(isPrivateOrLinkLocalIpv4("172.16.0.1"))
+        assertTrue(isPrivateOrLinkLocalIpv4("172.20.10.1"))
+        assertTrue(isPrivateOrLinkLocalIpv4("172.31.255.254"))
+        assertTrue(isPrivateOrLinkLocalIpv4("192.168.1.42"))
+        assertTrue(isPrivateOrLinkLocalIpv4("169.254.12.34"))
+        assertFalse(isPrivateOrLinkLocalIpv4("172.15.0.1"))
+        assertFalse(isPrivateOrLinkLocalIpv4("172.32.0.1"))
+        assertFalse(isPrivateOrLinkLocalIpv4("8.8.8.8"))
+        assertFalse(isPrivateOrLinkLocalIpv4("127.0.0.1"))
+        assertFalse(isPrivateOrLinkLocalIpv4("192.168.1.256"))
+        assertFalse(isPrivateOrLinkLocalIpv4("10.0.0"))
+
+        assertTrue(isLoopbackHost("localhost"))
+        assertTrue(isLoopbackHost("127.0.0.1"))
+        assertTrue(isLoopbackHost("127.1.2.3"))
+        assertTrue(isLoopbackHost("::1"))
+        assertTrue(isLoopbackHost("[::1]"))
+        assertFalse(isLoopbackHost("127.0.0.256"))
+        assertFalse(isLoopbackHost("192.168.0.1"))
+
+        assertTrue(isLocalLanHost("172.20.10.1"))
+        assertTrue(isLocalLanHost("127.0.0.1"))
+        assertTrue(isLocalLanHost("my-mac.local"))
+        assertTrue(isLocalLanHost("fe80::1"))
+        assertTrue(isLocalLanHost("[fe80::1%en0]"))
+        assertTrue(isLocalLanHost("fd12:3456:789a::1"))
+        assertTrue(isLocalLanHost("[fc00::1]"))
+        assertFalse(isLocalLanHost("avatars.yandex.net"))
+        assertFalse(isLocalLanHost(".local"))
+        assertFalse(isLocalLanHost("2001:db8::1"))
+
+        assertTrue(isLocalLanCoverUrl("http://172.20.10.1:41731/covers/123?token=abc"))
+        assertTrue(isLocalLanCoverUrl("http://[::1]:41731/covers/123"))
+        assertTrue(isLocalLanCoverUrl("http://host.local:41731/covers/123"))
+        assertFalse(isLocalLanCoverUrl("https://avatars.yandex.net/get-music-content/1/2/200x200"))
+        assertFalse(isLocalLanCoverUrl("https://172.20.10.1:41731/covers/123"))
+        assertFalse(isLocalLanCoverUrl("http://172.20.10.1:41731/sync/track/123"))
+        assertFalse(isLocalLanCoverUrl("http://avatars.yandex.net/covers/123"))
+    }
+
+    private fun restoreSystemProperty(key: String, value: String?) {
+        if (value == null) {
+            System.clearProperty(key)
+        } else {
+            System.setProperty(key, value)
         }
     }
 }

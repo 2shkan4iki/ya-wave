@@ -82,14 +82,7 @@ class LocalWebSocketRoomTransport(
             stopping = false
             permanentlyClosed = false
             _connectionState.value = TransportConnectionState.Connecting
-            val client = httpClient ?: HttpClient {
-                install(HttpTimeout) {
-                    connectTimeoutMillis = INITIAL_CONNECT_TIMEOUT_MS
-                    socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-                    requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-                }
-                install(WebSockets)
-            }.also { ownedClient = it }
+            val client = httpClient ?: createTransportHttpClient().also { ownedClient = it }
 
             connectionJob = transportScope.launch {
                 runConnectionLoop(client, ready)
@@ -105,14 +98,7 @@ class LocalWebSocketRoomTransport(
             if (stopping || permanentlyClosed || connectionJob?.isActive == true) {
                 return@withLock
             }
-            val client = httpClient ?: ownedClient ?: HttpClient {
-                install(HttpTimeout) {
-                    connectTimeoutMillis = INITIAL_CONNECT_TIMEOUT_MS
-                    socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-                    requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-                }
-                install(WebSockets)
-            }.also { ownedClient = it }
+            val client = httpClient ?: ownedClient ?: createTransportHttpClient().also { ownedClient = it }
             _connectionState.value = TransportConnectionState.Connecting
             connectionJob = transportScope.launch {
                 runConnectionLoop(client, ready)
@@ -233,7 +219,7 @@ class LocalWebSocketRoomTransport(
                 throw ce
             } catch (err: Throwable) {
                 activeSession = null
-                dropReason = err.message ?: err::class.simpleName ?: "WebSocket error"
+                dropReason = extractFailureReason(err)
             }
 
             if (stopping) break
@@ -275,7 +261,7 @@ class LocalWebSocketRoomTransport(
                 val message = if (initialReady.isCompleted) {
                     "Соединение потеряно после $allowedAttempts попыток: $dropReason"
                 } else {
-                    formatInitialConnectFailure(dropReason)
+                    formatInitialConnectFailure(hostIp, port, dropReason)
                 }
                 val failure = IllegalStateException(message)
                 _connectionState.value = TransportConnectionState.Failed(
@@ -297,17 +283,13 @@ class LocalWebSocketRoomTransport(
         }
     }
 
-    private fun formatInitialConnectFailure(dropReason: String): String {
-        val lower = dropReason.lowercase()
-        val endpoint = "$hostIp:$port"
-        return when {
-            lower.contains("timed out") || lower.contains("timeout") || lower.contains("failed to connect") ->
-                "Нет ответа от хоста $endpoint ($dropReason). Проверьте фаервол на ПК (разрешите YaWave или входящий TCP-порт $port), изоляцию клиентов на роутере (AP Isolation) и доступ к локальной сети."
-            lower.contains("refused") ->
-                "Хост $endpoint отклонил подключение ($dropReason). Убедитесь, что комната открыта и порт $port доступен."
-            else ->
-                "Не удалось подключиться к $endpoint: $dropReason"
+    private fun createTransportHttpClient(): HttpClient = createLocalLanHttpClient {
+        install(HttpTimeout) {
+            connectTimeoutMillis = INITIAL_CONNECT_TIMEOUT_MS
+            socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+            requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
         }
+        install(WebSockets)
     }
 
     private fun buildWsUrl(): String {
@@ -323,5 +305,52 @@ class LocalWebSocketRoomTransport(
         const val DEFAULT_MAX_RECONNECT_ATTEMPTS: Int = 5
         const val DEFAULT_INITIAL_BACKOFF_MS: Long = 500L
         const val DEFAULT_MAX_BACKOFF_MS: Long = 4_000L
+    }
+}
+
+internal fun extractFailureReason(err: Throwable): String {
+    val parts = mutableListOf<String>()
+    var current: Throwable? = err
+    var depth = 0
+    while (current != null && depth < 4) {
+        val msg = current.message?.trim()?.takeIf { it.isNotEmpty() }
+        if (msg != null) {
+            val redundant = parts.any { it.contains(msg, ignoreCase = true) }
+            if (!redundant) {
+                parts.removeAll { msg.contains(it, ignoreCase = true) }
+                parts += msg
+            }
+        }
+        val next = current.cause
+        if (next === current) break
+        current = next
+        depth++
+    }
+    return if (parts.isNotEmpty()) {
+        parts.joinToString(": ")
+    } else {
+        err::class.simpleName ?: "WebSocket error"
+    }
+}
+
+internal fun formatInitialConnectFailure(
+    hostIp: String,
+    port: Int,
+    dropReason: String,
+): String {
+    val lower = dropReason.lowercase()
+    val endpoint = "$hostIp:$port"
+    return when {
+        lower.contains("refused") || lower.contains("econnrefused") ->
+            "Хост $endpoint отклонил подключение ($dropReason). Убедитесь, что комната открыта на хосте и порт $port доступен."
+        lower.contains("enetunreach") ||
+            lower.contains("ehostunreach") ||
+            lower.contains("no route to host") ||
+            lower.contains("network is unreachable") ->
+            "Нет маршрута к хосту $endpoint ($dropReason). Убедитесь, что оба устройства подключены к одной Wi-Fi сети или точке доступа."
+        lower.contains("timed out") || lower.contains("timeout") || lower.contains("failed to connect") ->
+            "Нет ответа от хоста $endpoint ($dropReason). Убедитесь, что устройства в одной Wi-Fi сети, комната открыта на хосте (на ПК разрешите YaWave или входящий TCP-порт $port в фаерволе), а на роутере отключена изоляция клиентов (AP Isolation)."
+        else ->
+            "Не удалось подключиться к $endpoint: $dropReason"
     }
 }
