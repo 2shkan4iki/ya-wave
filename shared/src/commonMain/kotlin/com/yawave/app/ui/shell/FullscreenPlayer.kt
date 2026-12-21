@@ -21,6 +21,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,7 +57,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -68,12 +72,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -92,8 +98,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
+import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import com.yawave.app.network.ApiTarget
@@ -118,6 +125,16 @@ import com.yawave.app.ui.components.rememberBeatLevel
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.DefaultPlayerBackgroundColor
+import com.yawave.app.ui.player.LocalProgressiveBlurFallbackBitmap
+import com.yawave.app.ui.player.createBlurredBottomBitmap
+import com.yawave.app.ui.player.createBlurredFullBitmap
+import com.yawave.app.ui.player.createEaseInOutScrimStops
+import com.yawave.app.ui.player.disableHardwareBitmaps
+import com.yawave.app.ui.player.extractBottomAverageColor
+import com.yawave.app.ui.player.needsCpuBlurFallback
+import com.yawave.app.ui.player.progressiveBottomBlur
+import com.yawave.app.ui.player.toReadableImageBitmap
 import com.yawave.app.ui.state.ActiveMixVisual
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
@@ -130,7 +147,15 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+private data class ProcessedArtwork(
+    val color: Color,
+    val blurredBottom: ImageBitmap?,
+    val blurredFull: ImageBitmap?,
+)
 
 enum class LyricsPhase {
     Waiting,
@@ -265,16 +290,83 @@ fun FullscreenPlayer(
     mixTransitionAnimation: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    val colors = YaWaveTheme.colors
     val track = player.currentTrack
-    val rgb = track?.color?.let { RgbColor(it.r, it.g, it.b) }
-    val targetBg = remember(rgb, colors.backgroundColorPrimaryEnabledPlayer) {
-        fullscreenTintColor(rgb, Color(0xFF23262A))
+    val heroCoverUrl = resolveCoverUrl(track?.cover, 800)
+    val platformContext = LocalPlatformContext.current
+    val heroRequest = remember(platformContext, heroCoverUrl) {
+        ImageRequest.Builder(platformContext)
+            .data(heroCoverUrl)
+            .disableHardwareBitmaps()
+            .precision(Precision.INEXACT)
+            .build()
     }
+    val heroPainter = rememberAsyncImagePainter(model = heroRequest)
+    val painterState by heroPainter.state.collectAsState()
+
+    var extractedColor by remember { mutableStateOf<Color?>(null) }
+    var blurredBottomBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var blurredFullBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(painterState, heroCoverUrl) {
+        if (heroCoverUrl == null) {
+            extractedColor = null
+            blurredBottomBitmap = null
+            blurredFullBitmap = null
+            return@LaunchedEffect
+        }
+        when (val current = painterState) {
+            is AsyncImagePainter.State.Success -> {
+                val processed = withContext(Dispatchers.Default) {
+                    val bitmap = current.result.image.toReadableImageBitmap() ?: return@withContext null
+                    val avgColor = extractBottomAverageColor(bitmap)
+                    val useCpuBlur = needsCpuBlurFallback()
+                    ProcessedArtwork(
+                        color = avgColor,
+                        blurredBottom = if (useCpuBlur) {
+                            createBlurredBottomBitmap(bitmap, startYFraction = 0.55f)
+                        } else {
+                            null
+                        },
+                        blurredFull = if (useCpuBlur) {
+                            createBlurredFullBitmap(bitmap)
+                        } else {
+                            null
+                        },
+                    )
+                }
+                if (processed != null) {
+                    extractedColor = processed.color
+                    blurredBottomBitmap = processed.blurredBottom
+                    blurredFullBitmap = processed.blurredFull
+                } else {
+                    extractedColor = null
+                    blurredBottomBitmap = null
+                    blurredFullBitmap = null
+                }
+            }
+
+            is AsyncImagePainter.State.Empty,
+            is AsyncImagePainter.State.Error -> {
+                extractedColor = null
+                blurredBottomBitmap = null
+                blurredFullBitmap = null
+            }
+
+            is AsyncImagePainter.State.Loading -> {
+                blurredBottomBitmap = null
+                blurredFullBitmap = null
+            }
+        }
+    }
+
+    val rgb = track?.color?.let { RgbColor(it.r, it.g, it.b) }
+    val fallbackBg = remember(rgb) { fullscreenTintColor(rgb, DefaultPlayerBackgroundColor) }
+    val targetBg = extractedColor ?: fallbackBg
 
     val bgColor by animateColorAsState(
         targetValue = targetBg,
-        animationSpec = tween(durationMillis = 450),
+        animationSpec = tween(durationMillis = 700),
+        label = "fullscreenBgColor",
     )
 
     val beatLevel = rememberBeatLevel(
@@ -330,7 +422,8 @@ fun FullscreenPlayer(
             .graphicsLayer {
                 translationY = if (narrow) mobileDismissOffsetY.value.coerceAtLeast(0f) else 0f
             }
-            .background(if (blurredBg) Color.Black else bgColor)
+            .background(bgColor)
+            .clipToBounds()
             .pointerInput(player.sidePanel) {
                 if (player.sidePanel == PlayerSidePanel.Lyrics) {
                     awaitPointerEventScope {
@@ -344,44 +437,179 @@ fun FullscreenPlayer(
                 }
             },
     ) {
-        if (blurredBg) {
-            val coverUrl = resolveCoverUrl(track?.cover, 100)
-            if (coverUrl != null) {
-                val platformContext = LocalPlatformContext.current
-                val blurredRequest = remember(platformContext, coverUrl) {
-                    ImageRequest.Builder(platformContext)
-                        .data(coverUrl)
-                        .size(100, 100)
-                        .precision(Precision.INEXACT)
-                        .build()
+        val mobileHeroAlpha by animateFloatAsState(
+            targetValue = if (narrow && heroCoverUrl != null && player.sidePanel != PlayerSidePanel.Queue) 1f else 0f,
+            animationSpec = tween(durationMillis = 280),
+            label = "mobileHeroBackdropAlpha",
+        )
+
+        if (narrow) {
+            if (beatPulse) {
+                val auraAlpha = if (heroCoverUrl != null) 1f - mobileHeroAlpha else 1f
+                if (auraAlpha > 0.005f) {
+                    BeatAuraCanvas(
+                        baseColor = track?.color,
+                        bassLevel = beatLevel,
+                        timeSec = auraTime,
+                        centerXFraction = 0.5f,
+                        centerYFraction = 0.5f,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = auraAlpha },
+                    )
                 }
-                AsyncImage(
-                    model = blurredRequest,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
+            }
+            if (heroCoverUrl != null && mobileHeroAlpha > 0.005f) {
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .blur(48.dp)
-                        .graphicsLayer { alpha = 0.72f },
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .aspectRatio(3f / 4f)
+                        .clipToBounds()
+                        .graphicsLayer { alpha = mobileHeroAlpha },
+                ) {
+                    CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides blurredBottomBitmap) {
+                        Image(
+                            painter = heroPainter,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    if (beatPulse && coverShake) {
+                                        scaleX = coverScale
+                                        scaleY = coverScale
+                                    }
+                                }
+                                .progressiveBottomBlur(startYFraction = 0.55f, maxRadiusPx = 80f),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colorStops = createEaseInOutScrimStops(
+                                        backgroundColor = bgColor,
+                                        startYFraction = 0.50f,
+                                    ),
+                                ),
+                            ),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(80.dp)
+                        .graphicsLayer { alpha = mobileHeroAlpha }
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.28f),
+                                    Color.Transparent,
+                                ),
+                            ),
+                        ),
                 )
             }
-        }
-        if (beatPulse) {
-            BeatAuraCanvas(
-                baseColor = track?.color,
-                bassLevel = beatLevel,
-                timeSec = auraTime,
-                centerXFraction = 0.5f,
-                centerYFraction = if (narrow) 0.5f else 0.46f,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        if (blurredBg || beatPulse) {
-            Box(
-                modifier = Modifier
+        } else {
+            if (blurredBg && heroCoverUrl != null) {
+                val infiniteTransition = rememberInfiniteTransition(label = "desktopBackdropDrift")
+                val driftScale by infiniteTransition.animateFloat(
+                    initialValue = 1.12f,
+                    targetValue = 1.22f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 16_000, easing = FastOutSlowInEasing),
+                        repeatMode = AnimRepeatMode.Reverse,
+                    ),
+                    label = "desktopDriftScale",
+                )
+                val driftX by infiniteTransition.animateFloat(
+                    initialValue = -20f,
+                    targetValue = 20f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 19_000, easing = FastOutSlowInEasing),
+                        repeatMode = AnimRepeatMode.Reverse,
+                    ),
+                    label = "desktopDriftX",
+                )
+                val driftY by infiniteTransition.animateFloat(
+                    initialValue = -14f,
+                    targetValue = 14f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 13_000, easing = FastOutSlowInEasing),
+                        repeatMode = AnimRepeatMode.Reverse,
+                    ),
+                    label = "desktopDriftY",
+                )
+                val driftModifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.22f)),
-            )
+                    .graphicsLayer {
+                        scaleX = driftScale
+                        scaleY = driftScale
+                        translationX = driftX
+                        translationY = driftY
+                    }
+                if (needsCpuBlurFallback()) {
+                    val cpuBlurred = blurredFullBitmap
+                    if (cpuBlurred != null) {
+                        Image(
+                            bitmap = cpuBlurred,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alpha = 0.58f,
+                            modifier = driftModifier,
+                        )
+                    }
+                } else {
+                    Image(
+                        painter = heroPainter,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alpha = 0.62f,
+                        modifier = driftModifier
+                            .blur(72.dp)
+                            .progressiveBottomBlur(startYFraction = 0.30f, maxRadiusPx = 96f),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = createEaseInOutScrimStops(
+                                    backgroundColor = bgColor.copy(alpha = 0.92f),
+                                    startYFraction = 0.20f,
+                                ),
+                            ),
+                        ),
+                )
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (size.width > 1f && size.height > 1f) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    bgColor.copy(alpha = 0.55f),
+                                ),
+                                center = center,
+                                radius = size.maxDimension * 0.65f,
+                            ),
+                        )
+                    }
+                }
+            }
+            if (beatPulse) {
+                BeatAuraCanvas(
+                    baseColor = track?.color,
+                    bassLevel = beatLevel,
+                    timeSec = auraTime,
+                    centerXFraction = 0.5f,
+                    centerYFraction = 0.46f,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         MixTransitionOverlay(
             activeMix = activeMixVisual,
@@ -439,6 +667,7 @@ fun FullscreenPlayer(
                     transitionStartFraction = transitionStartFraction,
                     activeMixVisual = activeMixVisual,
                     mixTransitionAnimation = mixTransitionAnimation,
+                    hasHeroBackdrop = heroCoverUrl != null,
                 )
             } else {
                 DesktopFullscreenContent(
