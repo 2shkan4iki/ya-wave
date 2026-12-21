@@ -498,9 +498,10 @@ class SyncDiscoveryCoordinator(
         const val MDNS_SERVICE_TYPE: String = "_yawave._tcp"
         const val DEFAULT_HOST_PORT: Int = 41731
         private const val DEFAULT_FALLBACK_HOST_IP: String = "127.0.0.1"
+        private val MDNS_INVALID_CHARS_REGEX = Regex("[^A-Za-z0-9_-]")
 
         private fun buildMdnsServiceName(roomId: String): String {
-            val sanitized = roomId.replace(Regex("[^A-Za-z0-9_-]"), "-").take(40).ifBlank { "room" }
+            val sanitized = roomId.replace(MDNS_INVALID_CHARS_REGEX, "-").take(40).ifBlank { "room" }
             return "YaWave-$sanitized"
         }
     }

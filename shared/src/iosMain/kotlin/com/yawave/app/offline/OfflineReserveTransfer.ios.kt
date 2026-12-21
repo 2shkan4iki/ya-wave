@@ -2,12 +2,12 @@
 
 package com.yawave.app.offline
 
+import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSUUID
 import platform.posix.FILE
-import kotlinx.cinterop.CPointer
 import platform.posix.fclose
 import platform.posix.fopen
 import platform.posix.fwrite

@@ -52,10 +52,10 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.zIndex
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.theme.YaWaveTheme
-import org.jetbrains.skia.FontMgr
-import org.jetbrains.skia.FontStyle
 import java.awt.Insets
 import java.awt.Rectangle
+import org.jetbrains.skia.FontMgr
+import org.jetbrains.skia.FontStyle
 
 fun usesIntegratedTitleBar(os: String = System.getProperty("os.name").orEmpty()): Boolean =
     os.startsWith("Windows", ignoreCase = true)

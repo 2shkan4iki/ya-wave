@@ -139,8 +139,11 @@ class LocalTrackFetcher(
                 }
             }
 
+            var lastReportedPercent = -1
             if (totalBytes > 0L && writeOffset > 0L) {
-                onProgress((writeOffset.toFloat() / totalBytes).coerceIn(0f, 1f))
+                val fraction = (writeOffset.toFloat() / totalBytes).coerceIn(0f, 1f)
+                lastReportedPercent = (fraction * 100f).toInt()
+                onProgress(fraction)
             }
 
             val channel = response.bodyAsChannel()
@@ -156,7 +159,12 @@ class LocalTrackFetcher(
                 SyncTempCache.writeChunk(targetPath, writeOffset, buffer, read)
                 writeOffset += read
                 if (totalBytes > 0L) {
-                    onProgress((writeOffset.toFloat() / totalBytes).coerceIn(0f, 1f))
+                    val fraction = (writeOffset.toFloat() / totalBytes).coerceIn(0f, 1f)
+                    val percent = (fraction * 100f).toInt()
+                    if (percent != lastReportedPercent) {
+                        lastReportedPercent = percent
+                        onProgress(fraction)
+                    }
                 }
             }
 

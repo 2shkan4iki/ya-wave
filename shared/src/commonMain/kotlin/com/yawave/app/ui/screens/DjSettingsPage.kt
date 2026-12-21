@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -111,11 +110,11 @@ import com.yawave.app.ui.theme.CoverColorSampler
 import com.yawave.app.ui.theme.RgbColor as ThemeRgbColor
 import com.yawave.app.ui.theme.WavePalette
 import com.yawave.app.ui.theme.YaWaveTheme
-import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 private val ColorOutVol = Color(0xFFFF6B4A)
 private val ColorOutBass = Color(0xFFFF9F43)

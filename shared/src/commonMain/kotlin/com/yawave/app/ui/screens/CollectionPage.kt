@@ -56,8 +56,6 @@ import com.yawave.app.ui.components.formatPlaylistSubtitle
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.resolvePlaylistAuthor
 import com.yawave.app.ui.i18n.LocalStrings
-import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
-import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute

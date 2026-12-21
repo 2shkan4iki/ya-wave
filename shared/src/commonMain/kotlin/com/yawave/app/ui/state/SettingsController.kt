@@ -1,6 +1,5 @@
 package com.yawave.app.ui.state
 
-import com.yawave.app.getPlatform
 import com.yawave.app.audio.AudioEq
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.AudioLoudness
@@ -8,6 +7,7 @@ import com.yawave.app.audio.DjEngineVersion
 import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjV2Mode
+import com.yawave.app.getPlatform
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.history
 import com.yawave.app.network.playlist

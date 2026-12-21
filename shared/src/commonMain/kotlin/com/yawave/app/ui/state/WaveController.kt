@@ -1,8 +1,8 @@
 package com.yawave.app.ui.state
 
 import com.yawave.app.audio.PlaybackStatus
-import com.yawave.app.network.WaveHelpers
 import com.yawave.app.network.OfflineMusicStore
+import com.yawave.app.network.WaveHelpers
 import com.yawave.app.network.model.Batch
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.WAVE

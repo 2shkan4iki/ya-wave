@@ -3,17 +3,17 @@ package com.yawave.app.offline
 import com.yawave.app.network.model.Track
 import com.yawave.app.offline.tinyml.instruction
 import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Runnable
-import kotlinx.coroutines.async
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
 
 class TinyMlOfflineRecommenderTest {
     private val tracks = (501..505).map { Track(id = it.toString(), title = "Track $it") }

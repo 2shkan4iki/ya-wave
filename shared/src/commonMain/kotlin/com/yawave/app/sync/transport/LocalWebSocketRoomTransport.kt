@@ -64,6 +64,7 @@ class LocalWebSocketRoomTransport(
 
     private var ownedClient: HttpClient? = null
     private var connectionJob: Job? = null
+    private var initialReadyDeferred: CompletableDeferred<Unit>? = null
     private var activeSession: DefaultClientWebSocketSession? = null
     @Volatile
     private var stopping = false
@@ -71,41 +72,43 @@ class LocalWebSocketRoomTransport(
     private var permanentlyClosed = false
 
     override suspend fun start() {
-        val ready = CompletableDeferred<Unit>()
-        lifecycleMutex.withLock {
+        val ready = lifecycleMutex.withLock {
             if (connectionJob?.isActive == true) {
                 if (_connectionState.value is TransportConnectionState.Connected) {
-                    ready.complete(Unit)
+                    return
                 }
-                return@withLock
+                return@withLock initialReadyDeferred ?: CompletableDeferred<Unit>().also { it.complete(Unit) }
             }
             stopping = false
             permanentlyClosed = false
             _connectionState.value = TransportConnectionState.Connecting
             val client = httpClient ?: createTransportHttpClient().also { ownedClient = it }
+            val nextReady = CompletableDeferred<Unit>()
+            initialReadyDeferred = nextReady
 
             connectionJob = transportScope.launch {
-                runConnectionLoop(client, ready)
+                runConnectionLoop(client, nextReady)
             }
+            nextReady
         }
         ready.await()
     }
 
     override suspend fun reconnectIfNeeded() {
-        val ready = CompletableDeferred<Unit>()
-        var started = false
-        lifecycleMutex.withLock {
+        val ready = lifecycleMutex.withLock {
             if (stopping || permanentlyClosed || connectionJob?.isActive == true) {
-                return@withLock
+                return@withLock null
             }
             val client = httpClient ?: ownedClient ?: createTransportHttpClient().also { ownedClient = it }
             _connectionState.value = TransportConnectionState.Connecting
+            val nextReady = CompletableDeferred<Unit>()
+            initialReadyDeferred = nextReady
             connectionJob = transportScope.launch {
-                runConnectionLoop(client, ready)
+                runConnectionLoop(client, nextReady)
             }
-            started = true
+            nextReady
         }
-        if (started) {
+        if (ready != null) {
             withTimeoutOrNull(INITIAL_CONNECT_TIMEOUT_MS + 2_000L) {
                 runCatching { ready.await() }
             }
@@ -123,17 +126,21 @@ class LocalWebSocketRoomTransport(
 
     override suspend fun stop() {
         val jobToCancel: Job?
+        val readyToCancel: CompletableDeferred<Unit>?
         val sessionToClose: DefaultClientWebSocketSession?
         val clientToClose: HttpClient?
         lifecycleMutex.withLock {
             stopping = true
             jobToCancel = connectionJob
             connectionJob = null
+            readyToCancel = initialReadyDeferred
+            initialReadyDeferred = null
             sessionToClose = activeSession
             activeSession = null
             clientToClose = ownedClient
             ownedClient = null
         }
+        readyToCancel?.cancel()
         if (sessionToClose != null) {
             withTimeoutOrNull(250L) {
                 runCatching {

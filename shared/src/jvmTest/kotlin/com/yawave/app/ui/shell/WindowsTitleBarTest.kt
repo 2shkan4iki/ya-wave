@@ -15,13 +15,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPlacement
 import com.yawave.app.ui.screens.computeWaveDesktopLayout
 import com.yawave.app.ui.theme.YaWaveTheme
-import org.jetbrains.skia.Bitmap
 import java.awt.Insets
 import java.awt.Rectangle
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.jetbrains.skia.Bitmap
 
 class WindowsTitleBarTest {
     @OptIn(ExperimentalComposeUiApi::class)

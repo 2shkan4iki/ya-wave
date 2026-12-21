@@ -426,7 +426,7 @@ fun CardTile(
             if (isArtistRoundOverlay) {
                 ArtistAvatarHoverOverlay(
                     size = cardWidth,
-                    onPlay = onPlay!!,
+                    onPlay = onPlay,
                     visible = hovered,
                 )
             } else if (onPlay != null || onPin != null || onLike != null || hasCornerActions) {

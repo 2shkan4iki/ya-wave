@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
+private val WHITESPACE_REGEX = Regex("\\s+")
+
 /**
  * Platform access to the local asset cache and local `app.asar` (Desktop).
  */
@@ -235,7 +237,7 @@ class SpriteSheet(private val src: String) {
 
         val fillAttr = if (symbolFill != null) """ fill="$symbolFill"""" else ""
         val defsBlock = if (defs.isNotEmpty()) "<defs>$defs</defs>" else ""
-        val vbParts = viewBox.trim().split(Regex("\\s+"))
+        val vbParts = viewBox.trim().split(WHITESPACE_REGEX)
         val sizeAttrs = if (vbParts.size >= 4) {
             """ width="${vbParts[2]}" height="${vbParts[3]}""""
         } else {

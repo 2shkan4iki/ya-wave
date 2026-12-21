@@ -1,7 +1,7 @@
 package com.yawave.app.offline.tinyml
 
-import com.yawave.app.auth.currentEpochSeconds
 import com.yawave.app.auth.currentEpochMillis
+import com.yawave.app.auth.currentEpochSeconds
 import kotlin.time.TimeSource
 
 data class TinyMlLog(val level: Int, val format: String, val arguments: List<Any> = emptyList())

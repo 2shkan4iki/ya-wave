@@ -42,7 +42,9 @@ import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -198,6 +200,8 @@ class LocalSyncHostServer(
                     }
                     val bytes = try {
                         readCoverBytes(source)
+                    } catch (ce: CancellationException) {
+                        throw ce
                     } catch (_: Throwable) {
                         call.respond(HttpStatusCode.NotFound, "Cover unreadable")
                         return@get
@@ -247,10 +251,12 @@ class LocalSyncHostServer(
                             }
                         }
                     } finally {
-                        peersMutex.withLock {
-                            peers.remove(peerId)
-                            if (server != null) {
-                                updateConnectedStateLocked()
+                        withContext(NonCancellable) {
+                            peersMutex.withLock {
+                                peers.remove(peerId)
+                                if (server != null) {
+                                    updateConnectedStateLocked()
+                                }
                             }
                         }
                     }
@@ -370,7 +376,11 @@ class LocalSyncHostServer(
         var offset = 0
         while (offset < out.size) {
             val read = channel.readAvailable(out, offset, out.size - offset)
-            if (read <= 0) break
+            if (read < 0) break
+            if (read == 0) {
+                if (channel.isClosedForRead) break
+                continue
+            }
             offset += read
         }
         return if (offset == out.size) out else out.copyOf(offset)

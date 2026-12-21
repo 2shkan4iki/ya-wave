@@ -21,7 +21,6 @@ import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.roundToInt
 
 internal const val WINDOWS_APP_USER_MODEL_ID = "YaWave.Desktop"
 internal const val WINDOWS_SINGLE_INSTANCE_PROP = "YaWave.SingleInstance.Window"

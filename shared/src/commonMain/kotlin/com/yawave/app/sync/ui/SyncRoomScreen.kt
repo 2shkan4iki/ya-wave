@@ -51,7 +51,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yawave.app.getPlatform
 import com.yawave.app.sync.discovery.HotspotFallbackReason
-import com.yawave.app.sync.discovery.MdnsServiceInfo
 import com.yawave.app.sync.discovery.QrCodeEncoder
 import com.yawave.app.sync.discovery.hostCapabilities
 import com.yawave.app.sync.discovery.openAppSystemSettings
@@ -195,8 +194,7 @@ internal fun SyncRoomControlsContent(
 ) {
     val controller = store.syncRoomController
     val syncState by controller.state.collectAsState()
-    val collectedUiState by store.state.collectAsState()
-    val resolvedUiState = uiState ?: collectedUiState
+    val resolvedUiState = uiState ?: store.state.collectAsState().value
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val isMobilePlatform = remember { getPlatform().isMobile }

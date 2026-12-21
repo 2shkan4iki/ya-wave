@@ -228,7 +228,7 @@ actual class PlatformMdnsDiscovery actual constructor() {
         val result = LinkedHashMap<String, String>()
         val names = info.propertyNames
         while (names.hasMoreElements()) {
-            val key = names.nextElement()?.toString() ?: continue
+            val key = names.nextElement() ?: continue
             val value = info.getPropertyString(key) ?: continue
             result[key] = value
         }

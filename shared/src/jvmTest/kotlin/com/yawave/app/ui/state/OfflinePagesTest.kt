@@ -9,9 +9,6 @@ import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.YaMusicApi
-import com.yawave.app.network.buildDownloadedArtists
-import com.yawave.app.ui.screens.OfflineTrackFilter
-import com.yawave.app.ui.screens.filterOfflineMetas
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.Artist
@@ -23,6 +20,8 @@ import com.yawave.app.network.model.Skeleton
 import com.yawave.app.network.model.Track
 import com.yawave.app.offline.InMemoryOfflineWaveStore
 import com.yawave.app.offline.reactions.InMemoryOfflineReactionStorage
+import com.yawave.app.ui.screens.OfflineTrackFilter
+import com.yawave.app.ui.screens.filterOfflineMetas
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond

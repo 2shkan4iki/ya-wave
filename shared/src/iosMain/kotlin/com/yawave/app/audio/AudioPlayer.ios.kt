@@ -114,9 +114,9 @@ import platform.AVFoundation.preferredForwardBufferDuration
 import platform.AVFoundation.rate
 import platform.AVFoundation.replaceCurrentItemWithPlayerItem
 import platform.AVFoundation.seekToTime
+import platform.AVFoundation.timeControlStatus
 import platform.AVFoundation.tracks
 import platform.AVFoundation.tracksWithMediaType
-import platform.AVFoundation.timeControlStatus
 import platform.AVFoundation.volume
 import platform.CoreAudioTypes.AudioBufferList
 import platform.CoreAudioTypes.kAudioFormatFlagIsFloat
@@ -125,7 +125,6 @@ import platform.CoreAudioTypes.kAudioFormatFlagIsSignedInteger
 import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.kCFAllocatorDefault
 import platform.CoreMedia.CMTimeGetSeconds
-import platform.CoreMedia.CMTimeMake
 import platform.CoreMedia.CMTimeMakeWithSeconds
 import platform.CoreMedia.kCMTimeZero
 import platform.Foundation.NSCachesDirectory

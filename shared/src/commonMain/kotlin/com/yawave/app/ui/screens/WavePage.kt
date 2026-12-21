@@ -141,7 +141,6 @@ import com.yawave.app.ui.components.nextHoverState
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
-import com.yawave.app.ui.shell.rememberTransitionStartFraction
 import com.yawave.app.ui.i18n.localizeWaveText
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
@@ -151,6 +150,7 @@ import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.shell.horizontalTrackSwipe
 import com.yawave.app.ui.shell.isPrimaryPointerPress
 import com.yawave.app.ui.shell.rememberTrackSwipeController
+import com.yawave.app.ui.shell.rememberTransitionStartFraction
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -2066,6 +2066,8 @@ private fun WaveArcWheel(
     }
 }
 
+private val WAVE_WHITESPACE_REGEX = Regex("\\s+")
+
 /**
  * Adaptive wave title that picks the largest font size without mid-word breaks within the max line count.
  */
@@ -2082,7 +2084,7 @@ internal fun measureFitWaveFontSize(
     } else {
         listOf(96, 88, 80, 72, 64, 56, 48, 40, 34, 28)
     }
-    val longestWord = text.trim().split(Regex("\\s+")).maxByOrNull { it.length }.orEmpty()
+    val longestWord = text.trim().split(WAVE_WHITESPACE_REGEX).maxByOrNull { it.length }.orEmpty()
     val widthPx = availWidthPx.coerceAtLeast(1)
     return candidates.firstOrNull { sp ->
         val style = TextStyle(
