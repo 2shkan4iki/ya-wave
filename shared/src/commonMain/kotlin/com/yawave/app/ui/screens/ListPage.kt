@@ -1,6 +1,7 @@
 package com.yawave.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -28,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -50,11 +53,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.size.Precision
 import com.yawave.app.network.ApiLinks
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.OfflineAlbumMeta
 import com.yawave.app.network.OfflinePlaylistMeta
+import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.components.AlbumTrackRow
 import com.yawave.app.ui.components.CoverImage
@@ -76,7 +85,10 @@ import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.components.extractQuickArtistFilters
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.components.matchesQuickArtistFilter
+import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.disableHardwareBitmaps
+import com.yawave.app.ui.player.toReadableImageBitmap
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.MobileTopBarSearchConfig
@@ -88,8 +100,70 @@ import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.LocalYaWaveTheme
+import com.yawave.app.ui.theme.YaWaveAccent
 import com.yawave.app.ui.theme.YaWaveTheme
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val MAX_LIST_COVER_COLOR_CACHE = 200
+private val listCoverColorCache = LinkedHashMap<String, RgbColor>()
+
+private fun extractCoverAccentRgb(bitmap: ImageBitmap): RgbColor? {
+    val width = bitmap.width
+    val height = bitmap.height
+    if (width <= 0 || height <= 0) return null
+    val stepX = (width / 32).coerceAtLeast(1)
+    val stepY = (height / 32).coerceAtLeast(1)
+    val row = IntArray(width)
+    var sumR = 0.0
+    var sumG = 0.0
+    var sumB = 0.0
+    var weightSum = 0.0
+    var y = 0
+    while (y < height) {
+        val ok = runCatching {
+            bitmap.readPixels(
+                buffer = row,
+                startX = 0,
+                startY = y,
+                width = width,
+                height = 1,
+                bufferOffset = 0,
+                stride = width,
+            )
+        }.isSuccess
+        if (!ok) return null
+        var x = 0
+        while (x < width) {
+            val argb = row[x]
+            val alpha = (argb ushr 24) and 0xFF
+            if (alpha >= 128) {
+                val r = (argb ushr 16) and 0xFF
+                val g = (argb ushr 8) and 0xFF
+                val b = argb and 0xFF
+                val maxC = maxOf(r, g, b)
+                val minC = minOf(r, g, b)
+                val sat = if (maxC > 0) (maxC - minC).toFloat() / maxC.toFloat() else 0f
+                // Bias slightly toward chromatic pixels so dark/white borders don't wash out the cover color
+                val weight = 0.25 + sat * sat * 2.5
+                sumR += r * weight
+                sumG += g * weight
+                sumB += b * weight
+                weightSum += weight
+            }
+            x += stepX
+        }
+        y += stepY
+    }
+    if (weightSum <= 0.0) return null
+    return RgbColor(
+        r = (sumR / weightSum).roundToInt().coerceIn(0, 255),
+        g = (sumG / weightSum).roundToInt().coerceIn(0, 255),
+        b = (sumB / weightSum).roundToInt().coerceIn(0, 255),
+    )
+}
 
 internal fun isLikesListPage(target: String, playlistKind: String?): Boolean =
     isLikesTarget(target, playlistKind)
@@ -380,38 +454,128 @@ fun ListPage(
             onClick = onDownload,
         )
     }
-    val entityRgb = if (isLikes) null else page.album?.color ?: page.playlist?.color
-        ?: if (isAlbum) page.tracks.firstNotNullOfOrNull { it.color } else null
-    val entityAccent = remember(entityRgb) { entityRgb?.let(ColorExtractor::accentFromRgb) }
+    val isColorableEntity = !isLikes && (isAlbum || entityKind == ListEntityKind.Playlist)
+    val apiEntityRgb = if (isColorableEntity) {
+        page.album?.color ?: page.playlist?.color
+    } else {
+        null
+    }
+    val coverUrlForColor = if (isColorableEntity && apiEntityRgb == null) {
+        page.covers.firstOrNull { it.isNotBlank() }
+            ?: page.album?.cover?.takeIf { it.isNotBlank() }
+            ?: page.tracks.firstNotNullOfOrNull { it.cover?.takeIf { c -> c.isNotBlank() } }
+    } else {
+        null
+    }
+    val resolvedCoverUrlForColor = remember(coverUrlForColor) {
+        resolveCoverUrl(coverUrlForColor, 200)
+    }
+    val platformContext = LocalPlatformContext.current
+    var extractedCoverRgb by remember(resolvedCoverUrlForColor) {
+        mutableStateOf(resolvedCoverUrlForColor?.let { listCoverColorCache[it] })
+    }
+    LaunchedEffect(resolvedCoverUrlForColor, platformContext) {
+        val url = resolvedCoverUrlForColor ?: return@LaunchedEffect
+        if (listCoverColorCache.containsKey(url)) {
+            extractedCoverRgb = listCoverColorCache[url]
+            return@LaunchedEffect
+        }
+        val sampled = runCatching {
+            val request = ImageRequest.Builder(platformContext)
+                .data(url)
+                .size(64, 64)
+                .precision(Precision.INEXACT)
+                .disableHardwareBitmaps()
+                .build()
+            val result = SingletonImageLoader.get(platformContext).execute(request)
+            if (result !is SuccessResult) return@runCatching null
+            withContext(Dispatchers.Default) {
+                val bitmap = result.image.toReadableImageBitmap() ?: return@withContext null
+                extractCoverAccentRgb(bitmap)
+            }
+        }.getOrNull()
+        if (sampled != null) {
+            if (listCoverColorCache.size >= MAX_LIST_COVER_COLOR_CACHE) {
+                val oldestKey = listCoverColorCache.keys.firstOrNull()
+                if (oldestKey != null) listCoverColorCache.remove(oldestKey)
+            }
+            listCoverColorCache[url] = sampled
+            extractedCoverRgb = sampled
+        }
+    }
+    val trackFallbackRgb = remember(isColorableEntity, page.tracks) {
+        if (isColorableEntity) page.tracks.firstNotNullOfOrNull { it.color } else null
+    }
+    val entityRgb = if (isColorableEntity) {
+        apiEntityRgb ?: extractedCoverRgb ?: trackFallbackRgb
+    } else {
+        null
+    }
+    val rawEntityAccent = remember(entityRgb) { entityRgb?.let(ColorExtractor::accentFromRgb) }
+    val animatedAccentPrimary by animateColorAsState(
+        targetValue = rawEntityAccent?.primary ?: colors.controlsColorPrimaryDefaultEnabled,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "listEntityAccentPrimary",
+    )
+    val animatedAccentHover by animateColorAsState(
+        targetValue = rawEntityAccent?.hover ?: colors.controlsColorPrimaryDefaultHovered,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "listEntityAccentHover",
+    )
+    val animatedAccentPressed by animateColorAsState(
+        targetValue = rawEntityAccent?.pressed ?: colors.controlsColorPrimaryDefaultPressed,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "listEntityAccentPressed",
+    )
+    val animatedAccentOnPrimary by animateColorAsState(
+        targetValue = rawEntityAccent?.onPrimary ?: colors.controlsColorPrimaryOnDefaultEnabled,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "listEntityAccentOnPrimary",
+    )
+    val entityAccent = if (rawEntityAccent != null) {
+        YaWaveAccent(
+            primary = animatedAccentPrimary,
+            hover = animatedAccentHover,
+            pressed = animatedAccentPressed,
+            onPrimary = animatedAccentOnPrimary,
+        )
+    } else {
+        null
+    }
+    val isDark = YaWaveTheme.isDark
     val appTheme = YaWaveTheme.state
-    val buttonTheme = remember(appTheme, entityAccent) {
+    val buttonTheme = remember(appTheme, entityAccent, isDark) {
         entityAccent?.let { accent ->
             appTheme.copy(
                 colors = appTheme.colors.copy(
                     controlsColorPrimaryDefaultEnabled = accent.primary,
                     controlsColorPrimaryDefaultHovered = accent.hover,
+                    controlsColorPrimaryDefaultPressed = accent.pressed,
                     controlsColorPrimaryOnDefaultEnabled = accent.onPrimary,
-                    controlsColorSecondaryDefaultEnabled = accent.primary.copy(alpha = 0.18f),
-                    controlsColorSecondaryDefaultHovered = accent.primary.copy(alpha = 0.28f),
+                    controlsColorSecondaryDefaultEnabled = accent.primary.copy(alpha = if (isDark) 0.22f else 0.16f),
+                    controlsColorSecondaryDefaultHovered = accent.primary.copy(alpha = if (isDark) 0.34f else 0.26f),
                 ),
             )
         } ?: appTheme
     }
-    val isDark = YaWaveTheme.isDark
-    val headerTint = remember(isLikes, page.playlist?.color, isAlbum, isDark, colors.controlsColorSecondaryDefaultEnabled) {
-        val plRgb = page.playlist?.color
+    val targetHeaderTint = remember(isLikes, entityRgb, isAlbum, isDark, colors.controlsColorSecondaryDefaultEnabled) {
         when {
             isLikes -> Color(0xFF8C1D24)
-            plRgb != null -> Color(
-                red = (plRgb.r * 0.55f).toInt().coerceIn(24, 150),
-                green = (plRgb.g * 0.55f).toInt().coerceIn(24, 150),
-                blue = (plRgb.b * 0.55f).toInt().coerceIn(24, 150),
+            entityRgb != null -> Color(
+                red = (entityRgb.r * 0.55f).toInt().coerceIn(24, 150),
+                green = (entityRgb.g * 0.55f).toInt().coerceIn(24, 150),
+                blue = (entityRgb.b * 0.55f).toInt().coerceIn(24, 150),
             )
             isAlbum && isDark -> Color(0xFF2A2A30)
             else -> colors.controlsColorSecondaryDefaultEnabled
         }
     }
-    val hasDarkHero = isLikes || page.playlist?.color != null || isDark
+    val headerTint by animateColorAsState(
+        targetValue = targetHeaderTint,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "listHeaderTint",
+    )
+    val hasDarkHero = isLikes || entityRgb != null || isDark
     val routeTarget = (state.route as? AppRoute.ListPage)?.target ?: page.target
     val listState = rememberRestorableLazyListState("list:$routeTarget")
     val coroutineScope = rememberCoroutineScope()
@@ -597,7 +761,7 @@ fun ListPage(
             ),
     ) {
         if (!narrow) {
-            val hasDarkDesktopHeaderTint = isLikes || page.playlist?.color != null
+            val hasDarkDesktopHeaderTint = isLikes || entityRgb != null
             val pinnedTitleColor = if (!isDark && hasDarkDesktopHeaderTint) {
                 Color.White
             } else {
