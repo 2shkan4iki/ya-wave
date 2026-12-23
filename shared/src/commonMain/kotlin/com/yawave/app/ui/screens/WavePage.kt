@@ -83,6 +83,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -1833,7 +1834,11 @@ private fun WaveArcWheel(
     enabled: Boolean = true,
     palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
 ) {
+    val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val presetIconTint = remember(colors.controlsColorPrimaryDefaultEnabled) {
+        ColorFilter.tint(colors.controlsColorPrimaryDefaultEnabled)
+    }
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
     val scrollAnim = remember { Animatable(selectedIndex.toFloat()) }
@@ -2021,6 +2026,7 @@ private fun WaveArcWheel(
                                 contentDescription = item.name,
                                 contentScale = if (item.round) ContentScale.Crop else ContentScale.Fit,
                                 filterQuality = FilterQuality.Medium,
+                                colorFilter = if (item.isPresetIcon()) presetIconTint else null,
                                 modifier = Modifier
                                     .size(80.dp)
                                     .then(if (item.round) Modifier.clip(CircleShape) else Modifier),
@@ -3424,7 +3430,11 @@ private fun MobileHorizontalWaveArcWheel(
     enabled: Boolean = true,
     palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
 ) {
+    val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val presetIconTint = remember(colors.controlsColorPrimaryDefaultEnabled) {
+        ColorFilter.tint(colors.controlsColorPrimaryDefaultEnabled)
+    }
     val strings = LocalStrings.current
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
@@ -3604,6 +3614,7 @@ private fun MobileHorizontalWaveArcWheel(
                                     contentDescription = item.name,
                                     contentScale = if (item.round) ContentScale.Crop else ContentScale.Fit,
                                     filterQuality = FilterQuality.Medium,
+                                    colorFilter = if (item.isPresetIcon()) presetIconTint else null,
                                     modifier = Modifier
                                         .size(64.dp)
                                         .then(if (item.round) Modifier.clip(CircleShape) else Modifier),
@@ -3646,6 +3657,10 @@ private fun WheelCard(
 ) {
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
+    val isPreset = item.isPresetIcon()
+    val presetIconTint = remember(colors.controlsColorPrimaryDefaultEnabled) {
+        ColorFilter.tint(colors.controlsColorPrimaryDefaultEnabled)
+    }
     Column(
         modifier = Modifier
             .width(98.dp)
@@ -3661,6 +3676,8 @@ private fun WheelCard(
             round = item.round,
             cornerRadius = 14.dp,
             requestPx = 200,
+            transparentBackground = isPreset,
+            colorFilter = if (isPreset) presetIconTint else null,
             modifier = if (selected) {
                 Modifier.border(
                     2.dp,

@@ -305,12 +305,14 @@ suspend fun YaMusicApi.wheel(seeds: List<String> = emptyList()): Result<List<Whe
     v.asObj()?.get("items").asArr().orEmpty().mapNotNull { it ->
         val d = it.asObj()?.get("data") ?: return@mapNotNull null
         val name = d.pointer("/wave/name").asStr() ?: return@mapNotNull null
+        val entityType = d.pointer("/agent/entity/type").asStr()
         WheelItem(
             name = name,
             description = strOf(it, "description"),
             cover = d.pointer("/agent/cover/uri").asStr(),
-            round = d.pointer("/agent/entity/type").asStr() == "artist",
+            round = entityType == "artist",
             controlAccent = it.asObj()?.get("style").asStr() == "CONTROL_ACCENT",
+            entityType = entityType,
             color = hexColor(d.pointer("/agent/cover/color")),
             seeds = d.pointer("/wave/seeds").asArr().orEmpty().mapNotNull { x -> x.asStr() },
         )

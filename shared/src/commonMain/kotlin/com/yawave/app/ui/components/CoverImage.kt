@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
@@ -74,6 +75,7 @@ fun CoverImage(
     requestPx: Int = 200,
     contentDescription: String? = null,
     transparentBackground: Boolean = false,
+    colorFilter: ColorFilter? = null,
 ) {
     val colors = YaWaveTheme.colors
     val density = LocalDensity.current.density
@@ -117,6 +119,7 @@ fun CoverImage(
                 modifier = Modifier.fillMaxSize(),
                 contentScale = if (clearBackdrop) ContentScale.Fit else ContentScale.Crop,
                 filterQuality = FilterQuality.Medium,
+                colorFilter = colorFilter,
             )
         }
     }
