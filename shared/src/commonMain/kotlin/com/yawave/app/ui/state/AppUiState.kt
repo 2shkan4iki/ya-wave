@@ -1,6 +1,7 @@
 package com.yawave.app.ui.state
 
 import androidx.compose.runtime.Immutable
+import com.yawave.app.ui.theme.resolveEffectiveAppIcon
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.AutoDjTransitionPlan
 import com.yawave.app.audio.DjMixSettings
@@ -293,6 +294,9 @@ data class AppUiState(
     val trackColorAccent: Boolean = false,
     val accentColorHex: String = ColorExtractor.DEFAULT_ACCENT_HEX,
     val appIcon: AppIconVariant = AppIconVariant.Default,
+    val appIconUserSelected: Boolean = false,
+    val newYearThemeEnabled: Boolean = true,
+    val isNewYearSeason: Boolean = false,
     val playerBlurredBg: Boolean = true,
     val playerBeatPulse: Boolean = true,
     val playerCoverShake: Boolean = false,
@@ -385,6 +389,16 @@ data class AppUiState(
 ) {
     val showOfflineModePrompt: Boolean
         get() = !networkAvailable && !offlineMode && !offlinePromptDismissed
+
+    val isNewYearThemeActive: Boolean
+        get() = isNewYearSeason && newYearThemeEnabled
+
+    val effectiveAppIcon: AppIconVariant
+        get() = resolveEffectiveAppIcon(
+            appIcon = appIcon,
+            appIconUserSelected = appIconUserSelected,
+            isNewYearThemeActive = isNewYearThemeActive,
+        )
 
     val activeWaveColor: RgbColor?
         get() = player.currentTrack?.color ?: wave.selectedItem?.color

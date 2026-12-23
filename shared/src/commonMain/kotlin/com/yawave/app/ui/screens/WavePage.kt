@@ -2458,6 +2458,7 @@ private fun WaveBackgroundLayers(
                     centerXFraction = centerXFraction,
                     centerYFraction = centerYFraction,
                     active = !state.player.fullscreenOpen,
+                    paletteOverride = if (state.isNewYearThemeActive) VibePalette.WINTER else null,
                     modifier = Modifier.fillMaxSize().alpha(auraAlpha),
                 )
             }
@@ -2515,6 +2516,15 @@ private fun WaveBackgroundLayers(
                 }
             }
         }
+
+        if (state.isNewYearThemeActive) {
+            WinterSnowOverlay(
+                animate = state.waveMotion,
+                smoothMotion = state.smoothMotion,
+                active = !state.player.fullscreenOpen,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
 
@@ -2531,10 +2541,11 @@ internal fun OriginalWaveVibeCanvas(
     centerXFraction: Float,
     centerYFraction: Float,
     active: Boolean = true,
+    paletteOverride: VibePalette? = null,
     modifier: Modifier = Modifier,
 ) {
-    val palette = remember(accentRgb) {
-        if (accentRgb != null) VibePalette.fromRgb(accentRgb) else VibePalette.DEFAULT
+    val palette = remember(accentRgb, paletteOverride) {
+        paletteOverride ?: if (accentRgb != null) VibePalette.fromRgb(accentRgb) else VibePalette.DEFAULT
     }
     val currentPalette by rememberUpdatedState(palette)
     val currentPlaying by rememberUpdatedState(isPlaying)
@@ -2677,6 +2688,108 @@ internal fun OriginalWaveVibeCanvas(
                 dstOffset = IntOffset(dstLeft, dstTop),
                 dstSize = IntSize(side, side),
                 filterQuality = FilterQuality.High,
+            )
+        }
+    }
+}
+
+private data class SnowflakeParticle(
+    val xFrac: Float,
+    val yOffset: Float,
+    val radiusDp: Float,
+    val speedPerSec: Float,
+    val swayAmpDp: Float,
+    val swayFreq: Float,
+    val phase: Float,
+    val alpha: Float,
+)
+
+private fun buildSnowflakes(count: Int): List<SnowflakeParticle> {
+    var seed = 0x5EED_2025L
+    fun nextFloat(): Float {
+        seed = (seed * 6364136223846793005L + 1442695040888963407L)
+        return ((seed ushr 33) and 0x7FFFFFFFL).toFloat() / 0x7FFFFFFFL.toFloat()
+    }
+    return List(count) {
+        val depth = nextFloat() // 0 = distant small/slow, 1 = closer larger/faster
+        SnowflakeParticle(
+            xFrac = nextFloat(),
+            yOffset = nextFloat(),
+            radiusDp = 1.0f + depth * 2.1f,
+            speedPerSec = 0.022f + depth * 0.056f,
+            swayAmpDp = 5f + depth * 15f,
+            swayFreq = 0.45f + nextFloat() * 0.8f,
+            phase = nextFloat() * (2f * kotlin.math.PI.toFloat()),
+            alpha = 0.18f + depth * 0.46f,
+        )
+    }
+}
+
+/**
+ * Non-interactive falling snow overlay for the seasonal Winter / New Year Wave screen.
+ */
+@Composable
+internal fun WinterSnowOverlay(
+    animate: Boolean,
+    smoothMotion: Boolean = true,
+    active: Boolean = true,
+    flakeCount: Int = 44,
+    modifier: Modifier = Modifier,
+) {
+    val flakes = remember(flakeCount) { buildSnowflakes(flakeCount) }
+    var elapsedSec by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(animate, smoothMotion, active) {
+        if (!animate || !active) return@LaunchedEffect
+        var lastNanos = 0L
+        val minStepMs = if (smoothMotion) 0.0 else 50.0
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos == 0L) {
+                    lastNanos = frameNanos
+                    return@withFrameNanos
+                }
+                val dtMs = (frameNanos - lastNanos) / 1_000_000.0
+                if (dtMs < minStepMs) return@withFrameNanos
+                lastNanos = frameNanos
+                elapsedSec += (dtMs.coerceAtMost(100.0) / 1000.0).toFloat()
+            }
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        val t = elapsedSec
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val snowColor = Color(0xFFEAF7FF)
+
+        for (flake in flakes) {
+            val yFrac = ((flake.yOffset + t * flake.speedPerSec) % 1f + 1f) % 1f
+            val edgeFade = when {
+                yFrac < 0.08f -> yFrac / 0.08f
+                yFrac > 0.90f -> (1f - yFrac) / 0.10f
+                else -> 1f
+            }.coerceIn(0f, 1f)
+            val alpha = flake.alpha * edgeFade
+            if (alpha <= 0.01f) continue
+
+            val radiusPx = flake.radiusDp * density
+            val swayPx = kotlin.math.sin(t * flake.swayFreq + flake.phase) * flake.swayAmpDp * density
+            val cx = ((flake.xFrac * w + swayPx) % w + w) % w
+            val cy = yFrac * h
+
+            if (flake.radiusDp >= 2.1f) {
+                drawCircle(
+                    color = snowColor.copy(alpha = alpha * 0.25f),
+                    radius = radiusPx * 2.1f,
+                    center = Offset(cx, cy),
+                )
+            }
+            drawCircle(
+                color = snowColor.copy(alpha = alpha),
+                radius = radiusPx,
+                center = Offset(cx, cy),
             )
         }
     }

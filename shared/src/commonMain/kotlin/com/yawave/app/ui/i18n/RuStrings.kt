@@ -540,6 +540,8 @@ object RuStrings : AppStrings {
     override val settingsUnitMs: String = "мс"
     override val settingsUnitDb: String = "дБ"
     override val settingsColorsGroup: String = "Цвета"
+    override val settingsNewYearTheme: String = "Новогоднее оформление"
+    override val settingsNewYearThemeDesc: String = "Зимняя волна и праздничная иконка"
     override val settingsTrackColor: String = "Цвет по треку"
     override val settingsTrackColorDesc: String = "Подбирать акцентный цвет интерфейса автоматически из обложки трека"
     override val settingsAccentColor: String = "Цвет акцента"
@@ -554,6 +556,7 @@ object RuStrings : AppStrings {
         AppIconVariant.Green -> "Зелёная"
         AppIconVariant.Red -> "Красная"
         AppIconVariant.Orange -> "Оранжевая"
+        AppIconVariant.Winter -> "Зимняя"
     }
     override val settingsApply: String = "Применить"
     override val settingsFullscreenPlayerGroup: String = "Полноэкранный плеер"

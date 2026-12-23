@@ -35,6 +35,7 @@ class IconVariant:
     wave_top: str
     wave_mid: str
     wave_bottom: str
+    snowflakes: bool = False
 
 
 VARIANTS: tuple[IconVariant, ...] = (
@@ -125,6 +126,18 @@ VARIANTS: tuple[IconVariant, ...] = (
         wave_top="#FFC285",
         wave_mid="#FF881A",
         wave_bottom="#D95C00",
+    ),
+    IconVariant(
+        id="winter",
+        ios_name="AppIconWinter",
+        android_suffix="_winter",
+        bg_center="#0E2238",
+        bg_mid="#0A1626",
+        bg_edge="#050B14",
+        wave_top="#F0FAFF",
+        wave_mid="#8CD8FF",
+        wave_bottom="#2E86DE",
+        snowflakes=True,
     ),
 )
 
@@ -293,11 +306,64 @@ def render_background(size: int, variant: IconVariant) -> Image.Image:
     return Image.fromarray(rgba, mode="RGBA")
 
 
+# Subtle 6-point frost sparkles in 512x512 coordinates for the seasonal Winter icon.
+WINTER_SNOWFLAKES: tuple[tuple[float, float, float, float, str], ...] = (
+    (142.0, 162.0, 18.0, 0.88, "#EBF8FF"),
+    (374.0, 348.0, 15.0, 0.82, "#D2F0FF"),
+    (368.0, 152.0, 11.0, 0.78, "#F2FBFF"),
+    (148.0, 360.0, 8.0, 0.68, "#C4ECFF"),
+)
+
+
+def render_snowflakes_layer(size: int, content_scale: float = 1.0) -> Image.Image:
+    """Renders crisp anti-aliased 6-point snowflake sparkles for the winter icon."""
+    ss = 4 if size <= 512 else 2
+    hi = size * ss
+    coords = (np.arange(hi, dtype=np.float32) + 0.5) / hi
+    u, v = np.meshgrid(coords, coords)
+    sx = 256.0 + (u - 0.5) * (512.0 / content_scale)
+    sy = 256.0 + (v - 0.5) * (512.0 / content_scale)
+    px_svg = 512.0 / (hi * content_scale)
+
+    acc_rgb = np.zeros((size, size, 3), dtype=np.float32)
+    acc_a = np.zeros((size, size), dtype=np.float32)
+
+    for cx, cy, radius, opacity, hex_color in WINTER_SNOWFLAKES:
+        stroke_r = max(1.6, radius * 0.14)
+        min_d = np.full((hi, hi), 1e9, dtype=np.float32)
+        for angle_idx in range(3):
+            angle = np.deg2rad(angle_idx * 60.0)
+            dx_a = float(np.cos(angle))
+            dy_a = float(np.sin(angle))
+            x1, y1 = cx - dx_a * radius, cy - dy_a * radius
+            x2, y2 = cx + dx_a * radius, cy + dy_a * radius
+            vx, vy = x2 - x1, y2 - y1
+            seg_len_sq = vx * vx + vy * vy
+            t = np.clip(((sx - x1) * vx + (sy - y1) * vy) / seg_len_sq, 0.0, 1.0)
+            d = np.hypot(sx - (x1 + t * vx), sy - (y1 + t * vy))
+            min_d = np.minimum(min_d, d)
+
+        a_hi = np.clip((stroke_r + 0.5 * px_svg - min_d) / px_svg, 0.0, 1.0) * opacity
+        a = a_hi.reshape(size, ss, size, ss).mean(axis=(1, 3))
+        rgb = hex_to_rgb(hex_color)
+        inv = 1.0 - acc_a
+        acc_rgb += rgb[None, None, :] * (a * inv)[..., None]
+        acc_a = acc_a + a * inv
+
+    out = np.zeros((size, size, 4), dtype=np.uint8)
+    safe_a = np.where(acc_a > 1e-5, acc_a, 1.0)
+    out[..., :3] = np.clip(np.round(acc_rgb / safe_a[..., None]), 0, 255).astype(np.uint8)
+    out[..., 3] = np.clip(np.round(acc_a * 255.0), 0, 255).astype(np.uint8)
+    out[out[..., 3] == 0, :3] = 0
+    return Image.fromarray(out, mode="RGBA")
+
+
 def render_wave_layer(
     size: int,
     colors: tuple[str, str, str],
     content_scale: float = 1.0,
     with_glow: bool = True,
+    snowflakes: bool = False,
 ) -> Image.Image:
     alpha, grad_t = compute_wave_alpha_and_t(size, content_scale)
     rgb = interpolate_3stop(grad_t, colors[0], colors[1], colors[2], mid=0.5)
@@ -306,6 +372,10 @@ def render_wave_layer(
     wave_rgba[..., :3] = np.clip(np.round(rgb), 0, 255).astype(np.uint8)
     wave_rgba[..., 3] = np.clip(np.round(alpha * 255.0), 0, 255).astype(np.uint8)
     wave_img = Image.fromarray(wave_rgba, mode="RGBA")
+
+    if snowflakes:
+        flakes = render_snowflakes_layer(size, content_scale=content_scale)
+        wave_img = Image.alpha_composite(wave_img, flakes)
 
     if not with_glow:
         return wave_img
@@ -342,6 +412,7 @@ def render_icon(
         size,
         (variant.wave_top, variant.wave_mid, variant.wave_bottom),
         content_scale=content_scale,
+        snowflakes=variant.snowflakes,
     )
     composed = Image.alpha_composite(bg, wave)
     if shape == "square":
@@ -530,6 +601,7 @@ def main() -> None:
             432,
             (variant.wave_top, variant.wave_mid, variant.wave_bottom),
             content_scale=72.0 / 108.0,
+            snowflakes=variant.snowflakes,
         )
         for density, (icon_px, fg_px) in ANDROID_DENSITIES.items():
             save_png(render_icon(icon_px, variant, shape="rounded"), android_res / f"mipmap-{density}/{launcher_base}.png")
@@ -542,7 +614,11 @@ def main() -> None:
         write_ios_contents_json(iconset_dir / "Contents.json")
         save_png(render_icon(1024, variant, shape="square"), iconset_dir / "app-icon-1024.png")
         save_png(
-            render_wave_layer(1024, (variant.wave_top, variant.wave_mid, variant.wave_bottom)),
+            render_wave_layer(
+                1024,
+                (variant.wave_top, variant.wave_mid, variant.wave_bottom),
+                snowflakes=variant.snowflakes,
+            ),
             iconset_dir / "app-icon-dark-1024.png",
         )
         save_png(ios_tinted_wave, iconset_dir / "app-icon-tinted-1024.png")

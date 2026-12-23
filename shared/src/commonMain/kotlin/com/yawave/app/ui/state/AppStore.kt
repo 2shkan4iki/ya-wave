@@ -113,6 +113,7 @@ import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.ui.i18n.AppStrings
 import com.yawave.app.ui.shell.computeTransitionStartSec
 import com.yawave.app.ui.theme.CoverColorSampler
+import com.yawave.app.ui.theme.isNewYearSeasonNow
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.time.TimeSource
@@ -181,6 +182,7 @@ class AppStore(
     internal val offlineWaveDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Default,
     initialScreenLocked: Boolean = false,
     private val isScreenLockedProvider: (() -> Boolean)? = null,
+    initialIsNewYearSeason: Boolean = isNewYearSeasonNow(),
 ) {
     internal val scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     private val isTestScope: Boolean =
@@ -236,6 +238,9 @@ class AppStore(
             trackColorAccent = initialSettings.trackColorAccent,
             accentColorHex = initialSettings.accentColorHex,
             appIcon = initialSettings.parsedAppIcon(),
+            appIconUserSelected = initialSettings.appIconUserSelected,
+            newYearThemeEnabled = initialSettings.newYearThemeEnabled,
+            isNewYearSeason = initialIsNewYearSeason,
             playerBlurredBg = initialSettings.playerBlurredBg,
             playerBeatPulse = initialSettings.playerBeatPulse,
             playerCoverShake = initialSettings.playerCoverShake,
@@ -458,7 +463,7 @@ class AppStore(
             initialUi.waveAuraPulse ||
             (initialUi.djMix && initialUi.djSettings.requiresAudioAnalysis())
         settingsController.applyBypass451ToApi()
-        com.yawave.app.PlatformAppIcon.apply(initialSettings.parsedAppIcon())
+        com.yawave.app.PlatformAppIcon.apply(initialUi.effectiveAppIcon)
         api.onAutoBypass451 = {
             if (!_state.value.bypass451 || !_state.value.bypass451PromptShown) {
                 _state.update { it.copy(bypass451 = true, bypass451PromptShown = true) }
@@ -693,6 +698,8 @@ class AppStore(
             trackColorAccent = st.trackColorAccent,
             accentColorHex = st.accentColorHex,
             appIcon = st.appIcon.id,
+            appIconUserSelected = st.appIconUserSelected,
+            newYearThemeEnabled = st.newYearThemeEnabled,
             playerBlurredBg = st.playerBlurredBg,
             playerBeatPulse = st.playerBeatPulse,
             playerCoverShake = st.playerCoverShake,
@@ -1676,6 +1683,7 @@ class AppStore(
     fun setTrackColorAccent(enabled: Boolean) = settingsController.setTrackColorAccent(enabled)
     fun setAccentColorHex(hex: String) = settingsController.setAccentColorHex(hex)
     fun setAppIcon(variant: AppIconVariant) = settingsController.setAppIcon(variant)
+    fun setNewYearThemeEnabled(enabled: Boolean) = settingsController.setNewYearThemeEnabled(enabled)
     fun setPlayerBlurredBg(enabled: Boolean) = settingsController.setPlayerBlurredBg(enabled)
     fun setPlayerBeatPulse(enabled: Boolean) = settingsController.setPlayerBeatPulse(enabled)
     fun setPlayerCoverShake(enabled: Boolean) = settingsController.setPlayerCoverShake(enabled)

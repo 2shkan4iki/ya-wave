@@ -347,9 +347,20 @@ internal class SettingsController(
     }
 
     fun setAppIcon(variant: AppIconVariant) {
-        store._state.update { it.copy(appIcon = variant) }
+        store._state.update {
+            it.copy(
+                appIcon = variant,
+                appIconUserSelected = true,
+            )
+        }
         store.persistSettingsNow()
-        com.yawave.app.PlatformAppIcon.apply(variant)
+        com.yawave.app.PlatformAppIcon.apply(store._state.value.effectiveAppIcon)
+    }
+
+    fun setNewYearThemeEnabled(enabled: Boolean) {
+        store._state.update { it.copy(newYearThemeEnabled = enabled) }
+        store.persistSettingsNow()
+        com.yawave.app.PlatformAppIcon.apply(store._state.value.effectiveAppIcon)
     }
 
     fun setPlayerBlurredBg(enabled: Boolean) {

@@ -18,6 +18,7 @@ enum class AppIconVariant(
     Green("green", "AppIconGreen", "com.yawave.app.MainActivityGreen", 0xFF122417, 0xFF090F0B, 0xFF9BF2AE, 0xFF3ED464, 0xFF1F9D40),
     Red("red", "AppIconRed", "com.yawave.app.MainActivityRed", 0xFF261412, 0xFF0F0A09, 0xFFFFA199, 0xFFF75245, 0xFFCF2419),
     Orange("orange", "AppIconOrange", "com.yawave.app.MainActivityOrange", 0xFF261A10, 0xFF0F0C09, 0xFFFFC285, 0xFFFF881A, 0xFFD95C00),
+    Winter("winter", "AppIconWinter", "com.yawave.app.MainActivityWinter", 0xFF0E2238, 0xFF050B14, 0xFFF0FAFF, 0xFF8CD8FF, 0xFF2E86DE),
     ;
 
     companion object {

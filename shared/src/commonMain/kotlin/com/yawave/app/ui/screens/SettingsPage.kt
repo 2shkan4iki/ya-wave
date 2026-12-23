@@ -98,6 +98,7 @@ import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.state.SloplessMode
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.theme.ColorExtractor
+import com.yawave.app.ui.wave.VibePalette
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
 
@@ -387,6 +388,16 @@ internal fun AppearanceSettingsContent(
     )
 
     SettingSectionGroup(title = strings.settingsColorsGroup) {
+        if (state.isNewYearSeason) {
+            SettingItemRow(
+                title = strings.settingsNewYearTheme,
+                description = strings.settingsNewYearThemeDesc,
+                toggle = true,
+                checked = state.newYearThemeEnabled,
+                onClick = { store.setNewYearThemeEnabled(!state.newYearThemeEnabled) },
+            )
+        }
+
         SettingItemRow(
             title = strings.settingsTrackColor,
             description = strings.settingsTrackColorDesc,
@@ -408,7 +419,10 @@ internal fun AppearanceSettingsContent(
         SettingSectionGroup(title = strings.settingsAppIcon) {
             AppIconPicker(
                 description = strings.settingsAppIconDesc,
-                selected = state.appIcon,
+                selected = state.effectiveAppIcon,
+                showWinter = state.isNewYearSeason ||
+                    state.effectiveAppIcon == AppIconVariant.Winter ||
+                    state.appIcon == AppIconVariant.Winter,
                 onSelect = store::setAppIcon,
             )
         }
@@ -565,8 +579,17 @@ private fun WaveAppearancePreview(
                 beatReactive = state.waveAuraPulse,
                 centerXFraction = 0.5f,
                 centerYFraction = 0.52f,
+                paletteOverride = if (state.isNewYearThemeActive) VibePalette.WINTER else null,
                 modifier = Modifier.fillMaxSize(),
             )
+            if (state.isNewYearThemeActive) {
+                WinterSnowOverlay(
+                    animate = state.waveMotion,
+                    smoothMotion = state.smoothMotion,
+                    flakeCount = 20,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
         // Subtle label badge in top-left corner
@@ -1638,10 +1661,14 @@ private fun AccentColorPicker(
 private fun AppIconPicker(
     description: String,
     selected: AppIconVariant,
+    showWinter: Boolean,
     onSelect: (AppIconVariant) -> Unit,
 ) {
     val colors = YaWaveTheme.colors
     val strings = LocalStrings.current
+    val visibleVariants = remember(showWinter) {
+        AppIconVariant.entries.filter { it != AppIconVariant.Winter || showWinter }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
@@ -1656,7 +1683,7 @@ private fun AppIconPicker(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            AppIconVariant.entries.forEach { variant ->
+            visibleVariants.forEach { variant ->
                 val isSelected = variant == selected
                 val interaction = remember { MutableInteractionSource() }
                 val hovered by interaction.collectIsHoveredAsState()
@@ -1778,6 +1805,29 @@ private fun AppIconPreviewCanvas(
                 brush = waveBrush,
                 style = Stroke(width = 22f, cap = StrokeCap.Round, join = StrokeJoin.Round),
             )
+            if (variant == AppIconVariant.Winter) {
+                val flakes = listOf(
+                    Triple(Offset(142f, 162f), 18f, Color(0xE0EBF8FF)),
+                    Triple(Offset(374f, 348f), 15f, Color(0xD1D2F0FF)),
+                    Triple(Offset(368f, 152f), 11f, Color(0xC7F2FBFF)),
+                    Triple(Offset(148f, 360f), 8f, Color(0xADC4ECFF)),
+                )
+                for ((center, radius, color) in flakes) {
+                    val strokeW = maxOf(3.2f, radius * 0.28f)
+                    for (angleIdx in 0..2) {
+                        val rad = angleIdx * (kotlin.math.PI / 3.0)
+                        val dx = (kotlin.math.cos(rad) * radius).toFloat()
+                        val dy = (kotlin.math.sin(rad) * radius).toFloat()
+                        drawLine(
+                            color = color,
+                            start = Offset(center.x - dx, center.y - dy),
+                            end = Offset(center.x + dx, center.y + dy),
+                            strokeWidth = strokeW,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+            }
         }
     }
 }

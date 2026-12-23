@@ -540,6 +540,8 @@ object EnStrings : AppStrings {
     override val settingsUnitMs: String = "ms"
     override val settingsUnitDb: String = "dB"
     override val settingsColorsGroup: String = "Colors"
+    override val settingsNewYearTheme: String = "New Year theme"
+    override val settingsNewYearThemeDesc: String = "Winter wave palette and festive app icon"
     override val settingsTrackColor: String = "Track color"
     override val settingsTrackColorDesc: String = "Automatically pick the interface accent color from the track cover"
     override val settingsAccentColor: String = "Accent color"
@@ -554,6 +556,7 @@ object EnStrings : AppStrings {
         AppIconVariant.Green -> "Green"
         AppIconVariant.Red -> "Red"
         AppIconVariant.Orange -> "Orange"
+        AppIconVariant.Winter -> "Winter"
     }
     override val settingsApply: String = "Apply"
     override val settingsFullscreenPlayerGroup: String = "Fullscreen player"

@@ -444,6 +444,8 @@ interface AppStrings {
     val settingsUnitMs: String
     val settingsUnitDb: String
     val settingsColorsGroup: String
+    val settingsNewYearTheme: String
+    val settingsNewYearThemeDesc: String
     val settingsTrackColor: String
     val settingsTrackColorDesc: String
     val settingsAccentColor: String

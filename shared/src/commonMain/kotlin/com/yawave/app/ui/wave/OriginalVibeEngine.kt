@@ -38,6 +38,13 @@ data class VibePalette(
             bottom = VibeHsl(300.0, 1.0, 0.5),
         )
 
+        /** Seasonal winter palette: snow-white, frosted cyan, and glacial ice blue. */
+        val WINTER = VibePalette(
+            top = VibeHsl(200.0, 0.85, 0.90),
+            middle = VibeHsl(196.0, 0.92, 0.62),
+            bottom = VibeHsl(216.0, 0.88, 0.44),
+        )
+
         /** Derive palette colors from the active track or vibe accent color. */
         fun fromRgb(rgb: RgbColor): VibePalette {
             val (h, s, l) = rgbToHsl(rgb.r, rgb.g, rgb.b)
