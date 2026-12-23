@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -410,6 +411,13 @@ fun FullscreenPlayer(
     }
 
     val mobileDismissOffsetY = remember { Animatable(0f) }
+    val mobileScrollState = rememberScrollState()
+    var mobileLyricsFullscreen by remember { mutableStateOf(false) }
+    LaunchedEffect(player.sidePanel) {
+        if (player.sidePanel != PlayerSidePanel.Lyrics) {
+            mobileLyricsFullscreen = false
+        }
+    }
     LaunchedEffect(player.fullscreenOpen) {
         if (player.fullscreenOpen && mobileDismissOffsetY.value != 0f) {
             mobileDismissOffsetY.snapTo(0f)
@@ -438,7 +446,12 @@ fun FullscreenPlayer(
             },
     ) {
         val mobileHeroAlpha by animateFloatAsState(
-            targetValue = if (narrow && heroCoverUrl != null && player.sidePanel != PlayerSidePanel.Queue) 1f else 0f,
+            targetValue = if (
+                narrow &&
+                heroCoverUrl != null &&
+                player.sidePanel != PlayerSidePanel.Queue &&
+                !mobileLyricsFullscreen
+            ) 1f else 0f,
             animationSpec = tween(durationMillis = 280),
             label = "mobileHeroBackdropAlpha",
         )
@@ -460,13 +473,18 @@ fun FullscreenPlayer(
                 }
             }
             if (heroCoverUrl != null && mobileHeroAlpha > 0.005f) {
+                val heroHeightPx = constraints.maxWidth * (4f / 3f)
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .aspectRatio(3f / 4f)
                         .clipToBounds()
-                        .graphicsLayer { alpha = mobileHeroAlpha },
+                        .graphicsLayer {
+                            val scrollY = mobileScrollState.value.toFloat()
+                            translationY = -scrollY
+                            alpha = if (scrollY >= heroHeightPx) 0f else mobileHeroAlpha
+                        },
                 ) {
                     CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides blurredBottomBitmap) {
                         Image(
@@ -502,7 +520,12 @@ fun FullscreenPlayer(
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .height(80.dp)
-                        .graphicsLayer { alpha = mobileHeroAlpha }
+                        .graphicsLayer {
+                            val fadeStartPx = heroHeightPx * 0.50f
+                            val fadeRangePx = (heroHeightPx * 0.40f).coerceAtLeast(1f)
+                            val scrollFactor = (1f - (mobileScrollState.value - fadeStartPx) / fadeRangePx).coerceIn(0f, 1f)
+                            alpha = mobileHeroAlpha * scrollFactor
+                        }
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
@@ -668,6 +691,9 @@ fun FullscreenPlayer(
                     activeMixVisual = activeMixVisual,
                     mixTransitionAnimation = mixTransitionAnimation,
                     hasHeroBackdrop = heroCoverUrl != null,
+                    scrollState = mobileScrollState,
+                    lyricsFullscreen = mobileLyricsFullscreen,
+                    onLyricsFullscreenChange = { mobileLyricsFullscreen = it },
                 )
             } else {
                 DesktopFullscreenContent(

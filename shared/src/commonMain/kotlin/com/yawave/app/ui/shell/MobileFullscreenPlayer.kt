@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -305,6 +306,9 @@ internal fun MobileFullscreenPlayerView(
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
     hasHeroBackdrop: Boolean = false,
+    scrollState: ScrollState = rememberScrollState(),
+    lyricsFullscreen: Boolean = false,
+    onLyricsFullscreenChange: (Boolean) -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -314,12 +318,6 @@ internal fun MobileFullscreenPlayerView(
     val isDisliked = track != null && track.id in dislikedTrackIds
     var trackMenuOpen by remember(track?.id) { mutableStateOf(false) }
     var sleepTimerSheetOpen by remember { mutableStateOf(false) }
-    var lyricsFullscreen by remember { mutableStateOf(false) }
-    LaunchedEffect(player.sidePanel) {
-        if (player.sidePanel != PlayerSidePanel.Lyrics) {
-            lyricsFullscreen = false
-        }
-    }
     val lyricsMode = resolveMobileLyricsDisplayMode(player.sidePanel, lyricsFullscreen)
     val trackRemainingSec = computeTrackRemainingSec(
         durationSec = player.durationSec,
@@ -329,7 +327,6 @@ internal fun MobileFullscreenPlayerView(
     val trackMenuCallbacks = LocalTrackMenuCallbacks.current
     val isTrackDownloading = track != null && track.id in (trackMenuCallbacks?.downloadingTrackIds ?: emptySet())
     val isTrackDownloaded = track != null && track.id in (trackMenuCallbacks?.downloadedTrackIds ?: emptySet())
-    val scrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
     val miniPlayerThresholdPx = with(density) { 420.dp.roundToPx() }
@@ -463,7 +460,7 @@ internal fun MobileFullscreenPlayerView(
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable {
                             when {
-                                lyricsFullscreen -> lyricsFullscreen = false
+                                lyricsFullscreen -> onLyricsFullscreenChange(false)
                                 player.sidePanel == PlayerSidePanel.Queue -> onSelectSidePanel(PlayerSidePanel.Queue)
                                 else -> onClose()
                             }
@@ -568,7 +565,7 @@ internal fun MobileFullscreenPlayerView(
                                     .clip(CircleShape)
                                     .background(Color.Black.copy(alpha = 0.42f))
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { lyricsFullscreen = false },
+                                    .clickable { onLyricsFullscreenChange(false) },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 YaIcon(
@@ -679,7 +676,7 @@ internal fun MobileFullscreenPlayerView(
                                                             .clip(CircleShape)
                                                             .background(Color.Black.copy(alpha = 0.45f))
                                                             .pointerHoverIcon(PointerIcon.Hand)
-                                                            .clickable { lyricsFullscreen = true },
+                                                            .clickable { onLyricsFullscreenChange(true) },
                                                         contentAlignment = Alignment.Center,
                                                     ) {
                                                         YaIcon(
