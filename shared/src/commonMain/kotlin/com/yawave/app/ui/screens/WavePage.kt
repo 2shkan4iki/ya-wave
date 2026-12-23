@@ -220,9 +220,15 @@ internal data class WaveSurfacePalette(
 internal fun resolveWaveSurfacePalette(
     isDark: Boolean,
     hasMediaBackdrop: Boolean,
+    isWinter: Boolean = false,
 ): WaveSurfacePalette {
     val lightInk = !isDark && !hasMediaBackdrop
-    val baseBg = if (isDark) Color.Black else Color(0xFFF5F5F5)
+    val baseBg = when {
+        isWinter && isDark -> Color(0xFF050B14)
+        isWinter -> Color(0xFFEEF6FC)
+        isDark -> Color.Black
+        else -> Color(0xFFF5F5F5)
+    }
     return if (lightInk) {
         val ink = Color(0xFF141414)
         WaveSurfacePalette(
@@ -592,8 +598,16 @@ fun WavePage(
     val resolvedCoverUrl = resolveCoverUrl(currentTrack?.cover, 800)
     val hasMediaBackdrop = (state.waveVideoClips && (clipFrame != null || nativeClipReady)) ||
         (state.waveTrackCover && resolvedCoverUrl != null)
-    val stagePalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = hasMediaBackdrop)
-    val wheelPalette = resolveWaveSurfacePalette(isDark = isDark, hasMediaBackdrop = false)
+    val stagePalette = resolveWaveSurfacePalette(
+        isDark = isDark,
+        hasMediaBackdrop = hasMediaBackdrop,
+        isWinter = state.isNewYearThemeActive,
+    )
+    val wheelPalette = resolveWaveSurfacePalette(
+        isDark = isDark,
+        hasMediaBackdrop = false,
+        isWinter = state.isNewYearThemeActive,
+    )
     val onResetWaveContext = remember(store, strings.myWave, isGuestInRoom) {
         {
             if (!isGuestInRoom) {

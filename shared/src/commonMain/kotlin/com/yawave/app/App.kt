@@ -50,6 +50,7 @@ import com.yawave.app.ui.LoginScreen
 import com.yawave.app.ui.assets.AssetStore
 import com.yawave.app.ui.assets.LocalSpriteSheet
 import com.yawave.app.ui.assets.createYaWaveImageLoader
+import com.yawave.app.ui.components.LocalAppIconVariant
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
@@ -92,6 +93,8 @@ import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.YaWaveAccent
 import com.yawave.app.ui.theme.YaWaveTheme
+import com.yawave.app.ui.theme.isNewYearSeasonNow
+import com.yawave.app.ui.theme.resolveEffectiveAppIcon
 import com.yawave.app.update.AppUpdateManager
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
@@ -439,6 +442,13 @@ fun App(
     }
     val initialSettings = remember(settingsStorage) { settingsStorage.load() }
     val initialStrings = remember(initialSettings) { stringsForLang(initialSettings.lang) }
+    val initialIconVariant = remember(initialSettings) {
+        resolveEffectiveAppIcon(
+            appIcon = initialSettings.parsedAppIcon(),
+            appIconUserSelected = initialSettings.appIconUserSelected,
+            isNewYearThemeActive = isNewYearSeasonNow() && initialSettings.newYearThemeEnabled,
+        )
+    }
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
     val initialDark = remember(initialSettings, systemDark) {
         when (initialSettings.parsedThemeMode()) {
@@ -657,6 +667,7 @@ fun App(
             LocalSpriteSheet provides sprite,
             LocalStrings provides initialStrings,
             LocalWindowControlsHeight provides windowControlsHeight,
+            LocalAppIconVariant provides initialIconVariant,
         ) {
             when (val state = authState) {
                 AuthUiState.CheckingSession -> {
@@ -784,6 +795,7 @@ fun App(
                             LocalStrings provides strings,
                             LocalSloplessAiTrackIds provides if (uiState.sloplessEnabled) uiState.sloplessAiTrackIds else emptySet(),
                             LocalRouteScrollRegistry provides scrollRegistry,
+                            LocalAppIconVariant provides uiState.effectiveAppIcon,
                         ) {
                             YaWaveTheme(
                                 dark = effectiveDark,

@@ -1737,35 +1737,37 @@ private fun AppIconPicker(
     }
 }
 
-private val AppIconWavePath: Path = Path().apply {
-    fun arc(cx: Float, cy: Float, r: Float, startDeg: Float, sweepDeg: Float) {
-        arcTo(
-            rect = Rect(cx - r, cy - r, cx + r, cy + r),
-            startAngleDegrees = startDeg,
-            sweepAngleDegrees = sweepDeg,
-            forceMoveTo = false,
-        )
+private val AppIconWavePath: Path by lazy {
+    Path().apply {
+        fun arc(cx: Float, cy: Float, r: Float, startDeg: Float, sweepDeg: Float) {
+            arcTo(
+                rect = Rect(cx - r, cy - r, cx + r, cy + r),
+                startAngleDegrees = startDeg,
+                sweepAngleDegrees = sweepDeg,
+                forceMoveTo = false,
+            )
+        }
+        moveTo(96f, 256f)
+        lineTo(124f, 256f)
+        arc(124f, 272f, 16f, -90f, 90f)
+        lineTo(140f, 284f)
+        arc(156f, 284f, 16f, 180f, -180f)
+        lineTo(172f, 208f)
+        arc(188f, 208f, 16f, 180f, 180f)
+        lineTo(204f, 352f)
+        arc(220f, 352f, 16f, 180f, -180f)
+        lineTo(236f, 144f)
+        arc(252f, 144f, 16f, 180f, 180f)
+        lineTo(268f, 318f)
+        arc(284f, 318f, 16f, 180f, -180f)
+        lineTo(300f, 198f)
+        arc(316f, 198f, 16f, 180f, 180f)
+        lineTo(332f, 276f)
+        arc(348f, 276f, 16f, 180f, -180f)
+        lineTo(364f, 272f)
+        arc(380f, 272f, 16f, 180f, 90f)
+        lineTo(416f, 256f)
     }
-    moveTo(96f, 256f)
-    lineTo(124f, 256f)
-    arc(124f, 272f, 16f, -90f, 90f)
-    lineTo(140f, 284f)
-    arc(156f, 284f, 16f, 180f, -180f)
-    lineTo(172f, 208f)
-    arc(188f, 208f, 16f, 180f, 180f)
-    lineTo(204f, 352f)
-    arc(220f, 352f, 16f, 180f, -180f)
-    lineTo(236f, 144f)
-    arc(252f, 144f, 16f, 180f, 180f)
-    lineTo(268f, 318f)
-    arc(284f, 318f, 16f, 180f, -180f)
-    lineTo(300f, 198f)
-    arc(316f, 198f, 16f, 180f, 180f)
-    lineTo(332f, 276f)
-    arc(348f, 276f, 16f, 180f, -180f)
-    lineTo(364f, 272f)
-    arc(380f, 272f, 16f, 180f, 90f)
-    lineTo(416f, 256f)
 }
 
 @Composable

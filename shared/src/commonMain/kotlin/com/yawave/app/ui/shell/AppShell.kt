@@ -125,6 +125,25 @@ internal val DESKTOP_LAYOUT_MIN_WIDTH = 680.dp
 internal val DESKTOP_NAVBAR_WIDTH = 204.dp
 internal val LocalWindowControlsHeight = staticCompositionLocalOf { 0.dp }
 
+private val WinterWaveDarkStops = listOf(
+    Color(0xFF0F2C4C),
+    Color(0xFF0B223B),
+    Color(0xFF08192D),
+    Color(0xFF061322),
+    Color(0xFF040D19),
+    Color(0xFF030811),
+    Color(0xFF02060C),
+    Color(0xFF010409),
+)
+private val WinterWaveDarkBaseBg = Color(0xFF050B14)
+private val WinterWaveLightStops = listOf(
+    Color(0xFFD9EEFF),
+    Color(0xFFE7F3FC),
+    Color(0xFFEEF6FC),
+    Color(0xFFF5FAFE),
+)
+private val WinterWaveLightBaseBg = Color(0xFFEEF6FC)
+
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun AppShell(
@@ -138,9 +157,14 @@ fun AppShell(
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val sizes = YaWaveTheme.sizes
+    val isDark = YaWaveTheme.isDark
     val isWave = state.route is AppRoute.Wave
     val waveRgb = state.activeWaveColor?.let { RgbColor(it.r, it.g, it.b) }
-    val waveStops = WavePalette.waveStopsForColor(waveRgb)
+    val waveStops = if (state.isNewYearThemeActive) {
+        if (isDark) WinterWaveDarkStops else WinterWaveLightStops
+    } else {
+        WavePalette.waveStopsForColor(waveRgb)
+    }
     val transitionStartFraction = rememberTransitionStartFraction(state)
     val rootFocusRequester = remember { FocusRequester() }
     val textInputFocusTracker = remember { TextInputFocusTracker() }
@@ -297,8 +321,11 @@ fun AppShell(
         )
     }
 
-    val isDark = YaWaveTheme.isDark
-    val waveBaseBg = if (isDark) Color.Black else colors.backgroundColorPrimaryEnabledBasic
+    val waveBaseBg = when {
+        state.isNewYearThemeActive -> if (isDark) WinterWaveDarkBaseBg else WinterWaveLightBaseBg
+        isDark -> Color.Black
+        else -> colors.backgroundColorPrimaryEnabledBasic
+    }
     val artistCoverLoader: suspend (String) -> String? = remember(store) {
         { artistId ->
             OfflineMusicStore.localArtistCoverUri(artistId)
@@ -517,7 +544,7 @@ fun AppShell(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .then(
-                                                if (prevIsWave && isDark) {
+                                                if (prevIsWave && (isDark || state.isNewYearThemeActive)) {
                                                     Modifier.background(Brush.verticalGradient(waveStops))
                                                 } else if (prevIsWave) {
                                                     Modifier.background(waveBaseBg)
@@ -556,7 +583,7 @@ fun AppShell(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(
-                                    if (isWave && isDark) {
+                                    if (isWave && (isDark || state.isNewYearThemeActive)) {
                                         Modifier.background(Brush.verticalGradient(waveStops))
                                     } else if (isWave) {
                                         Modifier.background(waveBaseBg)
@@ -650,6 +677,9 @@ fun AppShell(
                         onSelectLang = store::requestLangChange,
                         onOpenSettings = { store.navigate(AppRoute.Settings) },
                         onOpenShortcuts = { store.openModal(ActiveModal.Shortcuts) },
+                        onOpenAvatar = state.avatarUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                            { store.openImageViewer(url, state.accountName.ifEmpty { state.accountLogin }, round = true) }
+                        },
                         onLogout = onLogout,
                         modifier = Modifier
                             .padding(start = 8.dp)

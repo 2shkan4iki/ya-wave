@@ -8,9 +8,12 @@ import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.WString
 import com.sun.jna.ptr.IntByReference
+import com.sun.jna.ptr.PointerByReference
 import com.sun.jna.win32.StdCallLibrary
 import java.awt.Color
+import java.awt.RenderingHints
 import java.awt.Window
+import java.awt.image.BufferedImage
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import javax.swing.SwingUtilities
@@ -179,6 +182,11 @@ private interface ChromeUser32 : StdCallLibrary {
     fun RemovePropW(hWnd: Pointer, lpString: WString): Pointer?
     fun TrackMouseEvent(lpEventTrack: TrackMouseEventStruct): Boolean
     fun PostMessageW(hWnd: Pointer, msg: Int, wParam: Pointer?, lParam: Pointer?): Boolean
+    fun SendMessageW(hWnd: Pointer, msg: Int, wParam: Pointer?, lParam: Pointer?): Pointer?
+    fun GetDC(hWnd: Pointer?): Pointer?
+    fun ReleaseDC(hWnd: Pointer?, hDC: Pointer): Int
+    fun CreateIconIndirect(piconinfo: IconInfo): Pointer?
+    fun DestroyIcon(hIcon: Pointer): Boolean
 }
 
 private interface ChromeDwmapi : StdCallLibrary {
@@ -192,6 +200,15 @@ private interface ChromeShell32 : StdCallLibrary {
 
 private interface ChromeGdi32 : StdCallLibrary {
     fun CreateSolidBrush(color: Int): Pointer?
+    fun CreateDIBSection(
+        hdc: Pointer,
+        pbmi: BitmapInfoHeader,
+        usage: Int,
+        ppvBits: PointerByReference,
+        hSection: Pointer?,
+        offset: Int,
+    ): Pointer?
+    fun CreateBitmap(nWidth: Int, nHeight: Int, nPlanes: Int, nBitCount: Int, lpBits: ByteArray): Pointer?
     fun DeleteObject(ho: Pointer): Boolean
 }
 
@@ -326,11 +343,14 @@ class WindowsWindowChromeController {
 
     private val hookLock = Any()
     private val brushLock = Any()
+    private val iconLock = Any()
 
     private var user32: ChromeUser32? = null
     private var dwmapi: ChromeDwmapi? = null
     private var shell32: ChromeShell32? = null
     private var gdi32: ChromeGdi32? = null
+    private var customSmallIcon: Pointer? = null
+    private var customBigIcon: Pointer? = null
 
     @Volatile
     private var targetWindow: Window? = null
@@ -356,6 +376,109 @@ class WindowsWindowChromeController {
     }
 
     internal fun frameHandle(): Pointer? = frameHwnd
+
+    /**
+     * Replaces the native Win32 small (titlebar) and big (taskbar / Alt-Tab) icons on the
+     * currently attached frame HWND, destroying any previously installed custom HICON handles.
+     */
+    fun applyWindowIcons(smallIcon: BufferedImage, bigIcon: BufferedImage) {
+        val hwnd = frameHwnd ?: return
+        applyWindowIcons(hwnd, smallIcon, bigIcon)
+    }
+
+    /**
+     * Replaces the native Win32 small (titlebar) and big (taskbar / Alt-Tab) icons on [hwnd],
+     * destroying any previously installed custom HICON handles owned by this controller.
+     */
+    internal fun applyWindowIcons(hwnd: Pointer, smallIcon: BufferedImage, bigIcon: BufferedImage) {
+        if (!usesIntegratedTitleBar()) return
+        runCatching {
+            synchronized(iconLock) {
+                val u32 = user32 ?: Native.load("user32", ChromeUser32::class.java)
+                val g32 = gdi32 ?: Native.load("gdi32", ChromeGdi32::class.java)
+
+                val newSmall = createHIconFromImage(u32, g32, smallIcon)
+                if (newSmall != null) {
+                    u32.SendMessageW(hwnd, WM_SETICON, null, newSmall)
+                    val previous = customSmallIcon
+                    customSmallIcon = newSmall
+                    if (previous != null) {
+                        runCatching { u32.DestroyIcon(previous) }
+                    }
+                }
+
+                val newBig = createHIconFromImage(u32, g32, bigIcon)
+                if (newBig != null) {
+                    u32.SendMessageW(hwnd, WM_SETICON, Pointer(ICON_BIG), newBig)
+                    val previous = customBigIcon
+                    customBigIcon = newBig
+                    if (previous != null) {
+                        runCatching { u32.DestroyIcon(previous) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun createHIconFromImage(
+        u32: ChromeUser32,
+        g32: ChromeGdi32,
+        image: BufferedImage,
+    ): Pointer? {
+        val width = image.width
+        val height = image.height
+        if (width <= 0 || height <= 0) return null
+        val argb = if (image.type == BufferedImage.TYPE_INT_ARGB) {
+            image
+        } else {
+            BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB).also { converted ->
+                val g = converted.createGraphics()
+                try {
+                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+                    g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+                    g.drawImage(image, 0, 0, width, height, null)
+                } finally {
+                    g.dispose()
+                }
+            }
+        }
+        val pixels = argb.getRGB(0, 0, width, height, null, 0, width)
+        val bmi = BitmapInfoHeader().apply {
+            biSize = size()
+            biWidth = width
+            biHeight = -height // top-down DIB
+            biPlanes = 1
+            biBitCount = 32
+            biCompression = 0
+        }
+
+        val hdc = u32.GetDC(null) ?: return null
+        var hbmColor: Pointer? = null
+        var hbmMask: Pointer? = null
+        return try {
+            val bitsRef = PointerByReference()
+            hbmColor = g32.CreateDIBSection(hdc, bmi, DIB_RGB_COLORS, bitsRef, null, 0) ?: return null
+            val bitsPtr = bitsRef.value ?: return null
+            bitsPtr.write(0L, pixels, 0, pixels.size)
+
+            val stride = ((width + 15) / 16) * 2
+            val maskBytes = ByteArray(stride * height)
+            hbmMask = g32.CreateBitmap(width, height, 1, 1, maskBytes) ?: return null
+
+            val iconInfo = IconInfo().apply {
+                fIcon = 1
+                xHotspot = 0
+                yHotspot = 0
+                this.hbmMask = hbmMask
+                this.hbmColor = hbmColor
+            }
+            u32.CreateIconIndirect(iconInfo)
+        } finally {
+            hbmColor?.let { runCatching { g32.DeleteObject(it) } }
+            hbmMask?.let { runCatching { g32.DeleteObject(it) } }
+            runCatching { u32.ReleaseDC(null, hdc) }
+        }
+    }
 
     internal fun install(
         window: Window,
@@ -472,10 +595,12 @@ class WindowsWindowChromeController {
 
         var hwndToUntag: Pointer? = null
         var u32ToUntag: ChromeUser32? = null
+        var u32ForIcons: ChromeUser32? = null
 
         synchronized(hookLock) {
             val hwnd = frameHwnd
             val u32 = user32
+            u32ForIcons = u32
 
             if (hwnd != null && u32 != null && singleInstanceTagged) {
                 hwndToUntag = hwnd
@@ -507,6 +632,20 @@ class WindowsWindowChromeController {
             onCommand = null
             onCopyData = null
             onNcDestroy = null
+        }
+
+        synchronized(iconLock) {
+            val oldSmall = customSmallIcon
+            val oldBig = customBigIcon
+            customSmallIcon = null
+            customBigIcon = null
+            if (oldSmall != null || oldBig != null) {
+                val u32 = u32ForIcons ?: runCatching { Native.load("user32", ChromeUser32::class.java) }.getOrNull()
+                if (u32 != null) {
+                    oldSmall?.let { runCatching { u32.DestroyIcon(it) } }
+                    oldBig?.let { runCatching { u32.DestroyIcon(it) } }
+                }
+            }
         }
 
         synchronized(brushLock) {
@@ -1016,8 +1155,11 @@ private const val WM_SHOWWINDOW = 0x0018
 private const val WM_CANCELMODE = 0x001F
 private const val WM_GETMINMAXINFO = 0x0024
 internal const val WM_COPYDATA = 0x004A
+private const val WM_SETICON = 0x0080
 private const val WM_NCDESTROY = 0x0082
 private const val WM_NCCALCSIZE = 0x0083
+private const val ICON_BIG = 1L
+private const val DIB_RGB_COLORS = 0
 private const val WM_NCHITTEST = 0x0084
 private const val WM_NCMOUSEMOVE = 0x00A0
 private const val WM_NCLBUTTONDOWN = 0x00A1

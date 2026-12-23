@@ -1134,7 +1134,7 @@ fun AccountDropdownMenu(
                                 .clickable {
                                     activeSubmenu = -1
                                     onDismiss()
-                                    onOpenAvatar?.invoke()
+                                    onOpenAvatar()
                                 }
                         } else {
                             Modifier
@@ -1420,7 +1420,7 @@ fun AccountDropdownMenu(
                                 .clickable {
                                     activeSubmenu = -1
                                     onDismiss()
-                                    onOpenAvatar?.invoke()
+                                    onOpenAvatar()
                                 }
                         } else {
                             Modifier

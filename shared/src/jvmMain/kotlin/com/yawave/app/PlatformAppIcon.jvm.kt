@@ -2,9 +2,16 @@ package com.yawave.app
 
 import com.yawave.app.ui.state.AppIconVariant
 import java.awt.GraphicsEnvironment
+import java.awt.RenderingHints
 import java.awt.Taskbar
 import java.awt.image.BufferedImage
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,20 +20,145 @@ import kotlinx.coroutines.flow.asStateFlow
 actual object PlatformAppIcon {
     actual val isSupported: Boolean = true
 
+    private val ICON_SIZES = intArrayOf(16, 20, 24, 32, 48, 64, 128, 256)
+
     @Volatile
     private var appliedVariant: AppIconVariant? = null
+
+    @Volatile
+    private var latestLinuxSyncVariant: AppIconVariant? = null
+
     private val _current = MutableStateFlow(AppIconVariant.Default)
     val current: StateFlow<AppIconVariant> = _current.asStateFlow()
     private val imageCache = ConcurrentHashMap<AppIconVariant, BufferedImage>()
+    private val multiSizeCache = ConcurrentHashMap<AppIconVariant, List<BufferedImage>>()
+    private val linuxIconSyncExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "yawave-linux-icon-sync").apply { isDaemon = true }
+    }
+
+    private fun openIconStream(variant: AppIconVariant): InputStream? =
+        PlatformAppIcon::class.java.getResourceAsStream("/icons/yawave-icon-${variant.id}.png")
+            ?: PlatformAppIcon::class.java.getResourceAsStream("/yawave-icon.png")
 
     fun loadBufferedImage(variant: AppIconVariant): BufferedImage? {
         imageCache[variant]?.let { return it }
         val loaded = runCatching {
-            val stream = PlatformAppIcon::class.java.getResourceAsStream("/icons/yawave-icon-${variant.id}.png")
-                ?: PlatformAppIcon::class.java.getResourceAsStream("/yawave-icon.png")
-            stream?.use(ImageIO::read)
+            openIconStream(variant)?.use(ImageIO::read)
         }.getOrNull() ?: return null
         return imageCache.putIfAbsent(variant, loaded) ?: loaded
+    }
+
+    fun loadMultiSizeImages(variant: AppIconVariant): List<BufferedImage> {
+        multiSizeCache[variant]?.let { return it }
+        val source = loadBufferedImage(variant) ?: return emptyList()
+        val images = ICON_SIZES.map { size -> downscaleProgressive(source, size) }
+        return multiSizeCache.putIfAbsent(variant, images) ?: images
+    }
+
+    fun loadTrayImage(variant: AppIconVariant): BufferedImage? =
+        loadMultiSizeImages(variant).firstOrNull { it.width == 64 } ?: loadBufferedImage(variant)
+
+    private fun downscaleProgressive(source: BufferedImage, targetSize: Int): BufferedImage {
+        if (source.width == targetSize && source.height == targetSize && source.type == BufferedImage.TYPE_INT_ARGB) {
+            return source
+        }
+        var current = source
+        var w = current.width
+        var h = current.height
+        while (w / 2 >= targetSize && h / 2 >= targetSize) {
+            w = maxOf(targetSize, w / 2)
+            h = maxOf(targetSize, h / 2)
+            current = drawScaled(current, w, h)
+        }
+        return if (w == targetSize && h == targetSize && current.type == BufferedImage.TYPE_INT_ARGB) {
+            current
+        } else {
+            drawScaled(current, targetSize, targetSize)
+        }
+    }
+
+    private fun drawScaled(src: BufferedImage, width: Int, height: Int): BufferedImage {
+        val dst = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
+        val g = dst.createGraphics()
+        try {
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+            g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g.drawImage(src, 0, 0, width, height, null)
+        } finally {
+            g.dispose()
+        }
+        return dst
+    }
+
+    private fun syncLinuxDesktopIconAsync(variant: AppIconVariant) {
+        val osName = System.getProperty("os.name").orEmpty()
+        if (!osName.startsWith("Linux", ignoreCase = true)) return
+        if (!System.getenv("FLATPAK_ID").isNullOrBlank()) return
+        val userHome = System.getProperty("user.home").orEmpty().trim()
+        if (userHome.isEmpty()) return
+
+        latestLinuxSyncVariant = variant
+        runCatching {
+            linuxIconSyncExecutor.execute {
+                if (latestLinuxSyncVariant != variant) return@execute
+                runCatching {
+                    val dataHome = System.getenv("XDG_DATA_HOME")
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let(Path::of)
+                        ?: Path.of(userHome, ".local", "share")
+                    val hicolorDir = dataHome.resolve("icons").resolve("hicolor")
+
+                    val png512 = openIconStream(variant)?.use(InputStream::readBytes)
+                    if (png512 != null && png512.isNotEmpty()) {
+                        writeIconAtomically(
+                            hicolorDir.resolve("512x512").resolve("apps").resolve("ya-wave.png"),
+                            png512,
+                        )
+                    }
+
+                    val img256 = loadMultiSizeImages(variant).firstOrNull { it.width == 256 }
+                    if (img256 != null) {
+                        val target256 = hicolorDir.resolve("256x256").resolve("apps").resolve("ya-wave.png")
+                        Files.createDirectories(target256.parent)
+                        val tmp = Files.createTempFile(target256.parent, "ya-wave-256", ".tmp")
+                        try {
+                            ImageIO.write(img256, "png", tmp.toFile())
+                            Files.move(tmp, target256, StandardCopyOption.REPLACE_EXISTING)
+                        } finally {
+                            runCatching { Files.deleteIfExists(tmp) }
+                        }
+                    }
+
+                    if (latestLinuxSyncVariant == variant) {
+                        runCatching {
+                            val process = ProcessBuilder(
+                                "gtk-update-icon-cache",
+                                "-f",
+                                "-t",
+                                hicolorDir.toString(),
+                            )
+                                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                                .start()
+                            process.waitFor(5, TimeUnit.SECONDS)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun writeIconAtomically(target: Path, bytes: ByteArray) {
+        Files.createDirectories(target.parent)
+        val tmp = Files.createTempFile(target.parent, "ya-wave-icon", ".tmp")
+        try {
+            Files.write(tmp, bytes)
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            runCatching { Files.deleteIfExists(tmp) }
+        }
     }
 
     actual fun apply(variant: AppIconVariant) {
@@ -42,6 +174,7 @@ actual object PlatformAppIcon {
                 }
             }
         }
+        syncLinuxDesktopIconAsync(variant)
         appliedVariant = variant
     }
 }

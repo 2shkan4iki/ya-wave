@@ -29,6 +29,8 @@ import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.OnboardingLaunchConfig
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
+import com.yawave.app.ui.theme.isNewYearSeasonNow
+import com.yawave.app.ui.theme.resolveEffectiveAppIcon
 import com.yawave.app.update.AppUpdateManager
 import java.awt.AWTEvent
 import java.awt.Color as AwtColor
@@ -184,9 +186,19 @@ fun main(args: Array<String>) {
     }
 
     application {
-        val initialIconVariant = remember { initialSettings.parsedAppIcon().also(PlatformAppIcon::apply) }
+        val initialIconVariant = remember {
+            resolveEffectiveAppIcon(
+                appIcon = initialSettings.parsedAppIcon(),
+                appIconUserSelected = initialSettings.appIconUserSelected,
+                isNewYearThemeActive = isNewYearSeasonNow() && initialSettings.newYearThemeEnabled,
+            ).also(PlatformAppIcon::apply)
+        }
         val activeIconVariant by PlatformAppIcon.current.collectAsState(initialIconVariant)
         val iconImage = remember(activeIconVariant) { PlatformAppIcon.loadBufferedImage(activeIconVariant) }
+        val multiSizeIcons = remember(activeIconVariant) { PlatformAppIcon.loadMultiSizeImages(activeIconVariant) }
+        val trayImage = remember(activeIconVariant, iconImage) {
+            PlatformAppIcon.loadTrayImage(activeIconVariant) ?: iconImage
+        }
         val windowIcon = remember(iconImage) { iconImage?.toComposeImageBitmap()?.let(::BitmapPainter) }
         val windowState = rememberWindowState(
             width = 1200.dp,
@@ -199,15 +211,15 @@ fun main(args: Array<String>) {
             }
         }
         DisposableEffect(controller) {
-            iconImage?.let(controller.tray::install)
+            trayImage?.let(controller.tray::install)
             controller.startLinuxSingleInstance()
             onDispose {
                 removeStartupAwtListener()
                 controller.dispose()
             }
         }
-        LaunchedEffect(iconImage) {
-            iconImage?.let(controller.tray::updateIcon)
+        LaunchedEffect(trayImage) {
+            trayImage?.let(controller.tray::updateIcon)
         }
         val integrated = remember { usesIntegratedTitleBar() }
         var nativeChromeActive by remember { mutableStateOf(false) }
@@ -232,6 +244,19 @@ fun main(args: Array<String>) {
                 onDispose {
                     nativeChromeActive = false
                     controller.detachWindow()
+                }
+            }
+            LaunchedEffect(window, activeIconVariant, nativeChromeActive) {
+                val awtIcons = multiSizeIcons.ifEmpty { listOfNotNull(iconImage) }
+                if (awtIcons.isNotEmpty()) {
+                    runCatching { window.iconImages = awtIcons }
+                }
+                if (nativeChromeActive) {
+                    val small = multiSizeIcons.firstOrNull { it.width == 16 } ?: iconImage
+                    val big = multiSizeIcons.firstOrNull { it.width == 48 } ?: iconImage
+                    if (small != null && big != null) {
+                        controller.nativeChrome.applyWindowIcons(small, big)
+                    }
                 }
             }
             App(

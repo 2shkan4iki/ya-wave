@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,17 +22,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yawave.app.ui.state.AppIconVariant
 import com.yawave.app.ui.theme.YaWaveTheme
 
-private val LilacTop = Color(0xFFD4B5FF)
-private val LilacMid = Color(0xFFA875FF)
-private val LilacBottom = Color(0xFF7C4DFF)
+val LocalAppIconVariant = compositionLocalOf { AppIconVariant.Default }
 
 @Composable
 fun YaWaveLogoMark(
     size: Dp = 32.dp,
     modifier: Modifier = Modifier,
     tint: Color? = null,
+    iconVariant: AppIconVariant = LocalAppIconVariant.current,
 ) {
     val path = remember { Path() }
     Canvas(modifier = modifier.size(size)) {
@@ -117,7 +118,11 @@ fun YaWaveLogoMark(
             )
         } else {
             val brush = Brush.linearGradient(
-                colors = listOf(LilacTop, LilacMid, LilacBottom),
+                colors = listOf(
+                    Color(iconVariant.waveTopHex),
+                    Color(iconVariant.waveMidHex),
+                    Color(iconVariant.waveBottomHex),
+                ),
                 start = Offset(0f, 96f * s),
                 end = Offset(0f, 416f * s),
             )
