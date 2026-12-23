@@ -608,7 +608,7 @@ class WaveAndPlaylistFixesTest {
                 seeds = listOf("diversity:reshuffle"),
             ).isPresetIcon(),
         )
-        assertTrue(
+        assertFalse(
             WheelItem(
                 name = "Незнакомое",
                 cover = "avatars.yandex.net/get-music-misc/28592/discover/%%",
@@ -673,6 +673,14 @@ class WaveAndPlaylistFixesTest {
                 cover = "avatars.yandex.net/get-music-misc/1/mood/%%",
                 entityType = "wave",
                 seeds = listOf("mood:happy"),
+            ).isPresetIcon(),
+        )
+        assertFalse(
+            WheelItem(
+                name = "Любимое",
+                cover = "avatars.yandex.net/get-music-misc/1/favorite/%%",
+                entityType = "wave",
+                seeds = listOf("diversity:favorite"),
             ).isPresetIcon(),
         )
     }

@@ -261,10 +261,13 @@ data class WheelItem(
         if (entityType?.lowercase() in PHOTO_ENTITY_TYPES) return false
         val coverLower = cover?.lowercase().orEmpty()
         if (PHOTO_COVER_PATH_MARKERS.any { coverLower.contains(it) }) return false
+        if (seeds.any { it.equals("diversity:favorite", ignoreCase = true) || it.equals("settingDiversity:favorite", ignoreCase = true) }) {
+            return false
+        }
         if (seeds.any { it != WAVE && ENTITY_SEED_PREFIXES.any { prefix -> it.startsWith(prefix) } }) {
             return false
         }
-        return controlAccent || isDefaultWave() || seeds.any { it.startsWith("diversity:") }
+        return controlAccent || isDefaultWave() || seeds.any { it.equals("diversity:reshuffle", ignoreCase = true) }
     }
 
     companion object {
