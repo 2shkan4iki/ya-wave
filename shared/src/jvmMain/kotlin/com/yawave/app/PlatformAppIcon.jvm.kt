@@ -116,20 +116,38 @@ actual object PlatformAppIcon {
                             hicolorDir.resolve("512x512").resolve("apps").resolve("ya-wave.png"),
                             png512,
                         )
+                        writeIconAtomically(
+                            hicolorDir.resolve("512x512").resolve("apps").resolve("ya-wave-${variant.id}.png"),
+                            png512,
+                        )
                     }
 
                     val img256 = loadMultiSizeImages(variant).firstOrNull { it.width == 256 }
+                    val variantIcon256 = hicolorDir.resolve("256x256").resolve("apps").resolve("ya-wave-${variant.id}.png")
                     if (img256 != null) {
-                        val target256 = hicolorDir.resolve("256x256").resolve("apps").resolve("ya-wave.png")
-                        Files.createDirectories(target256.parent)
-                        val tmp = Files.createTempFile(target256.parent, "ya-wave-256", ".tmp")
-                        try {
-                            ImageIO.write(img256, "png", tmp.toFile())
-                            Files.move(tmp, target256, StandardCopyOption.REPLACE_EXISTING)
-                        } finally {
-                            runCatching { Files.deleteIfExists(tmp) }
+                        writeBufferedImageAtomically(
+                            hicolorDir.resolve("256x256").resolve("apps").resolve("ya-wave.png"),
+                            img256,
+                        )
+                        writeBufferedImageAtomically(variantIcon256, img256)
+                    }
+
+                    val indexTheme = hicolorDir.resolve("index.theme")
+                    if (!Files.exists(indexTheme)) {
+                        val systemIndexTheme = Path.of("/usr/share/icons/hicolor/index.theme")
+                        if (Files.exists(systemIndexTheme)) {
+                            runCatching {
+                                Files.createDirectories(hicolorDir)
+                                Files.copy(systemIndexTheme, indexTheme, StandardCopyOption.REPLACE_EXISTING)
+                            }
                         }
                     }
+
+                    val iconPathForDesktop = when {
+                        Files.exists(variantIcon256) -> variantIcon256.toString()
+                        else -> hicolorDir.resolve("512x512").resolve("apps").resolve("ya-wave-${variant.id}.png").toString()
+                    }
+                    syncLinuxDesktopEntry(dataHome, iconPathForDesktop)
 
                     if (latestLinuxSyncVariant == variant) {
                         runCatching {
@@ -150,11 +168,48 @@ actual object PlatformAppIcon {
         }
     }
 
+    private fun syncLinuxDesktopEntry(dataHome: Path, iconPath: String) {
+        val userAppsDir = dataHome.resolve("applications")
+        val userDesktop = userAppsDir.resolve("ya-wave.desktop")
+        val sourceDesktop = when {
+            Files.exists(userDesktop) -> userDesktop
+            Files.exists(Path.of("/usr/share/applications/ya-wave.desktop")) ->
+                Path.of("/usr/share/applications/ya-wave.desktop")
+            else -> return
+        }
+        runCatching {
+            val lines = Files.readAllLines(sourceDesktop)
+            var replaced = false
+            val updated = lines.map { line ->
+                if (line.startsWith("Icon=")) {
+                    replaced = true
+                    "Icon=$iconPath"
+                } else {
+                    line
+                }
+            }.let { if (replaced) it else it + "Icon=$iconPath" }
+            writeIconAtomically(userDesktop, (updated.joinToString("\n") + "\n").toByteArray())
+        }
+    }
+
+    private fun writeBufferedImageAtomically(target: Path, image: BufferedImage) {
+        Files.createDirectories(target.parent)
+        val tmp = Files.createTempFile(target.parent, "ya-wave-256", ".tmp")
+        try {
+            ImageIO.write(image, "png", tmp.toFile())
+            tmp.toFile().setReadable(true, false)
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            runCatching { Files.deleteIfExists(tmp) }
+        }
+    }
+
     private fun writeIconAtomically(target: Path, bytes: ByteArray) {
         Files.createDirectories(target.parent)
         val tmp = Files.createTempFile(target.parent, "ya-wave-icon", ".tmp")
         try {
             Files.write(tmp, bytes)
+            tmp.toFile().setReadable(true, false)
             Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             runCatching { Files.deleteIfExists(tmp) }

@@ -8,11 +8,11 @@ import com.yawave.app.ui.state.AppIconVariant
 expect fun currentLocalMonthDay(): Pair<Int, Int>
 
 /**
- * Seasonal New Year / Winter window: 7 days before Jan 1 through 14 days after Jan 1
- * (December 25..31 and January 1..15, inclusive).
+ * Seasonal New Year / Winter window (temporarily starts Dec 23 for testing;
+ * production window is Dec 25..31 and Jan 1..15, inclusive).
  */
 fun isNewYearSeason(month: Int, day: Int): Boolean =
-    (month == 12 && day in 25..31) || (month == 1 && day in 1..15)
+    (month == 12 && day in 23..31) || (month == 1 && day in 1..15)
 
 fun isNewYearSeasonNow(): Boolean {
     val (month, day) = currentLocalMonthDay()

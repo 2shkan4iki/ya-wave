@@ -23,6 +23,7 @@ actual fun Modifier.progressiveBottomBlur(
     val safeRadius = maxRadiusPx.coerceAtLeast(0f)
 
     this.graphicsLayer {
+        clip = true
         if (size.width > 0f && size.height > 0f && safeRadius > 0f) {
             renderEffect = runCatching {
                 builder.uniform("resolution", size.width, size.height)

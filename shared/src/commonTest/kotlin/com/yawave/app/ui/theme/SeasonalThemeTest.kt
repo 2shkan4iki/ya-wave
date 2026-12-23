@@ -5,6 +5,8 @@ import com.yawave.app.ui.state.AppIconVariant
 import com.yawave.app.ui.state.AppSettingsStorage
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.PersistedSettings
+import com.yawave.app.network.model.RgbColor
+import com.yawave.app.ui.wave.VibePalette
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -21,7 +23,8 @@ class SeasonalThemeTest {
 
     @Test
     fun newYearSeasonDateBoundaries() {
-        assertFalse(isNewYearSeason(12, 24))
+        assertFalse(isNewYearSeason(12, 22))
+        assertTrue(isNewYearSeason(12, 23))
         assertTrue(isNewYearSeason(12, 25))
         assertTrue(isNewYearSeason(12, 28))
         assertTrue(isNewYearSeason(12, 31))
@@ -147,5 +150,18 @@ class SeasonalThemeTest {
         assertTrue(legacyDecoded.appIconUserSelected)
 
         api.close()
+    }
+
+    @Test
+    fun winterWavePaletteBlendsTrackColorWhilePreservingWinterFeel() {
+        assertEquals(VibePalette.WINTER, VibePalette.winterFromRgb(null))
+
+        val warmRedTrack = RgbColor(235, 50, 45)
+        val blended = VibePalette.winterFromRgb(warmRedTrack)
+        // Top stays snowy-bright, middle/bottom shift away from pure cyan/blue toward track color
+        assertTrue(blended.top.l >= 0.85, "Winter top should remain snow-bright: ${blended.top}")
+        assertTrue(blended.middle.h != VibePalette.WINTER.middle.h, "Middle hue should blend with track")
+        assertTrue(blended.bottom.h != VibePalette.WINTER.bottom.h, "Bottom hue should blend with track")
+        assertTrue(blended.middle.l in 0.54..0.68, "Middle should keep frosty lightness: ${blended.middle}")
     }
 }

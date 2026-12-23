@@ -579,7 +579,7 @@ private fun WaveAppearancePreview(
                 beatReactive = state.waveAuraPulse,
                 centerXFraction = 0.5f,
                 centerYFraction = 0.52f,
-                paletteOverride = if (state.isNewYearThemeActive) VibePalette.WINTER else null,
+                paletteOverride = if (state.isNewYearThemeActive) VibePalette.winterFromRgb(previewRgb) else null,
                 modifier = Modifier.fillMaxSize(),
             )
             if (state.isNewYearThemeActive) {

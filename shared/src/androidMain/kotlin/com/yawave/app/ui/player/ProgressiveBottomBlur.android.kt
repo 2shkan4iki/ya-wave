@@ -52,6 +52,7 @@ private fun Modifier.progressiveBottomBlurApi33(
         val clampedStart = startYFraction.coerceIn(0f, 0.999f)
         val safeRadius = maxRadiusPx.coerceAtLeast(0f)
         this.graphicsLayer {
+            clip = true
             if (size.width > 0f && size.height > 0f && safeRadius > 0f) {
                 shader.setFloatUniform("resolution", size.width, size.height)
                 shader.setFloatUniform("startYFraction", clampedStart)

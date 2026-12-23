@@ -479,11 +479,11 @@ fun FullscreenPlayer(
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .aspectRatio(3f / 4f)
-                        .clipToBounds()
                         .graphicsLayer {
                             val scrollY = mobileScrollState.value.toFloat()
                             translationY = -scrollY
                             alpha = if (scrollY >= heroHeightPx) 0f else mobileHeroAlpha
+                            clip = true
                         },
                 ) {
                     CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides blurredBottomBitmap) {

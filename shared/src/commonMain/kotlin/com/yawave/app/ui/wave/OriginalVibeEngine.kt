@@ -45,6 +45,73 @@ data class VibePalette(
             bottom = VibeHsl(216.0, 0.88, 0.44),
         )
 
+        /**
+         * Seasonal winter palette tinted by the active track color while preserving
+         * the icy, snowy winter character (frost-white top, aurora-tinted middle, glacial bottom).
+         */
+        fun winterFromRgb(rgb: RgbColor?): VibePalette {
+            if (rgb == null) return WINTER
+            val (trackH, trackS100, trackL100) = rgbToHsl(rgb.r, rgb.g, rgb.b)
+            val trackS = (trackS100 / 100.0).coerceIn(0.0, 1.0)
+            val trackL = (trackL100 / 100.0).coerceIn(0.0, 1.0)
+            // If the track color is nearly neutral/achromatic, keep pure winter hues.
+            val chromaScale = (trackS / 0.25).coerceIn(0.0, 1.0)
+
+            fun blendWinter(
+                base: VibeHsl,
+                hueWeight: Double,
+                satWeight: Double,
+                lightWeight: Double,
+                minS: Double,
+                maxS: Double,
+                minL: Double,
+                maxL: Double,
+            ): VibeHsl {
+                val h = lerpHue(base.h, trackH, hueWeight * chromaScale)
+                val s = (base.s + (trackS - base.s) * satWeight).coerceIn(minS, maxS)
+                val l = (base.l + (trackL - base.l) * lightWeight).coerceIn(minL, maxL)
+                return VibeHsl(h = h, s = s, l = l)
+            }
+
+            return VibePalette(
+                top = blendWinter(
+                    base = WINTER.top,
+                    hueWeight = 0.22,
+                    satWeight = 0.20,
+                    lightWeight = 0.08,
+                    minS = 0.55,
+                    maxS = 0.88,
+                    minL = 0.85,
+                    maxL = 0.93,
+                ),
+                middle = blendWinter(
+                    base = WINTER.middle,
+                    hueWeight = 0.48,
+                    satWeight = 0.30,
+                    lightWeight = 0.18,
+                    minS = 0.62,
+                    maxS = 0.95,
+                    minL = 0.54,
+                    maxL = 0.68,
+                ),
+                bottom = blendWinter(
+                    base = WINTER.bottom,
+                    hueWeight = 0.36,
+                    satWeight = 0.28,
+                    lightWeight = 0.18,
+                    minS = 0.58,
+                    maxS = 0.92,
+                    minL = 0.36,
+                    maxL = 0.50,
+                ),
+            )
+        }
+
+        private fun lerpHue(fromDeg: Double, toDeg: Double, t: Double): Double {
+            val delta = (((toDeg - fromDeg) % 360.0) + 540.0) % 360.0 - 180.0
+            return ((fromDeg + delta * t) % 360.0 + 360.0) % 360.0
+        }
+
         /** Derive palette colors from the active track or vibe accent color. */
         fun fromRgb(rgb: RgbColor): VibePalette {
             val (h, s, l) = rgbToHsl(rgb.r, rgb.g, rgb.b)

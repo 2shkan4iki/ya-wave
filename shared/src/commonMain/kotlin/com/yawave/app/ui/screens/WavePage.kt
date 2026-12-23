@@ -2472,7 +2472,7 @@ private fun WaveBackgroundLayers(
                     centerXFraction = centerXFraction,
                     centerYFraction = centerYFraction,
                     active = !state.player.fullscreenOpen,
-                    paletteOverride = if (state.isNewYearThemeActive) VibePalette.WINTER else null,
+                    paletteOverride = if (state.isNewYearThemeActive) VibePalette.winterFromRgb(accentRgb) else null,
                     modifier = Modifier.fillMaxSize().alpha(auraAlpha),
                 )
             }
