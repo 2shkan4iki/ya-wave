@@ -645,6 +645,7 @@ fun App(
 
     SplashScreenHost(
         dark = initialDark,
+        iconVariant = initialIconVariant,
         smoothMotion = initialSettings.smoothMotion,
         onReadyToMountContent = { mountContent = true },
         onFinished = { splashFinished = true },
@@ -653,7 +654,7 @@ fun App(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(if (initialDark) Color.Black else Color(0xFFF5F5F5)),
+                    .background(if (initialDark) Color(initialIconVariant.bgEdgeHex) else Color(0xFFF5F5F5)),
             )
             return@SplashScreenHost
         }
@@ -683,7 +684,7 @@ fun App(
                                 .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledBasic),
                             contentAlignment = Alignment.Center,
                         ) {
-                            YaSpinner(color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled)
+                            YaSpinner(color = Color(initialIconVariant.waveMidHex))
                         }
                         windowControls?.invoke(false, initialDark)
                     }
@@ -721,7 +722,7 @@ fun App(
                                     .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledBasic),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                YaSpinner(color = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled)
+                                YaSpinner(color = Color(initialIconVariant.waveMidHex))
                             }
                             windowControls?.invoke(false, initialDark)
                         }
