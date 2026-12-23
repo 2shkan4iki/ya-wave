@@ -6,6 +6,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.hoverable
@@ -29,6 +34,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,17 +47,31 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
@@ -1384,14 +1405,22 @@ private fun ImageViewerLightbox(
     modal: ActiveModal.ImageViewer,
     onDismiss: () -> Unit,
 ) {
-    val resolvedUrl = remember(modal.url) { resolveViewerImageUrl(modal.url) }
+    val resolvedUrls = remember(modal.urls) { modal.urls.map(::resolveViewerImageUrl) }
+    if (resolvedUrls.isEmpty()) return
+
+    val isMulti = resolvedUrls.size > 1
+    val safeInitialIndex = modal.initialIndex.coerceIn(0, resolvedUrls.lastIndex)
+    val pagerState = rememberPagerState(initialPage = safeInitialIndex, pageCount = { resolvedUrls.size })
+    val coroutineScope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+
     val enterAlpha = remember { Animatable(0f) }
     val enterScale = remember { Animatable(0.90f) }
-    var zoom by remember(modal.url) { mutableStateOf(1f) }
-    var pan by remember(modal.url) { mutableStateOf(Offset.Zero) }
-    var imageSize by remember(modal.url) { mutableStateOf(IntSize.Zero) }
+    var zoom by remember(modal.urls, modal.initialIndex) { mutableStateOf(1f) }
+    var pan by remember(modal.urls, modal.initialIndex) { mutableStateOf(Offset.Zero) }
+    var imageSize by remember(modal.urls, modal.initialIndex) { mutableStateOf(IntSize.Zero) }
 
-    LaunchedEffect(modal.url) {
+    LaunchedEffect(modal.urls, modal.initialIndex) {
         launch {
             enterAlpha.animateTo(1f, animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing))
         }
@@ -1400,11 +1429,74 @@ private fun ImageViewerLightbox(
         }
     }
 
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    LaunchedEffect(pagerState.currentPage) {
+        zoom = 1f
+        pan = Offset.Zero
+        imageSize = IntSize.Zero
+    }
+
+    val handleDoubleTap = {
+        if (zoom > 1.05f) {
+            zoom = 1f
+            pan = Offset.Zero
+        } else {
+            zoom = 2.2f
+            pan = Offset.Zero
+        }
+    }
+
+    val handleTransform: (Offset, Float) -> Unit = { panChange, zoomChange ->
+        val nextZoom = (zoom * zoomChange).coerceIn(1f, 3.5f)
+        if (nextZoom <= 1.01f) {
+            zoom = 1f
+            pan = Offset.Zero
+        } else {
+            val maxX = (imageSize.width * (nextZoom - 1f)) / 2f
+            val maxY = (imageSize.height * (nextZoom - 1f)) / 2f
+            zoom = nextZoom
+            pan = Offset(
+                x = (pan.x + panChange.x).coerceIn(-maxX, maxX),
+                y = (pan.y + panChange.y).coerceIn(-maxY, maxY),
+            )
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = enterAlpha.value }
             .background(Color.Black.copy(alpha = 0.88f))
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (!isMulti || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || event.isShiftPressed) {
+                    return@onPreviewKeyEvent false
+                }
+                when (event.key) {
+                    Key.DirectionLeft -> {
+                        if (pagerState.currentPage > 0) {
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                            }
+                        }
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        if (pagerState.currentPage < resolvedUrls.lastIndex) {
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                            }
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -1418,69 +1510,75 @@ private fun ImageViewerLightbox(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(horizontal = 24.dp, vertical = 56.dp),
+                .padding(vertical = 56.dp),
             contentAlignment = Alignment.Center,
         ) {
             val hasTitle = !modal.title.isNullOrBlank()
-            val maxImageW = minOf(maxWidth, 680.dp)
-            val maxImageH = (maxHeight - if (hasTitle) 52.dp else 0.dp).coerceAtLeast(120.dp)
-            val imageSizing = if (modal.round) {
-                Modifier.size(minOf(maxImageW, maxImageH, 360.dp))
-            } else {
-                Modifier.sizeIn(maxWidth = maxImageW, maxHeight = maxImageH)
-            }
+            val footerReserved = (if (hasTitle) 52.dp else 0.dp) + (if (isMulti) 48.dp else 0.dp)
+            val maxImageW = minOf((maxWidth - 48.dp).coerceAtLeast(120.dp), 680.dp)
+            val maxImageH = (maxHeight - footerReserved).coerceAtLeast(120.dp)
 
             Column(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                AsyncImage(
-                    model = resolvedUrl,
-                    contentDescription = modal.title,
-                    contentScale = ContentScale.Fit,
-                    filterQuality = FilterQuality.High,
-                    modifier = imageSizing
-                        .onSizeChanged { imageSize = it }
-                        .graphicsLayer {
-                            val combinedScale = enterScale.value * zoom
-                            scaleX = combinedScale
-                            scaleY = combinedScale
-                            translationX = pan.x
-                            translationY = pan.y
+                if (isMulti) {
+                    HorizontalPager(
+                        state = pagerState,
+                        userScrollEnabled = zoom <= 1.01f,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { pageIndex ->
+                        val isActivePage = pageIndex == pagerState.currentPage
+                        val imageSizing = if (modal.round && pageIndex == 0) {
+                            Modifier.size(minOf(maxImageW, maxImageH, 360.dp))
+                        } else {
+                            Modifier.sizeIn(maxWidth = maxImageW, maxHeight = maxImageH)
                         }
-                        .clip(RoundedCornerShape(16.dp))
-                        .pointerInput(modal.url) {
-                            detectTapGestures(
-                                onTap = {},
-                                onDoubleTap = {
-                                    if (zoom > 1.05f) {
-                                        zoom = 1f
-                                        pan = Offset.Zero
-                                    } else {
-                                        zoom = 2.2f
-                                        pan = Offset.Zero
-                                    }
-                                },
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ImageViewerImage(
+                                url = resolvedUrls[pageIndex],
+                                contentDescription = modal.title,
+                                imageSizing = imageSizing,
+                                enterScale = enterScale.value,
+                                zoom = if (isActivePage) zoom else 1f,
+                                pan = if (isActivePage) pan else Offset.Zero,
+                                isActivePage = isActivePage,
+                                isMulti = true,
+                                isZoomed = zoom > 1.01f,
+                                onSizeChanged = { if (isActivePage) imageSize = it },
+                                onDoubleTap = handleDoubleTap,
+                                onTransform = handleTransform,
                             )
                         }
-                        .pointerInput(modal.url) {
-                            detectTransformGestures { _, panChange, zoomChange, _ ->
-                                val nextZoom = (zoom * zoomChange).coerceIn(1f, 3.5f)
-                                if (nextZoom <= 1.01f) {
-                                    zoom = 1f
-                                    pan = Offset.Zero
-                                } else {
-                                    val maxX = (imageSize.width * (nextZoom - 1f)) / 2f
-                                    val maxY = (imageSize.height * (nextZoom - 1f)) / 2f
-                                    zoom = nextZoom
-                                    pan = Offset(
-                                        x = (pan.x + panChange.x).coerceIn(-maxX, maxX),
-                                        y = (pan.y + panChange.y).coerceIn(-maxY, maxY),
-                                    )
-                                }
-                            }
-                        },
-                )
+                    }
+                } else {
+                    val imageSizing = if (modal.round) {
+                        Modifier.size(minOf(maxImageW, maxImageH, 360.dp))
+                    } else {
+                        Modifier.sizeIn(maxWidth = maxImageW, maxHeight = maxImageH)
+                    }
+                    ImageViewerImage(
+                        url = resolvedUrls[0],
+                        contentDescription = modal.title,
+                        imageSizing = imageSizing,
+                        enterScale = enterScale.value,
+                        zoom = zoom,
+                        pan = pan,
+                        isActivePage = true,
+                        isMulti = false,
+                        isZoomed = zoom > 1.01f,
+                        onSizeChanged = { imageSize = it },
+                        onDoubleTap = handleDoubleTap,
+                        onTransform = handleTransform,
+                    )
+                }
+
                 if (hasTitle) {
                     Spacer(Modifier.height(16.dp))
                     Text(
@@ -1491,7 +1589,110 @@ private fun ImageViewerLightbox(
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = maxImageW),
+                        modifier = Modifier
+                            .padding(horizontal = 24.dp)
+                            .widthIn(max = maxImageW),
+                    )
+                }
+
+                if (isMulti) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "${pagerState.currentPage + 1} / ${resolvedUrls.size}",
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        if (resolvedUrls.size <= 12) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                repeat(resolvedUrls.size) { index ->
+                                    val selected = index == pagerState.currentPage
+                                    Box(
+                                        modifier = Modifier
+                                            .size(if (selected) 7.dp else 6.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (selected) Color.White
+                                                else Color.White.copy(alpha = 0.35f),
+                                            )
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .clickable {
+                                                coroutineScope.launch {
+                                                    pagerState.animateScrollToPage(index)
+                                                }
+                                            },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isMulti) {
+            if (pagerState.currentPage > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .safeDrawingPadding()
+                        .padding(start = 16.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable {
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YaIcon(
+                        icon = YaIconId.ArrowLeft,
+                        size = 20.dp,
+                        tint = Color.White,
+                    )
+                }
+            }
+            if (pagerState.currentPage < resolvedUrls.lastIndex) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .safeDrawingPadding()
+                        .padding(end = 16.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable {
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YaIcon(
+                        icon = YaIconId.ArrowRight,
+                        size = 20.dp,
+                        tint = Color.White,
                     )
                 }
             }
@@ -1520,4 +1721,74 @@ private fun ImageViewerLightbox(
             )
         }
     }
+}
+
+@Composable
+private fun ImageViewerImage(
+    url: String,
+    contentDescription: String?,
+    imageSizing: Modifier,
+    enterScale: Float,
+    zoom: Float,
+    pan: Offset,
+    isActivePage: Boolean,
+    isMulti: Boolean,
+    isZoomed: Boolean,
+    onSizeChanged: (IntSize) -> Unit,
+    onDoubleTap: () -> Unit,
+    onTransform: (panChange: Offset, zoomChange: Float) -> Unit,
+) {
+    val currentIsZoomed by rememberUpdatedState(isZoomed)
+    val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
+    val currentOnTransform by rememberUpdatedState(onTransform)
+
+    AsyncImage(
+        model = url,
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Fit,
+        filterQuality = FilterQuality.High,
+        modifier = imageSizing
+            .onSizeChanged(onSizeChanged)
+            .graphicsLayer {
+                val combinedScale = enterScale * zoom
+                scaleX = combinedScale
+                scaleY = combinedScale
+                translationX = pan.x
+                translationY = pan.y
+            }
+            .clip(RoundedCornerShape(16.dp))
+            .pointerInput(url, isActivePage) {
+                detectTapGestures(
+                    onTap = {},
+                    onDoubleTap = {
+                        if (isActivePage) currentOnDoubleTap()
+                    },
+                )
+            }
+            .pointerInput(url, isActivePage, isMulti) {
+                if (!isActivePage) return@pointerInput
+                if (!isMulti) {
+                    detectTransformGestures { _, panChange, zoomChange, _ ->
+                        currentOnTransform(panChange, zoomChange)
+                    }
+                } else {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            if (event.changes.size >= 2 || currentIsZoomed) {
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                if (zoomChange != 1f || panChange != Offset.Zero) {
+                                    currentOnTransform(panChange, zoomChange)
+                                }
+                                event.changes.forEach { change ->
+                                    if (change.positionChanged()) change.consume()
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+            },
+    )
 }

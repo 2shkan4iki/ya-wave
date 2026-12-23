@@ -311,6 +311,9 @@ fun ArtistPage(
             val isArtistDisliked = artist.id in state.dislikedArtistIds
             val isArtistPinned = state.isTargetPinned(artistTarget)
             var artistMenuOpen by remember(artist.id) { mutableStateOf(false) }
+            val artistPhotos = remember(artist.cover, artist.bannerCovers) {
+                (listOfNotNull(artist.cover) + artist.bannerCovers).filter { it.isNotBlank() }.distinct()
+            }
 
             if (narrow) {
                 val heroTint = remember(artist.color) {
@@ -346,7 +349,7 @@ fun ArtistPage(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                 ) {
-                                    store.openImageViewer(artist.cover, artist.name, round = true)
+                                    store.openImageViewer(artistPhotos, initialIndex = 0, title = artist.name, round = true)
                                 },
                         )
                     }
@@ -514,7 +517,7 @@ fun ArtistPage(
                             .clip(CircleShape)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable {
-                                store.openImageViewer(artist.cover, artist.name, round = true)
+                                store.openImageViewer(artistPhotos, initialIndex = 0, title = artist.name, round = true)
                             }
                     } else {
                         Modifier
