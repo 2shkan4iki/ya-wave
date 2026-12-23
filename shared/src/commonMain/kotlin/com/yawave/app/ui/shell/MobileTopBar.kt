@@ -118,20 +118,29 @@ fun MobileTopBar(
     onOpenSearch: () -> Unit,
     onOpenProfile: () -> Unit = {},
     modifier: Modifier = Modifier,
+    route: AppRoute = state.route,
+    interactive: Boolean = true,
+    animateBackground: Boolean = interactive,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
-    val route = state.route
     val isWave = route is AppRoute.Wave
     val isTopLevel = isMobileTopLevelRoute(route)
 
     val isTransparent = isWave || (controller.transparentBackground && !controller.searchExpanded)
-    val bgAlpha by animateFloatAsState(
-        targetValue = if (isTransparent) 0f else 0.86f,
-        animationSpec = tween(durationMillis = 180),
-        label = "mobileTopBarBgAlpha",
-    )
+    val targetBgAlpha = if (isTransparent) 0f else 0.86f
+    val bgAlpha = if (animateBackground) {
+        key(route) {
+            animateFloatAsState(
+                targetValue = targetBgAlpha,
+                animationSpec = tween(durationMillis = 180),
+                label = "mobileTopBarBgAlpha",
+            ).value
+        }
+    } else {
+        targetBgAlpha
+    }
 
     var moreMenuOpen by remember(route) { mutableStateOf(false) }
 
@@ -156,14 +165,14 @@ fun MobileTopBar(
     }
     val searchFocusRequester = remember { FocusRequester() }
     val activeSearch = controller.searchConfig
-    LaunchedEffect(controller.searchExpanded, activeSearch != null) {
-        if (controller.searchExpanded && activeSearch != null) {
+    LaunchedEffect(interactive, controller.searchExpanded, activeSearch != null) {
+        if (interactive && controller.searchExpanded && activeSearch != null) {
             runCatching { searchFocusRequester.requestFocus() }
         }
     }
 
     val resolvedTitle = controller.title ?: defaultMobileRouteTitle(route, state, strings)
-    val titleClickAction = if (!controller.searchExpanded && resolvedTitle.isNotBlank()) controller.onTitleClick else null
+    val titleClickAction = if (interactive && !controller.searchExpanded && resolvedTitle.isNotBlank()) controller.onTitleClick else null
     val waveContextPill = controller.waveContextPill
 
     Box(
@@ -171,7 +180,9 @@ fun MobileTopBar(
             .fillMaxWidth()
             .background(bgBrush)
             .then(
-                if (titleClickAction != null) {
+                if (!interactive) {
+                    Modifier
+                } else if (titleClickAction != null) {
                     Modifier.clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -215,11 +226,18 @@ fun MobileTopBar(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenProfile,
+                        .then(
+                            if (interactive) {
+                                Modifier
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = onOpenProfile,
+                                    )
+                            } else {
+                                Modifier
+                            },
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -248,6 +266,7 @@ fun MobileTopBar(
                 MobileTopBarIconButton(
                     onClick = onBack,
                     backgroundColor = buttonBg,
+                    enabled = interactive,
                 ) {
                     YaIcon(
                         icon = YaIconId.ArrowLeft,
@@ -267,12 +286,12 @@ fun MobileTopBar(
                     controller.searchExpanded && activeSearch != null -> {
                         YaTextField(
                             value = activeSearch.query,
-                            onValueChange = activeSearch.onQueryChange,
+                            onValueChange = if (interactive) activeSearch.onQueryChange else ({}),
                             placeholder = activeSearch.placeholder,
                             leadingIcon = YaIconId.Search,
                             height = 36.dp,
                             searchGlow = activeSearch.searchGlow,
-                            focusRequester = searchFocusRequester,
+                            focusRequester = if (interactive) searchFocusRequester else null,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -285,7 +304,9 @@ fun MobileTopBar(
                         }
                         WaveContextPill(
                             text = waveContextPill.text,
-                            onReset = remember(controller) { { controller.onWaveContextReset?.invoke() } },
+                            onReset = remember(controller, interactive) {
+                                { if (interactive) controller.onWaveContextReset?.invoke() }
+                            },
                             closeContentDescription = waveContextPill.closeContentDescription,
                             palette = palette,
                             compact = true,
@@ -350,6 +371,7 @@ fun MobileTopBar(
                         }
                     },
                     backgroundColor = buttonBg,
+                    enabled = interactive,
                 ) {
                     YaIcon(
                         icon = if (controller.searchExpanded && activeSearch != null) YaIconId.CloseSmall else YaIconId.Search,
@@ -365,6 +387,7 @@ fun MobileTopBar(
                         MobileTopBarIconButton(
                             onClick = { moreMenuOpen = !moreMenuOpen },
                             backgroundColor = buttonBg,
+                            enabled = interactive,
                         ) {
                             YaIcon(
                                 icon = YaIconId.More,
@@ -374,7 +397,9 @@ fun MobileTopBar(
                             )
                         }
 
-                        screenMenu(moreMenuOpen) { moreMenuOpen = false }
+                        if (interactive) {
+                            screenMenu(moreMenuOpen) { moreMenuOpen = false }
+                        }
                     }
                 }
             }
@@ -386,6 +411,7 @@ fun MobileTopBar(
 private fun MobileTopBarIconButton(
     onClick: () -> Unit,
     backgroundColor: Color,
+    enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     Box(
@@ -393,8 +419,15 @@ private fun MobileTopBarIconButton(
             .size(36.dp)
             .clip(CircleShape)
             .background(backgroundColor)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(onClick = onClick),
+            .then(
+                if (enabled) {
+                    Modifier
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(onClick = onClick)
+                } else {
+                    Modifier
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         content()

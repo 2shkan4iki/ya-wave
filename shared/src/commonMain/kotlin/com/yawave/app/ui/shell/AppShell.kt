@@ -447,6 +447,12 @@ fun AppShell(
         if (narrow) {
             val mobileTopBarController = remember { MobileTopBarController(initialRoute = state.route) }
             mobileTopBarController.syncRoute(state.route)
+            val prevRoute = state.previousRoute
+            val prevTopBarController = if (prevRoute != null) {
+                remember(prevRoute) { MobileTopBarController(initialRoute = prevRoute) }
+            } else {
+                null
+            }
             val safePadding = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
             val showBottomBar = !state.route.isSettingsDestination()
             val showMiniPlayer = showBottomBar && state.route !is AppRoute.Wave
@@ -474,6 +480,9 @@ fun AppShell(
             val handleSwipeBack: () -> Unit = {
                 val cur = store.state.value
                 if (cur.canBack && cur.activeModal == null && !cur.trailerSheet.open && !cur.player.fullscreenOpen && cur.trackInfoPanel == null) {
+                    if (prevTopBarController != null && prevTopBarController.currentRoute == cur.previousRoute) {
+                        mobileTopBarController.seedFrom(prevTopBarController)
+                    }
                     store.backInstant()
                 } else {
                     handleMobileBack()
@@ -499,8 +508,45 @@ fun AppShell(
                         enabled = noOverlayOpen && (state.canBack || !isMobileTopLevelRoute(state.route)),
                         onBack = handleSwipeBack,
                         routeKey = state.route,
-                        previousContent = if (noOverlayOpen && state.canBack && previousPageContent != null) {
-                            { previousPageContent() }
+                        previousContent = if (noOverlayOpen && state.canBack && prevRoute != null && prevTopBarController != null && previousPageContent != null) {
+                            {
+                                val prevIsWave = prevRoute is AppRoute.Wave
+                                val prevRouteState = remember(prevRoute, state) { state.stateForRoute(prevRoute) }
+                                CompositionLocalProvider(LocalMobileTopBarController provides prevTopBarController) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(
+                                                if (prevIsWave && isDark) {
+                                                    Modifier.background(Brush.verticalGradient(waveStops))
+                                                } else if (prevIsWave) {
+                                                    Modifier.background(waveBaseBg)
+                                                } else {
+                                                    Modifier.background(colors.backgroundColorPrimaryEnabledContent)
+                                                },
+                                            ),
+                                    ) {
+                                        previousPageContent()
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .fillMaxWidth()
+                                                .padding(top = windowTop),
+                                        ) {
+                                            MobileTopBar(
+                                                state = prevRouteState,
+                                                route = prevRoute,
+                                                controller = prevTopBarController,
+                                                onBack = {},
+                                                onOpenSearch = {},
+                                                onOpenProfile = {},
+                                                interactive = false,
+                                                animateBackground = false,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         } else {
                             null
                         },
@@ -520,18 +566,22 @@ fun AppShell(
                                 ),
                         ) {
                             pageContent(true)
-                        }
-                    }
-
-                    if (!state.player.fullscreenOpen) {
-                        Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = windowTop)) {
-                            MobileTopBar(
-                                state = state,
-                                controller = mobileTopBarController,
-                                onBack = handleMobileBack,
-                                onOpenSearch = { store.navigate(AppRoute.Search) },
-                                onOpenProfile = { store.navigate(AppRoute.Settings) },
-                            )
+                            if (!state.player.fullscreenOpen) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .padding(top = windowTop),
+                                ) {
+                                    MobileTopBar(
+                                        state = state,
+                                        controller = mobileTopBarController,
+                                        onBack = handleMobileBack,
+                                        onOpenSearch = { store.navigate(AppRoute.Search) },
+                                        onOpenProfile = { store.navigate(AppRoute.Settings) },
+                                    )
+                                }
+                            }
                         }
                     }
 

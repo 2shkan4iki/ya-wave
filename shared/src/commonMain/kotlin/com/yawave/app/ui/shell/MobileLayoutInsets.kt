@@ -54,6 +54,8 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
     private var nextOrder = 1L
     private val registrations = mutableStateMapOf<Any, MobileTopBarRegistration>()
     private val waveContextResetCallbacks = mutableMapOf<Any, () -> Unit>()
+    private var pendingSeed: MobileTopBarRegistration? = null
+    private var pendingSeedReset: (() -> Unit)? = null
 
     var currentRoute: AppRoute by mutableStateOf(initialRoute)
         private set
@@ -65,6 +67,7 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
             .asSequence()
             .filter { it.route == currentRoute }
             .maxByOrNull { it.order }
+            ?: pendingSeed?.takeIf { it.route == currentRoute }
 
     val title: String?
         get() = activeRegistration?.title
@@ -86,8 +89,8 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
     val onWaveContextReset: (() -> Unit)?
         get() {
             val registration = activeRegistration ?: return null
-            val token = registrations.entries.firstOrNull { it.value === registration }?.key ?: return null
-            return waveContextResetCallbacks[token]
+            val token = registrations.entries.firstOrNull { it.value === registration }?.key
+            return if (token != null) waveContextResetCallbacks[token] else pendingSeedReset
         }
 
     val trailingAction: (@Composable (iconTint: Color, buttonBg: Color) -> Unit)?
@@ -103,6 +106,23 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
         if (currentRoute != route) {
             currentRoute = route
             searchExpanded = route == AppRoute.Search
+            if (pendingSeed?.route != route) {
+                pendingSeed = null
+                pendingSeedReset = null
+            }
+        }
+    }
+
+    /**
+     * Copies the active registration snapshot from an underlay controller so the
+     * foreground bar matches on the first frame after swipe-back completes.
+     */
+    fun seedFrom(other: MobileTopBarController) {
+        val reg = other.activeRegistration ?: return
+        pendingSeed = reg.copy(order = 0L)
+        pendingSeedReset = other.onWaveContextReset
+        if (reg.route == currentRoute) {
+            searchExpanded = reg.route == AppRoute.Search
         }
     }
 
@@ -153,6 +173,10 @@ class MobileTopBarController(initialRoute: AppRoute = AppRoute.Wave) {
         if (updated != existing) {
             registrations[token] = updated
         }
+        if (route == currentRoute) {
+            pendingSeed = null
+            pendingSeedReset = null
+        }
         if (route == currentRoute && searchConfig == null && currentRoute != AppRoute.Search && searchExpanded) {
             searchExpanded = false
         }
@@ -175,7 +199,7 @@ val LocalMobileTopBarController = compositionLocalOf<MobileTopBarController?> { 
  */
 val LocalIsMobileLayout = compositionLocalOf { false }
 
-/** True when rendering a previous route as a swipe-back underlay; prevents overwriting active MobileTopBar registrations. */
+/** True when rendering a previous route as a swipe-back underlay. */
 val LocalIsSwipeBackUnderlay = compositionLocalOf { false }
 
 @Composable
@@ -191,7 +215,6 @@ fun RegisterMobileTopBar(
     contextMenu: (@Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit)? = null,
     onTitleClick: (() -> Unit)? = null,
 ) {
-    if (LocalIsSwipeBackUnderlay.current) return
     val controller = LocalMobileTopBarController.current ?: return
     val token = remember { Any() }
     val boundRoute = remember(controller) { controller.currentRoute }
