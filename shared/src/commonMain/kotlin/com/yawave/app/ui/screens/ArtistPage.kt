@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -338,7 +339,15 @@ fun ArtistPage(
                             contentDescription = artist.name,
                             contentScale = ContentScale.Crop,
                             filterQuality = FilterQuality.Medium,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    store.openImageViewer(artist.cover, artist.name, round = true)
+                                },
                         )
                     }
                     // Subtle top scrim so transparent MobileTopBar icons stay legible over bright photos
@@ -500,6 +509,16 @@ fun ArtistPage(
                     size = 204.dp,
                     round = true,
                     requestPx = 400,
+                    modifier = if (!artist.cover.isNullOrBlank()) {
+                        Modifier
+                            .clip(CircleShape)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable {
+                                store.openImageViewer(artist.cover, artist.name, round = true)
+                            }
+                    } else {
+                        Modifier
+                    },
                 )
                 Spacer(Modifier.width(24.dp))
                 Column(modifier = Modifier.weight(1f)) {

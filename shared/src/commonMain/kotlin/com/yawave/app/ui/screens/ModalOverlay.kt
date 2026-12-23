@@ -6,11 +6,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -40,10 +44,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import coil3.compose.AsyncImage
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -74,6 +85,7 @@ import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaTextField
 import com.yawave.app.ui.components.YandexIdIcons
+import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.localizeWaveText
 import com.yawave.app.ui.shell.LocalIsMobileLayout
@@ -125,6 +137,13 @@ fun ModalOverlay(
         MobileOfflineRoomJoinModalSheet(
             expanded = state.activeModal is ActiveModal.OfflineRoomJoin,
             store = store,
+        )
+        return
+    }
+    if (modal is ActiveModal.ImageViewer) {
+        ImageViewerLightbox(
+            modal = modal,
+            onDismiss = store::closeModal,
         )
         return
     }
@@ -224,7 +243,23 @@ fun ModalOverlay(
                 ActiveModal.AccountMenu -> {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CoverImage(url = state.avatarUrl, size = 44.dp, round = true, requestPx = 100)
+                            val accountTitle = state.accountName.ifEmpty { state.accountLogin.ifEmpty { strings.navProfile } }
+                            CoverImage(
+                                url = state.avatarUrl,
+                                size = 44.dp,
+                                round = true,
+                                requestPx = 100,
+                                modifier = if (!state.avatarUrl.isNullOrBlank()) {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable {
+                                            store.openImageViewer(state.avatarUrl, accountTitle, round = true)
+                                        }
+                                } else {
+                                    Modifier
+                                },
+                            )
                             Spacer(Modifier.width(12.dp))
                             Column {
                                 Text(
@@ -772,6 +807,7 @@ fun ModalOverlay(
                     }
                 }
                 is ActiveModal.TrackShareMenu -> Unit
+                is ActiveModal.ImageViewer -> Unit
                 ActiveModal.OfflineRoomJoin -> {
                     val dismissJoin = {
                         if (store.state.value.activeModal is ActiveModal.OfflineRoomJoin) {
@@ -1330,6 +1366,158 @@ private fun ShortcutRow(
                     )
                 }
             }
+        }
+    }
+}
+
+private fun resolveViewerImageUrl(raw: String): String {
+    val trimmed = raw.trim()
+    // Yandex ID avatars only support named presets; islands-200 is the max documented size (200x200).
+    if (trimmed.contains("/get-yapic/") && !trimmed.contains("%%")) {
+        return trimmed.replace(Regex("/islands-[^/?#]+"), "/islands-200")
+    }
+    return resolveCoverUrl(trimmed, requestPx = 1000) ?: trimmed
+}
+
+@Composable
+private fun ImageViewerLightbox(
+    modal: ActiveModal.ImageViewer,
+    onDismiss: () -> Unit,
+) {
+    val resolvedUrl = remember(modal.url) { resolveViewerImageUrl(modal.url) }
+    val enterAlpha = remember { Animatable(0f) }
+    val enterScale = remember { Animatable(0.90f) }
+    var zoom by remember(modal.url) { mutableStateOf(1f) }
+    var pan by remember(modal.url) { mutableStateOf(Offset.Zero) }
+    var imageSize by remember(modal.url) { mutableStateOf(IntSize.Zero) }
+
+    LaunchedEffect(modal.url) {
+        launch {
+            enterAlpha.animateTo(1f, animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing))
+        }
+        launch {
+            enterScale.animateTo(1f, animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing))
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = enterAlpha.value }
+            .background(Color.Black.copy(alpha = 0.88f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {
+                if (zoom <= 1.01f) {
+                    onDismiss()
+                }
+            },
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(horizontal = 24.dp, vertical = 56.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val hasTitle = !modal.title.isNullOrBlank()
+            val maxImageW = minOf(maxWidth, 680.dp)
+            val maxImageH = (maxHeight - if (hasTitle) 52.dp else 0.dp).coerceAtLeast(120.dp)
+            val imageSizing = if (modal.round) {
+                Modifier.size(minOf(maxImageW, maxImageH, 360.dp))
+            } else {
+                Modifier.sizeIn(maxWidth = maxImageW, maxHeight = maxImageH)
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                AsyncImage(
+                    model = resolvedUrl,
+                    contentDescription = modal.title,
+                    contentScale = ContentScale.Fit,
+                    filterQuality = FilterQuality.High,
+                    modifier = imageSizing
+                        .onSizeChanged { imageSize = it }
+                        .graphicsLayer {
+                            val combinedScale = enterScale.value * zoom
+                            scaleX = combinedScale
+                            scaleY = combinedScale
+                            translationX = pan.x
+                            translationY = pan.y
+                        }
+                        .clip(RoundedCornerShape(16.dp))
+                        .pointerInput(modal.url) {
+                            detectTapGestures(
+                                onTap = {},
+                                onDoubleTap = {
+                                    if (zoom > 1.05f) {
+                                        zoom = 1f
+                                        pan = Offset.Zero
+                                    } else {
+                                        zoom = 2.2f
+                                        pan = Offset.Zero
+                                    }
+                                },
+                            )
+                        }
+                        .pointerInput(modal.url) {
+                            detectTransformGestures { _, panChange, zoomChange, _ ->
+                                val nextZoom = (zoom * zoomChange).coerceIn(1f, 3.5f)
+                                if (nextZoom <= 1.01f) {
+                                    zoom = 1f
+                                    pan = Offset.Zero
+                                } else {
+                                    val maxX = (imageSize.width * (nextZoom - 1f)) / 2f
+                                    val maxY = (imageSize.height * (nextZoom - 1f)) / 2f
+                                    zoom = nextZoom
+                                    pan = Offset(
+                                        x = (pan.x + panChange.x).coerceIn(-maxX, maxX),
+                                        y = (pan.y + panChange.y).coerceIn(-maxY, maxY),
+                                    )
+                                }
+                            }
+                        },
+                )
+                if (hasTitle) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = modal.title.orEmpty(),
+                        color = Color.White.copy(alpha = 0.90f),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = maxImageW),
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .safeDrawingPadding()
+                .padding(
+                    top = maxOf(16.dp, LocalWindowControlsHeight.current + 8.dp),
+                    end = 16.dp,
+                )
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            YaIcon(
+                icon = YaIconId.CloseSmall,
+                size = 20.dp,
+                tint = Color.White,
+            )
         }
     }
 }

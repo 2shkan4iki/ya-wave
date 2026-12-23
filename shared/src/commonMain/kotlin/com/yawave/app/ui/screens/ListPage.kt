@@ -687,11 +687,22 @@ fun ListPage(
                             .padding(top = topOverlay + 14.dp, bottom = 14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
+                        val likesCoverUrl = page.covers.firstOrNull { it.isNotBlank() } ?: state.resolvedLikesCover
                         LikesCover(
-                            url = page.covers.firstOrNull { it.isNotBlank() } ?: state.resolvedLikesCover,
+                            url = likesCoverUrl,
                             size = 164.dp,
                             cornerRadius = 28.dp,
                             requestPx = 400,
+                            modifier = if (!likesCoverUrl.isNullOrBlank()) {
+                                Modifier
+                                    .clip(RoundedCornerShape(28.dp))
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable {
+                                        store.openImageViewer(likesCoverUrl, page.title.ifEmpty { strings.likesTitle })
+                                    }
+                            } else {
+                                Modifier
+                            },
                         )
                         Spacer(Modifier.height(18.dp))
                         Text(
@@ -840,18 +851,40 @@ fun ListPage(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         if (isArtistList) {
+                            val artistCoverUrl = page.covers.firstOrNull { it.isNotBlank() }
                             CoverImage(
-                                url = page.covers.firstOrNull { it.isNotBlank() },
+                                url = artistCoverUrl,
                                 size = 196.dp,
                                 round = true,
                                 requestPx = 400,
+                                modifier = if (!artistCoverUrl.isNullOrBlank()) {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable {
+                                            store.openImageViewer(artistCoverUrl, page.title, round = true)
+                                        }
+                                } else {
+                                    Modifier
+                                },
                             )
                         } else {
+                            val collageCoverUrl = page.covers.firstOrNull { it.isNotBlank() } ?: page.album?.cover
                             PlaylistCollage(
                                 covers = page.covers,
                                 size = 206.dp,
                                 cornerRadius = 14.dp,
                                 requestPx = 400,
+                                modifier = if (!collageCoverUrl.isNullOrBlank()) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable {
+                                            store.openImageViewer(collageCoverUrl, page.title)
+                                        }
+                                } else {
+                                    Modifier
+                                },
                             )
                         }
                         Spacer(Modifier.height(18.dp))
@@ -902,25 +935,58 @@ fun ListPage(
                 verticalAlignment = Alignment.Bottom,
             ) {
                 if (isLikes) {
+                    val likesCoverUrl = page.covers.firstOrNull { it.isNotBlank() } ?: state.resolvedLikesCover
                     LikesCover(
-                        url = page.covers.firstOrNull { it.isNotBlank() } ?: state.resolvedLikesCover,
+                        url = likesCoverUrl,
                         size = coverSize,
                         cornerRadius = 12.dp,
                         requestPx = 400,
+                        modifier = if (!likesCoverUrl.isNullOrBlank()) {
+                            Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable {
+                                    store.openImageViewer(likesCoverUrl, page.title.ifEmpty { strings.likesTitle })
+                                }
+                        } else {
+                            Modifier
+                        },
                     )
                 } else if (isArtistList) {
+                    val artistCoverUrl = page.covers.firstOrNull { it.isNotBlank() }
                     CoverImage(
-                        url = page.covers.firstOrNull { it.isNotBlank() },
+                        url = artistCoverUrl,
                         size = coverSize,
                         round = true,
                         requestPx = 400,
+                        modifier = if (!artistCoverUrl.isNullOrBlank()) {
+                            Modifier
+                                .clip(CircleShape)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable {
+                                    store.openImageViewer(artistCoverUrl, page.title, round = true)
+                                }
+                        } else {
+                            Modifier
+                        },
                     )
                 } else {
+                    val collageCoverUrl = page.covers.firstOrNull { it.isNotBlank() } ?: page.album?.cover
                     PlaylistCollage(
                         covers = page.covers,
                         size = coverSize,
                         cornerRadius = 12.dp,
                         requestPx = 400,
+                        modifier = if (!collageCoverUrl.isNullOrBlank()) {
+                            Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable {
+                                    store.openImageViewer(collageCoverUrl, page.title)
+                                }
+                        } else {
+                            Modifier
+                        },
                     )
                 }
                 Spacer(Modifier.width(24.dp))

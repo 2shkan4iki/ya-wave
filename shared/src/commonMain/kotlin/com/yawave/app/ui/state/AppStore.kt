@@ -1887,6 +1887,10 @@ class AppStore(
     fun resetEq() = settingsController.resetEq()
     fun setQuality(quality: Int) = settingsController.setQuality(quality)
     fun openModal(modal: ActiveModal) = settingsController.openModal(modal)
+    fun openImageViewer(url: String?, title: String? = null, round: Boolean = false) {
+        val clean = url?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        openModal(ActiveModal.ImageViewer(clean, title?.trim()?.takeIf { it.isNotEmpty() }, round))
+    }
     fun closeModal() = settingsController.closeModal()
     fun startHotkeyCapture(action: HotkeyAction, slot: Int = 0) = settingsController.startHotkeyCapture(action, slot)
     fun cancelHotkeyCapture() = settingsController.cancelHotkeyCapture()

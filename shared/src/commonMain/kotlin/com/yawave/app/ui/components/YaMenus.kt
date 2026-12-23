@@ -1054,6 +1054,7 @@ fun AccountDropdownMenu(
     onOpenSettings: () -> Unit,
     onOpenShortcuts: () -> Unit,
     onLogout: () -> Unit,
+    onOpenAvatar: (() -> Unit)? = null,
     preferAbove: Boolean = true,
     horizontalAlignment: Alignment.Horizontal = Alignment.Start,
 ) {
@@ -1072,6 +1073,7 @@ fun AccountDropdownMenu(
     val langLabel = if (lang == "en") "English" else "Русский"
     val cardShape = RoundedCornerShape(24.dp)
     val subShape = RoundedCornerShape(20.dp)
+    val avatarClickable = onOpenAvatar != null && !avatarUrl.isNullOrBlank()
     val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
 
     if (isMobile) {
@@ -1120,7 +1122,24 @@ fun AccountDropdownMenu(
                         .padding(horizontal = 24.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CoverImage(url = avatarUrl, size = 48.dp, round = true, requestPx = 100)
+                    CoverImage(
+                        url = avatarUrl,
+                        size = 48.dp,
+                        round = true,
+                        requestPx = 100,
+                        modifier = if (avatarClickable) {
+                            Modifier
+                                .clip(CircleShape)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable {
+                                    activeSubmenu = -1
+                                    onDismiss()
+                                    onOpenAvatar?.invoke()
+                                }
+                        } else {
+                            Modifier
+                        },
+                    )
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -1389,7 +1408,24 @@ fun AccountDropdownMenu(
                         .padding(horizontal = 24.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CoverImage(url = avatarUrl, size = 48.dp, round = true, requestPx = 100)
+                    CoverImage(
+                        url = avatarUrl,
+                        size = 48.dp,
+                        round = true,
+                        requestPx = 100,
+                        modifier = if (avatarClickable) {
+                            Modifier
+                                .clip(CircleShape)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable {
+                                    activeSubmenu = -1
+                                    onDismiss()
+                                    onOpenAvatar?.invoke()
+                                }
+                        } else {
+                            Modifier
+                        },
+                    )
                     Spacer(Modifier.width(12.dp))
 
                     Column(modifier = Modifier.weight(1f)) {

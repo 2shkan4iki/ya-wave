@@ -240,6 +240,11 @@ sealed interface ActiveModal {
     data class ConfirmLanguageChange(val targetLang: String) : ActiveModal
     data class TrackShareMenu(val track: Track) : ActiveModal
     data object OfflineRoomJoin : ActiveModal
+    data class ImageViewer(
+        val url: String,
+        val title: String? = null,
+        val round: Boolean = false,
+    ) : ActiveModal
 }
 
 enum class NavDirection {

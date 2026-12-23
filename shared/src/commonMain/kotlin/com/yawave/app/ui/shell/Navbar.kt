@@ -139,6 +139,7 @@ fun DesktopNavbar(
     onOpenSettings: () -> Unit,
     onOpenShortcuts: () -> Unit,
     onLogout: () -> Unit,
+    onOpenAvatar: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = YaWaveTheme.colors
@@ -552,6 +553,7 @@ fun DesktopNavbar(
                 onOpenSettings = onOpenSettings,
                 onOpenShortcuts = onOpenShortcuts,
                 onLogout = onLogout,
+                onOpenAvatar = onOpenAvatar,
                 preferAbove = true,
                 horizontalAlignment = Alignment.Start,
             )
