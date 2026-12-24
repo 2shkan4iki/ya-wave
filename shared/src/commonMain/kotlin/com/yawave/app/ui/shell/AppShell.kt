@@ -847,6 +847,8 @@ fun AppShell(
                 active = !state.player.fullscreenOpen &&
                     !state.showOnboarding &&
                     state.activeModal == null &&
+                    !state.trailerSheet.open &&
+                    !(narrow && state.trackInfoPanel != null) &&
                     !LocalSplashVisible.current,
                 darkTheme = isDark,
                 flakeCount = if (narrow) 22 else 30,

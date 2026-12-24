@@ -145,14 +145,14 @@ fun OnboardingOverlay(
                 .border(1.dp, colors.outlineColorPrimaryDisabled, cardShape)
         }
 
-        if (state.isNewYearThemeActive) {
+        if (state.isNewYearThemeActive && !compact) {
             WinterSnowOverlay(
                 animate = state.waveMotion,
                 smoothMotion = state.smoothMotion,
                 active = !LocalSplashVisible.current,
-                darkTheme = if (compact) isDark else true,
-                flakeCount = if (compact) 24 else 32,
-                alphaScale = if (compact) 0.42f else 0.65f,
+                darkTheme = true,
+                flakeCount = 32,
+                alphaScale = 0.65f,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -443,6 +443,18 @@ fun OnboardingOverlay(
                     }
                 }
             }
+        }
+
+        if (state.isNewYearThemeActive && compact) {
+            WinterSnowOverlay(
+                animate = state.waveMotion,
+                smoothMotion = state.smoothMotion,
+                active = !LocalSplashVisible.current,
+                darkTheme = isDark,
+                flakeCount = 24,
+                alphaScale = 0.42f,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }

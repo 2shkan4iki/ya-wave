@@ -2547,7 +2547,11 @@ private fun WaveBackgroundLayers(
             WinterSnowOverlay(
                 animate = state.waveMotion,
                 smoothMotion = state.smoothMotion,
-                active = !state.player.fullscreenOpen && !state.showOnboarding && !LocalSplashVisible.current,
+                active = !state.player.fullscreenOpen &&
+                    !state.showOnboarding &&
+                    state.activeModal == null &&
+                    !state.trailerSheet.open &&
+                    !LocalSplashVisible.current,
                 darkTheme = useDarkSnowBackdrop,
                 modifier = Modifier.fillMaxSize(),
             )

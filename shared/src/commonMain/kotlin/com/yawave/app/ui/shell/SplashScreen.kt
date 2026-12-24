@@ -375,7 +375,11 @@ internal data class SplashPalette(
     val ring: Color,
 )
 
-internal fun splashPaletteFor(iconVariant: AppIconVariant, dark: Boolean): SplashPalette {
+internal fun splashPaletteFor(
+    iconVariant: AppIconVariant,
+    dark: Boolean,
+    isWinter: Boolean = iconVariant == AppIconVariant.Winter,
+): SplashPalette {
     val rawTop = Color(iconVariant.waveTopHex)
     val rawMid = Color(iconVariant.waveMidHex)
     val rawBottom = Color(iconVariant.waveBottomHex)
@@ -392,8 +396,8 @@ internal fun splashPaletteFor(iconVariant: AppIconVariant, dark: Boolean): Splas
     } else {
         // Keep light splash bright & airy with a soft icon tint and crisp high-contrast wave.
         SplashPalette(
-            bgCenter = if (iconVariant == AppIconVariant.Winter) Color(0xFFE3F2FD) else lerpColor(Color.White, rawTop, 0.14f),
-            bgEdge = if (iconVariant == AppIconVariant.Winter) Color(0xFFEEF6FC) else lerpColor(Color.White, rawMid, 0.04f),
+            bgCenter = if (isWinter) Color(0xFFE3F2FD) else lerpColor(Color.White, rawTop, 0.14f),
+            bgEdge = if (isWinter) Color(0xFFEEF6FC) else lerpColor(Color.White, rawMid, 0.04f),
             waveTop = lerpColor(rawTop, rawBottom, 0.22f),
             waveMid = lerpColor(rawMid, Color.Black, 0.14f),
             waveBottom = lerpColor(rawBottom, Color.Black, 0.24f),
@@ -422,7 +426,7 @@ private fun SplashScreenVisual(
     overlayAlphaProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
-    val palette = remember(iconVariant, dark) { splashPaletteFor(iconVariant, dark) }
+    val palette = remember(iconVariant, dark, isWinter) { splashPaletteFor(iconVariant, dark, isWinter) }
     val wavePath = remember { Path() }
 
     BoxWithConstraints(

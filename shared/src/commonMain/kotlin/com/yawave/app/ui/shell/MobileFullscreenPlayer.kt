@@ -1379,7 +1379,7 @@ private fun OverlappingArtistAvatars(
                     .offset(x = (avatarSize - overlap) * idx)
                     .size(avatarSize)
                     .clip(CircleShape)
-                    .background(Color(0xFF2C2C2E))
+                    .background(if (YaWaveTheme.isNewYearTheme) Color(0xFF162C44) else Color(0xFF2C2C2E))
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable { onArtistClick(artist.id) },
                 contentAlignment = Alignment.Center,
@@ -1445,6 +1445,7 @@ private fun TrackWaveBannerCard(
 ) {
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
+    val isWinter = YaWaveTheme.isNewYearTheme
     val shape = RoundedCornerShape(18.dp)
     Box(
         modifier = modifier
@@ -1453,9 +1454,9 @@ private fun TrackWaveBannerCard(
             .background(
                 Brush.horizontalGradient(
                     listOf(
-                        Color(0xFF232328),
+                        if (isWinter) Color(0xFF122D48) else Color(0xFF232328),
                         accentColor.copy(alpha = 0.24f),
-                        Color(0xFF28282E),
+                        if (isWinter) Color(0xFF1E4F7A) else Color(0xFF28282E),
                     ),
                 ),
             )
@@ -1512,7 +1513,7 @@ private fun MobilePlayerArtistCard(
         modifier = modifier
             .height(330.dp)
             .clip(shape)
-            .background(Color(0xFF242428))
+            .background(if (YaWaveTheme.isNewYearTheme) Color(0xFF0F2034) else Color(0xFF242428))
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onOpenArtist),
     ) {
