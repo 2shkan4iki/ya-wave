@@ -87,6 +87,7 @@ import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
+import com.yawave.app.ui.shell.LocalSplashVisible
 import com.yawave.app.ui.shell.rememberRestorableScrollState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppIconVariant
@@ -98,6 +99,8 @@ import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.state.SloplessMode
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.theme.ColorExtractor
+import com.yawave.app.ui.theme.WinterPalette
+import com.yawave.app.ui.theme.WinterSnowOverlay
 import com.yawave.app.ui.wave.VibePalette
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
@@ -546,7 +549,11 @@ private fun WaveAppearancePreview(
         }
     }
     val showCover = state.waveTrackCover && !state.player.currentTrack?.cover.isNullOrBlank()
-    val previewBg = if (YaWaveTheme.isDark) Color(0xFF0A0A0C) else Color(0xFF141418)
+    val previewBg = when {
+        state.isNewYearThemeActive -> WinterPalette.DarkBaseBg
+        YaWaveTheme.isDark -> Color(0xFF0A0A0C)
+        else -> Color(0xFF141418)
+    }
     val shape = RoundedCornerShape(16.dp)
 
     Box(
@@ -586,6 +593,8 @@ private fun WaveAppearancePreview(
                 WinterSnowOverlay(
                     animate = state.waveMotion,
                     smoothMotion = state.smoothMotion,
+                    active = !state.player.fullscreenOpen && !state.showOnboarding && !LocalSplashVisible.current,
+                    darkTheme = true,
                     flakeCount = 20,
                     modifier = Modifier.fillMaxSize(),
                 )

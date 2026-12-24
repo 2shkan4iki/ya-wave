@@ -91,6 +91,9 @@ import com.yawave.app.ui.state.PersistedSettings
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.ui.theme.ColorExtractor
+import com.yawave.app.ui.theme.LocalWinterMotion
+import com.yawave.app.ui.theme.WinterMotionConfig
+import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.YaWaveAccent
 import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.ui.theme.isNewYearSeasonNow
@@ -442,11 +445,21 @@ fun App(
     }
     val initialSettings = remember(settingsStorage) { settingsStorage.load() }
     val initialStrings = remember(initialSettings) { stringsForLang(initialSettings.lang) }
-    val initialIconVariant = remember(initialSettings) {
+    val initialIsNewYearTheme = remember(initialSettings) {
+        isNewYearSeasonNow() && initialSettings.newYearThemeEnabled
+    }
+    val initialIconVariant = remember(initialSettings, initialIsNewYearTheme) {
         resolveEffectiveAppIcon(
             appIcon = initialSettings.parsedAppIcon(),
             appIconUserSelected = initialSettings.appIconUserSelected,
-            isNewYearThemeActive = isNewYearSeasonNow() && initialSettings.newYearThemeEnabled,
+            isNewYearThemeActive = initialIsNewYearTheme,
+        )
+    }
+    val (initialCustomAccent, initialAccent) = remember(initialSettings) {
+        ColorExtractor.resolveEffectiveAccent(
+            trackColorAccent = false,
+            accentColorHex = initialSettings.accentColorHex,
+            trackColor = null,
         )
     }
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
@@ -646,6 +659,7 @@ fun App(
     SplashScreenHost(
         dark = initialDark,
         iconVariant = initialIconVariant,
+        isWinter = initialIsNewYearTheme,
         smoothMotion = initialSettings.smoothMotion,
         onReadyToMountContent = { mountContent = true },
         onFinished = { splashFinished = true },
@@ -654,7 +668,15 @@ fun App(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(if (initialDark) Color(initialIconVariant.bgEdgeHex) else Color(0xFFF5F5F5)),
+                    .background(
+                        if (initialDark) {
+                            Color(initialIconVariant.bgEdgeHex)
+                        } else if (initialIsNewYearTheme) {
+                            WinterPalette.LightBaseBg
+                        } else {
+                            Color(0xFFF5F5F5)
+                        },
+                    ),
             )
             return@SplashScreenHost
         }
@@ -669,12 +691,18 @@ fun App(
             LocalStrings provides initialStrings,
             LocalWindowControlsHeight provides windowControlsHeight,
             LocalAppIconVariant provides initialIconVariant,
+            LocalWinterMotion provides WinterMotionConfig(
+                animate = initialSettings.waveMotion,
+                smoothMotion = initialSettings.smoothMotion,
+            ),
         ) {
             when (val state = authState) {
                 AuthUiState.CheckingSession -> {
                     YaWaveTheme(
                         dark = initialDark,
-                        customAccent = initialSettings.customAccent,
+                        customAccent = initialCustomAccent,
+                        isNewYearTheme = initialIsNewYearTheme,
+                        accent = initialAccent,
                         bodyFontFamily = fonts.body,
                         headlineFontFamily = fonts.headline,
                     ) {
@@ -693,7 +721,9 @@ fun App(
                 is AuthUiState.LoggedOut -> {
                     YaWaveTheme(
                         dark = initialDark,
-                        customAccent = initialSettings.customAccent,
+                        customAccent = initialCustomAccent,
+                        isNewYearTheme = initialIsNewYearTheme,
+                        accent = initialAccent,
                         bodyFontFamily = fonts.body,
                         headlineFontFamily = fonts.headline,
                     ) {
@@ -712,7 +742,9 @@ fun App(
                     if (appStore == null) {
                         YaWaveTheme(
                             dark = initialDark,
-                            customAccent = initialSettings.customAccent,
+                            customAccent = initialCustomAccent,
+                            isNewYearTheme = initialIsNewYearTheme,
+                            accent = initialAccent,
                             bodyFontFamily = fonts.body,
                             headlineFontFamily = fonts.headline,
                         ) {
@@ -797,10 +829,15 @@ fun App(
                             LocalSloplessAiTrackIds provides if (uiState.sloplessEnabled) uiState.sloplessAiTrackIds else emptySet(),
                             LocalRouteScrollRegistry provides scrollRegistry,
                             LocalAppIconVariant provides uiState.effectiveAppIcon,
+                            LocalWinterMotion provides WinterMotionConfig(
+                                animate = uiState.waveMotion,
+                                smoothMotion = uiState.smoothMotion,
+                            ),
                         ) {
                             YaWaveTheme(
                                 dark = effectiveDark,
                                 customAccent = effectiveCustomAccent,
+                                isNewYearTheme = uiState.isNewYearThemeActive,
                                 accent = effectiveAccent,
                                 bodyFontFamily = fonts.body,
                                 headlineFontFamily = fonts.headline,
@@ -910,7 +947,8 @@ fun App(
                     activeStoreState?.trackColorAccent,
                     activeStoreState?.accentColorHex,
                     activeStoreState?.player?.currentTrack?.color,
-                    initialSettings.customAccent,
+                    initialCustomAccent,
+                    initialAccent,
                 ) {
                     if (activeStoreState != null) {
                         ColorExtractor.resolveEffectiveAccent(
@@ -919,9 +957,10 @@ fun App(
                             trackColor = activeStoreState.player.currentTrack?.color,
                         )
                     } else {
-                        initialSettings.customAccent to YaWaveAccent()
+                        initialCustomAccent to initialAccent
                     }
                 }
+                val dialogIsNewYearTheme = activeStoreState?.isNewYearThemeActive ?: initialIsNewYearTheme
                 CompositionLocalProvider(
                     LocalStrings provides dialogStrings,
                     LocalWindowControlsHeight provides windowControlsHeight,
@@ -929,6 +968,7 @@ fun App(
                     YaWaveTheme(
                         dark = dialogDark,
                         customAccent = dialogCustomAccent,
+                        isNewYearTheme = dialogIsNewYearTheme,
                         accent = dialogAccent,
                         bodyFontFamily = fonts.body,
                         headlineFontFamily = fonts.headline,

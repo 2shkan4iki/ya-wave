@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.zIndex
 import com.yawave.app.ui.state.AppIconVariant
+import com.yawave.app.ui.theme.LocalWinterMotion
+import com.yawave.app.ui.theme.WinterSnowOverlay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -269,6 +271,7 @@ private val YaWaveSplashPath: PreSampledWave = run {
 fun SplashScreenHost(
     dark: Boolean,
     iconVariant: AppIconVariant = AppIconVariant.Default,
+    isWinter: Boolean = iconVariant == AppIconVariant.Winter,
     smoothMotion: Boolean = true,
     enabled: Boolean = true,
     onReadyToMountContent: () -> Unit = {},
@@ -328,6 +331,7 @@ fun SplashScreenHost(
                 SplashScreenVisual(
                     dark = dark,
                     iconVariant = iconVariant,
+                    isWinter = isWinter,
                     progressProvider = { progress },
                     overlayAlphaProvider = { overlayAlpha },
                     modifier = Modifier
@@ -348,11 +352,13 @@ fun SplashScreenVisual(
     progress: Float,
     overlayAlpha: Float = 1f,
     iconVariant: AppIconVariant = AppIconVariant.Default,
+    isWinter: Boolean = iconVariant == AppIconVariant.Winter,
     modifier: Modifier = Modifier,
 ) {
     SplashScreenVisual(
         dark = dark,
         iconVariant = iconVariant,
+        isWinter = isWinter,
         progressProvider = { progress },
         overlayAlphaProvider = { overlayAlpha },
         modifier = modifier,
@@ -386,8 +392,8 @@ internal fun splashPaletteFor(iconVariant: AppIconVariant, dark: Boolean): Splas
     } else {
         // Keep light splash bright & airy with a soft icon tint and crisp high-contrast wave.
         SplashPalette(
-            bgCenter = lerpColor(Color.White, rawTop, 0.14f),
-            bgEdge = lerpColor(Color.White, rawMid, 0.04f),
+            bgCenter = if (iconVariant == AppIconVariant.Winter) Color(0xFFE3F2FD) else lerpColor(Color.White, rawTop, 0.14f),
+            bgEdge = if (iconVariant == AppIconVariant.Winter) Color(0xFFEEF6FC) else lerpColor(Color.White, rawMid, 0.04f),
             waveTop = lerpColor(rawTop, rawBottom, 0.22f),
             waveMid = lerpColor(rawMid, Color.Black, 0.14f),
             waveBottom = lerpColor(rawBottom, Color.Black, 0.24f),
@@ -411,6 +417,7 @@ internal fun computeSplashStageSize(maxWidth: Dp, maxHeight: Dp): Dp =
 private fun SplashScreenVisual(
     dark: Boolean,
     iconVariant: AppIconVariant,
+    isWinter: Boolean,
     progressProvider: () -> Float,
     overlayAlphaProvider: () -> Float,
     modifier: Modifier = Modifier,
@@ -434,6 +441,18 @@ private fun SplashScreenVisual(
         contentAlignment = Alignment.Center,
     ) {
         val stageSize = computeSplashStageSize(maxWidth, maxHeight)
+
+        if (isWinter) {
+            WinterSnowOverlay(
+                animate = LocalWinterMotion.current.animate,
+                smoothMotion = LocalWinterMotion.current.smoothMotion,
+                active = overlayAlphaProvider() > 0.01f,
+                darkTheme = dark,
+                flakeCount = 34,
+                alphaScale = 0.85f,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         Canvas(modifier = Modifier.size(stageSize)) {
             val progress = progressProvider().coerceIn(0f, 1f)

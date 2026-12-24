@@ -155,7 +155,12 @@ fun createYaWaveColors(
     dark: Boolean = true,
     customAccent: Boolean = false,
     accent: YaWaveAccent = YaWaveAccent(),
-): YaWaveColors = YaWaveColors(
+    isNewYearTheme: Boolean = false,
+): YaWaveColors {
+    if (isNewYearTheme) {
+        return createWinterYaWaveColors(dark = dark, customAccent = customAccent, accent = accent)
+    }
+    return YaWaveColors(
     backgroundColorPrimaryEnabledBasic = if (dark) Color(0xFF000000) else Color(0xFFF5F5F5),
     backgroundColorPrimaryEnabledContent = if (dark) Color(0xFF121212) else Color(0xFFFFFFFF),
     backgroundColorPrimaryEnabledHeader = if (dark) Color(0x80000000) else Color(0x3DFFFFFF),
@@ -245,6 +250,7 @@ fun createYaWaveColors(
     surfaceColorPrimaryEnabledEntity = if (dark) Color(0xA3000000) else Color(0x804D4D4D),
     surfaceColorPrimaryEnabledList = if (dark) Color(0x14FFFFFF) else Color(0x14000000),
 )
+}
 
 @Immutable
 data class YaWaveSizes(
@@ -318,6 +324,7 @@ data class YaWaveTypography(
 data class YaWaveThemeState(
     val dark: Boolean = true,
     val customAccent: Boolean = false,
+    val isNewYearTheme: Boolean = false,
     val accent: YaWaveAccent = YaWaveAccent(),
     val colors: YaWaveColors = createYaWaveColors(dark = true),
     val sizes: YaWaveSizes = YaWaveSizes(),
@@ -351,18 +358,29 @@ object YaWaveTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalYaWaveTheme.current.dark
+
+    val isNewYearTheme: Boolean
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalYaWaveTheme.current.isNewYearTheme
 }
 
 @Composable
 fun YaWaveTheme(
     dark: Boolean = true,
     customAccent: Boolean = false,
+    isNewYearTheme: Boolean = false,
     accent: YaWaveAccent = YaWaveAccent(),
     bodyFontFamily: FontFamily = FontFamily.Default,
     headlineFontFamily: FontFamily = FontFamily.Default,
     content: @Composable () -> Unit,
 ) {
-    val colors = createYaWaveColors(dark = dark, customAccent = customAccent, accent = accent)
+    val colors = createYaWaveColors(
+        dark = dark,
+        customAccent = customAccent,
+        accent = accent,
+        isNewYearTheme = isNewYearTheme,
+    )
     val typography = YaWaveTypography(
         bodyFontFamily = bodyFontFamily,
         headlineFontFamily = headlineFontFamily,
@@ -370,6 +388,7 @@ fun YaWaveTheme(
     val themeState = YaWaveThemeState(
         dark = dark,
         customAccent = customAccent,
+        isNewYearTheme = isNewYearTheme,
         accent = accent,
         colors = colors,
         typography = typography,
