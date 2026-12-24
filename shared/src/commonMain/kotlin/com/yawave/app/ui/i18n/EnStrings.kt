@@ -541,7 +541,7 @@ object EnStrings : AppStrings {
     override val settingsUnitDb: String = "dB"
     override val settingsColorsGroup: String = "Colors"
     override val settingsNewYearTheme: String = "New Year theme"
-    override val settingsNewYearThemeDesc: String = "Winter wave palette and festive app icon"
+    override val settingsNewYearThemeDesc: String = "Winter interface palette, snowfall, and festive app icon"
     override val settingsTrackColor: String = "Track color"
     override val settingsTrackColorDesc: String = "Automatically pick the interface accent color from the track cover"
     override val settingsAccentColor: String = "Accent color"

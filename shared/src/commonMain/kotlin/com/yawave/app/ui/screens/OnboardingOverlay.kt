@@ -58,10 +58,12 @@ import androidx.compose.ui.unit.sp
 import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaWaveLogoMark
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.shell.LocalSplashVisible
 import com.yawave.app.ui.shell.LocalWindowControlsHeight
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.SettingsSection
+import com.yawave.app.ui.theme.WinterSnowOverlay
 import com.yawave.app.ui.theme.YaWaveTheme
 
 private val OnboardingSteps: List<SettingsSection> = listOf(
@@ -109,7 +111,12 @@ fun OnboardingOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(
-                if (isDark) Color.Black.copy(alpha = 0.78f) else Color.Black.copy(alpha = 0.56f),
+                when {
+                    state.isNewYearThemeActive && isDark -> Color(0xCC030812)
+                    state.isNewYearThemeActive -> Color(0x990A1E33)
+                    isDark -> Color.Black.copy(alpha = 0.78f)
+                    else -> Color.Black.copy(alpha = 0.56f)
+                },
             )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -136,6 +143,18 @@ fun OnboardingOverlay(
                 .clip(cardShape)
                 .background(colors.backgroundColorPrimaryEnabledContent)
                 .border(1.dp, colors.outlineColorPrimaryDisabled, cardShape)
+        }
+
+        if (state.isNewYearThemeActive) {
+            WinterSnowOverlay(
+                animate = state.waveMotion,
+                smoothMotion = state.smoothMotion,
+                active = !LocalSplashVisible.current,
+                darkTheme = if (compact) isDark else true,
+                flakeCount = if (compact) 24 else 32,
+                alphaScale = if (compact) 0.42f else 0.65f,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
 
         Column(modifier = containerModifier) {

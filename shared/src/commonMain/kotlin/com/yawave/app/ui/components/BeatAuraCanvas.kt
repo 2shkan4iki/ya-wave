@@ -20,6 +20,8 @@ import com.yawave.app.audio.easeBeat
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.ColorExtractor.toComposeColor
+import com.yawave.app.ui.theme.WinterPalette
+import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
@@ -115,8 +117,10 @@ fun BeatAuraCanvas(
     centerYFraction: Float = 0.46f,
     modifier: Modifier = Modifier,
 ) {
-    val palette = remember(baseColor) {
-        ColorExtractor.paletteFromColor(baseColor ?: RgbColor(255, 200, 60))
+    val isWinter = YaWaveTheme.isNewYearTheme
+    val fallbackColor = if (isWinter) WinterPalette.FallbackRgb else RgbColor(255, 200, 60)
+    val palette = remember(baseColor, fallbackColor) {
+        ColorExtractor.paletteFromColor(baseColor ?: fallbackColor)
     }
     val c1 = palette[0].toComposeColor()
     val c2 = palette[1].toComposeColor()

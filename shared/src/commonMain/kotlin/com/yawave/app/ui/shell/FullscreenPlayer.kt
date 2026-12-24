@@ -140,8 +140,11 @@ import com.yawave.app.ui.state.ActiveMixVisual
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
+import com.yawave.app.ui.theme.LocalWinterMotion
 import com.yawave.app.ui.theme.RgbColor
 import com.yawave.app.ui.theme.WavePalette
+import com.yawave.app.ui.theme.WinterPalette
+import com.yawave.app.ui.theme.WinterSnowOverlay
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -360,8 +363,10 @@ fun FullscreenPlayer(
         }
     }
 
+    val isWinter = YaWaveTheme.isNewYearTheme
     val rgb = track?.color?.let { RgbColor(it.r, it.g, it.b) }
-    val fallbackBg = remember(rgb) { fullscreenTintColor(rgb, DefaultPlayerBackgroundColor) }
+    val fallbackBase = if (isWinter) WinterPalette.PlayerFallbackBg else DefaultPlayerBackgroundColor
+    val fallbackBg = remember(rgb, fallbackBase) { fullscreenTintColor(rgb, fallbackBase) }
     val targetBg = extractedColor ?: fallbackBg
 
     val bgColor by animateColorAsState(
@@ -641,6 +646,19 @@ fun FullscreenPlayer(
             surface = MixVisualSurface.Fullscreen,
             modifier = Modifier.fillMaxSize(),
         )
+
+        if (isWinter) {
+            val motion = LocalWinterMotion.current
+            WinterSnowOverlay(
+                animate = motion.animate,
+                smoothMotion = motion.smoothMotion,
+                active = player.fullscreenOpen && !LocalSplashVisible.current,
+                darkTheme = true,
+                flakeCount = if (narrow) 26 else 34,
+                alphaScale = 0.58f,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         val containerMaxWidth = maxWidth
         val windowTop = LocalWindowControlsHeight.current

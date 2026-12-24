@@ -541,7 +541,7 @@ object RuStrings : AppStrings {
     override val settingsUnitDb: String = "дБ"
     override val settingsColorsGroup: String = "Цвета"
     override val settingsNewYearTheme: String = "Новогоднее оформление"
-    override val settingsNewYearThemeDesc: String = "Зимняя волна и праздничная иконка"
+    override val settingsNewYearThemeDesc: String = "Зимнее оформление интерфейса, снег и праздничная иконка"
     override val settingsTrackColor: String = "Цвет по треку"
     override val settingsTrackColorDesc: String = "Подбирать акцентный цвет интерфейса автоматически из обложки трека"
     override val settingsAccentColor: String = "Цвет акцента"

@@ -71,6 +71,7 @@ import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.shell.rememberRestorableLazyListState
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.launch
 
@@ -404,9 +405,11 @@ private val WAVE_FALLBACK_PALETTE = listOf(
     Color(0xFF4F5BD5),
 )
 
-internal fun resolveWavePillBackgroundColor(card: LCard): Color =
-    card.bg?.toComposeColor()
-        ?: WAVE_FALLBACK_PALETTE[(card.title.hashCode() and 0x7FFFFFFF) % WAVE_FALLBACK_PALETTE.size]
+internal fun resolveWavePillBackgroundColor(card: LCard, isWinter: Boolean = false): Color {
+    val palette = if (isWinter) WinterPalette.CardWaveFallbackPalette else WAVE_FALLBACK_PALETTE
+    return card.bg?.toComposeColor()
+        ?: palette[(card.title.hashCode() and 0x7FFFFFFF) % palette.size]
+}
 
 internal fun darkenForWhiteText(color: Color): Color {
     val luma = 0.2126f * color.red + 0.7152f * color.green + 0.0722f * color.blue

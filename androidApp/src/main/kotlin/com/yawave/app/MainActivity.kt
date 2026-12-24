@@ -25,6 +25,7 @@ import com.yawave.app.ui.state.DeepLinkBus
 import com.yawave.app.ui.state.OnboardingLaunchConfig
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
+import com.yawave.app.ui.theme.isNewYearSeasonNow
 import com.yawave.app.update.AppUpdateManager
 
 class MainActivity : AppCompatActivity() {
@@ -142,7 +143,15 @@ class MainActivity : AppCompatActivity() {
             ThemeMode.Light -> false
             ThemeMode.System -> systemDark
         }
-        window.decorView.setBackgroundColor(if (initialDark) AndroidColor.BLACK else AndroidColor.WHITE)
+        val initialWinter = isNewYearSeasonNow() && initialSettings.newYearThemeEnabled
+        window.decorView.setBackgroundColor(
+            when {
+                initialWinter && initialDark -> 0xFF050B14.toInt()
+                initialWinter -> 0xFFEEF6FC.toInt()
+                initialDark -> AndroidColor.BLACK
+                else -> AndroidColor.WHITE
+            },
+        )
         enableEdgeToEdge(
             statusBarStyle = if (initialDark) {
                 SystemBarStyle.dark(AndroidColor.TRANSPARENT)

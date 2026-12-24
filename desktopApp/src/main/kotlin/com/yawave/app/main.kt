@@ -74,9 +74,10 @@ fun main(args: Array<String>) {
     }
 
     val initialSettings = createAppSettingsStorage().load()
+    val initialWinter = isNewYearSeasonNow() && initialSettings.newYearThemeEnabled
     val initialWindowBg = when (initialSettings.parsedThemeMode()) {
-        ThemeMode.Light -> AwtColor.WHITE
-        ThemeMode.Dark, ThemeMode.System -> AwtColor.BLACK
+        ThemeMode.Light -> if (initialWinter) AwtColor(0xEE, 0xF6, 0xFC) else AwtColor.WHITE
+        ThemeMode.Dark, ThemeMode.System -> if (initialWinter) AwtColor(0x05, 0x0B, 0x14) else AwtColor.BLACK
     }
 
     val isMacOs = System.getProperty("os.name").orEmpty().let {

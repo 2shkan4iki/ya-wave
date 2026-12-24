@@ -102,6 +102,8 @@ import com.yawave.app.ui.state.findSystemMediaActionForKey
 import com.yawave.app.ui.state.isSettingsDestination
 import com.yawave.app.ui.theme.RgbColor
 import com.yawave.app.ui.theme.WavePalette
+import com.yawave.app.ui.theme.WinterPalette
+import com.yawave.app.ui.theme.WinterSnowOverlay
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
@@ -125,25 +127,6 @@ internal val DESKTOP_LAYOUT_MIN_WIDTH = 680.dp
 internal val DESKTOP_NAVBAR_WIDTH = 204.dp
 internal val LocalWindowControlsHeight = staticCompositionLocalOf { 0.dp }
 
-private val WinterWaveDarkStops = listOf(
-    Color(0xFF0F2C4C),
-    Color(0xFF0B223B),
-    Color(0xFF08192D),
-    Color(0xFF061322),
-    Color(0xFF040D19),
-    Color(0xFF030811),
-    Color(0xFF02060C),
-    Color(0xFF010409),
-)
-private val WinterWaveDarkBaseBg = Color(0xFF050B14)
-private val WinterWaveLightStops = listOf(
-    Color(0xFFD9EEFF),
-    Color(0xFFE7F3FC),
-    Color(0xFFEEF6FC),
-    Color(0xFFF5FAFE),
-)
-private val WinterWaveLightBaseBg = Color(0xFFEEF6FC)
-
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun AppShell(
@@ -161,7 +144,7 @@ fun AppShell(
     val isWave = state.route is AppRoute.Wave
     val waveRgb = state.activeWaveColor?.let { RgbColor(it.r, it.g, it.b) }
     val waveStops = if (state.isNewYearThemeActive) {
-        if (isDark) WinterWaveDarkStops else WinterWaveLightStops
+        if (isDark) WinterPalette.DarkWaveStops else WinterPalette.LightWaveStops
     } else {
         WavePalette.waveStopsForColor(waveRgb)
     }
@@ -322,7 +305,7 @@ fun AppShell(
     }
 
     val waveBaseBg = when {
-        state.isNewYearThemeActive -> if (isDark) WinterWaveDarkBaseBg else WinterWaveLightBaseBg
+        state.isNewYearThemeActive -> if (isDark) WinterPalette.DarkBaseBg else WinterPalette.LightBaseBg
         isDark -> Color.Black
         else -> colors.backgroundColorPrimaryEnabledBasic
     }
@@ -341,7 +324,13 @@ fun AppShell(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(if (isWave) waveBaseBg else colors.backgroundColorPrimaryEnabledBasic)
+                .then(
+                    if (state.isNewYearThemeActive) {
+                        Modifier.background(WinterPalette.backdropBrush(isDark, isWave))
+                    } else {
+                        Modifier.background(if (isWave) waveBaseBg else colors.backgroundColorPrimaryEnabledBasic)
+                    },
+                )
                 .focusRequester(rootFocusRequester)
                 .focusable()
                 .pointerInput(store) {
@@ -549,7 +538,15 @@ fun AppShell(
                                                 } else if (prevIsWave) {
                                                     Modifier.background(waveBaseBg)
                                                 } else {
-                                                    Modifier.background(colors.backgroundColorPrimaryEnabledContent)
+                                                    Modifier
+                                                        .background(colors.backgroundColorPrimaryEnabledContent)
+                                                        .then(
+                                                            if (state.isNewYearThemeActive) {
+                                                                Modifier.background(WinterPalette.ambientFrostGlowBrush(isDark))
+                                                            } else {
+                                                                Modifier
+                                                            },
+                                                        )
                                                 },
                                             ),
                                     ) {
@@ -588,7 +585,15 @@ fun AppShell(
                                     } else if (isWave) {
                                         Modifier.background(waveBaseBg)
                                     } else {
-                                        Modifier.background(colors.backgroundColorPrimaryEnabledContent)
+                                        Modifier
+                                            .background(colors.backgroundColorPrimaryEnabledContent)
+                                            .then(
+                                                if (state.isNewYearThemeActive) {
+                                                    Modifier.background(WinterPalette.ambientFrostGlowBrush(isDark))
+                                                } else {
+                                                    Modifier
+                                                },
+                                            )
                                     },
                                 ),
                         ) {
@@ -683,7 +688,7 @@ fun AppShell(
                         onLogout = onLogout,
                         modifier = Modifier
                             .padding(start = 8.dp)
-                            .then(if (isWave) Modifier.background(waveBaseBg) else Modifier),
+                            .then(if (isWave && !state.isNewYearThemeActive) Modifier.background(waveBaseBg) else Modifier),
                     )
                 }
                 renderNavbar()
@@ -706,7 +711,7 @@ fun AppShell(
                             .fillMaxWidth()
                             .then(
                                 if (isWave) {
-                                    Modifier.background(waveBaseBg)
+                                    if (state.isNewYearThemeActive) Modifier else Modifier.background(waveBaseBg)
                                 } else {
                                     Modifier.padding(top = 8.dp, start = 12.dp, end = 12.dp)
                                 },
@@ -717,11 +722,18 @@ fun AppShell(
                                 .fillMaxSize()
                                 .then(
                                     if (isWave) {
-                                        Modifier.background(waveBaseBg)
+                                        if (state.isNewYearThemeActive) Modifier else Modifier.background(waveBaseBg)
                                     } else {
                                         Modifier
                                             .clip(frameShape)
                                             .background(colors.backgroundColorPrimaryEnabledContent)
+                                            .then(
+                                                if (state.isNewYearThemeActive) {
+                                                    Modifier.background(WinterPalette.ambientFrostGlowBrush(isDark))
+                                                } else {
+                                                    Modifier
+                                                },
+                                            )
                                             .border(1.dp, colors.outlineColorPrimaryDisabled, frameShape)
                                             .padding(top = windowTop)
                                     },
@@ -826,6 +838,22 @@ fun AppShell(
                     }
                 }
             }
+        }
+
+        if (state.isNewYearThemeActive && !isWave) {
+            WinterSnowOverlay(
+                animate = state.waveMotion,
+                smoothMotion = state.smoothMotion,
+                active = !state.player.fullscreenOpen &&
+                    !state.showOnboarding &&
+                    state.activeModal == null &&
+                    !LocalSplashVisible.current,
+                darkTheme = isDark,
+                flakeCount = if (narrow) 22 else 30,
+                alphaScale = if (isDark) 0.42f else 0.38f,
+                speedScale = 0.78f,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
 
         AnimatedVisibility(

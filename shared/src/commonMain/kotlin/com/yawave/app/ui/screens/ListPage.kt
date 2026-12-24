@@ -558,7 +558,8 @@ fun ListPage(
             )
         } ?: appTheme
     }
-    val targetHeaderTint = remember(isLikes, entityRgb, isAlbum, isDark, colors.controlsColorSecondaryDefaultEnabled) {
+    val isWinter = YaWaveTheme.isNewYearTheme
+    val targetHeaderTint = remember(isLikes, entityRgb, isAlbum, isDark, isWinter, colors.controlsColorSecondaryDefaultEnabled) {
         when {
             isLikes -> Color(0xFF8C1D24)
             entityRgb != null -> Color(
@@ -566,7 +567,7 @@ fun ListPage(
                 green = (entityRgb.g * 0.55f).toInt().coerceIn(24, 150),
                 blue = (entityRgb.b * 0.55f).toInt().coerceIn(24, 150),
             )
-            isAlbum && isDark -> Color(0xFF2A2A30)
+            isAlbum && isDark -> if (isWinter) Color(0xFF12263D) else Color(0xFF2A2A30)
             else -> colors.controlsColorSecondaryDefaultEnabled
         }
     }

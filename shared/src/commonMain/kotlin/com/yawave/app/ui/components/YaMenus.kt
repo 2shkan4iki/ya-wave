@@ -1060,13 +1060,46 @@ fun AccountDropdownMenu(
 ) {
     val strings = LocalStrings.current
     val isDark = YaWaveTheme.isDark
-    val ink = if (isDark) Color.White else Color(0xFF262633)
-    val bg = if (isDark) Color(0xFF1F1F24) else Color.White
-    val bgSub = if (isDark) Color(0xFF3A3A42) else Color.White
-    val hoverBg = if (isDark) Color(0x24FAFAFF) else Color(0x42B4B8CC)
-    val subHoverBg = if (isDark) Color(0x1AFAFAFF) else Color(0x33B4B8CC)
-    val dividerColor = Color(0x47B4B8CC)
-    val subtitleColor = Color(0xFF8F8FA3)
+    val isWinter = YaWaveTheme.isNewYearTheme
+    val ink = when {
+        isDark -> Color.White
+        isWinter -> Color(0xFF152C44)
+        else -> Color(0xFF262633)
+    }
+    val bg = when {
+        isWinter && isDark -> Color(0xFF102236)
+        isWinter -> Color(0xFFF5FAFF)
+        isDark -> Color(0xFF1F1F24)
+        else -> Color.White
+    }
+    val bgSub = when {
+        isWinter && isDark -> Color(0xFF18314D)
+        isWinter -> Color(0xFFEAF4FC)
+        isDark -> Color(0xFF3A3A42)
+        else -> Color.White
+    }
+    val hoverBg = when {
+        isWinter && isDark -> Color(0xFF152C44)
+        isWinter -> Color(0xFFD5E9FA)
+        isDark -> Color(0x24FAFAFF)
+        else -> Color(0x42B4B8CC)
+    }
+    val subHoverBg = when {
+        isWinter && isDark -> Color(0x24B8E2FF)
+        isWinter -> Color(0xFFD5E9FA)
+        isDark -> Color(0x1AFAFAFF)
+        else -> Color(0x33B4B8CC)
+    }
+    val dividerColor = when {
+        isWinter && isDark -> Color(0x478CB4D8)
+        isWinter -> Color(0xFFD5E9FA)
+        else -> Color(0x47B4B8CC)
+    }
+    val subtitleColor = when {
+        isWinter && isDark -> Color(0xFF8CB4D8)
+        isWinter -> Color(0xFF476480)
+        else -> Color(0xFF8F8FA3)
+    }
 
     // -1 = закрыто, 0 = подменю языка, 1 = подменю внешнего вида
     var activeSubmenu by remember(expanded) { mutableStateOf(-1) }
@@ -2485,7 +2518,14 @@ fun MobileTrackMenuSheetContent(
         if (onStartWave != null) {
             Spacer(Modifier.height(14.dp))
             val bannerShape = RoundedCornerShape(14.dp)
-            val bannerBgStops = if (isDark) {
+            val isWinter = YaWaveTheme.isNewYearTheme
+            val bannerBgStops = if (isWinter && isDark) {
+                listOf(
+                    Color(0xFF122D48),
+                    lerp(Color(0xFF1E4F7A), colors.controlsColorPrimaryDefaultEnabled, 0.16f),
+                    Color(0xFF122D48),
+                )
+            } else if (isDark) {
                 listOf(
                     Color(0xFF2B223C),
                     lerp(Color(0xFF42305A), colors.controlsColorPrimaryDefaultEnabled, 0.16f),

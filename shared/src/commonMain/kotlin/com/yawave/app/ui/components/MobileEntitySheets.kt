@@ -261,7 +261,22 @@ fun MobileListEntityMenuSheetContent(
         if (kind == ListEntityKind.Album || kind == ListEntityKind.Playlist) {
             Spacer(Modifier.height(16.dp))
             val bannerShape = RoundedCornerShape(14.dp)
-            val bannerStops = if (isDark) {
+            val isWinter = YaWaveTheme.isNewYearTheme
+            val bannerStops = if (isWinter) {
+                if (isDark) {
+                    listOf(
+                        Color(0xFF143554),
+                        lerp(Color(0xFF1F5888), colors.controlsColorPrimaryDefaultEnabled, 0.14f),
+                        Color(0xFF143554),
+                    )
+                } else {
+                    listOf(
+                        lerp(colors.controlsColorSecondaryDefaultEnabled, Color(0xFF1F5888), 0.12f),
+                        lerp(colors.controlsColorSecondaryDefaultEnabled, colors.controlsColorPrimaryDefaultEnabled, 0.20f),
+                        lerp(colors.controlsColorSecondaryDefaultEnabled, Color(0xFF143554), 0.10f),
+                    )
+                }
+            } else if (isDark) {
                 listOf(
                     Color(0xFF5D2A3A),
                     lerp(Color(0xFF8B3B52), colors.controlsColorPrimaryDefaultEnabled, 0.14f),

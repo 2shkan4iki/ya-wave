@@ -77,6 +77,7 @@ import com.yawave.app.network.model.Album
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalIsMobileLayout
+import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.launch
 
@@ -1020,19 +1021,24 @@ fun YaTextField(
         }
     }
 
+    val isWinter = YaWaveTheme.isNewYearTheme
+    val glowColors = if (isWinter) {
+        WinterPalette.SearchGlowColors
+    } else {
+        listOf(
+            Color(0xFF9100DF),
+            Color(0xFFDA95FF),
+            Color(0xFFB900B7),
+            Color(0xFFF44DBB),
+        )
+    }
+
     Row(
         modifier = modifier
             .height(height)
             .drawBehind {
                 if (glowAlpha > 0.01f) {
-                    val glowBrush = Brush.horizontalGradient(
-                        listOf(
-                            Color(0xFF9100DF),
-                            Color(0xFFDA95FF),
-                            Color(0xFFB900B7),
-                            Color(0xFFF44DBB),
-                        ),
-                    )
+                    val glowBrush = Brush.horizontalGradient(glowColors)
 
                     val radius = size.height / 2f
                     val layers = listOf(
@@ -1063,10 +1069,10 @@ fun YaTextField(
                         width = 1.25.dp,
                         brush = Brush.horizontalGradient(
                             listOf(
-                                Color(0xFF9100DF).copy(alpha = 0.85f * glowAlpha),
-                                Color(0xFFDA95FF).copy(alpha = 0.70f * glowAlpha),
-                                Color(0xFFB900B7).copy(alpha = 0.85f * glowAlpha),
-                                Color(0xFFF44DBB).copy(alpha = 0.65f * glowAlpha),
+                                glowColors[0].copy(alpha = 0.85f * glowAlpha),
+                                glowColors[1].copy(alpha = 0.70f * glowAlpha),
+                                glowColors[2].copy(alpha = 0.85f * glowAlpha),
+                                glowColors[3].copy(alpha = 0.65f * glowAlpha),
                             ),
                         ),
                         shape = shape,

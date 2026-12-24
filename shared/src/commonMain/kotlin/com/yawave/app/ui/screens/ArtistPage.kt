@@ -316,7 +316,8 @@ fun ArtistPage(
             }
 
             if (narrow) {
-                val heroTint = remember(artist.color) {
+                val isWinter = YaWaveTheme.isNewYearTheme
+                val heroTint = remember(artist.color, isWinter) {
                     val rgb = artist.color
                     if (rgb != null) {
                         Color(
@@ -324,6 +325,8 @@ fun ArtistPage(
                             green = (rgb.g * 0.45f).toInt().coerceIn(18, 120),
                             blue = (rgb.b * 0.45f).toInt().coerceIn(18, 120),
                         )
+                    } else if (isWinter) {
+                        Color(0xFF12263D)
                     } else {
                         Color(0xFF282630)
                     }

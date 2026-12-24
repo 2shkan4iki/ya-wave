@@ -69,14 +69,23 @@ internal fun resolveMixPairColors(
     incoming: RgbColor?,
     isDark: Boolean,
     defaultAccent: Color,
+    isWinter: Boolean = false,
 ): Pair<Color, Color> {
-    val defaultOut = if (isDark) Color(0xFFFF6B4A) else Color(0xFFD94A2B)
+    val defaultOut = when {
+        isWinter && isDark -> Color(0xFF8CD8FF)
+        isWinter -> Color(0xFF1D74CE)
+        isDark -> Color(0xFFFF6B4A)
+        else -> Color(0xFFD94A2B)
+    }
     val defaultIn = if (defaultAccent.alpha > 0.05f) {
         defaultAccent
-    } else if (isDark) {
-        Color(0xFF2ED8C3)
     } else {
-        Color(0xFF009E8E)
+        when {
+            isWinter && isDark -> Color(0xFF2E86DE)
+            isWinter -> Color(0xFF0E88B8)
+            isDark -> Color(0xFF2ED8C3)
+            else -> Color(0xFF009E8E)
+        }
     }
     val outColor = djTrackAccentColor(outgoing, defaultOut, isDark)
     val inColor = djTrackAccentColor(incoming, defaultIn, isDark)
@@ -99,6 +108,7 @@ fun MixTransitionOverlay(
     if (!enabled || activeMix == null) return
 
     val isDark = YaWaveTheme.isDark
+    val isWinter = YaWaveTheme.isNewYearTheme
     val defaultAccent = YaWaveTheme.colors.controlsColorPrimaryDefaultEnabled
     val effectiveDarkSurface = isDark || surface != MixVisualSurface.MiniBar
 
@@ -107,12 +117,14 @@ fun MixTransitionOverlay(
         activeMix.incomingColor,
         effectiveDarkSurface,
         defaultAccent,
+        isWinter,
     ) {
         resolveMixPairColors(
             outgoing = activeMix.outgoingColor,
             incoming = activeMix.incomingColor,
             isDark = effectiveDarkSurface,
             defaultAccent = defaultAccent,
+            isWinter = isWinter,
         )
     }
     val outColor by animateColorAsState(

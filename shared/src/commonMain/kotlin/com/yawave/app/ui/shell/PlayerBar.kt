@@ -68,6 +68,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -107,6 +108,7 @@ import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.theme.RgbColor
 import com.yawave.app.ui.theme.WavePalette
+import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.abs
 import kotlin.math.max
@@ -343,16 +345,24 @@ fun DesktopPlayerBar(
     val density = LocalDensity.current
 
     val isDark = YaWaveTheme.isDark
+    val isNewYearTheme = YaWaveTheme.isNewYearTheme
     val barShape = RoundedCornerShape(sizes.radiusSizeL)
-    val targetBarBg = remember(track?.color, colors.backgroundColorPrimaryEnabledPlayer, isDark) {
+    val targetBarBg = remember(track?.color, colors.backgroundColorPrimaryEnabledPlayer, isDark, isNewYearTheme) {
         val rgb = track?.color
         if (rgb != null) {
             // Subtle cover-tinted ambient bar (matching official Yandex Music ~18% brightness)
-            Color(
+            val baseBarColor = Color(
                 red = (rgb.r * 0.24f + 16f).toInt().coerceIn(16, 72),
                 green = (rgb.g * 0.24f + 16f).toInt().coerceIn(16, 72),
                 blue = (rgb.b * 0.24f + 16f).toInt().coerceIn(16, 72),
             )
+            if (isNewYearTheme) {
+                lerp(baseBarColor, WinterPalette.DarkPlayerBarBg, 0.18f)
+            } else {
+                baseBarColor
+            }
+        } else if (isNewYearTheme) {
+            WinterPalette.DarkPlayerBarBg
         } else if (isDark) {
             colors.backgroundColorPrimaryEnabledPlayer
         } else {
@@ -1018,6 +1028,7 @@ fun DesktopPlayerBar(
             val pillWidthPx = if (seekTooltipWidthPx > 0) seekTooltipWidthPx.toFloat() else with(density) { 96.dp.toPx() }
             val tooltipX = (barWidthPx * tooltipProgress - pillWidthPx / 2f)
                 .coerceIn(8f, (barWidthPx - pillWidthPx - 8f).coerceAtLeast(8f))
+            val tooltipShape = RoundedCornerShape(10.dp)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -1025,8 +1036,15 @@ fun DesktopPlayerBar(
                     .wrapContentSize(unbounded = true)
                     .offset { IntOffset(tooltipX.roundToInt(), with(density) { (-34).dp.roundToPx() }) }
                     .onSizeChanged { seekTooltipWidthPx = it.width }
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xEB0A0A0A))
+                    .clip(tooltipShape)
+                    .background(if (isNewYearTheme) Color(0xF0091829) else Color(0xEB0A0A0A))
+                    .then(
+                        if (isNewYearTheme) {
+                            Modifier.border(1.dp, Color(0x338CD8FF), tooltipShape)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Text(
@@ -1108,6 +1126,7 @@ fun MiniPlayer(
     val colors = YaWaveTheme.colors
     val typo = YaWaveTheme.typography
     val isDark = YaWaveTheme.isDark
+    val isNewYearTheme = YaWaveTheme.isNewYearTheme
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
     val track = player.currentTrack
@@ -1125,7 +1144,13 @@ fun MiniPlayer(
         animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
         label = "miniPlayerBgTint",
     )
-    val borderColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
+    val borderColor = if (isNewYearTheme) {
+        if (isDark) Color(0x2EB8E4FF) else Color(0x2E1B4D7A)
+    } else if (isDark) {
+        Color.White.copy(alpha = 0.12f)
+    } else {
+        Color.Black.copy(alpha = 0.10f)
+    }
     val swipeController = rememberTrackSwipeController()
     var miniWidthPx by remember { mutableFloatStateOf(1f) }
     var scrubActive by remember(track?.id) { mutableStateOf(false) }

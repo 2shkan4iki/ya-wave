@@ -81,7 +81,7 @@ internal fun SpecialBannerBlock(
     val typo = YaWaveTheme.typography
     val b = block.banner ?: return
     val bannerTarget = resolveBannerTarget(block)
-    val bannerBg = Color(0xFF0A0A0A)
+    val bannerBg = if (YaWaveTheme.isNewYearTheme) Color(0xFF0A1B2E) else Color(0xFF0A0A0A)
     val titleColor = Color.White
     val buttonInteraction = remember { MutableInteractionSource() }
     val buttonHovered by buttonInteraction.collectIsHoveredAsState()
@@ -369,7 +369,7 @@ internal fun WavePillCard(
     onClick: () -> Unit,
 ) {
     val typo = YaWaveTheme.typography
-    val bgColor = resolveWavePillBackgroundColor(card)
+    val bgColor = resolveWavePillBackgroundColor(card, isWinter = YaWaveTheme.isNewYearTheme)
     val headerText = card.extra.ifEmpty { card.subtitle }
     val fgColor = card.fg?.toComposeColor() ?: Color.White
     val titleColor = resolveWavePillTitleColor(isNeuro = isNeuro, fgColor = fgColor)
@@ -468,7 +468,8 @@ internal fun NewReleaseCard(
     val circleSize = newReleaseCircleSize(narrow)
     val artistPhoto = card.covers.firstOrNull { it.isNotBlank() }
     val albumCover = card.covers.getOrNull(1)?.takeIf { it.isNotBlank() } ?: artistPhoto
-    val barColor = (card.bg ?: card.bg2)?.toComposeColor()?.let(::darkenForWhiteText) ?: Color(0xFF4A4038)
+    val barColor = (card.bg ?: card.bg2)?.toComposeColor()?.let(::darkenForWhiteText)
+        ?: if (YaWaveTheme.isNewYearTheme) Color(0xFF1F3B57) else Color(0xFF4A4038)
 
     Box(
         modifier = Modifier

@@ -9,6 +9,8 @@ import androidx.compose.ui.layout.ContentScale
 import com.yawave.app.network.model.RgbColor as ApiRgbColor
 import com.yawave.app.ui.theme.RgbColor
 import com.yawave.app.ui.theme.WavePalette
+import com.yawave.app.ui.theme.WinterPalette
+import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.ui.wave.createPremulRgbaBitmap
 import kotlin.math.abs
 import kotlin.math.exp
@@ -30,7 +32,15 @@ internal object MobileWaveBlobCache {
 
     private val cache = LinkedHashMap<RgbColor, ImageBitmap>()
 
-    fun tintFor(coverRgb: ApiRgbColor?): RgbColor {
+    fun tintFor(coverRgb: ApiRgbColor?, isWinter: Boolean = false): RgbColor {
+        if (isWinter) {
+            if (coverRgb == null) return WinterPalette.FallbackThemeRgb
+            return RgbColor(
+                r = (coverRgb.r * 0.6f + 0x8C * 0.4f).toInt().coerceIn(0, 255),
+                g = (coverRgb.g * 0.6f + 0xD8 * 0.4f).toInt().coerceIn(0, 255),
+                b = (coverRgb.b * 0.6f + 0xFF * 0.4f).toInt().coerceIn(0, 255),
+            )
+        }
         val themeRgb = coverRgb?.let { RgbColor(it.r, it.g, it.b) }
         return WavePalette.bucketForColor(themeRgb).primary
     }
@@ -115,8 +125,9 @@ fun MobileWaveBlobImage(
     coverColor: ApiRgbColor?,
     modifier: Modifier = Modifier,
 ) {
-    val bitmap = remember(coverColor) {
-        val tint = MobileWaveBlobCache.tintFor(coverColor)
+    val isWinter = YaWaveTheme.isNewYearTheme
+    val bitmap = remember(coverColor, isWinter) {
+        val tint = MobileWaveBlobCache.tintFor(coverColor, isWinter = isWinter)
         MobileWaveBlobCache.getOrRender(tint)
     }
     Image(

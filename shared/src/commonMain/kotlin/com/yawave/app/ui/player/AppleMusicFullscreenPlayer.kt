@@ -59,6 +59,10 @@ import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
+import com.yawave.app.ui.shell.LocalSplashVisible
+import com.yawave.app.ui.theme.LocalWinterMotion
+import com.yawave.app.ui.theme.WinterPalette
+import com.yawave.app.ui.theme.WinterSnowOverlay
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -90,13 +94,16 @@ fun AppleMusicFullscreenPlayer(
     val painter = rememberAsyncImagePainter(model = imageRequest)
     val painterState by painter.state.collectAsState()
 
-    var extractedColor by remember { mutableStateOf(DefaultPlayerBackgroundColor) }
+    val isWinter = YaWaveTheme.isNewYearTheme
+    val fallbackBgColor = if (isWinter) WinterPalette.PlayerFallbackBg else DefaultPlayerBackgroundColor
+
+    var extractedColor by remember { mutableStateOf(fallbackBgColor) }
     var blurredBottomBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var blurredFullBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
-    LaunchedEffect(painterState, state.artworkUrl, blurStartYFraction) {
+    LaunchedEffect(painterState, state.artworkUrl, blurStartYFraction, fallbackBgColor) {
         if (state.artworkUrl == null) {
-            extractedColor = DefaultPlayerBackgroundColor
+            extractedColor = fallbackBgColor
             blurredBottomBitmap = null
             blurredFullBitmap = null
             return@LaunchedEffect
@@ -126,14 +133,14 @@ fun AppleMusicFullscreenPlayer(
                     blurredBottomBitmap = processed.blurredBottom
                     blurredFullBitmap = processed.blurredFull
                 } else {
-                    extractedColor = DefaultPlayerBackgroundColor
+                    extractedColor = fallbackBgColor
                     blurredBottomBitmap = null
                     blurredFullBitmap = null
                 }
             }
             is AsyncImagePainter.State.Empty,
             is AsyncImagePainter.State.Error -> {
-                extractedColor = DefaultPlayerBackgroundColor
+                extractedColor = fallbackBgColor
                 blurredBottomBitmap = null
                 blurredFullBitmap = null
             }
@@ -183,6 +190,19 @@ fun AppleMusicFullscreenPlayer(
                     videoContent = videoContent,
                 )
             }
+        }
+
+        if (isWinter) {
+            val motion = LocalWinterMotion.current
+            WinterSnowOverlay(
+                animate = motion.animate,
+                smoothMotion = motion.smoothMotion,
+                active = !LocalSplashVisible.current,
+                darkTheme = true,
+                flakeCount = 26,
+                alphaScale = 0.50f,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
 
         // Top bar matching YaWave mobile fullscreen player
@@ -287,6 +307,7 @@ private fun SquareArtworkBackdrop(
     showVideo: Boolean,
     videoContent: (@Composable () -> Unit)?,
 ) {
+    val isWinter = YaWaveTheme.isNewYearTheme
     val infiniteTransition = rememberInfiniteTransition(label = "squareBgDrift")
     val driftScale by infiniteTransition.animateFloat(
         initialValue = 1.14f,
@@ -354,11 +375,19 @@ private fun SquareArtworkBackdrop(
                 modifier = driftModifier
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFF4C1D95),
-                                Color(0xFF9D174D),
-                                Color(0xFF1E1B4B),
-                            ),
+                            colors = if (isWinter) {
+                                listOf(
+                                    Color(0xFF0E2E52),
+                                    Color(0xFF1F639E),
+                                    Color(0xFF071626),
+                                )
+                            } else {
+                                listOf(
+                                    Color(0xFF4C1D95),
+                                    Color(0xFF9D174D),
+                                    Color(0xFF1E1B4B),
+                                )
+                            },
                         ),
                     )
                     .blur(64.dp),
@@ -433,11 +462,19 @@ private fun SquareArtworkBackdrop(
                                     .fillMaxSize()
                                     .background(
                                         Brush.linearGradient(
-                                            colors = listOf(
-                                                Color(0xFF6D28D9),
-                                                Color(0xFFEC4899),
-                                                Color(0xFF1E1B4B),
-                                            ),
+                                            colors = if (isWinter) {
+                                                listOf(
+                                                    Color(0xFF0E2E52),
+                                                    Color(0xFF1F639E),
+                                                    Color(0xFF071626),
+                                                )
+                                            } else {
+                                                listOf(
+                                                    Color(0xFF6D28D9),
+                                                    Color(0xFFEC4899),
+                                                    Color(0xFF1E1B4B),
+                                                )
+                                            },
                                         ),
                                     ),
                             )

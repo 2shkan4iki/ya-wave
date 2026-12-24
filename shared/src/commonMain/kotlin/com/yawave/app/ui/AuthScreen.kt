@@ -52,7 +52,10 @@ import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaWaveLogoMark
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.screens.OriginalWaveVibeCanvas
+import com.yawave.app.ui.shell.LocalSplashVisible
+import com.yawave.app.ui.theme.WinterSnowOverlay
 import com.yawave.app.ui.theme.YaWaveTheme
+import com.yawave.app.ui.wave.VibePalette
 import kotlinx.coroutines.delay
 
 @Composable
@@ -67,6 +70,7 @@ fun LoginScreen(
     val sizes = YaWaveTheme.sizes
     val typo = YaWaveTheme.typography
     val isDark = YaWaveTheme.isDark
+    val isWinter = YaWaveTheme.isNewYearTheme
     val cardShape = RoundedCornerShape(sizes.radiusSizeXl)
     val pillShape = RoundedCornerShape(sizes.radiusSizeXxxl)
     val accentColor = colors.controlsColorPrimaryDefaultEnabled
@@ -81,7 +85,14 @@ fun LoginScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isDark) Color(0xFF07070B) else colors.backgroundColorPrimaryEnabledBasic),
+            .background(
+                when {
+                    isWinter && isDark -> Color(0xFF050B14)
+                    isWinter -> Color(0xFFEEF6FC)
+                    isDark -> Color(0xFF07070B)
+                    else -> colors.backgroundColorPrimaryEnabledBasic
+                },
+            ),
     ) {
         // Edge-to-edge ambient wave background (Desktop + Mobile)
         Box(
@@ -89,14 +100,23 @@ fun LoginScreen(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        colors = if (isDark) {
-                            listOf(
+                        colors = when {
+                            isWinter && isDark -> listOf(
+                                Color(0xFF050B14),
+                                Color(0xFF0A1A2E),
+                                Color(0xFF040911),
+                            )
+                            isWinter -> listOf(
+                                Color(0xFFD9EEFF),
+                                Color(0xFFEEF6FC),
+                                Color(0xFFE1F0FB),
+                            )
+                            isDark -> listOf(
                                 accentColor.copy(alpha = 0.24f),
                                 Color(0xFF0A0912),
                                 Color(0xFF050508),
                             )
-                        } else {
-                            listOf(
+                            else -> listOf(
                                 accentColor.copy(alpha = 0.18f),
                                 colors.backgroundColorPrimaryEnabledBasic,
                                 accentColor.copy(alpha = 0.10f),
@@ -113,6 +133,7 @@ fun LoginScreen(
             beatReactive = false,
             centerXFraction = 0.5f,
             centerYFraction = 0.48f,
+            paletteOverride = if (isWinter) VibePalette.winterFromRgb(waveAccentRgb) else null,
             modifier = Modifier
                 .fillMaxSize()
                 .alpha(if (isDark) 0.72f else 0.42f),
@@ -139,6 +160,16 @@ fun LoginScreen(
                     ),
                 ),
         )
+
+        if (isWinter) {
+            WinterSnowOverlay(
+                active = !LocalSplashVisible.current,
+                darkTheme = isDark,
+                flakeCount = 38,
+                alphaScale = if (isDark) 0.82f else 0.72f,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         Box(
             modifier = Modifier
