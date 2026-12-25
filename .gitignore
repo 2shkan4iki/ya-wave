@@ -37,3 +37,4 @@ app.asar
 dist/
 release-assets/
 RELEASING.md
+third_party/ffmpeg/
