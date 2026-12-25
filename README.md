@@ -4,7 +4,7 @@
 
 # YaWave
 
-**English** | [Русский](README.ru.md)
+**English** | [Русский](README.ru.md) | [Telegram](https://t.me/YaWaveApp)
 
 An unofficial cross-platform Yandex Music client built with Kotlin Multiplatform and Compose Multiplatform. One shared codebase for Android, iOS and desktop (Linux, Windows, macOS).
 
@@ -23,7 +23,7 @@ On Windows, the minimize, maximize, restore and close buttons are built into YaW
 
 By default, closing the window hides YaWave in the system tray and keeps music playing. Click the tray icon to show the window. The tray menu lets you play, pause, stop, skip to the previous or next track, like or dislike the current track, show the window or **Exit** YaWave.
 
-To quit when you close the window, turn off **Settings → Keep running in the background**. Closing the window also quits YaWave if the system tray is unavailable.
+To quit when you close the window, turn off **Settings → System → Keep running in the background**. Closing the window also quits YaWave if the system tray is unavailable.
 
 On Linux with Hyprland and Waybar, add `"tray"` to Waybar’s `modules-right` list and reload the panel. The icon appears automatically even if Waybar starts after YaWave. If the tray disappears while YaWave is hidden, the window reopens.
 
@@ -81,6 +81,10 @@ VERSION="$(sed -n 's/^app\.version=//p' gradle.properties)"
 Release packages remove unused JVM code. On Linux, install `binutils` to also strip unused native symbols. Outputs are under `desktopApp/build/compose/binaries/main-release/`.
 
 On Windows x64, run `gradlew.bat :desktopApp:createReleaseDistributable` and compile `packaging/windows/yawave.iss` with Inno Setup. Gradle verifies and bundles FFmpeg for playback and video clips. Users can play music without installing mpv or FFmpeg separately. While playing, YaWave appears in the Windows volume mixer.
+
+## Community
+
+News, updates and discussion: [Telegram](https://t.me/YaWaveApp).
 
 ## Disclaimer
 
