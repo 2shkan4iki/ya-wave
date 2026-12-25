@@ -208,8 +208,14 @@ for sdk in "${SDK_LIST[@]}"; do
             ;;
     esac
 
-    cc="$(xcrun --sdk "${sdk}" --find clang)"
-    sdk_path="$(xcrun --sdk "${sdk}" --show-sdk-path)"
+    cc="$(env -u SDKROOT xcrun --sdk "${sdk}" --find clang)"
+    sdk_path="$(env -u SDKROOT xcrun --sdk "${sdk}" --show-sdk-path)"
+    ar_tool="$(env -u SDKROOT xcrun --sdk "${sdk}" --find ar)"
+    ranlib_tool="$(env -u SDKROOT xcrun --sdk "${sdk}" --find ranlib)"
+    strip_tool="$(env -u SDKROOT xcrun --sdk "${sdk}" --find strip)"
+    nm_tool="$(env -u SDKROOT xcrun --sdk "${sdk}" --find nm)"
+    host_cc="$(env -u SDKROOT xcrun --sdk macosx --find clang)"
+    host_sdk_path="$(env -u SDKROOT xcrun --sdk macosx --show-sdk-path)"
     build_dir="${WORK_DIR}/build/ios-${slice_name}"
     prefix="${WORK_DIR}/install/ios-${slice_name}"
     merged_lib="${prefix}/lib/libffmpeg_yawave.a"
@@ -220,19 +226,36 @@ for sdk in "${SDK_LIST[@]}"; do
     mkdir -p "${build_dir}" "${prefix}"
 
     (
+        # Scrub Xcode PhaseScriptExecution environment variables (notably SDKROOT=iphoneos)
+        # so FFmpeg's host compiler probe compiles against the macOS SDK, not iPhoneOS.
+        unset SDKROOT IPHONEOS_DEPLOYMENT_TARGET TVOS_DEPLOYMENT_TARGET \
+              WATCHOS_DEPLOYMENT_TARGET XROS_DEPLOYMENT_TARGET MACOSX_DEPLOYMENT_TARGET \
+              CC CXX LD AR AS RANLIB STRIP NM CFLAGS CXXFLAGS CPPFLAGS LDFLAGS \
+              ARCHS PLATFORM_NAME EFFECTIVE_PLATFORM_NAME
         cd "${build_dir}"
-        "${SRC_DIR}/configure" \
+        if ! "${SRC_DIR}/configure" \
             --prefix="${prefix}" \
             --target-os=darwin \
             --arch=arm64 \
             --enable-cross-compile \
             --cc="${cc}" \
             --as="${cc}" \
+            --ar="${ar_tool}" \
+            --ranlib="${ranlib_tool}" \
+            --strip="${strip_tool}" \
+            --nm="${nm_tool}" \
+            --host-cc="${host_cc}" \
+            --host-cflags="-isysroot ${host_sdk_path}" \
+            --host-ldflags="-isysroot ${host_sdk_path}" \
             --sysroot="${sdk_path}" \
             --enable-neon \
             ${YAWAVE_FFMPEG_COMMON_FLAGS[@]+"${YAWAVE_FFMPEG_COMMON_FLAGS[@]}"} \
             --extra-cflags="-arch arm64 ${min_flag} -fPIC -O2" \
-            --extra-ldflags="-arch arm64 ${min_flag}"
+            --extra-ldflags="-arch arm64 ${min_flag}"; then
+            echo "--- ffbuild/config.log (last 40 lines) ---" >&2
+            tail -n 40 ffbuild/config.log >&2 || true
+            exit 1
+        fi
         make -j"${JOBS}"
         make install
     )
