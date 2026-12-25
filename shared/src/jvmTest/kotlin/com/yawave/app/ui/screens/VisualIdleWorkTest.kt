@@ -17,6 +17,7 @@ import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.WaveUiState
 import com.yawave.app.ui.theme.YaWaveTheme
+import com.yawave.app.ui.wave.StaticWaveBitmapCache
 import com.yawave.app.ui.wave.VibePalette
 import com.yawave.app.ui.wave.renderStaticWaveBitmap
 import kotlin.math.abs
@@ -181,10 +182,12 @@ class VisualIdleWorkTest {
 
     @Test
     fun lightModeWaveSettlesWithZeroOngoingAnimationFrames() {
+        val accentRgb = RgbColor(r = 90, g = 140, b = 250)
+        val expectedPalette = VibePalette.fromRgb(accentRgb)
         val scene = ImageComposeScene(width = 320, height = 240, density = Density(1f)) {
             YaWaveTheme(dark = true) {
                 OriginalWaveVibeCanvas(
-                    accentRgb = RgbColor(r = 90, g = 140, b = 250),
+                    accentRgb = accentRgb,
                     isPlaying = true,
                     likePulseCount = 0,
                     beatSharpnessPercent = 50,
@@ -199,12 +202,17 @@ class VisualIdleWorkTest {
         try {
             var frameTimeNs = 0L
             val deadlineNs = System.nanoTime() + 5_000_000_000L
-            // Allow the single background Dispatchers.Default render to finish and draw once.
-            repeat(6) {
+            // Wait deterministically until the single background Dispatchers.Default render populates the cache.
+            while (StaticWaveBitmapCache.get(expectedPalette) == null && System.nanoTime() < deadlineNs) {
                 frameTimeNs += 100_000_000L
                 scene.render(frameTimeNs).close()
-                Thread.sleep(15)
+                Thread.sleep(10)
             }
+            assertTrue(
+                StaticWaveBitmapCache.get(expectedPalette) != null,
+                "Light mode Wave must populate the static bitmap cache",
+            )
+            // Drain the single draw invalidation triggered by the rendered bitmap landing.
             while (scene.hasInvalidations() && System.nanoTime() < deadlineNs) {
                 frameTimeNs += 100_000_000L
                 scene.render(frameTimeNs).close()
