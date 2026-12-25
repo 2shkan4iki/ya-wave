@@ -229,6 +229,28 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  test-native-audio:
+    name: Test Native Audio Core (Linux ASan/UBSan)
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Install native audio test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config ffmpeg libavformat-dev libavcodec-dev libswresample-dev libavutil-dev
+
+      - name: Build and test native-audio-core
+        run: |
+          CXX=clang++ CC=clang cmake -S native-audio-core -B build/native-audio-test -G Ninja \
+            -DYAWAVE_AUDIO_BUILD_TESTS=ON \
+            -DYAWAVE_AUDIO_ENABLE_SANITIZERS=ON
+          cmake --build build/native-audio-test
+          ctest --test-dir build/native-audio-test --output-on-failure
+
   build-android:
     name: Build Android (APK)
     needs: prepare
@@ -263,6 +285,17 @@ jobs:
             echo "ALLOW_DEBUG_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
           fi
 
+      - name: Cache Android audio-only FFmpeg
+        uses: actions/cache@v4
+        with:
+          path: third_party/ffmpeg/android
+          key: ffmpeg-android-v1-${{ hashFiles('scripts/audio/build-ffmpeg-common.sh', 'scripts/audio/build-ffmpeg-android.sh') }}
+
+      - name: Build Android audio-only FFmpeg
+        run: |
+          chmod +x scripts/audio/*.sh
+          ./scripts/audio/build-ffmpeg-android.sh
+
       - name: Build Android release APK
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -286,6 +319,52 @@ jobs:
           test -f "$APK_FILE"
           cp "$APK_FILE" "dist/android/ya-wave-${SAFE_VERSION}-android.apk"
           ls -lh dist/android
+
+      - name: Verify Android native audio 16 KB alignment
+        env:
+          SAFE_VERSION: ${{ needs.prepare.outputs.safe_version }}
+        run: |
+          set -euo pipefail
+          APK_FILE="dist/android/ya-wave-${SAFE_VERSION}-android.apk"
+          test -f "$APK_FILE"
+
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+
+          if ! unzip -q -j "$APK_FILE" "lib/arm64-v8a/libyawave_audio.so" -d "$tmp"; then
+            echo "::error::lib/arm64-v8a/libyawave_audio.so not found in $APK_FILE" >&2
+            exit 1
+          fi
+
+          SO_FILE="$tmp/libyawave_audio.so"
+          test -s "$SO_FILE"
+
+          readelf -lW "$SO_FILE" | tee "$tmp/readelf.txt"
+          python3 - "$tmp/readelf.txt" <<'PY'
+          import sys
+
+          min_align = 0x4000
+          found = 0
+          bad = []
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              for line in fh:
+                  parts = line.split()
+                  if parts and parts[0] == "LOAD":
+                      found += 1
+                      align = int(parts[-1], 0)
+                      if align < min_align:
+                          bad.append((line.strip(), align))
+
+          if found == 0:
+              print("::error::No ELF LOAD segments found in libyawave_audio.so", file=sys.stderr)
+              sys.exit(1)
+          if bad:
+              for raw, align in bad:
+                  print(f"::error::LOAD segment alignment {hex(align)} < 0x4000: {raw}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Verified {found} LOAD segment(s) in libyawave_audio.so have alignment >= 0x4000 (16 KB).")
+          PY
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -315,6 +394,17 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+
+      - name: Cache iOS audio-only FFmpeg XCFramework
+        uses: actions/cache@v4
+        with:
+          path: third_party/ffmpeg/ios
+          key: ffmpeg-ios-device-v1-${{ hashFiles('scripts/audio/build-ffmpeg-common.sh', 'scripts/audio/build-ffmpeg-ios.sh') }}
+
+      - name: Build iOS audio-only FFmpeg XCFramework
+        run: |
+          chmod +x scripts/audio/*.sh
+          ./scripts/audio/build-ffmpeg-ios.sh --device-only
 
       - name: Build unsigned iOS app
         env:
@@ -365,7 +455,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: [prepare, build-windows, build-linux, build-android, build-ios]
+    needs: [prepare, test-native-audio, build-windows, build-linux, build-android, build-ios]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
