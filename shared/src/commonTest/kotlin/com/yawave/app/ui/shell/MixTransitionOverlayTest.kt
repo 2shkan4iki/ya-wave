@@ -9,6 +9,7 @@ import com.yawave.app.audio.DjPreset
 import com.yawave.app.audio.DjTelemetryBus
 import com.yawave.app.audio.DjTransitionStyle
 import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.network.model.Track
@@ -133,7 +134,7 @@ class MixTransitionOverlayTest {
                 )
             }
         }
-        return YaMusicApi(HttpClient(engine))
+        return YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
     }
 
     @Test
