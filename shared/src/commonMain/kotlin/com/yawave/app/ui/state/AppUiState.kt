@@ -269,6 +269,7 @@ data class ActiveMixVisual(
     val outgoingTrackId: String = "",
     val incomingTrackId: String = "",
     val isLeadIn: Boolean = false,
+    val djStyle: com.yawave.app.audio.DjTransitionStyle? = null,
 )
 
 internal fun resolveEffectiveLightMode(
