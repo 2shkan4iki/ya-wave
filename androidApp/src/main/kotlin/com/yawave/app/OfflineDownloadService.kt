@@ -81,6 +81,11 @@ class OfflineDownloadService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        OfflineDownloadBridge.cancelHandler?.invoke()
+        stopForegroundAndSelf()
+    }
+
     override fun onDestroy() {
         if (activeInstance === this) {
             activeInstance = null

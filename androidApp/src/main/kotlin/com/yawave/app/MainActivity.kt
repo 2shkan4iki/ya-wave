@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.yawave.app.audio.AndroidAudioVisualizerPermission
+import com.yawave.app.audio.BassMeterBus
 import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.network.OfflineDownloadBridge
 import com.yawave.app.sync.discovery.AndroidSyncPermissions
@@ -206,6 +207,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        BassMeterBus.uiVisible = true
         if (hasStoppedOnce) {
             PlatformSyncSessionKeeper.dispatchLifecycleEvent(SyncLifecycleEvent.WillEnterForeground)
         }
@@ -214,7 +216,9 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         if (!isChangingConfigurations) {
             hasStoppedOnce = true
+            BassMeterBus.uiVisible = false
             PlatformSyncSessionKeeper.dispatchLifecycleEvent(SyncLifecycleEvent.EnteredBackground)
+            PlatformAppIcon.flushPendingApply()
         }
         super.onStop()
     }
