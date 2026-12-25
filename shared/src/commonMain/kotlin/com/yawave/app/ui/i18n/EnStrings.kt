@@ -172,6 +172,7 @@ object EnStrings : AppStrings {
     override val authButton: String = "Sign in via ya.ru/device"
     override fun authEnterCodeAt(url: String): String = "Enter this code at $url:"
     override fun authOpenUrl(url: String): String = "Open $url"
+    override val authScanQrHint: String = "Scan with your phone camera to sign in without typing the code"
     override val authWaitingBrowser: String = "Waiting for confirmation in browser..."
     override val authClickToCopy: String = "Click the code to copy"
     override val authCodeCopied: String = "Code copied"

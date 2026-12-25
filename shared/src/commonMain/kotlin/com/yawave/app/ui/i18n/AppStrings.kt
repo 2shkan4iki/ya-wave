@@ -182,6 +182,7 @@ interface AppStrings {
     val authButton: String
     fun authEnterCodeAt(url: String): String
     fun authOpenUrl(url: String): String
+    val authScanQrHint: String
     val authWaitingBrowser: String
     val authClickToCopy: String
     val authCodeCopied: String

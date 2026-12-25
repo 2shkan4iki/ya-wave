@@ -172,6 +172,7 @@ object RuStrings : AppStrings {
     override val authButton: String = "Войти через ya.ru/device"
     override fun authEnterCodeAt(url: String): String = "Введите этот код на $url:"
     override fun authOpenUrl(url: String): String = "Открыть $url"
+    override val authScanQrHint: String = "Отсканируйте камерой телефона для входа без ввода кода"
     override val authWaitingBrowser: String = "Ожидание подтверждения в браузере..."
     override val authClickToCopy: String = "Нажмите на код, чтобы скопировать"
     override val authCodeCopied: String = "Код скопирован"

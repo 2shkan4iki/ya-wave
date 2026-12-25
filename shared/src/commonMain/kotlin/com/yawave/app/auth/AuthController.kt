@@ -190,7 +190,7 @@ class AuthController(
                 return@launch
             }
 
-            openVerificationUrl(code.url)
+            openVerificationUrl(code.urlWithCode)
             _state.value = AuthUiState.LoggedOut(deviceCode = code)
 
             var intervalSec = code.interval.coerceAtLeast(3).toLong()

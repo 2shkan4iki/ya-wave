@@ -5,6 +5,7 @@ import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.DeviceCodeResponse
 import com.yawave.app.network.model.PlusInfo
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -96,11 +97,19 @@ class AuthControllerLifecycleTest {
         val api = YaMusicApi(HttpClientFactory.create(engine))
         api.offlineMode = false
         try {
-            val controller = AuthController(api, storage, "test", backgroundScope, openVerificationUrl = { true })
+            val openedUrls = mutableListOf<String>()
+            val controller = AuthController(
+                api,
+                storage,
+                "test",
+                backgroundScope,
+                openVerificationUrl = { url -> openedUrls.add(url); true },
+            )
             runCurrent()
             requested.await()
             controller.startDeviceFlow()
             runCurrent()
+            assertEquals(listOf("https://example.test/device?user_code=test-user-code"), openedUrls)
             advanceTimeBy(3_000)
             runCurrent()
             assertEquals(43L, storage.session?.accountStatus?.account?.uid)
@@ -349,5 +358,42 @@ class AuthControllerLifecycleTest {
         } finally {
             api.close()
         }
+    }
+
+    @Test
+    fun deviceCodeUrlWithCodePrefillsAndHandlesEdgeCases() {
+        assertEquals(
+            "https://ya.ru/device?user_code=h5nbcr6c",
+            DeviceCodeResponse(
+                deviceCode = "dev",
+                userCode = "h5nbcr6c",
+                verificationUrl = "https://ya.ru/device/",
+            ).urlWithCode,
+        )
+        assertEquals(
+            "https://oauth.yandex.ru/device?lang=ru&user_code=AB%20CD",
+            DeviceCodeResponse(
+                deviceCode = "dev",
+                userCode = "AB CD",
+                verificationUrl = "https://oauth.yandex.ru/device?lang=ru",
+            ).urlWithCode,
+        )
+        assertEquals(
+            "https://ya.ru/device?user_code=already",
+            DeviceCodeResponse(
+                deviceCode = "dev",
+                userCode = "other",
+                verificationUrl = "https://ya.ru/device?user_code=already",
+            ).urlWithCode,
+        )
+        assertEquals(
+            "https://ya.ru/device?custom=1",
+            DeviceCodeResponse(
+                deviceCode = "dev",
+                userCode = "h5nbcr6c",
+                verificationUrl = "https://ya.ru/device",
+                verificationUriComplete = "https://ya.ru/device?custom=1",
+            ).urlWithCode,
+        )
     }
 }
