@@ -47,12 +47,29 @@ import io.ktor.http.isSuccess
 import io.ktor.http.parameters
 import io.ktor.utils.io.readAvailable
 import kotlin.concurrent.Volatile
+import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+
+internal suspend inline fun <T> onParseDispatcher(crossinline block: suspend () -> T): T {
+    val interceptor = currentCoroutineContext()[ContinuationInterceptor]
+    val desc = interceptor?.toString().orEmpty()
+    val clsName = interceptor?.let { it::class.simpleName }.orEmpty()
+    val isMainDispatcher = interceptor != null &&
+        (clsName.contains("Main", ignoreCase = true) ||
+            clsName.contains("Handler", ignoreCase = true) ||
+            clsName.contains("Swing", ignoreCase = true) ||
+            clsName.contains("Awt", ignoreCase = true) ||
+            clsName.contains("Darwin", ignoreCase = true) ||
+            desc.contains("Dispatchers.Main", ignoreCase = true))
+    return if (isMainDispatcher) withContext(Dispatchers.Default) { block() } else block()
+}
 
 data class OAuthConfig(
     val clientId: String = DEFAULT_CLIENT_ID,
@@ -402,7 +419,8 @@ class YaMusicApi(
                 }
                 configure()
             }
-            return resp.status to resp.bodyAsText()
+            val body = onParseDispatcher { resp.bodyAsText() }
+            return resp.status to body
         }
 
         val targetUrl = resolveUrl(pathOrUrl)
@@ -527,19 +545,21 @@ class YaMusicApi(
                 setBody(HttpClientFactory.json.encodeToString(JsonElement.serializer(), jsonBody))
             }
         }
-        val parsed = runCatching { HttpClientFactory.json.parseToJsonElement(text) }
-            .getOrElse { error("HTTP ${status.value}: ${shortText(text)}") }
-        if (!status.isSuccess()) {
-            val msg = parsed.pointer("/error/message").asStr()
-                ?: parsed.pointer("/error/name").asStr()
-                ?: ""
-            if (status.value == 401 || status.value == 403) {
-                error("нет доступа (HTTP ${status.value}) — токен не подошёл или истёк. $msg")
+        return onParseDispatcher {
+            val parsed = runCatching { HttpClientFactory.json.parseToJsonElement(text) }
+                .getOrElse { error("HTTP ${status.value}: ${shortText(text)}") }
+            if (!status.isSuccess()) {
+                val msg = parsed.pointer("/error/message").asStr()
+                    ?: parsed.pointer("/error/name").asStr()
+                    ?: ""
+                if (status.value == 401 || status.value == 403) {
+                    error("нет доступа (HTTP ${status.value}) — токен не подошёл или истёк. $msg")
+                }
+                error("HTTP ${status.value}: $msg")
             }
-            error("HTTP ${status.value}: $msg")
+            val transformed = PlusUnlocker.transformResponse(pathOrUrl, parsed)
+            transformed.asObj()?.get("result") ?: JsonNull
         }
-        val transformed = PlusUnlocker.transformResponse(pathOrUrl, parsed)
-        return transformed.asObj()?.get("result") ?: JsonNull
     }
 
     internal suspend fun get(path: String, query: List<Pair<String, String>> = emptyList()): JsonElement =
@@ -572,9 +592,11 @@ class YaMusicApi(
         if (!status.isSuccess()) {
             error("HTTP ${status.value}: ${shortText(text)}")
         }
-        val parsed = HttpClientFactory.json.parseToJsonElement(text)
-        val transformed = PlusUnlocker.transformResponse(pathOrUrl, parsed)
-        return transformed.asObj()?.get("result") ?: transformed
+        return onParseDispatcher {
+            val parsed = HttpClientFactory.json.parseToJsonElement(text)
+            val transformed = PlusUnlocker.transformResponse(pathOrUrl, parsed)
+            transformed.asObj()?.get("result") ?: transformed
+        }
     }
 
     // ---------- Account & OAuth ----------
@@ -600,9 +622,11 @@ class YaMusicApi(
             error("Ошибка API (${status.value}): сервер временно недоступен")
         }
 
-        val rawJson = HttpClientFactory.json.parseToJsonElement(text)
-        val transformed = PlusUnlocker.transformResponse("/account/status", rawJson)
-        val parsed = HttpClientFactory.json.decodeFromJsonElement(AccountStatusResponse.serializer(), transformed)
+        val parsed = onParseDispatcher {
+            val rawJson = HttpClientFactory.json.parseToJsonElement(text)
+            val transformed = PlusUnlocker.transformResponse("/account/status", rawJson)
+            HttpClientFactory.json.decodeFromJsonElement(AccountStatusResponse.serializer(), transformed)
+        }
         val result = parsed.result ?: error("Пустой ответ от /account/status")
         if (result.account?.uid == null) {
             error("Токен недействителен или аккаунт не авторизован")
@@ -949,20 +973,23 @@ class YaMusicApi(
     private class NonRetryableDownloadUrlException(message: String) : IllegalStateException(message)
 
     /**
-     * Streams audio bytes with `Range` resume on mid-stream drops and automatic failover across [urls].
+     * Streams audio bytes directly into a caller-provided sink with `Range` resume on mid-stream
+     * drops and automatic failover across [urls], without buffering the full payload in heap.
      */
-    suspend fun fetchBytesStreamingWithFallback(
+    suspend fun fetchStreamToSinkWithFallback(
         urls: List<String>,
+        onReset: suspend () -> Unit,
+        onWrite: suspend (bytes: ByteArray, length: Int) -> Unit,
         onChunkRead: suspend (chunkBytes: Int, totalRead: Long, contentLength: Long) -> Unit = { _, _, _ -> },
-    ): Result<ByteArray> = runCatching {
+        onExpectedLength: (Long) -> Unit = {},
+    ): Result<Long> = runCatching {
         ensureNetworkAllowed()
         require(urls.isNotEmpty()) { "No download URLs provided" }
 
         var expectedTotalLength = -1L
         var totalRead = 0L
-        var preallocatedBuffer: ByteArray? = null
-        val overflowChunks = mutableListOf<ByteArray>()
         var lastError: Throwable? = null
+        val readBuf = ByteArray(DOWNLOAD_READ_CHUNK_SIZE)
 
         for (currentUrl in urls) {
             var urlAttempt = 0
@@ -1000,8 +1027,7 @@ class YaMusicApi(
                             if (totalRead > 0L) {
                                 totalRead = 0L
                                 expectedTotalLength = -1L
-                                preallocatedBuffer = null
-                                overflowChunks.clear()
+                                onReset()
                                 throw IllegalStateException("HTTP 416 Range Not Satisfiable")
                             }
                         }
@@ -1021,8 +1047,7 @@ class YaMusicApi(
                                     if (range.total > 0L && expectedTotalLength > 0L && range.total != expectedTotalLength) {
                                         totalRead = 0L
                                         expectedTotalLength = -1L
-                                        preallocatedBuffer = null
-                                        overflowChunks.clear()
+                                        onReset()
                                         throw IllegalStateException("Content-Range total mismatch: ${range.total} != $expectedTotalLength")
                                     }
                                     if (range.start != totalRead) {
@@ -1039,47 +1064,25 @@ class YaMusicApi(
                             } else {
                                 // Server ignored Range (e.g. returned 200 OK): restart cleanly from byte 0.
                                 totalRead = 0L
-                                overflowChunks.clear()
-                                val newLength = resp.contentLength() ?: -1L
-                                expectedTotalLength = newLength
-                                preallocatedBuffer = newLength.takeIf { it in 1L..MAX_PREALLOCATED_DOWNLOAD_BYTES }
-                                    ?.let { len ->
-                                        val existing = preallocatedBuffer
-                                        if (existing != null && existing.size == len.toInt()) existing else ByteArray(len.toInt())
-                                    }
+                                expectedTotalLength = resp.contentLength() ?: -1L
+                                onReset()
+                                onExpectedLength(expectedTotalLength)
                             }
                         } else {
-                            val newLength = resp.contentLength() ?: -1L
-                            expectedTotalLength = newLength
-                            preallocatedBuffer = newLength.takeIf { it in 1L..MAX_PREALLOCATED_DOWNLOAD_BYTES }
-                                ?.let { ByteArray(it.toInt()) }
+                            expectedTotalLength = resp.contentLength() ?: -1L
+                            onExpectedLength(expectedTotalLength)
                         }
 
                         val channel = resp.bodyAsChannel()
-                        var chunk: ByteArray? = null
                         while (true) {
                             currentCoroutineContext().ensureActive()
-                            val expectedBuf = preallocatedBuffer
-                            val inExpected = expectedBuf != null && totalRead < expectedBuf.size
-                            val destination = if (inExpected) {
-                                expectedBuf
-                            } else {
-                                chunk ?: ByteArray(DOWNLOAD_READ_CHUNK_SIZE).also { chunk = it }
-                            }
-                            val offset = if (inExpected) totalRead.toInt() else 0
-                            val maxRead = if (inExpected) {
-                                minOf(DOWNLOAD_READ_CHUNK_SIZE, destination.size - offset)
-                            } else {
-                                DOWNLOAD_READ_CHUNK_SIZE
-                            }
-                            val n = channel.readAvailable(destination, offset, maxRead)
+                            val n = channel.readAvailable(readBuf, 0, readBuf.size)
                             if (n < 0) break
                             if (n == 0) {
                                 if (channel.isClosedForRead) break
                                 continue
                             }
-                            check(totalRead + n <= Int.MAX_VALUE) { "Audio download is too large" }
-                            if (!inExpected) overflowChunks.add(destination.copyOf(n))
+                            onWrite(readBuf, n)
                             totalRead += n
                             bytesReadThisAttempt += n
                             onChunkRead(n, totalRead, expectedTotalLength)
@@ -1090,7 +1093,7 @@ class YaMusicApi(
                         throw IllegalStateException("Incomplete stream: $totalRead/$expectedTotalLength")
                     }
 
-                    return@runCatching assembleDownloadedBytes(preallocatedBuffer, overflowChunks, totalRead.toInt())
+                    return@runCatching totalRead
                 } catch (err: Throwable) {
                     if (err is CancellationException) throw err
                     if (offlineMode) throw err
@@ -1118,6 +1121,50 @@ class YaMusicApi(
         throw lastError ?: IllegalStateException("Download failed")
     }.onFailure {
         if (it is CancellationException) throw it
+    }
+
+    /**
+     * Streams audio bytes with `Range` resume on mid-stream drops and automatic failover across [urls].
+     */
+    suspend fun fetchBytesStreamingWithFallback(
+        urls: List<String>,
+        onChunkRead: suspend (chunkBytes: Int, totalRead: Long, contentLength: Long) -> Unit = { _, _, _ -> },
+    ): Result<ByteArray> {
+        var preallocatedBuffer: ByteArray? = null
+        val overflowChunks = mutableListOf<ByteArray>()
+        var totalWritten = 0L
+        return fetchStreamToSinkWithFallback(
+            urls = urls,
+            onReset = {
+                preallocatedBuffer = null
+                overflowChunks.clear()
+                totalWritten = 0L
+            },
+            onExpectedLength = { expectedLen ->
+                if (totalWritten == 0L && preallocatedBuffer == null && expectedLen in 1L..MAX_PREALLOCATED_DOWNLOAD_BYTES) {
+                    preallocatedBuffer = ByteArray(expectedLen.toInt())
+                }
+            },
+            onWrite = { bytes, length ->
+                check(totalWritten + length <= Int.MAX_VALUE) { "Audio download is too large" }
+                val expectedBuf = preallocatedBuffer
+                if (expectedBuf != null && totalWritten < expectedBuf.size) {
+                    val dstOffset = totalWritten.toInt()
+                    val directCopy = minOf(length, expectedBuf.size - dstOffset)
+                    bytes.copyInto(expectedBuf, destinationOffset = dstOffset, startIndex = 0, endIndex = directCopy)
+                    if (directCopy < length) {
+                        overflowChunks.add(bytes.copyOfRange(directCopy, length))
+                    }
+                } else {
+                    overflowChunks.add(bytes.copyOf(length))
+                }
+                totalWritten += length
+            },
+            onChunkRead = onChunkRead,
+        ).map { total ->
+            check(total <= Int.MAX_VALUE) { "Audio download is too large" }
+            assembleDownloadedBytes(preallocatedBuffer, overflowChunks, total.toInt())
+        }
     }
 
     private fun assembleDownloadedBytes(

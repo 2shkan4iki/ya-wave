@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -45,11 +45,12 @@ import kotlin.math.roundToInt
 
 internal fun resolveEffectiveCoverPx(size: Dp?, density: Float, requestPx: Int): Int {
     val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+    val oversample = if (safeDensity >= 2f) 1.0f else 1.5f
 
     val fromSize = if (size != null) {
-        (size.value * safeDensity * 1.5f).roundToInt()
+        (size.value * safeDensity * oversample).roundToInt()
     } else {
-        (requestPx * safeDensity * 1.5f).roundToInt()
+        (requestPx * safeDensity * oversample).roundToInt()
     }
 
     return maxOf(requestPx, fromSize, 200).coerceAtMost(1000)
@@ -247,7 +248,7 @@ fun ShimmerBox(
         return
     }
     val transition = rememberInfiniteTransition()
-    val alpha by transition.animateFloat(
+    val alphaState = transition.animateFloat(
         initialValue = 0.45f,
         targetValue = 0.9f,
         animationSpec = infiniteRepeatable(
@@ -259,7 +260,7 @@ fun ShimmerBox(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius))
-            .alpha(alpha)
+            .graphicsLayer { this.alpha = alphaState.value }
             .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledShimmer),
     )
 }

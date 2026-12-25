@@ -143,8 +143,11 @@ class FifteenFeatureFixesTest {
     fun coverPxResolverPreventsPixelationAcrossDensities() {
         assertEquals(200, resolveEffectiveCoverPx(size = 40.dp, density = 1f, requestPx = 100))
         assertEquals(400, resolveEffectiveCoverPx(size = 186.dp, density = 1f, requestPx = 400))
-        assertTrue(resolveEffectiveCoverPx(size = 186.dp, density = 2f, requestPx = 300) >= 550)
-        assertEquals(1000, resolveEffectiveCoverPx(size = 400.dp, density = 2f, requestPx = 600))
+        assertEquals(372, resolveEffectiveCoverPx(size = 186.dp, density = 2f, requestPx = 300))
+        assertEquals(800, resolveEffectiveCoverPx(size = 400.dp, density = 2f, requestPx = 600))
+        assertEquals(200, resolveEffectiveCoverPx(size = 48.dp, density = 3f, requestPx = 200))
+        assertEquals(480, resolveEffectiveCoverPx(size = 160.dp, density = 3f, requestPx = 200))
+        assertEquals(1000, resolveEffectiveCoverPx(size = 400.dp, density = 3f, requestPx = 600))
     }
 
     @Test

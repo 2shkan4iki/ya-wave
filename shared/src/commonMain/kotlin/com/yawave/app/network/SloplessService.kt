@@ -69,6 +69,15 @@ object SloplessService {
     private val inFlightArtists = HashMap<String, CompletableDeferred<ArtistVerdict>>()
     private val inFlightTracks = HashMap<String, CompletableDeferred<TrackVerdict>>()
 
+    @Volatile
+    private var sharedClient: HttpClient? = null
+
+    fun setSharedClient(client: HttpClient?) {
+        sharedClient = client
+    }
+
+    private fun defaultClient(): HttpClient = sharedClient ?: plainClient
+
     internal val plainClient: HttpClient by lazy {
         HttpClientFactory.create {
             install(HttpTimeout) {
@@ -137,7 +146,7 @@ object SloplessService {
         artistIds: List<String>,
         mode: SloplessMode,
         thresholdPercent: Int,
-        client: HttpClient = plainClient,
+        client: HttpClient = defaultClient(),
     ): Boolean {
         if (HttpClientFactory.offlineMode) {
             return cachedIsAi(trackId, artistIds, mode, thresholdPercent) == true
@@ -175,7 +184,7 @@ object SloplessService {
         tracks: List<Track>,
         mode: SloplessMode,
         thresholdPercent: Int,
-        client: HttpClient = plainClient,
+        client: HttpClient = defaultClient(),
         maxConcurrency: Int = 4,
         onAiTracksDetected: (Set<String>) -> Unit,
     ) {
@@ -341,7 +350,7 @@ object SloplessService {
         artistIds: Collection<String>,
         mode: SloplessMode,
         thresholdPercent: Int,
-        client: HttpClient = plainClient,
+        client: HttpClient = defaultClient(),
         maxConcurrency: Int = 4,
         onAiArtistsDetected: ((Set<String>) -> Unit)? = null,
     ): Set<String> {
@@ -526,7 +535,9 @@ object SloplessService {
 
     private suspend fun executeArtistRequest(artistId: String, client: HttpClient): ArtistVerdict {
         return try {
-            val resp = client.get("$BASE_URL/artist/$artistId")
+            val resp = client.get("$BASE_URL/artist/$artistId") {
+                header(HttpHeaders.UserAgent, "YaWave/1.0")
+            }
             val now = currentEpochMillis()
             when {
                 resp.status == HttpStatusCode.NotFound -> ArtistVerdict(
@@ -537,7 +548,8 @@ object SloplessService {
                     fetchedAtMs = now,
                 )
                 resp.status.isSuccess() -> {
-                    val obj = json.parseToJsonElement(resp.bodyAsText()).asObj()
+                    val bodyText = resp.bodyAsText()
+                    val obj = onParseDispatcher { json.parseToJsonElement(bodyText).asObj() }
                     val aiTracks = (obj?.get("aiTracks") ?: obj?.get("ai_tracks")).asLong()?.toInt() ?: 0
                     val totalTracks = (obj?.get("totalTracks") ?: obj?.get("total_tracks")).asLong()?.toInt() ?: 0
                     val parsedRatio = (obj?.get("aiRatio") ?: obj?.get("ai_ratio")).asDouble()?.toFloat()
@@ -630,7 +642,9 @@ object SloplessService {
 
     private suspend fun executeTrackRequest(trackId: String, client: HttpClient): TrackVerdict {
         return try {
-            val resp = client.get("$BASE_URL/track/$trackId")
+            val resp = client.get("$BASE_URL/track/$trackId") {
+                header(HttpHeaders.UserAgent, "YaWave/1.0")
+            }
             val now = currentEpochMillis()
             when {
                 resp.status == HttpStatusCode.NotFound -> TrackVerdict(
@@ -640,7 +654,8 @@ object SloplessService {
                     fetchedAtMs = now,
                 )
                 resp.status.isSuccess() -> {
-                    val obj = json.parseToJsonElement(resp.bodyAsText()).asObj()
+                    val bodyText = resp.bodyAsText()
+                    val obj = onParseDispatcher { json.parseToJsonElement(bodyText).asObj() }
                     val rawScore = (obj?.get("score") ?: obj?.get("aiScore") ?: obj?.get("ai_score")).asDouble()?.toFloat()
                     val isAiFlag = (obj?.get("isAi") ?: obj?.get("is_ai")).asBool()
                     val score = (rawScore ?: if (isAiFlag == true) 1f else 0f).coerceIn(0f, 1f)
