@@ -11,7 +11,9 @@ import java.nio.channels.Channels
 import java.nio.channels.SocketChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -52,6 +54,51 @@ actual fun createAudioPlayer(): AudioPlayer {
     tools.mpv()?.let { return MpvAudioPlayer(it) }
     tools.ffmpeg()?.let { return FfmpegAudioPlayer(it) }
     return UnavailableAudioPlayer(tools.windows)
+}
+
+@Volatile
+private var fallbackMpvSocketDir: Path? = null
+
+private fun ensureOwnerOnlySocketDir(dir: Path): Boolean {
+    return runCatching {
+        val perms = PosixFilePermissions.fromString("rwx------")
+        val posixAttr = PosixFilePermissions.asFileAttribute(perms)
+        if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+            runCatching { Files.createDirectories(dir, posixAttr) }
+                .recoverCatching { Files.createDirectories(dir) }
+                .getOrThrow()
+        }
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) || !Files.isWritable(dir)) {
+            return false
+        }
+        runCatching { Files.setPosixFilePermissions(dir, perms) }
+        true
+    }.getOrDefault(false)
+}
+
+private fun resolveSecureMpvSocketDir(): Path {
+    val xdgRuntime = System.getenv("XDG_RUNTIME_DIR")?.trim().orEmpty()
+    if (xdgRuntime.isNotEmpty()) {
+        val dir = Path.of(xdgRuntime, "yawave")
+        if (ensureOwnerOnlySocketDir(dir)) return dir
+    }
+    val userHome = System.getProperty("user.home")?.trim().orEmpty()
+    if (userHome.isNotEmpty()) {
+        val dir = Path.of(userHome, ".cache", "yawave", "run")
+        if (ensureOwnerOnlySocketDir(dir)) return dir
+    }
+    fallbackMpvSocketDir?.let { existing ->
+        if (ensureOwnerOnlySocketDir(existing)) return existing
+    }
+    val created = runCatching {
+        val posixAttr = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
+        Files.createTempDirectory("yawave-mpv-", posixAttr)
+    }.getOrElse {
+        Files.createTempDirectory("yawave-mpv-")
+    }
+    runCatching { created.toFile().deleteOnExit() }
+    fallbackMpvSocketDir = created
+    return created
 }
 
 /**
@@ -301,7 +348,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         Thread({
             while (!released.get()) {
                 beatPacerLock.withLock {
-                    val active = beatCaptureEnabled && BassMeterBus.captureEnabled &&
+                    val active = beatCaptureEnabled && BassMeterBus.isCaptureActive() &&
                         desiredPlaying && !mpvPaused && !awaitingFileLoaded
                     if (!released.get() && !active) {
                         runCatching { beatPacerCondition.await() }
@@ -311,8 +358,12 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                         if (dueTarget != null) {
                             BassMeterBus.publishTargetEnergy(dueTarget)
                         }
-                        val waitMs = beatTimeline.millisUntilNext(nowNanos).coerceIn(1L, 12L)
-                        runCatching { beatPacerCondition.await(waitMs, TimeUnit.MILLISECONDS) }
+                        val waitMs = beatTimeline.millisUntilNext(nowNanos)
+                        if (waitMs < 0L) {
+                            runCatching { beatPacerCondition.await() }
+                        } else {
+                            runCatching { beatPacerCondition.await(waitMs.coerceIn(1L, 12L), TimeUnit.MILLISECONDS) }
+                        }
                     }
                 }
             }
@@ -1730,8 +1781,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
 
         Thread({
             if (released.get() || syncDeckBGen.get() != gen) return@Thread
-            val sock = Path.of(
-                System.getProperty("java.io.tmpdir", "/tmp"),
+            val sock = resolveSecureMpvSocketDir().resolve(
                 "yawave-mpv-syncb-${UUID.randomUUID()}.sock",
             )
             runCatching { Files.deleteIfExists(sock) }
@@ -1780,7 +1830,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     started.inputStream.bufferedReader().use { r ->
                         while (true) {
                             val line = r.readLine() ?: break
-                            if (released.get() || process !== started || !beatCaptureEnabled || !BassMeterBus.captureEnabled) continue
+                            if (released.get() || process !== started || !beatCaptureEnabled || !BassMeterBus.isCaptureActive()) continue
                             if (beatResetPending.compareAndSet(true, false)) {
                                 meter.reset()
                                 pendingLow = null
@@ -2294,8 +2344,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         destroyProcess()
         mpvPaused = true
 
-        val sock = Path.of(
-            System.getProperty("java.io.tmpdir", "/tmp"),
+        val sock = resolveSecureMpvSocketDir().resolve(
             "yawave-mpv-${UUID.randomUUID()}.sock",
         )
         runCatching { Files.deleteIfExists(sock) }
@@ -2344,7 +2393,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 started.inputStream.bufferedReader().use { r ->
                     while (true) {
                         val line = r.readLine() ?: break
-                        if (released.get() || process !== started || !beatCaptureEnabled || !BassMeterBus.captureEnabled) continue
+                        if (released.get() || process !== started || !beatCaptureEnabled || !BassMeterBus.isCaptureActive()) continue
                         if (beatResetPending.compareAndSet(true, false)) {
                             meter.reset()
                             pendingLow = null
@@ -2569,7 +2618,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                                 positionSec = sec.toDouble(),
                                 nanoTime = if (!mpvPaused && !pausedForCache && desiredPlaying) System.nanoTime() else 0L,
                             )
-                            if (beatCaptureEnabled && BassMeterBus.captureEnabled && !mpvPaused && desiredPlaying) {
+                            if (beatCaptureEnabled && BassMeterBus.isCaptureActive() && !mpvPaused && desiredPlaying) {
                                 beatTimeline.updatePlaybackClock(sec.toDouble(), System.nanoTime())
                                 wakeBeatPacer()
                             }
@@ -3404,7 +3453,9 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                     eqProcessor.update(curEq)
                     val outNorm = if (normalizeVolume) dbToLinearGain(outgoingForPriming.normGainDb) else 1f
                     val gain = if (muted) 0f else volumeToGain(volume) * outNorm
-                    bassMeter.processPcm16Le(buffer, buffer.size)
+                    if (BassMeterBus.isCaptureActive()) {
+                        bassMeter.processPcm16Le(buffer, buffer.size)
+                    }
                     if (curEq.enabled || abs(gain - 1f) > 0.001f) {
                         processPcm16Le(
                             buf = buffer,
@@ -3623,6 +3674,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                             val limMode = pair.incoming.limiterMode
                             val limCeil = pair.incoming.limiterCeilingLinear
                             val outNorm = if (normalizeVolume && deck != null) dbToLinearGain(deck.normGainDb) else 1f
+                            val meterActive = BassMeterBus.isCaptureActive()
                             for (f in 0 until mixFrames) {
                                 val sIdx0 = f * 2
                                 val sIdx1 = sIdx0 + 1
@@ -3635,7 +3687,9 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                                     l = AudioEq.softLimit(l)
                                     r = AudioEq.softLimit(r)
                                 }
-                                bassMeter.processMonoSample(0.5f * (l + r))
+                                if (meterActive) {
+                                    bassMeter.processMonoSample(0.5f * (l + r))
+                                }
                                 if (curEq.enabled) {
                                     l = eqProcessor.processSample(l, 0)
                                     r = eqProcessor.processSample(r, 1)
@@ -3646,6 +3700,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                         } else {
                             val outNorm = if (normalizeVolume && deck != null) dbToLinearGain(deck.normGainDb) else 1f
                             val needSoftLimit = inNorm > 1f || outNorm > 1f
+                            val meterActive = BassMeterBus.isCaptureActive()
                             for (f in 0 until mixFrames) {
                                 val fp = ((totalFramesWritten + f).toFloat() / fadeInFrames.toFloat()).coerceIn(0f, 1f)
                                 val outScale = 1f - fp
@@ -3654,7 +3709,9 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                                 val sIdx1 = sIdx0 + 1
                                 var l = inF[sIdx0] * inScale * inNorm + (if (deck != null) outF[sIdx0] * outScale * outNorm else 0f)
                                 var r = inF[sIdx1] * inScale * inNorm + (if (deck != null) outF[sIdx1] * outScale * outNorm else 0f)
-                                bassMeter.processMonoSample(0.5f * (l + r))
+                                if (meterActive) {
+                                    bassMeter.processMonoSample(0.5f * (l + r))
+                                }
                                 if (curEq.enabled) {
                                     l = eqProcessor.processSample(l, 0)
                                     r = eqProcessor.processSample(r, 1)
@@ -3687,7 +3744,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                                 buf = buffer,
                                 startOffset = mixBytes,
                                 endOffset = aligned,
-                                bassMeter = bassMeter,
+                                bassMeter = if (BassMeterBus.isCaptureActive()) bassMeter else null,
                                 eq = eqProcessor,
                                 eqEnabled = curEq.enabled,
                                 gain = gain,
@@ -3713,7 +3770,9 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
                             }
                         }
                     } else {
-                        bassMeter.processPcm16Le(buffer, aligned)
+                        if (BassMeterBus.isCaptureActive()) {
+                            bassMeter.processPcm16Le(buffer, aligned)
+                        }
                         if (curEq.enabled || abs(gain - 1f) > 0.001f) {
                             processPcm16Le(
                                 buf = buffer,
@@ -3842,7 +3901,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         buf: ByteArray,
         startOffset: Int,
         endOffset: Int,
-        bassMeter: BassMeter,
+        bassMeter: BassMeter?,
         eq: AudioEqProcessor,
         eqEnabled: Boolean,
         gain: Float,
@@ -3852,7 +3911,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         while (i + 3 < endOffset) {
             var l = (((buf[i + 1].toInt()) shl 8) or (buf[i].toInt() and 0xFF)) / 32768f
             var r = (((buf[i + 3].toInt()) shl 8) or (buf[i + 2].toInt() and 0xFF)) / 32768f
-            bassMeter.processMonoSample(0.5f * (l + r))
+            bassMeter?.processMonoSample(0.5f * (l + r))
             if (eqEnabled) {
                 l = eq.processSample(l, 0)
                 r = eq.processSample(r, 1)
@@ -4043,7 +4102,7 @@ internal class MpvBeatTimeline(
 
     @Synchronized
     fun millisUntilNext(nowNanos: Long): Long {
-        if (!hasAnchor || queue.isEmpty()) return 10L
+        if (!hasAnchor || queue.isEmpty()) return -1L
         val elapsedSec = ((nowNanos - anchorWallNanos) / 1_000_000_000.0).coerceIn(0.0, 0.5)
         val effectivePts = anchorPtsSec + elapsedSec + leadSec
         val deltaMs = ((queue.first().ptsSec - effectivePts) * 1000.0).toLong()

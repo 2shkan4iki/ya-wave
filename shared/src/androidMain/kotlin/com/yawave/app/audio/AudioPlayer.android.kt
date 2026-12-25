@@ -98,11 +98,9 @@ internal class AndroidAudioPlayer(
     @Volatile
     private var syncTransitionActive: Boolean = false
     private var visualizer: Visualizer? = null
-    private var bassMeter: BassMeter? = null
-    private var bassMeterSampleRate: Float = 0f
-    private var lastWaveformNanos: Long = 0L
     private var lastVisualizerRetryMs: Long = 0L
-    private var waveformScratch: FloatArray = FloatArray(1024)
+    private var visualizerRetryFailures: Int = 0
+    private var visualizerPermanentlyDisabled: Boolean = false
     private var prepared = false
     private var desiredPlaying = false
     private var playbackInstanceId = 0L
@@ -135,11 +133,20 @@ internal class AndroidAudioPlayer(
         }
     }
 
+    private class VisualizerCallbackState {
+        var bassMeter: BassMeter? = null
+        var bassMeterSampleRate: Float = 0f
+        var lastWaveformNanos: Long = 0L
+        var waveformScratch: FloatArray = FloatArray(1024)
+    }
+
     private class CachedEqualizer(val eq: Equalizer) {
         val minMb: Int
         val maxMb: Int
         val bandCount: Int
         val centerFreqsHz: FloatArray
+        val scratchBandGains: FloatArray
+        val scratchTargetMb: ShortArray
         private val lastBandLevels: ShortArray
         private var lastUpdateMs: Long = 0L
         var lastHeadroom: Float = 1f
@@ -153,6 +160,8 @@ internal class AndroidAudioPlayer(
             centerFreqsHz = FloatArray(bandCount) { idx ->
                 runCatching { eq.getCenterFreq(idx.toShort()) / 1000f }.getOrDefault(1000f)
             }
+            scratchBandGains = FloatArray(bandCount)
+            scratchTargetMb = ShortArray(bandCount)
             lastBandLevels = ShortArray(bandCount)
             resetFlat()
         }
@@ -210,6 +219,7 @@ internal class AndroidAudioPlayer(
 
     private companion object {
         const val DUCK_GAIN = 0.2f
+        const val MAX_VISUALIZER_RETRIES = 5
     }
 
     override fun setDjSettings(settings: DjMixSettings, enabled: Boolean) {
@@ -365,6 +375,7 @@ internal class AndroidAudioPlayer(
         positionJob?.cancel()
         positionJob = null
         releaseVisualizer()
+        resetVisualizerRetryState()
         DjTelemetryBus.snapshotOutgoingTelemetry()
         val cleanSettings = djSettings.sanitized()
         fadeDjSettings = cleanSettings
@@ -628,7 +639,7 @@ internal class AndroidAudioPlayer(
                     }
                     player.start()
                     startCrossfade()
-                    if (BassMeterBus.captureEnabled) {
+                    if (BassMeterBus.isCaptureActive()) {
                         attachVisualizer(player, enabled = true)
                     }
                     _state.value = AudioPlaybackState(
@@ -643,7 +654,7 @@ internal class AndroidAudioPlayer(
                     resumeOnFocusGain = true
                     desiredPlaying = false
                     outgoingPlayer?.let { outgoing -> runCatching { if (outgoing.isPlaying) outgoing.pause() } }
-                    if (BassMeterBus.captureEnabled) {
+                    if (BassMeterBus.isCaptureActive()) {
                         attachVisualizer(player, enabled = false)
                     }
                     _state.value = AudioPlaybackState(
@@ -656,7 +667,7 @@ internal class AndroidAudioPlayer(
                 else -> {
                     desiredPlaying = false
                     outgoingPlayer?.let { outgoing -> runCatching { if (outgoing.isPlaying) outgoing.pause() } }
-                    if (BassMeterBus.captureEnabled) {
+                    if (BassMeterBus.isCaptureActive()) {
                         attachVisualizer(player, enabled = false)
                     }
                     _state.value = AudioPlaybackState(
@@ -668,7 +679,7 @@ internal class AndroidAudioPlayer(
                 }
             }
         } else {
-            if (BassMeterBus.captureEnabled) {
+            if (BassMeterBus.isCaptureActive()) {
                 attachVisualizer(player, enabled = false)
             }
             _state.value = AudioPlaybackState(
@@ -781,7 +792,7 @@ internal class AndroidAudioPlayer(
                     applyVolume(mp)
                     outgoingPlayer?.let(::applyVolume)
                     startCrossfade()
-                    if (BassMeterBus.captureEnabled) {
+                    if (BassMeterBus.isCaptureActive()) {
                         if (visualizer == null) {
                             attachVisualizer(mp, enabled = true)
                         } else {
@@ -1271,7 +1282,7 @@ internal class AndroidAudioPlayer(
                 DjCrossover.outgoingWeightedGain(progress)
             }
         }
-        val targetMb = ShortArray(equalizer.bandCount)
+        val targetMb = equalizer.scratchTargetMb
         for (band in 0 until equalizer.bandCount) {
             val frequencyHz = equalizer.centerFreqsHz[band]
             val bandGain = when {
@@ -1290,7 +1301,7 @@ internal class AndroidAudioPlayer(
     private fun applyDjBandsToEqualizer(eq: CachedEqualizer, frame: DjDeckDspFrame): Float {
         val bandCount = eq.bandCount
         if (bandCount <= 0) return 1f
-        val bandGains = FloatArray(bandCount)
+        val bandGains = eq.scratchBandGains
         var maxBandGain = 1f
         for (i in 0 until bandCount) {
             val centerHz = eq.centerFreqsHz[i]
@@ -1304,7 +1315,7 @@ internal class AndroidAudioPlayer(
             if (combined > maxBandGain) maxBandGain = combined
         }
         val headroom = if (maxBandGain > 1.0f) 1f / maxBandGain else 1f
-        val targetMb = ShortArray(bandCount)
+        val targetMb = eq.scratchTargetMb
         for (i in 0 until bandCount) {
             val combined = bandGains[i]
             val mb = if (combined > 1e-4f) {
@@ -1460,9 +1471,6 @@ internal class AndroidAudioPlayer(
         incomingGain = 1f
         outgoingGain = 1f
         DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
-        if (visualizer == null && waveformScratch.size > 2048) {
-            waveformScratch = FloatArray(1024)
-        }
         mediaPlayer?.let(::applyVolume)
     }
 
@@ -1475,14 +1483,18 @@ internal class AndroidAudioPlayer(
                 if (!prepared) continue
                 val playing = runCatching { mp.isPlaying }.getOrDefault(false)
                 if (!playing) continue
-                if (!BassMeterBus.captureEnabled) {
+                if (!BassMeterBus.isCaptureActive()) {
                     if (visualizer != null) {
                         releaseVisualizer()
                         BassMeterBus.reset()
                     }
-                } else if (visualizer == null) {
+                } else if (visualizer == null &&
+                    !visualizerPermanentlyDisabled &&
+                    visualizerRetryFailures < MAX_VISUALIZER_RETRIES
+                ) {
                     val nowMs = System.currentTimeMillis()
-                    if (nowMs - lastVisualizerRetryMs >= 2_000L) {
+                    val backoffMs = visualizerRetryBackoffMs(visualizerRetryFailures)
+                    if (nowMs - lastVisualizerRetryMs >= backoffMs) {
                         lastVisualizerRetryMs = nowMs
                         attachVisualizer(mp, enabled = true)
                     }
@@ -1499,12 +1511,29 @@ internal class AndroidAudioPlayer(
         }
     }
 
+    private fun visualizerRetryBackoffMs(failures: Int): Long = when (failures) {
+        0 -> 2_000L
+        1 -> 4_000L
+        2 -> 8_000L
+        3 -> 16_000L
+        else -> 30_000L
+    }
+
+    private fun resetVisualizerRetryState() {
+        visualizerRetryFailures = 0
+        visualizerPermanentlyDisabled = false
+        lastVisualizerRetryMs = 0L
+    }
+
     private fun attachVisualizer(mp: MediaPlayer, enabled: Boolean) {
+        if (visualizerPermanentlyDisabled) return
         releaseVisualizer()
-        runCatching {
+        var createdVis: Visualizer? = null
+        try {
             val sessionId = mp.audioSessionId
             if (sessionId == 0) return
             val vis = Visualizer(sessionId)
+            createdVis = vis
             val range = Visualizer.getCaptureSizeRange()
             val maxSize = range.getOrElse(1) { 1024 }
             val minSize = range.getOrElse(0) { 128 }
@@ -1512,6 +1541,7 @@ internal class AndroidAudioPlayer(
             vis.captureSize = captureSize
             runCatching { vis.scalingMode = Visualizer.SCALING_MODE_AS_PLAYED }
             val captureRate = Visualizer.getMaxCaptureRate().coerceAtLeast(1000)
+            val callbackState = VisualizerCallbackState()
             vis.setDataCaptureListener(
                 object : Visualizer.OnDataCaptureListener {
                     override fun onWaveFormDataCapture(
@@ -1519,25 +1549,28 @@ internal class AndroidAudioPlayer(
                         waveform: ByteArray?,
                         samplingRate: Int,
                     ) {
-                        if (waveform == null || waveform.isEmpty() || !desiredPlaying) return
+                        if (waveform == null || waveform.isEmpty() || !desiredPlaying || !BassMeterBus.isCaptureActive()) {
+                            return
+                        }
                         val nowNanos = System.nanoTime()
-                        val elapsedSec = if (lastWaveformNanos > 0L) {
-                            ((nowNanos - lastWaveformNanos) / 1_000_000_000.0).toFloat().coerceIn(0.004f, 0.5f)
+                        val prevNanos = callbackState.lastWaveformNanos
+                        val elapsedSec = if (prevNanos > 0L) {
+                            ((nowNanos - prevNanos) / 1_000_000_000.0).toFloat().coerceIn(0.004f, 0.5f)
                         } else {
                             null
                         }
-                        lastWaveformNanos = nowNanos
+                        callbackState.lastWaveformNanos = nowNanos
                         val sr = (samplingRate / 1000f).let { if (it < 8_000f) 44_100f else it }
-                        var meter = bassMeter
-                        if (meter == null || kotlin.math.abs(bassMeterSampleRate - sr) > 1f) {
+                        var meter = callbackState.bassMeter
+                        if (meter == null || kotlin.math.abs(callbackState.bassMeterSampleRate - sr) > 1f) {
                             meter = BassMeter(sampleRate = sr, channels = 1, blockSize = waveform.size)
-                            bassMeter = meter
-                            bassMeterSampleRate = sr
+                            callbackState.bassMeter = meter
+                            callbackState.bassMeterSampleRate = sr
                         }
-                        if (waveformScratch.size < waveform.size) {
-                            waveformScratch = FloatArray(waveform.size)
+                        if (callbackState.waveformScratch.size < waveform.size) {
+                            callbackState.waveformScratch = FloatArray(waveform.size)
                         }
-                        val dst = waveformScratch
+                        val dst = callbackState.waveformScratch
                         for (i in waveform.indices) {
                             dst[i] = ((waveform[i].toInt() and 0xFF) - 128) / 128f
                         }
@@ -1556,6 +1589,18 @@ internal class AndroidAudioPlayer(
             )
             vis.enabled = enabled
             visualizer = vis
+            visualizerRetryFailures = 0
+        } catch (t: Throwable) {
+            createdVis?.let { v ->
+                runCatching { v.enabled = false }
+                runCatching { v.setDataCaptureListener(null, 0, false, false) }
+                runCatching { v.release() }
+            }
+            if (t is SecurityException || t is UnsupportedOperationException) {
+                visualizerPermanentlyDisabled = true
+            } else {
+                visualizerRetryFailures = (visualizerRetryFailures + 1).coerceAtMost(MAX_VISUALIZER_RETRIES)
+            }
         }
     }
 
@@ -1572,12 +1617,6 @@ internal class AndroidAudioPlayer(
             runCatching { vis.release() }
         }
         visualizer = null
-        bassMeter = null
-        bassMeterSampleRate = 0f
-        lastWaveformNanos = 0L
-        if (waveformScratch.size > 2048) {
-            waveformScratch = FloatArray(1024)
-        }
     }
 
     override fun prepareSyncDeckB(url: String, cueInSec: Float, expectFlac: Boolean) {
@@ -1826,6 +1865,7 @@ internal class AndroidAudioPlayer(
         positionJob = null
         finishCrossfade()
         releaseVisualizer()
+        resetVisualizerRetryState()
         BassMeterBus.reset()
         activeEqualizer?.release()
         activeEqualizer = null
@@ -1873,7 +1913,7 @@ internal class AndroidAudioPlayer(
             }
             applyVolume(newDeckA)
             installPlayerListeners(newDeckA)
-            if (BassMeterBus.captureEnabled) {
+            if (BassMeterBus.isCaptureActive()) {
                 attachVisualizer(newDeckA, enabled = desiredPlaying)
             }
             val pos = runCatching { newDeckA.currentPosition / 1000f }.getOrDefault(0f).coerceAtLeast(0f)
@@ -1969,10 +2009,8 @@ internal class AndroidAudioPlayer(
         pendingSeekSeqGen.incrementAndGet()
         pendingSeek = null
         releaseVisualizer()
+        resetVisualizerRetryState()
         BassMeterBus.reset()
-        if (waveformScratch.size > 2048) {
-            waveformScratch = FloatArray(1024)
-        }
         val current = mediaPlayer
         mediaPlayer = null
         needsPlaybackParamsReset = false

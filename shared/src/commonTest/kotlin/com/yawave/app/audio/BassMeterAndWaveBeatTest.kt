@@ -264,4 +264,26 @@ class BassMeterAndWaveBeatTest {
         BassMeterBus.reset()
         assertEquals(0f, BassMeterBus.currentTargetEnergy())
     }
+
+    @Test
+    fun bassMeterBusCaptureActiveRequiresBothCaptureEnabledAndUiVisible() {
+        val prevCapture = BassMeterBus.captureEnabled
+        val prevVisible = BassMeterBus.uiVisible
+        try {
+            BassMeterBus.captureEnabled = false
+            BassMeterBus.uiVisible = true
+            assertEquals(false, BassMeterBus.isCaptureActive())
+
+            BassMeterBus.captureEnabled = true
+            BassMeterBus.uiVisible = false
+            assertEquals(false, BassMeterBus.isCaptureActive())
+
+            BassMeterBus.captureEnabled = true
+            BassMeterBus.uiVisible = true
+            assertEquals(true, BassMeterBus.isCaptureActive())
+        } finally {
+            BassMeterBus.captureEnabled = prevCapture
+            BassMeterBus.uiVisible = prevVisible
+        }
+    }
 }

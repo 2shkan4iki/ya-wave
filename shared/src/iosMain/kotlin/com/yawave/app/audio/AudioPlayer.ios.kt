@@ -179,10 +179,13 @@ internal class IosAudioPlayer : AudioPlayer {
     private companion object {
         private const val MAX_FALLBACK_DOWNLOAD_BYTES = 25L * 1024L * 1024L
         private const val FALLBACK_BUFFER_SIZE = 16_384
+        private const val READY_TIMEOUT_MS = 30_000L
+        private const val PRELOAD_READY_TIMEOUT_MS = 25_000L
+        private const val SYNC_DECK_READY_TIMEOUT_MS = 25_000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val httpClient by lazy {
+    private val httpClientLazy = lazy {
         HttpClient {
             install(HttpTimeout) {
                 connectTimeoutMillis = 5_000
@@ -191,6 +194,8 @@ internal class IosAudioPlayer : AudioPlayer {
             }
         }
     }
+    private val httpClient: HttpClient
+        get() = httpClientLazy.value
     private var player: AVPlayer? = null
     private var outgoingPlayer: AVPlayer? = null
     private var fadeJob: Job? = null
@@ -1152,7 +1157,7 @@ internal class IosAudioPlayer : AudioPlayer {
         if (gen != loadGeneration || !sameObjC(player, avPlayer) || !sameObjC(avPlayer.currentItem, item)) return
         if (playbackStartedGen == gen || pendingSeekGen == gen) return
         tryAttachOptionalAudioTap(item, gen)
-        activeTapState?.isActive = desiredPlaying && BassMeterBus.captureEnabled
+        activeTapState?.isActive = desiredPlaying && BassMeterBus.isCaptureActive()
 
         fun finishStart(startSeekSec: Double) {
             if (gen != loadGeneration || !desiredPlaying || !sameObjC(player, avPlayer) || !sameObjC(avPlayer.currentItem, item)) return
@@ -1627,6 +1632,7 @@ internal class IosAudioPlayer : AudioPlayer {
         preloadPlayer = warmPlayer
         preloadedItem = item
         preloadReadyJob = scope.launch {
+            val deadlineMark = TimeSource.Monotonic.markNow()
             while (isActive && sameObjC(preloadPlayer, warmPlayer) && sameObjC(preloadedItem, item)) {
                 if (item.status == AVPlayerItemStatusFailed || warmPlayer.status == AVPlayerStatusFailed) {
                     break
@@ -1642,7 +1648,11 @@ internal class IosAudioPlayer : AudioPlayer {
                     }
                     break
                 }
-                delay(25L)
+                val elapsedMs = deadlineMark.elapsedNow().inWholeMilliseconds
+                if (elapsedMs >= PRELOAD_READY_TIMEOUT_MS) {
+                    break
+                }
+                delay(if (elapsedMs < 2_000L) 50L else 150L)
             }
         }
     }
@@ -1694,7 +1704,9 @@ internal class IosAudioPlayer : AudioPlayer {
         lastTempFilePath = null
         deleteTempFile(outgoingTempFilePath)
         outgoingTempFilePath = null
-        runCatching { httpClient.close() }
+        if (httpClientLazy.isInitialized()) {
+            runCatching { httpClientLazy.value.close() }
+        }
         deactivateAudioSession()
         scope.cancel()
     }
@@ -1928,11 +1940,17 @@ internal class IosAudioPlayer : AudioPlayer {
     private fun startPolling(gen: Long) {
         positionJob?.cancel()
         positionJob = scope.launch {
+            val pollStartMark = TimeSource.Monotonic.markNow()
             var stalledSinceMark: TimeMark? = null
             var firstTick = true
             while (isActive && gen == loadGeneration) {
                 if (!firstTick || playbackStartedGen == gen) {
-                    delay(if (playbackStartedGen == gen) 250L else 16L)
+                    val pollDelayMs = when {
+                        playbackStartedGen == gen -> 250L
+                        pollStartMark.elapsedNow().inWholeMilliseconds < 2_000L -> 50L
+                        else -> 200L
+                    }
+                    delay(pollDelayMs)
                 }
                 firstTick = false
                 if (gen != loadGeneration) break
@@ -1957,7 +1975,7 @@ internal class IosAudioPlayer : AudioPlayer {
                 val safeDur = if (dur.isFinite() && dur > 0.0) dur.toFloat() else _state.value.durationSec
 
                 if (item.status == AVPlayerItemStatusReadyToPlay) {
-                    activeTapState?.isActive = desiredPlaying && BassMeterBus.captureEnabled
+                    activeTapState?.isActive = desiredPlaying && BassMeterBus.isCaptureActive()
                     if (desiredPlaying && playbackStartedGen != gen && pendingSeekGen != gen) {
                         startReadyPlayer(avPlayer, item, gen)
                     }
@@ -2001,6 +2019,13 @@ internal class IosAudioPlayer : AudioPlayer {
                     }
                 } else {
                     stalledSinceMark = null
+                    if (desiredPlaying && pollStartMark.elapsedNow().inWholeMilliseconds >= READY_TIMEOUT_MS) {
+                        val errMsg = "Таймаут загрузки аудио"
+                        if (!tryFallbackDownload(gen, errMsg)) {
+                            reportError(errMsg)
+                        }
+                        break
+                    }
                     _state.update {
                         it.copy(positionSec = safePos, durationSec = safeDur, buffering = desiredPlaying, playbackInstanceId = gen)
                     }
@@ -2096,6 +2121,7 @@ internal class IosAudioPlayer : AudioPlayer {
 
         syncDeckBPollJob?.cancel()
         syncDeckBPollJob = scope.launch {
+            val deadlineMark = TimeSource.Monotonic.markNow()
             while (isActive && gen == syncDeckBGen && sameObjC(syncDeckBPlayer, deckB)) {
                 val curItem = deckB.currentItem ?: break
                 if (curItem.status == AVPlayerItemStatusFailed || deckB.status == AVPlayerStatusFailed) {
@@ -2138,7 +2164,11 @@ internal class IosAudioPlayer : AudioPlayer {
                     }
                     break
                 }
-                delay(25L)
+                val elapsedMs = deadlineMark.elapsedNow().inWholeMilliseconds
+                if (elapsedMs >= SYNC_DECK_READY_TIMEOUT_MS) {
+                    break
+                }
+                delay(if (elapsedMs < 2_000L) 25L else 100L)
             }
         }
     }
@@ -2260,7 +2290,7 @@ internal class IosAudioPlayer : AudioPlayer {
             player = newDeck
             activeTapState = newTap
             newTap?.clearDjFrame(smooth = true)
-            newTap?.isActive = desiredPlaying && BassMeterBus.captureEnabled
+            newTap?.isActive = desiredPlaying && BassMeterBus.isCaptureActive()
             currentLoadUrl = newUrl
             currentUserAgent = ""
             currentDetectedFormat = newFmt
@@ -2363,7 +2393,7 @@ internal class IosAudioPlayer : AudioPlayer {
     private fun attachBeatAudioTap(item: AVPlayerItem): Boolean {
         val tapState = createAndAttachAudioTap(
             item = item,
-            initiallyActive = BassMeterBus.captureEnabled && desiredPlaying,
+            initiallyActive = BassMeterBus.isCaptureActive() && desiredPlaying,
         ) ?: return false
         val isOutgoingTap = sameObjC(item, outgoingPlayer?.currentItem)
         val isIncomingTap = outgoingPlayer != null && sameObjC(item, player?.currentItem)
@@ -2700,7 +2730,7 @@ private class IosBeatTapState {
     }
 
     fun processAudioBuffers(bufferListPtr: CPointer<AudioBufferList>, frames: Int) {
-        val meterActive = isActive && BassMeterBus.captureEnabled
+        val meterActive = isActive && BassMeterBus.isCaptureActive()
         val gen = frameGen
         if (gen != lastObservedGen) {
             lastObservedGen = gen
