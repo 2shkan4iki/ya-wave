@@ -31,6 +31,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.setSingletonImageLoaderFactory
 import com.yawave.app.audio.AudioPlayer
+import com.yawave.app.audio.BassMeterBus
 import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.audio.MediaPlaybackControlHandler
 import com.yawave.app.audio.MediaPlaybackSnapshot
@@ -39,6 +40,7 @@ import com.yawave.app.auth.AuthController
 import com.yawave.app.auth.AuthUiState
 import com.yawave.app.auth.TokenStorage
 import com.yawave.app.auth.createTokenStorage
+import com.yawave.app.network.SloplessService
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.pic
@@ -123,6 +125,17 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private data class RootOverlaySlice(
+    val bypass451: Boolean,
+    val showOnboarding: Boolean,
+    val lang: String,
+    val themeMode: ThemeMode,
+    val trackColorAccent: Boolean,
+    val accentColorHex: String,
+    val currentTrackColor: com.yawave.app.network.model.RgbColor?,
+    val isNewYearThemeActive: Boolean,
+)
 
 private fun applyInitialNetworkSettings(
     api: YaMusicApi,
@@ -268,6 +281,7 @@ private object AndroidProcessRuntime {
                 }
             }
             api = created.api
+            SloplessService.setSharedClient(api.client)
             audioPlayer = created.audioPlayer
             storage = created.storage
             settingsStorage = initialSettingsStorage
@@ -417,6 +431,14 @@ private object AndroidProcessRuntime {
         widgetQuickItemsJob?.cancel()
         widgetQuickItemsJob = scope.launch {
             store.state
+                .distinctUntilChanged { old, new ->
+                    old.resolvedLikesCover == new.resolvedLikesCover &&
+                        old.pins === new.pins &&
+                        old.history === new.history &&
+                        old.userPlaylists === new.userPlaylists &&
+                        old.collection.data === new.collection.data &&
+                        old.downloadedPlaylists === new.downloadedPlaylists
+                }
                 .map(::buildWidgetQuickItems)
                 .distinctUntilChanged()
                 .collect { items ->
@@ -635,10 +657,6 @@ fun App(
         }
     }
 
-    SideEffect {
-        applyPlatformTheme(initialSettings.parsedThemeMode())
-    }
-
     var mountContent by remember { mutableStateOf(false) }
     var splashFinished by remember { mutableStateOf(false) }
     var error451Detected by remember {
@@ -647,6 +665,40 @@ fun App(
     var bypass451DialogDismissed by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     val activeAppStoreState = remember { mutableStateOf<AppStore?>(null) }
+    val activeAppStoreForRoot = activeAppStoreState.value
+    val rootOverlayFlow = remember(activeAppStoreForRoot) {
+        activeAppStoreForRoot?.state?.map { st ->
+            RootOverlaySlice(
+                bypass451 = st.bypass451,
+                showOnboarding = st.showOnboarding,
+                lang = st.lang,
+                themeMode = st.themeMode,
+                trackColorAccent = st.trackColorAccent,
+                accentColorHex = st.accentColorHex,
+                currentTrackColor = st.player.currentTrack?.color,
+                isNewYearThemeActive = st.isNewYearThemeActive,
+            )
+        }?.distinctUntilChanged()
+    }
+    val initialRootOverlay = remember(activeAppStoreForRoot) {
+        activeAppStoreForRoot?.state?.value?.let { st ->
+            RootOverlaySlice(
+                bypass451 = st.bypass451,
+                showOnboarding = st.showOnboarding,
+                lang = st.lang,
+                themeMode = st.themeMode,
+                trackColorAccent = st.trackColorAccent,
+                accentColorHex = st.accentColorHex,
+                currentTrackColor = st.player.currentTrack?.color,
+                isNewYearThemeActive = st.isNewYearThemeActive,
+            )
+        }
+    }
+    val rootOverlaySlice = rootOverlayFlow?.collectAsState(initial = initialRootOverlay)?.value
+    val effectiveThemeMode = rootOverlaySlice?.themeMode ?: initialSettings.parsedThemeMode()
+    LaunchedEffect(effectiveThemeMode) {
+        applyPlatformTheme(effectiveThemeMode)
+    }
 
     var androidReady by remember(isAndroid) {
         mutableStateOf(isAndroid && AndroidProcessRuntime.isInitialized())
@@ -673,7 +725,9 @@ fun App(
     } else {
         DisposableEffect(desktopRuntime) {
             val rt = desktopRuntime ?: return@DisposableEffect onDispose {}
+            SloplessService.setSharedClient(rt.api.client)
             onDispose {
+                SloplessService.setSharedClient(null)
                 rt.connectivityMonitor.stop()
                 rt.screenLockMonitor.stop()
                 rt.audioPlayer.release()
@@ -933,8 +987,12 @@ fun App(
                             }
                             val lifecycleOwner = LocalLifecycleOwner.current
                             DisposableEffect(appStore, lifecycleOwner) {
+                                BassMeterBus.uiVisible = true
                                 val observer = LifecycleEventObserver { _, event ->
                                     when (event) {
+                                        Lifecycle.Event.ON_START -> {
+                                            BassMeterBus.uiVisible = true
+                                        }
                                         Lifecycle.Event.ON_RESUME -> {
                                             appStore.refreshSeasonalTheme()
                                             appStore.refreshOfflineDownloads()
@@ -944,12 +1002,16 @@ fun App(
                                         Lifecycle.Event.ON_PAUSE -> {
                                             appStore.syncRoomController.setAppForeground(false)
                                         }
+                                        Lifecycle.Event.ON_STOP -> {
+                                            BassMeterBus.uiVisible = false
+                                        }
                                         else -> Unit
                                     }
                                 }
                                 lifecycleOwner.lifecycle.addObserver(observer)
                                 onDispose {
                                     lifecycleOwner.lifecycle.removeObserver(observer)
+                                    BassMeterBus.uiVisible = false
                                     appStore.syncRoomController.setAppForeground(false)
                                 }
                             }
@@ -972,9 +1034,6 @@ fun App(
                                 ThemeMode.Dark -> true
                                 ThemeMode.Light -> false
                                 ThemeMode.System -> systemDark
-                            }
-                            SideEffect {
-                                applyPlatformTheme(uiState.themeMode)
                             }
 
                             val strings = remember(uiState.lang) { stringsForLang(uiState.lang) }
@@ -1104,7 +1163,7 @@ fun App(
                     }
                 }
 
-                val activeStoreState = activeAppStore?.state?.collectAsState()?.value
+                val activeStoreState = rootOverlaySlice
                 val currentBypass451Enabled = activeStoreState?.bypass451 ?: api.bypass451
                 val shouldShowBypass451Dialog = splashFinished &&
                     error451Detected &&
@@ -1125,7 +1184,7 @@ fun App(
                     val (dialogCustomAccent, dialogAccent) = remember(
                         activeStoreState?.trackColorAccent,
                         activeStoreState?.accentColorHex,
-                        activeStoreState?.player?.currentTrack?.color,
+                        activeStoreState?.currentTrackColor,
                         initialCustomAccent,
                         initialAccent,
                     ) {
@@ -1133,7 +1192,7 @@ fun App(
                             ColorExtractor.resolveEffectiveAccent(
                                 trackColorAccent = activeStoreState.trackColorAccent,
                                 accentColorHex = activeStoreState.accentColorHex,
-                                trackColor = activeStoreState.player.currentTrack?.color,
+                                trackColor = activeStoreState.currentTrackColor,
                             )
                         } else {
                             initialCustomAccent to initialAccent

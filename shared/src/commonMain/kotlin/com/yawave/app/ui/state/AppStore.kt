@@ -85,6 +85,7 @@ import com.yawave.app.offline.OfflineReserveRuntime
 import com.yawave.app.offline.OfflineWaveFeedback
 import com.yawave.app.offline.OfflineWaveFeedbackType
 import com.yawave.app.offline.OfflineWaveStore
+import com.yawave.app.offline.createOfflineReserveStagingFile
 import com.yawave.app.offline.createOfflineWaveStore
 import com.yawave.app.offline.reactions.OfflineReactionStorage
 import com.yawave.app.offline.reactions.OfflineReactions
@@ -126,6 +127,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
@@ -142,6 +144,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
@@ -189,7 +192,9 @@ class AppStore(
     internal val scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     private val isTestScope: Boolean =
         scope.coroutineContext[ContinuationInterceptor]?.toString()?.contains("TestDispatcher") == true
-    private val ioDispatcher: CoroutineDispatcher =
+    private val isImmediatePersistenceScope: Boolean = isTestScope ||
+        scope.coroutineContext[ContinuationInterceptor]?.toString()?.contains("Unconfined") == true
+    internal val ioDispatcher: CoroutineDispatcher =
         if (isTestScope) (scope.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher) else offlineIoDispatcher
     @Volatile
     private var released = false
@@ -313,6 +318,11 @@ class AppStore(
         ),
     )
     val state: StateFlow<AppUiState> = _state.asStateFlow()
+    private val _playbackPositionSec = MutableStateFlow(_state.value.player.positionSec)
+    val playbackPositionSec: StateFlow<Float> = _playbackPositionSec.asStateFlow()
+    private val _downloadProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
+    val downloadProgress: StateFlow<Map<String, Float>> = _downloadProgress.asStateFlow()
+    private val settingsWriteMutex = Mutex()
     internal val strings: com.yawave.app.ui.i18n.AppStrings
         get() = com.yawave.app.ui.i18n.stringsForLang(_state.value.lang)
     internal val offlineReactions: OfflineReactions? = _state.value.uid.takeIf { it.isNotBlank() }
@@ -656,7 +666,7 @@ class AppStore(
         lastCompletedDownloadTitle = ""
         lastCompletedDownloadArtist = ""
         notifyOfflineDownloadBridge(isActive = false, force = true)
-        persistSettingsNow()
+        persistSettingsNow(synchronous = true)
         clearPreloadedNext()
         crossfadeActiveUntilMs = 0L
         clearMixVisual()
@@ -742,7 +752,7 @@ class AppStore(
             sidebarCollapsed = st.sidebarCollapsed,
             onboardingCompleted = !st.showOnboarding,
             lastTrack = p.currentTrack?.let(PersistedTrack::fromTrack),
-            lastPositionSec = p.positionSec,
+            lastPositionSec = _playbackPositionSec.value,
             lastPlayedAtMs = lastPlayedAtMs,
             lastSourceTitle = p.sourceTitle,
             lastSourceHeader = p.sourceHeader,
@@ -760,8 +770,19 @@ class AppStore(
         )
     }
 
-    internal fun persistSettingsNow() {
-        settingsStorage?.save(currentPersistedSettings())
+    internal fun persistSettingsNow(synchronous: Boolean = false) {
+        val storage = settingsStorage ?: return
+        val snap = currentPersistedSettings()
+        if (synchronous || isImmediatePersistenceScope) {
+            storage.save(snap)
+        } else {
+            settingsSaveJob?.cancel()
+            settingsSaveJob = scope.launch(ioDispatcher) {
+                settingsWriteMutex.withLock {
+                    storage.save(snap)
+                }
+            }
+        }
     }
 
     fun completeOnboarding() {
@@ -775,7 +796,12 @@ class AppStore(
         settingsSaveJob?.cancel()
         settingsSaveJob = scope.launch {
             delay(200L)
-            storage.save(currentPersistedSettings())
+            val snap = currentPersistedSettings()
+            withContext(ioDispatcher) {
+                settingsWriteMutex.withLock {
+                    storage.save(snap)
+                }
+            }
         }
     }
 
@@ -1012,6 +1038,7 @@ class AppStore(
                     if (restoredIsWave) {
                         activeWaveStation = restoredStation
                     }
+                    _playbackPositionSec.value = posSec
                     _state.update { st ->
                         val nextWheelIdx = if (restoredIsWave && st.wave.wheel.isNotEmpty()) {
                             st.wave.wheel.indexOfFirst { item ->
@@ -1068,6 +1095,7 @@ class AppStore(
                     if (isWaveHistory) {
                         activeWaveStation = station
                     }
+                    _playbackPositionSec.value = 0f
                     _state.update { st ->
                         st.copy(
                             wave = if (isWaveHistory) st.wave.copy(activeStation = station) else st.wave,
@@ -1494,7 +1522,7 @@ class AppStore(
         if (after.offlineMode || !after.networkAvailable) offlineReserve?.pause() else offlineReserve?.resume()
         checkCurrentTrackSlopless()
         if (trackToReload != null) {
-            startTrackPlayback(trackToReload, startPositionSec = playerState.positionSec)
+            startTrackPlayback(trackToReload, startPositionSec = _playbackPositionSec.value)
         }
         if (before.offlineMode && !after.offlineMode && after.networkAvailable) {
             resumePendingOfflineDownloads()
@@ -1559,10 +1587,10 @@ class AppStore(
                 playerState.currentTrack != null &&
                 playerState.isPlaying
             ) {
-                startTrackPlayback(playerState.currentTrack!!, startPositionSec = playerState.positionSec)
+                startTrackPlayback(playerState.currentTrack!!, startPositionSec = _playbackPositionSec.value)
             }
         } else if (playerState.currentTrack != null && playerState.isPlaying) {
-            startTrackPlayback(playerState.currentTrack!!, startPositionSec = playerState.positionSec)
+            startTrackPlayback(playerState.currentTrack!!, startPositionSec = _playbackPositionSec.value)
         }
     }
 
@@ -1656,7 +1684,7 @@ class AppStore(
                     it.status == PlaybackStatus.Loading || it.buffering || it.status == PlaybackStatus.Error
                 } == true
                 if (isStalled) {
-                    startTrackPlayback(track, startPositionSec = playerState.positionSec)
+                    startTrackPlayback(track, startPositionSec = _playbackPositionSec.value)
                 }
             }
         }
@@ -2222,6 +2250,7 @@ class AppStore(
         val current = tracks[idx]
         val shuffleEnabled = if (isWave) false else _state.value.player.shuffle
         shuffleOrder = if (shuffleEnabled && !trailerMode) buildShuffleOrder(tracks.size, idx) else emptyList()
+        _playbackPositionSec.value = 0f
         _state.update {
             it.copy(
                 player = it.player.copy(
@@ -2428,6 +2457,7 @@ class AppStore(
         crossfadeActiveUntilMs = 0L
         clearMixVisual()
         stopUnavailablePlayback()
+        _playbackPositionSec.value = 0f
         _state.update {
             it.copy(
                 player = it.player.copy(isPlaying = false, positionSec = 0f, formatLabel = ""),
@@ -2453,7 +2483,8 @@ class AppStore(
             playbackWatchdog?.cancel()
             updateListenedTime(false)
             clearMixVisual()
-            _state.update { it.copy(player = it.player.copy(isPlaying = false)) }
+            val pausePos = _playbackPositionSec.value
+            _state.update { it.copy(player = it.player.copy(isPlaying = false, positionSec = pausePos)) }
             if (syncRoomController.isActiveHost) {
                 syncRoomController.onHostPause()
             }
@@ -2473,13 +2504,15 @@ class AppStore(
             }
             if (audioPlayer != null) {
                 val audioStatus = audioPlayer.state.value.status
+                val currentPos = _playbackPositionSec.value
                 val atEnd = audioStatus == PlaybackStatus.Ended ||
-                        (effectiveDur > 0f && p.positionSec >= effectiveDur)
+                        (effectiveDur > 0f && currentPos >= effectiveDur)
                 when {
                     activeAudioGen != playbackGeneration ||
                             audioStatus == PlaybackStatus.Idle ||
                             audioStatus == PlaybackStatus.Error -> {
-                        val startPos = if (atEnd) 0f else p.positionSec
+                        val startPos = if (atEnd) 0f else currentPos
+                        _playbackPositionSec.value = startPos
                         _state.update {
                             it.copy(player = it.player.copy(isPlaying = true, positionSec = startPos))
                         }
@@ -2488,7 +2521,7 @@ class AppStore(
 
                     atEnd -> restartCurrentTrack()
                     else -> {
-                        _state.update { it.copy(player = it.player.copy(isPlaying = true)) }
+                        _state.update { it.copy(player = it.player.copy(isPlaying = true, positionSec = currentPos)) }
                         if (syncRoomController.isActiveHost && syncRoomController.hasLoadedHostTrack(current.id)) {
                             syncRoomController.onHostPlay()
                         } else {
@@ -2498,12 +2531,13 @@ class AppStore(
                     }
                 }
             } else {
-                val atEnd = effectiveDur > 0f && p.positionSec >= effectiveDur
+                val currentPos = _playbackPositionSec.value
+                val atEnd = effectiveDur > 0f && currentPos >= effectiveDur
                 if (atEnd) {
                     restartCurrentTrack()
                 } else {
                     _state.update {
-                        it.copy(player = it.player.copy(isPlaying = true))
+                        it.copy(player = it.player.copy(isPlaying = true, positionSec = currentPos))
                     }
                     startTicker()
                 }
@@ -2525,11 +2559,11 @@ class AppStore(
         val nextIdx = computeNextIndex(p, reshuffleOnWrap = true)
         if (nextIdx != null) {
             if (p.isWaveQueue) {
-                recordWaveFeedback("skip", p.currentTrack, p.positionSec)
+                recordWaveFeedback("skip", p.currentTrack, _playbackPositionSec.value)
             }
             selectQueueIndexWithOptionalManualDjMix(nextIdx, recordFeedback = false)
         } else if (p.isWaveQueue) {
-            recordWaveFeedback("skip", p.currentTrack, p.positionSec)
+            recordWaveFeedback("skip", p.currentTrack, _playbackPositionSec.value)
             maybeFetchMoreWaveTracks(advanceOnArrival = true)
         }
     }
@@ -2541,7 +2575,7 @@ class AppStore(
         if (syncRoomController.isActiveHost && syncRoomController.isTransitionActive) {
             syncRoomController.onHostCancelTransition("manual")
         }
-        if (p.positionSec > 3f) {
+        if (_playbackPositionSec.value > 3f) {
             seekTo(0f)
             return
         }
@@ -2612,7 +2646,7 @@ class AppStore(
                 AutoDjPlanner.planManualSkip(
                     currentProfile = curProfile,
                     nextProfile = nextProfile,
-                    currentPosSec = p.positionSec,
+                    currentPosSec = _playbackPositionSec.value,
                     settings = dj,
                 )
             } else {
@@ -2660,8 +2694,9 @@ class AppStore(
         if (!waveController.validateOfflineSelection(track)) return
         if (p.isWaveQueue) {
             if (recordFeedback && prevTrack != null && index != p.index) {
-                val finished = p.durationSec > 0f && p.positionSec >= (p.durationSec - 2f).coerceAtLeast(0f)
-                recordWaveFeedback(if (finished) "trackFinished" else "skip", prevTrack, p.positionSec)
+                val curPos = _playbackPositionSec.value
+                val finished = p.durationSec > 0f && curPos >= (p.durationSec - 2f).coerceAtLeast(0f)
+                recordWaveFeedback(if (finished) "trackFinished" else "skip", prevTrack, curPos)
             }
         }
         if (p.shuffle && (shuffleOrder.size != p.queue.size || index !in shuffleOrder)) {
@@ -2669,12 +2704,14 @@ class AppStore(
         }
         val outgoingColor = prevTrack?.color
         val outgoingTrackId = prevTrack?.id.orEmpty()
+        val initialPos = seekToSec.coerceAtLeast(0f)
+        _playbackPositionSec.value = initialPos
         _state.update {
             it.copy(
                 player = it.player.copy(
                     index = index,
                     isPlaying = true,
-                    positionSec = seekToSec.coerceAtLeast(0f),
+                    positionSec = initialPos,
                     formatLabel = "",
                     lyrics = null,
                     lyricsLoading = false,
@@ -2711,7 +2748,7 @@ class AppStore(
     fun seekBy(deltaSec: Float) {
         val p = _state.value.player
         if (p.currentTrack == null) return
-        seekToPosition(p.positionSec + deltaSec)
+        seekToPosition(_playbackPositionSec.value + deltaSec)
     }
 
     private fun activePlannedMixOutSec(
@@ -2784,6 +2821,7 @@ class AppStore(
         }
         trailerLimitHandledForGen = -1L
         clearMixVisual()
+        _playbackPositionSec.value = clamped
         _state.update { it.copy(player = it.player.copy(positionSec = clamped)) }
         if (audioPlayer != null) {
             if (activeAudioGen == playbackGeneration) {
@@ -2979,6 +3017,7 @@ class AppStore(
         val current = p.currentTrack ?: return
         trailerLimitHandledForGen = -1L
         djMixOutBypassedForGen = -1L
+        _playbackPositionSec.value = 0f
         _state.update { it.copy(player = it.player.copy(positionSec = 0f, isPlaying = true)) }
         if (audioPlayer != null) {
             val st = audioPlayer.state.value.status
@@ -4769,9 +4808,9 @@ class AppStore(
             resolvedStreamUrl
         }
         val livePosSec = if (activeAudioGen == gen) {
-            audioPlayer?.state?.value?.positionSec?.takeIf { it.isFinite() && it >= 0f } ?: p.positionSec
+            audioPlayer?.state?.value?.positionSec?.takeIf { it.isFinite() && it >= 0f } ?: _playbackPositionSec.value
         } else {
-            p.positionSec
+            _playbackPositionSec.value
         }
         val startPosMs = (livePosSec * 1000f).toLong().coerceAtLeast(0L)
         activeAudioGen = gen
@@ -5051,6 +5090,7 @@ class AppStore(
                                     existing.cover == incoming.cover &&
                                     existing.color == (incoming.color ?: existing.color)
                             }
+                        _playbackPositionSec.value = nextPosSec
                         val posUnchanged = kotlin.math.abs(p.positionSec - nextPosSec) < 0.20f
                         val modalUnchanged = cur.activeModal != ActiveModal.WaveTune
                         if (cur.isSyncRoomGuest &&
@@ -5168,6 +5208,9 @@ class AppStore(
                     lastHandledGuestTransitionEventId = 0L
                     guestTrackColorCache.clear()
                     if (wasGuest) {
+                        if (wasProjecting) {
+                            _playbackPositionSec.value = 0f
+                        }
                         _state.update { cur ->
                             cur.copy(
                                 isSyncRoomGuest = false,
@@ -5301,8 +5344,9 @@ class AppStore(
         if (syncRoomController.isActiveGuest) {
             val isAudioPlaying = audio.status == PlaybackStatus.Playing
             val isLoading = audio.status == PlaybackStatus.Loading
+            val nextPos = if (audio.positionSec >= 0f) audio.positionSec else _playbackPositionSec.value
+            _playbackPositionSec.value = nextPos
             _state.update { cur ->
-                val nextPos = if (audio.positionSec >= 0f) audio.positionSec else cur.player.positionSec
                 val curTrack = cur.player.currentTrack
                 val updatedQueue = if (curTrack != null &&
                     curTrack.durationMs <= 0L &&
@@ -5316,8 +5360,7 @@ class AppStore(
                 } else {
                     null
                 }
-                val posUnchanged = kotlin.math.abs(cur.player.positionSec - nextPos) < 0.20f
-                if (cur.player.isPlaying == isAudioPlaying && posUnchanged && updatedQueue == null) {
+                if (cur.player.isPlaying == isAudioPlaying && updatedQueue == null) {
                     cur
                 } else {
                     cur.copy(
@@ -5329,7 +5372,7 @@ class AppStore(
                     )
                 }
             }
-            maybeUpdateGuestMixVisualLeadIn(_state.value.player.positionSec, isAudioPlaying, isLoading)
+            maybeUpdateGuestMixVisualLeadIn(nextPos, isAudioPlaying, isLoading)
             return
         }
         if (activeAudioGen != playbackGeneration) return
@@ -5362,18 +5405,19 @@ class AppStore(
                 if (pending != null) {
                     pendingSeekSec = null
                     audioPlayer?.seekTo(pending)
+                    _playbackPositionSec.value = pending
                     _state.update { it.copy(player = it.player.copy(isPlaying = isAudioPlaying, positionSec = pending)) }
                     return
                 }
+                val nextPos = if (audio.positionSec >= 0f) audio.positionSec else _playbackPositionSec.value
+                _playbackPositionSec.value = nextPos
                 _state.update { cur ->
-                    val nextPos = if (audio.positionSec >= 0f) audio.positionSec else cur.player.positionSec
-                    val posUnchanged = kotlin.math.abs(cur.player.positionSec - nextPos) < 0.20f
                     val effectivePlaying = if (!isAudioPlaying && syncRoomController.isHostTransitioning) {
                         cur.player.isPlaying
                     } else {
                         isAudioPlaying
                     }
-                    if (cur.player.isPlaying == effectivePlaying && posUnchanged) {
+                    if (cur.player.isPlaying == effectivePlaying) {
                         cur
                     } else {
                         cur.copy(player = cur.player.copy(isPlaying = effectivePlaying, positionSec = nextPos))
@@ -5744,6 +5788,7 @@ class AppStore(
             selectQueueIndexInternal(nextIdx, recordFeedback = false)
         } else {
             val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
+            _playbackPositionSec.value = trailerLimitSec
             _state.update { it.copy(player = it.player.copy(positionSec = trailerLimitSec, isPlaying = false)) }
             if (audioPlayer != null) {
                 audioPlayer.pause()
@@ -5762,7 +5807,8 @@ class AppStore(
                 selectQueueIndexInternal(nextIdx, recordFeedback = false)
             } else {
                 val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
-                val endPos = if (p.durationSec > 0f) minOf(p.durationSec, trailerLimitSec) else p.positionSec
+                val endPos = if (p.durationSec > 0f) minOf(p.durationSec, trailerLimitSec) else _playbackPositionSec.value
+                _playbackPositionSec.value = endPos
                 _state.update { it.copy(player = it.player.copy(positionSec = endPos, isPlaying = false)) }
             }
             return
@@ -5795,6 +5841,7 @@ class AppStore(
         } else if (p.isWaveQueue) {
             maybeFetchMoreWaveTracks(advanceOnArrival = true)
         } else {
+            _playbackPositionSec.value = p.durationSec
             _state.update { it.copy(player = it.player.copy(positionSec = p.durationSec, isPlaying = false)) }
         }
     }
@@ -5807,7 +5854,7 @@ class AppStore(
                 val p = _state.value.player
                 if (!p.isPlaying || p.currentTrack == null) break
                 val dur = p.durationSec
-                val nextPos = p.positionSec + 0.5f
+                val nextPos = _playbackPositionSec.value + 0.5f
                 val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
                 if (p.trailerMode && nextPos >= trailerLimitSec && trailerLimitHandledForGen != playbackGeneration) {
                     trailerLimitHandledForGen = playbackGeneration
@@ -5817,7 +5864,7 @@ class AppStore(
                     handleTrackEnded()
                     if (!_state.value.player.isPlaying) break
                 } else {
-                    _state.update { it.copy(player = it.player.copy(positionSec = nextPos)) }
+                    _playbackPositionSec.value = nextPos
                 }
             }
         }
@@ -5839,10 +5886,13 @@ class AppStore(
                 }
             }
             scope.launch {
-                track.allArtists()
-                    .filter { it.id.isNotBlank() }
-                    .take(4)
-                    .forEach { artist -> fetchArtistBrief(artist.id) }
+                coroutineScope {
+                    track.allArtists()
+                        .filter { it.id.isNotBlank() }
+                        .take(4)
+                        .map { artist -> async { fetchArtistBrief(artist.id) } }
+                        .awaitAll()
+                }
             }
         }
     }
@@ -5933,14 +5983,19 @@ class AppStore(
     }
 
     private suspend fun loadLyricsForTrack(track: Track): Lyrics? {
-        val offlineMeta = OfflineMusicStore.loadIndex(_state.value.uid).firstOrNull { it.id == track.id }
+        val uid = _state.value.uid
+        val offlineMeta = withContext(ioDispatcher) {
+            OfflineMusicStore.loadIndex(uid).firstOrNull { it.id == track.id }
+        }
         offlineMeta?.lyrics?.toLyrics()?.takeIf { lyrics ->
             lyrics.synced.any { it.text.isNotBlank() } || lyrics.text.any { it.isNotBlank() }
         }?.let { return it }
         if (_state.value.offlineMode || !_state.value.networkAvailable) return null
         val lyrics = api.lyricsFor(track).getOrNull() ?: return null
         if (offlineMeta != null) {
-            OfflineMusicStore.updateTrackMetadata(offlineMeta.copy(lyrics = OfflineLyricsData.fromLyrics(lyrics)))
+            withContext(ioDispatcher) {
+                OfflineMusicStore.updateTrackMetadata(offlineMeta.copy(lyrics = OfflineLyricsData.fromLyrics(lyrics)))
+            }
         }
         return lyrics
     }
@@ -6150,10 +6205,21 @@ class AppStore(
 
     fun refreshOfflineDownloads() {
         val uid = _state.value.uid
-        applyOfflineDownloads(
-            entries = OfflineMusicStore.loadIndex(uid),
-            collections = OfflineCollectionsStore.load(uid),
-        )
+        if (isImmediatePersistenceScope) {
+            applyOfflineDownloads(
+                entries = OfflineMusicStore.loadIndex(uid),
+                collections = OfflineCollectionsStore.load(uid),
+            )
+            return
+        }
+        scope.launch {
+            val (entries, collections) = withContext(ioDispatcher) {
+                OfflineMusicStore.loadIndex(uid) to OfflineCollectionsStore.load(uid)
+            }
+            if (!released && _state.value.uid == uid) {
+                applyOfflineDownloads(entries = entries, collections = collections)
+            }
+        }
     }
 
     private fun applyOfflineDownloads(
@@ -6209,7 +6275,23 @@ class AppStore(
     ) {
         val current = _state.value
         if (current.downloadedTrackMetas.isEmpty()) return
-        val savedPlaylists = preloadedPlaylists ?: OfflineCollectionsStore.load(current.uid).playlists
+        if (preloadedPlaylists != null || isImmediatePersistenceScope) {
+            val savedPlaylists = preloadedPlaylists ?: OfflineCollectionsStore.load(current.uid).playlists
+            applyRebuiltDownloadedPlaylistsForLikes(savedPlaylists)
+            return
+        }
+        val uid = current.uid
+        scope.launch {
+            val savedPlaylists = withContext(ioDispatcher) {
+                OfflineCollectionsStore.load(uid).playlists
+            }
+            if (!released && _state.value.uid == uid) {
+                applyRebuiltDownloadedPlaylistsForLikes(savedPlaylists)
+            }
+        }
+    }
+
+    private fun applyRebuiltDownloadedPlaylistsForLikes(savedPlaylists: List<OfflinePlaylistMeta>) {
         val likesTitle = strings.likesTitle
         _state.update { st ->
             if (st.downloadedTrackMetas.isEmpty()) return@update st
@@ -6346,7 +6428,7 @@ class AppStore(
         val overallProgress = if (!isActive) {
             if (completedCount > 0) 1f else 0f
         } else if (totalCount > 0) {
-            val progressMap = _state.value.downloadProgressByTrackId
+            val progressMap = _downloadProgress.value
             val inFlightProgress = activeDownloadJobs.keys.sumOf { id ->
                 (progressMap[id] ?: 0f).coerceIn(0f, 1f).toDouble()
             }.toFloat()
@@ -6911,6 +6993,7 @@ class AppStore(
                 activeDownloadRequests.remove(tId)
             }
             if (cancelledAny) {
+                _downloadProgress.update { it - trackIds }
                 _state.update { st ->
                     st.copy(
                         downloadingTrackIds = activeDownloadJobs.keys.toSet(),
@@ -7030,6 +7113,10 @@ class AppStore(
                 activeDownloadJobs.remove(track.id)
                 activeDownloadRequests.remove(track.id)
             }
+            val activeIdsSnapshot = activeDownloadJobs.keys.toSet()
+            if (track.id !in activeIdsSnapshot) {
+                _downloadProgress.update { it - track.id }
+            }
             _state.update { st ->
                 val activeIds = activeDownloadJobs.keys.toSet()
                 val queuedIds = offlineDownloadQueue.mapTo(HashSet()) { it.track.id }
@@ -7105,6 +7192,7 @@ class AppStore(
             }
         }
         if (cancelledCount <= 0) return
+        _downloadProgress.update { it - idSet }
         _state.update { st ->
             st.copy(
                 downloadingTrackIds = activeDownloadJobs.keys.toSet(),
@@ -7149,6 +7237,7 @@ class AppStore(
         val cancelledJob = activeDownloadJobs.remove(trackId)?.also { it.cancel() } != null
         activeDownloadRequests.remove(trackId)
         if (removedFromQueue || cancelledJob || removedFromRetryable) {
+            _downloadProgress.update { it - trackId }
             _state.update { st ->
                 st.copy(
                     downloadingTrackIds = activeDownloadJobs.keys.toSet(),
@@ -7191,6 +7280,7 @@ class AppStore(
         offlineBatchHasManualDownloads = false
         lastCompletedDownloadTitle = ""
         lastCompletedDownloadArtist = ""
+        _downloadProgress.value = emptyMap()
         _state.update {
             it.copy(
                 downloadingTrackIds = emptySet(),
@@ -7232,7 +7322,7 @@ class AppStore(
             audio.buffering
         )
         if (!isPaused && !isStalledOrLoading) return
-        val currentPos = audio?.positionSec?.takeIf { it >= 0f } ?: p.positionSec
+        val currentPos = audio?.positionSec?.takeIf { it >= 0f } ?: _playbackPositionSec.value
         startTrackPlayback(
             track = cur,
             startPositionSec = currentPos,
@@ -7242,147 +7332,212 @@ class AppStore(
     }
 
     private suspend fun downloadSingleTrackInternal(request: OfflineDownloadRequest): Result<String> = withContext(ioDispatcher) {
-        runCatching {
-            val track = request.track
-            val uncensoredEnabled = _state.value.uncensoredTracks
-            if (uncensoredEnabled) {
-                runCatching { com.yawave.app.network.FckCensorService.ensureLoaded(api.client, force = true) }
-                    .onFailure { if (it is CancellationException) throw it }
-            }
-            val localReplacementPath = com.yawave.app.network.FckCensorService.localReplacementPath(
-                track.id,
-                allowWhenDisabled = uncensoredEnabled,
-            )
-            val localBytes = localReplacementPath
-                ?.let(com.yawave.app.network.LocalAudioReplacements::readLocalAudioBytes)
-                ?.takeIf { it.isNotEmpty() }
-            val (bytes, formatLabel, extSourcePath) = if (localBytes != null) {
-                _state.update { st ->
-                    if (track.id !in st.downloadingTrackIds) {
-                        st
-                    } else {
-                        st.copy(downloadProgressByTrackId = st.downloadProgressByTrackId + (track.id to 1f))
+        var stagingFile: com.yawave.app.offline.OfflineReserveStagingFile? = null
+        try {
+            runCatching {
+                val track = request.track
+                val uncensoredEnabled = _state.value.uncensoredTracks
+                if (uncensoredEnabled) {
+                    runCatching { com.yawave.app.network.FckCensorService.ensureLoaded(api.client, force = true) }
+                        .onFailure { if (it is CancellationException) throw it }
+                }
+                val localReplacementPath = com.yawave.app.network.FckCensorService.localReplacementPath(
+                    track.id,
+                    allowWhenDisabled = uncensoredEnabled,
+                )
+                val localBytes = localReplacementPath
+                    ?.let(com.yawave.app.network.LocalAudioReplacements::readLocalAudioBytes)
+                    ?.takeIf { it.isNotEmpty() }
+                val magicPrefix: ByteArray
+                val totalSizeBytes: Long
+                val formatLabel: String
+                val extSourcePath: String?
+                var inMemoryBytes: ByteArray? = localBytes
+                if (localBytes != null) {
+                    if (track.id in _state.value.downloadingTrackIds) {
+                        _downloadProgress.update { it + (track.id to 1f) }
                     }
-                }
-                Triple(localBytes, "LOCAL", localReplacementPath)
-            } else {
-                val uncensoredUrls = if (uncensoredEnabled) {
-                    com.yawave.app.network.FckCensorService.remoteReplacementUrls(track.id, allowWhenDisabled = true)
+                    magicPrefix = localBytes
+                    totalSizeBytes = localBytes.size.toLong()
+                    formatLabel = "LOCAL"
+                    extSourcePath = localReplacementPath
                 } else {
-                    emptyList()
-                }
-                val (downloadUrls, resolvedLabel) = if (uncensoredUrls.isNotEmpty()) {
-                    uncensoredUrls to "UNCENSORED"
-                } else {
-                    val stream = api.streamUrl(track.id).getOrThrow()
-                    listOf(stream.url) to stream.format
-                }
-                var lastEmittedProgress = -1f
-                var lastProgressEmitMs = 0L
-                var lastBridgeNotifyMs = 0L
-                val downloadedBytes = api.fetchBytesStreamingWithFallback(downloadUrls) { chunkBytes, totalRead, contentLength ->
-                    currentCoroutineContext().ensureActive()
-                    downloadSpeedLimiter.throttle(chunkBytes) { _state.value.downloadSpeedLimitKbps }
-                    currentCoroutineContext().ensureActive()
-                    val progress = if (contentLength > 0L) {
-                        (totalRead.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
+                    val uncensoredUrls = if (uncensoredEnabled) {
+                        com.yawave.app.network.FckCensorService.remoteReplacementUrls(track.id, allowWhenDisabled = true)
                     } else {
-                        0.1f
+                        emptyList()
                     }
-                    val nowMs = currentEpochMillis()
-                    val delta = kotlin.math.abs(progress - lastEmittedProgress)
-                    if (lastEmittedProgress < 0f || delta >= 0.02f || (progress >= 1f && lastEmittedProgress < 1f) || nowMs - lastProgressEmitMs >= 150L) {
-                        if (progress != lastEmittedProgress) {
-                            lastEmittedProgress = progress
-                            lastProgressEmitMs = nowMs
-                            _state.update { st ->
-                                if (track.id !in st.downloadingTrackIds) {
-                                    st
-                                } else {
-                                    st.copy(downloadProgressByTrackId = st.downloadProgressByTrackId + (track.id to progress))
-                                }
-                            }
-                            if (lastBridgeNotifyMs == 0L || nowMs - lastBridgeNotifyMs >= 400L) {
-                                lastBridgeNotifyMs = nowMs
-                                scope.launch {
-                                    if (!released && track.id in activeDownloadJobs) {
-                                        notifyOfflineDownloadBridge(isActive = true)
+                    val (downloadUrls, resolvedLabel) = if (uncensoredUrls.isNotEmpty()) {
+                        uncensoredUrls to "UNCENSORED"
+                    } else {
+                        val stream = api.streamUrl(track.id).getOrThrow()
+                        listOf(stream.url) to stream.format
+                    }
+                    var lastEmittedProgress = -1f
+                    var lastProgressEmitMs = 0L
+                    var lastBridgeNotifyMs = 0L
+                    val prefixBuf = ByteArray(64)
+                    var prefixLen = 0
+                    val testChunks = if (isTestScope) ArrayList<ByteArray>() else null
+                    if (!isTestScope) {
+                        stagingFile = createOfflineReserveStagingFile()
+                    }
+                    val downloadedSize = api.fetchStreamToSinkWithFallback(
+                        urls = downloadUrls,
+                        onReset = {
+                            if (testChunks != null) {
+                                testChunks.clear()
+                            } else {
+                                withContext(NonCancellable) {
+                                    val previous = stagingFile
+                                    val next = createOfflineReserveStagingFile()
+                                    stagingFile = next
+                                    if (previous != null) {
+                                        runCatching { previous.close() }
+                                        runCatching { previous.delete() }
                                     }
                                 }
                             }
-                        }
-                    }
-                }.getOrThrow()
-                if (downloadedBytes.isEmpty()) error(strings.offlineDownloadFailed)
-                Triple(downloadedBytes, resolvedLabel, downloadUrls.firstOrNull())
-            }
-            val detected = com.yawave.app.audio.detectAudioFormatFromMagic(bytes)
-            val urlPathExt = extSourcePath
-                ?.substringBefore('?')
-                ?.substringBefore('#')
-                ?.replace('\\', '/')
-                ?.substringAfterLast('/')
-                ?.substringAfterLast('.', missingDelimiterValue = "")
-                ?.lowercase()
-                ?.takeIf { it in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus") }
-            val ext = detected?.extension ?: urlPathExt ?: when {
-                formatLabel.contains("flac", ignoreCase = true) -> "flac"
-                formatLabel.contains("aac", ignoreCase = true) || formatLabel.contains(
-                    "m4a",
-                    ignoreCase = true
-                ) -> "m4a"
-
-                else -> "mp3"
-            }
-            val fileName = "${OfflineIndexCodec.sanitizeTrackId(track.id)}.$ext"
-            val (lyrics, coverBytes, artistBytes) = coroutineScope {
-                val lyricsDeferred = async {
-                    val player = _state.value.player
-                    val loaded = player.lyrics?.takeIf { lyrics ->
-                        lyrics.synced.any { it.text.isNotBlank() } || lyrics.text.any { it.isNotBlank() }
-                    }
-                    if (player.currentTrack?.id == track.id && loaded != null) loaded else loadLyricsForTrack(track)
-                }
-                val coverUrl = track.cover?.takeIf { it.isNotBlank() }?.let { pic(it, 400) }
-                val coverDeferred = async { coverUrl?.let { api.fetchBytes(it).getOrNull() } }
-                val artistArtwork = track.artistList
-                    .asSequence()
-                    .filter { it.id.isNotBlank() }
-                    .take(4)
-                    .map { artist ->
-                        async {
-                            val bytes: ByteArray? = if (OfflineMusicStore.localArtistCoverUri(artist.id) != null) {
-                                null
-                            } else {
-                                val coverUri = artist.cover?.takeIf { it.isNotBlank() }
-                                    ?: cachedArtistBrief(artist.id)?.cover?.takeIf { it.isNotBlank() }
-                                    ?: fetchArtistBrief(artist.id)?.cover?.takeIf { it.isNotBlank() }
-                                coverUri?.let { api.fetchBytes(pic(it, 200)).getOrNull() }
+                            prefixLen = 0
+                        },
+                        onWrite = { chunk, length ->
+                            if (prefixLen < prefixBuf.size) {
+                                val toCopy = minOf(length, prefixBuf.size - prefixLen)
+                                chunk.copyInto(prefixBuf, destinationOffset = prefixLen, startIndex = 0, endIndex = toCopy)
+                                prefixLen += toCopy
                             }
-                            artist.id to bytes
+                            if (testChunks != null) {
+                                testChunks.add(chunk.copyOf(length))
+                            } else {
+                                requireNotNull(stagingFile).append(chunk, length)
+                            }
+                        },
+                        onChunkRead = { chunkBytes, totalRead, contentLength ->
+                            currentCoroutineContext().ensureActive()
+                            downloadSpeedLimiter.throttle(chunkBytes) { _state.value.downloadSpeedLimitKbps }
+                            currentCoroutineContext().ensureActive()
+                            val progress = if (contentLength > 0L) {
+                                (totalRead.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
+                            } else {
+                                0.1f
+                            }
+                            val nowMs = currentEpochMillis()
+                            val delta = kotlin.math.abs(progress - lastEmittedProgress)
+                            if (lastEmittedProgress < 0f || delta >= 0.02f || (progress >= 1f && lastEmittedProgress < 1f) || nowMs - lastProgressEmitMs >= 150L) {
+                                if (progress != lastEmittedProgress) {
+                                    lastEmittedProgress = progress
+                                    lastProgressEmitMs = nowMs
+                                    if (track.id in _state.value.downloadingTrackIds) {
+                                        _downloadProgress.update { it + (track.id to progress) }
+                                    }
+                                    if (lastBridgeNotifyMs == 0L || nowMs - lastBridgeNotifyMs >= 400L) {
+                                        lastBridgeNotifyMs = nowMs
+                                        scope.launch {
+                                            if (!released && track.id in activeDownloadJobs) {
+                                                notifyOfflineDownloadBridge(isActive = true)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    ).getOrThrow()
+                    if (downloadedSize <= 0L) error(strings.offlineDownloadFailed)
+                    if (testChunks != null) {
+                        val combined = ByteArray(downloadedSize.toInt())
+                        var pos = 0
+                        for (c in testChunks) {
+                            c.copyInto(combined, destinationOffset = pos)
+                            pos += c.size
                         }
+                        inMemoryBytes = combined
+                    } else {
+                        requireNotNull(stagingFile).close()
                     }
-                    .toList()
-                Triple(lyricsDeferred.await(), coverDeferred.await(), artistArtwork.map { it.await() })
+                    magicPrefix = if (prefixLen == prefixBuf.size) prefixBuf else prefixBuf.copyOf(prefixLen)
+                    totalSizeBytes = downloadedSize
+                    formatLabel = resolvedLabel
+                    extSourcePath = downloadUrls.firstOrNull()
+                }
+                val detected = com.yawave.app.audio.detectAudioFormatFromMagic(magicPrefix)
+                val urlPathExt = extSourcePath
+                    ?.substringBefore('?')
+                    ?.substringBefore('#')
+                    ?.replace('\\', '/')
+                    ?.substringAfterLast('/')
+                    ?.substringAfterLast('.', missingDelimiterValue = "")
+                    ?.lowercase()
+                    ?.takeIf { it in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus") }
+                val ext = detected?.extension ?: urlPathExt ?: when {
+                    formatLabel.contains("flac", ignoreCase = true) -> "flac"
+                    formatLabel.contains("aac", ignoreCase = true) || formatLabel.contains(
+                        "m4a",
+                        ignoreCase = true
+                    ) -> "m4a"
+
+                    else -> "mp3"
+                }
+                val fileName = "${OfflineIndexCodec.sanitizeTrackId(track.id)}.$ext"
+                val (lyrics, coverBytes, artistBytes) = coroutineScope {
+                    val lyricsDeferred = async {
+                        val player = _state.value.player
+                        val loaded = player.lyrics?.takeIf { lyrics ->
+                            lyrics.synced.any { it.text.isNotBlank() } || lyrics.text.any { it.isNotBlank() }
+                        }
+                        if (player.currentTrack?.id == track.id && loaded != null) loaded else loadLyricsForTrack(track)
+                    }
+                    val coverUrl = track.cover?.takeIf { it.isNotBlank() }?.let { pic(it, 400) }
+                    val coverDeferred = async { coverUrl?.let { api.fetchBytes(it).getOrNull() } }
+                    val artistArtwork = track.artistList
+                        .asSequence()
+                        .filter { it.id.isNotBlank() }
+                        .take(4)
+                        .map { artist ->
+                            async {
+                                val bytes: ByteArray? = if (OfflineMusicStore.localArtistCoverUri(artist.id) != null) {
+                                    null
+                                } else {
+                                    val coverUri = artist.cover?.takeIf { it.isNotBlank() }
+                                        ?: cachedArtistBrief(artist.id)?.cover?.takeIf { it.isNotBlank() }
+                                        ?: fetchArtistBrief(artist.id)?.cover?.takeIf { it.isNotBlank() }
+                                    coverUri?.let { api.fetchBytes(pic(it, 200)).getOrNull() }
+                                }
+                                artist.id to bytes
+                            }
+                        }
+                        .toList()
+                    Triple(lyricsDeferred.await(), coverDeferred.await(), artistArtwork.map { it.await() })
+                }
+                val meta = OfflineTrackMeta.fromTrack(
+                    track = track,
+                    fileName = fileName,
+                    formatLabel = formatLabel.ifBlank { "OFFLINE" },
+                    sizeBytes = totalSizeBytes,
+                    savedAtMs = currentEpochMillis(),
+                    isAutoDownloaded = request.automatic,
+                    lyrics = lyrics,
+                ).withOwners(setOf(request.owner)).copy(accountUid = _state.value.uid)
+                currentCoroutineContext().ensureActive()
+                val localPath = if (inMemoryBytes != null) {
+                    OfflineMusicStore.saveTrack(meta, inMemoryBytes).getOrThrow()
+                } else {
+                    OfflineMusicStore.importTrack(meta, requireNotNull(stagingFile).path).getOrThrow()
+                }
+                coverBytes?.let { OfflineMusicStore.saveArtwork(OfflineArtwork.trackKey(track.id), it) }
+                artistBytes.forEach { (artistId, artwork) ->
+                    artwork?.let { OfflineMusicStore.saveArtwork(OfflineArtwork.artistKey(artistId), it) }
+                }
+                localPath
+            }.onFailure {
+                if (it is CancellationException) throw it
             }
-            val meta = OfflineTrackMeta.fromTrack(
-                track = track,
-                fileName = fileName,
-                formatLabel = formatLabel.ifBlank { "OFFLINE" },
-                sizeBytes = bytes.size.toLong(),
-                savedAtMs = currentEpochMillis(),
-                isAutoDownloaded = request.automatic,
-                lyrics = lyrics,
-            ).withOwners(setOf(request.owner)).copy(accountUid = _state.value.uid)
-            currentCoroutineContext().ensureActive()
-            val localPath = OfflineMusicStore.saveTrack(meta, bytes).getOrThrow()
-            coverBytes?.let { OfflineMusicStore.saveArtwork(OfflineArtwork.trackKey(track.id), it) }
-            artistBytes.forEach { (artistId, artwork) ->
-                artwork?.let { OfflineMusicStore.saveArtwork(OfflineArtwork.artistKey(artistId), it) }
+        } finally {
+            stagingFile?.let { file ->
+                withContext(NonCancellable) {
+                    runCatching { file.close() }
+                    runCatching { file.delete() }
+                }
             }
-            localPath
-        }.onFailure {
-            if (it is CancellationException) throw it
         }
     }
 }

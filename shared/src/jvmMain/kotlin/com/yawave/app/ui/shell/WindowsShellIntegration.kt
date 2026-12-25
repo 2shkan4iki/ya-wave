@@ -262,12 +262,15 @@ internal fun formatTaskbarTooltip(metadata: PlatformMediaMetadata?): String {
     return if (trackPart.isBlank()) "YaWave" else "YaWave — $trackPart"
 }
 
-internal fun computeTaskbarDownloadProgress(state: AppUiState): TaskbarDownloadProgress? {
+internal fun computeTaskbarDownloadProgress(
+    state: AppUiState,
+    progressByTrackId: Map<String, Float> = state.downloadProgressByTrackId,
+): TaskbarDownloadProgress? {
     val activeAndQueued = state.downloadingTrackIds + state.queuedDownloadTrackIds
     if (activeAndQueued.isEmpty()) return null
     val total = activeAndQueued.size.toLong() * 1000L
     val completed = activeAndQueued.sumOf { id ->
-        val p = (state.downloadProgressByTrackId[id] ?: 0f).coerceIn(0f, 1f)
+        val p = (progressByTrackId[id] ?: 0f).coerceIn(0f, 1f)
         (p * 1000f).toLong()
     }.coerceIn(0L, total)
     return TaskbarDownloadProgress(

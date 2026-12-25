@@ -86,7 +86,7 @@ class AppStoreAndLandingTest {
         // Ticker should advance positionSec
         advanceTimeBy(1_500L)
         runCurrent()
-        assertTrue(store.state.value.player.positionSec >= 1.0f, "Expected ticker to advance positionSec")
+        assertTrue(store.playbackPositionSec.value >= 1.0f, "Expected ticker to advance positionSec")
         api.close()
     }
 

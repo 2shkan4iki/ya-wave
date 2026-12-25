@@ -177,7 +177,7 @@ class PlayerControlsTest {
             assertEquals(1, fake.loadedUrls.size)
             fake.emitPosition(20f)
             runCurrent()
-            assertEquals(20f, store.state.value.player.positionSec)
+            assertEquals(20f, store.playbackPositionSec.value)
             val stops = fake.stopCalls
 
             store.stopPlayback()
@@ -742,7 +742,7 @@ class PlayerControlsTest {
         // Advance position and click the same playing track -> pauses without reloading stream
         fake.emitPosition(37f)
         runCurrent()
-        waitForCondition { store.state.value.player.positionSec == 37f }
+        waitForCondition { store.playbackPositionSec.value == 37f }
         store.playOrToggleQueueTrack(tracks, 0, "Плейлист")
         assertFalse(store.state.value.player.isPlaying)
         assertEquals(1, fake.pauseCalls)

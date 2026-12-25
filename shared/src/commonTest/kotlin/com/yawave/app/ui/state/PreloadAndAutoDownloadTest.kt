@@ -278,7 +278,7 @@ class PreloadAndAutoDownloadTest {
 
             fake.emitPosition(42.5f)
             runCurrent()
-            assertEquals(42.5f, store.state.value.player.positionSec)
+            assertEquals(42.5f, store.playbackPositionSec.value)
 
             // Finish download while smoothly playing; must NOT reload/interrupt active playback (zero hiccup).
             downloadGate.complete(Unit)
@@ -290,7 +290,7 @@ class PreloadAndAutoDownloadTest {
                 assertEquals(setOf(OfflineTrackOwner.AutoLikes), meta.owners)
                 assertEquals(1, fake.loadedUrls.size)
                 assertTrue(store.state.value.player.isPlaying)
-                assertEquals(42.5f, store.state.value.player.positionSec)
+                assertEquals(42.5f, store.playbackPositionSec.value)
 
                 // Replaying/selecting the track afterwards uses the local OFFLINE file directly.
                 store.playQueue(listOf(likedTrack), 0)

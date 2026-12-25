@@ -698,7 +698,7 @@ class OfflineRoomStoreIntegrationTest {
             // Simulate ongoing playback at 25s before creating the room
             hostPlayer.emitPosition(25f)
             runCurrent()
-            assertEquals(25f, store.state.value.player.positionSec)
+            assertEquals(25f, store.playbackPositionSec.value)
             val loadCallsBeforeRoom = hostPlayer.loadCalls
             val stopCallsBeforeRoom = hostPlayer.stopCalls
 
@@ -721,7 +721,7 @@ class OfflineRoomStoreIntegrationTest {
             // Position ticks from the host's playing Wave track must continue updating AppStore
             hostPlayer.emitPosition(30f)
             runCurrent()
-            assertEquals(30f, store.state.value.player.positionSec)
+            assertEquals(30f, store.playbackPositionSec.value)
 
             // Fetching more Wave tracks syncs updated queue to room
             store.maybeFetchMoreWaveTracks()

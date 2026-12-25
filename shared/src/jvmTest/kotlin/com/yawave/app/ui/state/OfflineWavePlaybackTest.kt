@@ -476,7 +476,7 @@ class OfflineWavePlaybackTest {
             assertEquals(before.queue.take(before.index + 1).map { it.id } + online.map { it.id }, after.queue.map { it.id })
             assertEquals(before.currentTrack, after.currentTrack)
             assertEquals(before.index, after.index)
-            assertEquals(37f, after.positionSec)
+            assertEquals(37f, store.playbackPositionSec.value)
             assertTrue(after.isPlaying)
             assertEquals(loadCount, player.urls.size)
         } finally {
@@ -527,7 +527,7 @@ class OfflineWavePlaybackTest {
             assertEquals(WavePlaybackMode.Offline, store.state.value.wave.playbackMode)
             assertEquals(before.queue, after.queue)
             assertEquals(before.index, after.index)
-            assertEquals(21f, after.positionSec)
+            assertEquals(21f, store.playbackPositionSec.value)
             assertTrue(after.isPlaying)
             assertEquals(loadCount, player.urls.size)
         } finally {

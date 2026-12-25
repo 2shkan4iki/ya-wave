@@ -28,6 +28,7 @@ import com.yawave.app.network.localAlbumCoverUri
 import com.yawave.app.network.localArtistCoverUri
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.ArtistFull
+import com.yawave.app.network.model.BlockDef
 import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.LandingTab
 import com.yawave.app.network.model.Playlist
@@ -49,6 +50,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 internal fun <K, V> Map<K, V>.putBounded(key: K, value: V, maxEntries: Int = 3): Map<K, V> {
     val next = LinkedHashMap<K, V>(size + 1)
@@ -74,6 +77,8 @@ internal class PagesController(
     private var artistJob: Job? = null
     private var artistFamiliarJob: Job? = null
     private var pendingNonMusicTabQuery: String? = null
+    private val landingBlockSemaphore = Semaphore(4)
+    private val inFlightLandingBlocks = mutableSetOf<Pair<String, String>>()
 
     fun loadSearchLanding() {
         if (store._state.value.offlineMode) {
@@ -1370,22 +1375,8 @@ internal class PagesController(
                         ),
                     )
                 }
-                val allDefs = skeleton.head + skeleton.tabs.flatMap { tab -> tab.blocks }
-                for (def in allDefs) {
-                    if (def.id in initialBlocks) continue
-                    launch {
-                        val loaded = when {
-                            !def.uri.isNullOrBlank() -> store.api.landingBlock(def.kind, def.uri).getOrNull()
-                            else -> store.api.landingBlockEntities(def.kind, def.id).getOrNull()
-                        }
-                        if (loaded != null) {
-                            store._state.update { st ->
-                                val cur = st.landings[skeletonId] ?: return@update st
-                                st.copy(landings = st.landings.putBounded(skeletonId, cur.copy(blocks = cur.blocks + (def.id to loaded)), maxEntries = 3))
-                            }
-                        }
-                    }
-                }
+                val selectedTabBlocks = skeleton.tabs.getOrNull(initialSelectedTab)?.blocks.orEmpty()
+                loadLandingBlocks(skeletonId, skeleton.head + selectedTabBlocks)
             }.onFailure { err ->
                 if (skeletonId == "non_music") {
                     pendingNonMusicTabQuery = null
@@ -1407,6 +1398,39 @@ internal class PagesController(
         }
     }
 
+    private fun loadLandingBlocks(skeletonId: String, defs: List<BlockDef>) {
+        val currentBlocks = store._state.value.landings[skeletonId]?.blocks.orEmpty()
+        for (def in defs) {
+            if (def.id in currentBlocks) continue
+            val key = skeletonId to def.id
+            if (!inFlightLandingBlocks.add(key)) continue
+            store.scope.launch {
+                try {
+                    val loaded = landingBlockSemaphore.withPermit {
+                        when {
+                            !def.uri.isNullOrBlank() -> store.api.landingBlock(def.kind, def.uri).getOrNull()
+                            else -> store.api.landingBlockEntities(def.kind, def.id).getOrNull()
+                        }
+                    }
+                    if (loaded != null) {
+                        store._state.update { st ->
+                            val cur = st.landings[skeletonId] ?: return@update st
+                            st.copy(
+                                landings = st.landings.putBounded(
+                                    skeletonId,
+                                    cur.copy(blocks = cur.blocks + (def.id to loaded)),
+                                    maxEntries = 3,
+                                ),
+                            )
+                        }
+                    }
+                } finally {
+                    inFlightLandingBlocks.remove(key)
+                }
+            }
+        }
+    }
+
     fun selectLandingTab(skeletonId: String, tabIndex: Int) {
         if (skeletonId == "non_music") {
             pendingNonMusicTabQuery = null
@@ -1414,6 +1438,12 @@ internal class PagesController(
         store._state.update { st ->
             val cur = st.landings[skeletonId] ?: return@update st
             st.copy(landings = st.landings.putBounded(skeletonId, cur.copy(selectedTab = tabIndex), maxEntries = 3))
+        }
+        val landing = store._state.value.landings[skeletonId] ?: return
+        val skeleton = landing.skeleton ?: return
+        val tabBlocks = skeleton.tabs.getOrNull(tabIndex)?.blocks.orEmpty()
+        if (tabBlocks.isNotEmpty()) {
+            loadLandingBlocks(skeletonId, tabBlocks)
         }
     }
 
