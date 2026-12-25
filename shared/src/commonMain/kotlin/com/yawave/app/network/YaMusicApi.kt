@@ -51,6 +51,7 @@ import io.ktor.http.parameters
 import io.ktor.utils.io.readAvailable
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.ContinuationInterceptor
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -117,8 +118,16 @@ class YaMusicApi(
         const val API_BASE = "https://api.music.yandex.net"
         const val BYPASS_451_PROXY_URL = "https://censor.kajitsy.xyz/ym-api"
         const val OAUTH_BASE = "https://oauth.yandex.ru"
-        const val DESKTOP_VERSION = "5.126.1"
+        const val DESKTOP_VERSION = "5.128.0"
+        val CLIENTS: List<String> = listOf(
+            "YandexMusicDesktopAppWindows/$DESKTOP_VERSION",
+            "YandexMusicAndroid/24026572",
+            "YandexMusicAndroid/24026631",
+        )
         const val CLIENT = "YandexMusicDesktopAppWindows/$DESKTOP_VERSION"
+
+        fun pickRandomClient(random: Random = Random.Default): String =
+            CLIENTS[random.nextInt(CLIENTS.size)]
         const val UPLOAD_LIMIT: Long = 400L shl 20
         const val STREAM_TIMEOUT_MS: Long = 30_000L
         internal const val DOWNLOAD_CONNECT_TIMEOUT_MS: Long = 10_000L
@@ -221,6 +230,9 @@ class YaMusicApi(
     @Volatile
     private var _lang: String = "ru"
 
+    @Volatile
+    private var _clientHeader: String = CLIENT
+
     var offlineMode: Boolean
         get() = HttpClientFactory.offlineMode
         set(value) {
@@ -268,7 +280,14 @@ class YaMusicApi(
 
     fun clearToken() {
         _token = ""
+        _clientHeader = CLIENT
         protectionGuard.resetForAccountChange()
+    }
+
+    val clientHeader: String get() = _clientHeader
+
+    fun setClientHeader(value: String?) {
+        _clientHeader = value?.trim()?.takeIf { it.isNotEmpty() } ?: CLIENT
     }
 
     fun setApiProxy(raw: String?) {
@@ -407,7 +426,7 @@ class YaMusicApi(
         tokenOverride: String? = null,
         allowBuiltInProxyToken: Boolean = false,
     ) {
-        applyBaseHeaders(targetUrl, CLIENT, tokenOverride, allowBuiltInProxyToken)
+        applyBaseHeaders(targetUrl, _clientHeader, tokenOverride, allowBuiltInProxyToken)
         header("X-Yandex-Music-Without-Invocation-Info", "1")
         header("X-Yandex-Music-Device", deviceHeader())
     }
@@ -418,7 +437,7 @@ class YaMusicApi(
     internal suspend fun executeResponse(
         httpMethod: HttpMethod,
         pathOrUrl: String,
-        clientHeader: String = CLIENT,
+        clientHeader: String = _clientHeader,
         desktop: Boolean = false,
         androidRaw: Boolean = false,
         tokenOverride: String? = null,
@@ -432,7 +451,7 @@ class YaMusicApi(
                 when {
                     desktop -> applyDesktopHeaders(url, tokenOverride, allowBuiltInProxyToken)
                     androidRaw -> {
-                        applyBaseHeaders(url, CLIENT, tokenOverride, allowBuiltInProxyToken)
+                        applyBaseHeaders(url, _clientHeader, tokenOverride, allowBuiltInProxyToken)
                         header("X-Yandex-Music-Device", mobileDeviceHeader())
                     }
                     else -> applyBaseHeaders(url, clientHeader, tokenOverride, allowBuiltInProxyToken)
@@ -609,7 +628,7 @@ class YaMusicApi(
     internal suspend fun executeText(
         httpMethod: HttpMethod,
         pathOrUrl: String,
-        clientHeader: String = CLIENT,
+        clientHeader: String = _clientHeader,
         desktop: Boolean = false,
         androidRaw: Boolean = false,
         tokenOverride: String? = null,
@@ -645,9 +664,10 @@ class YaMusicApi(
         form: List<Pair<String, String>>? = null,
         jsonBody: JsonElement? = null,
         extraHeaders: List<Pair<String, String>> = emptyList(),
+        clientHeader: String = _clientHeader,
         requestClass: RequestClass = RequestClass.Catalog,
     ): JsonElement {
-        val res = executeResponse(method, pathOrUrl, requestClass = requestClass) {
+        val res = executeResponse(method, pathOrUrl, clientHeader = clientHeader, requestClass = requestClass) {
             for ((k, v) in query) parameter(k, v)
             for ((k, v) in extraHeaders) header(k, v)
             if (form != null) {
@@ -678,8 +698,9 @@ class YaMusicApi(
     internal suspend fun get(
         path: String,
         query: List<Pair<String, String>> = emptyList(),
+        clientHeader: String = _clientHeader,
         requestClass: RequestClass = RequestClass.Catalog,
-    ): JsonElement = send(HttpMethod.Get, path, query = query, requestClass = requestClass)
+    ): JsonElement = send(HttpMethod.Get, path, query = query, clientHeader = clientHeader, requestClass = requestClass)
 
     /** Fetch landing blocks using platform-appropriate client headers. */
     suspend fun getRaw(path: String, requestClass: RequestClass = RequestClass.Catalog): JsonElement =
@@ -1037,10 +1058,11 @@ class YaMusicApi(
 
     /** Resolve codec and URL from `/get-file-info` without retrying ad substitutions. */
     internal suspend fun fileInfo(trackId: String, quality: String, codecs: String): Pair<String, String> {
+        val effectiveClient = clientHeader
         val transports = "raw"
         val ts = currentEpochSeconds().toString()
         val payload = "$ts$trackId$quality$codecs$transports".replace(",", "")
-        val fullSign = ApiCrypto.sign(payload)
+        val fullSign = ApiCrypto.signForClient(payload, effectiveClient)
         val sg = if (fullSign.isNotEmpty()) fullSign.dropLast(1) else fullSign
         val v = get(
             "/get-file-info",
@@ -1052,6 +1074,7 @@ class YaMusicApi(
                 "transports" to transports,
                 "sign" to sg,
             ),
+            clientHeader = effectiveClient,
             requestClass = RequestClass.StreamResolve,
         )
         val di = v.asObj()?.get("downloadInfo") ?: error("нет downloadInfo")

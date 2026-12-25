@@ -68,11 +68,13 @@ private class AndroidTokenStorage : TokenStorage {
         val accountStatus = (values[KEY_ACCOUNT_STATUS] as? String)?.let { raw ->
             runCatching { json.decodeFromString<AccountStatusResult>(raw) }.getOrNull()
         }
+        val clientHeader = (values[KEY_CLIENT_HEADER] as? String)?.takeIf { it.isNotBlank() }
         val session = AuthSession(
             accessToken = accessToken,
             refreshToken = refreshToken,
             expiresAtEpochSec = expiresAt,
             accountStatus = accountStatus,
+            clientHeader = clientHeader,
         )
         if (needsMigration) {
             saveSession(session)
@@ -100,6 +102,11 @@ private class AndroidTokenStorage : TokenStorage {
             } else {
                 editor.remove(KEY_ACCOUNT_STATUS)
             }
+            if (!session.clientHeader.isNullOrBlank()) {
+                editor.putString(KEY_CLIENT_HEADER, session.clientHeader)
+            } else {
+                editor.remove(KEY_CLIENT_HEADER)
+            }
             editor.apply()
         }
     }
@@ -111,6 +118,7 @@ private class AndroidTokenStorage : TokenStorage {
                 ?.remove(KEY_REFRESH_TOKEN)
                 ?.remove(KEY_EXPIRES_AT)
                 ?.remove(KEY_ACCOUNT_STATUS)
+                ?.remove(KEY_CLIENT_HEADER)
                 ?.apply()
         }
     }
@@ -162,6 +170,7 @@ private class AndroidTokenStorage : TokenStorage {
         const val KEY_REFRESH_TOKEN = "refresh_token"
         const val KEY_EXPIRES_AT = "expires_at"
         const val KEY_ACCOUNT_STATUS = "account_status"
+        const val KEY_CLIENT_HEADER = "client_header"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "yawave_oauth_token_key_v1"
         const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"

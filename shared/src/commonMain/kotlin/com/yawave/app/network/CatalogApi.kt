@@ -768,10 +768,15 @@ suspend fun YaMusicApi.lyricsFor(track: Track): Result<Lyrics> = runCatching {
 }
 
 suspend fun YaMusicApi.lyrics(trackId: String): Result<Lyrics> = runCatching {
+    val effectiveClient = clientHeader
     val ts = currentEpochSeconds().toString()
-    val sg = ApiCrypto.sign("$trackId$ts")
+    val sg = ApiCrypto.signForClient("$trackId$ts", effectiveClient)
     val vResult = runCatching {
-        get("/tracks/$trackId/lyrics", listOf("format" to "LRC", "timeStamp" to ts, "sign" to sg))
+        get(
+            "/tracks/$trackId/lyrics",
+            listOf("format" to "LRC", "timeStamp" to ts, "sign" to sg),
+            clientHeader = effectiveClient,
+        )
     }
     val v = vResult.getOrElse { err ->
         if (err.message?.startsWith("HTTP 404") == true) return@runCatching Lyrics()

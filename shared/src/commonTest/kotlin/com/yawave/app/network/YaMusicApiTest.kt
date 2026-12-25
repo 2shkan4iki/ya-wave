@@ -29,6 +29,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import kotlin.random.Random
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -699,6 +700,105 @@ class YaMusicApiTest {
         } finally {
             desktopApi.close()
             androidApi.close()
+        }
+    }
+
+    @Test
+    fun clientSelectionOverridesHeaderAcrossAllRequestModes() = runTest {
+        assertTrue(YaMusicApi.CLIENTS.size >= 2)
+        assertEquals(YaMusicApi.CLIENTS.size, YaMusicApi.CLIENTS.distinct().size)
+        assertTrue(YaMusicApi.CLIENTS.all { it.isNotBlank() })
+        assertTrue(YaMusicApi.CLIENT in YaMusicApi.CLIENTS)
+        val picked = YaMusicApi.pickRandomClient(Random(42))
+        assertTrue(picked in YaMusicApi.CLIENTS)
+
+        val chosen = YaMusicApi.CLIENTS.last()
+        val seenClients = mutableListOf<String?>()
+        val desktopApi = mockApi(isAndroid = false) { req ->
+            seenClients.add(req.headers["X-Yandex-Music-Client"])
+            respondJson("""{"result":{}}""")
+        }
+        val androidApi = mockApi(isAndroid = true) { req ->
+            seenClients.add(req.headers["X-Yandex-Music-Client"])
+            respondJson("""{"result":{}}""")
+        }
+        try {
+            desktopApi.setClientHeader(chosen)
+            androidApi.setClientHeader(chosen)
+            desktopApi.get("/account/status")
+            desktopApi.getRaw("/landing/skeleton/main")
+            desktopApi.postRaw("/collection/v1/waves/like", buildJsonObject { put("ok", true) })
+            androidApi.get("/account/status")
+            androidApi.getRaw("/landing/skeleton/main")
+            androidApi.postRaw("/collection/v1/waves/like", buildJsonObject { put("ok", true) })
+            assertEquals(6, seenClients.size)
+            assertTrue(seenClients.all { it == chosen })
+
+            desktopApi.clearToken()
+            assertEquals(YaMusicApi.CLIENT, desktopApi.clientHeader)
+        } finally {
+            desktopApi.close()
+            androidApi.close()
+        }
+    }
+
+    @Test
+    fun signedEndpointsMatchClientHeaderSigningKey() = runTest {
+        assertEquals(
+            ApiCrypto.DESKTOP_WINDOWS_SIGN_KEY,
+            ApiCrypto.signKeyForClient("YandexMusicDesktopAppWindows/5.128.0"),
+        )
+        assertEquals(
+            ApiCrypto.DESKTOP_LINUX_SIGN_KEY,
+            ApiCrypto.signKeyForClient("YandexMusicDesktopAppLinux/5.128.0"),
+        )
+        assertEquals(
+            ApiCrypto.DESKTOP_DARWIN_SIGN_KEY,
+            ApiCrypto.signKeyForClient("YandexMusicDesktopAppDarwin/5.128.0"),
+        )
+        assertEquals(ApiCrypto.SIGN_KEY, ApiCrypto.signKeyForClient("YandexMusicAndroid/24026572"))
+        assertEquals(ApiCrypto.SIGN_KEY, ApiCrypto.signKeyForClient("YandexMusicAndroid/24026631"))
+        assertEquals(ApiCrypto.SIGN_KEY, ApiCrypto.signKeyForClient("CustomClient/1.0"))
+
+        for (client in YaMusicApi.CLIENTS) {
+            val expectedKey = ApiCrypto.signKeyForClient(client)
+            val api = mockApi { req ->
+                when (req.url.encodedPath) {
+                    "/get-file-info" -> {
+                        assertEquals(client, req.headers["X-Yandex-Music-Client"])
+                        val ts = assertNotNull(req.url.parameters["ts"])
+                        val trackId = assertNotNull(req.url.parameters["trackId"])
+                        val quality = assertNotNull(req.url.parameters["quality"])
+                        val codecs = assertNotNull(req.url.parameters["codecs"])
+                        val transports = assertNotNull(req.url.parameters["transports"])
+                        val expectedSign = ApiCrypto.sign("$ts$trackId$quality$codecs$transports".replace(",", ""), expectedKey).dropLast(1)
+                        assertEquals(expectedSign, req.url.parameters["sign"])
+                        respondJson(
+                            """{"result":{"downloadInfo":{"trackId":"$trackId","codec":"flac-mp4","url":"https://cdn.yandex.net/track.flac"}}}""",
+                        )
+                    }
+                    "/tracks/100/lyrics" -> {
+                        assertEquals(client, req.headers["X-Yandex-Music-Client"])
+                        val ts = assertNotNull(req.url.parameters["timeStamp"])
+                        val expectedSign = ApiCrypto.sign("100$ts", expectedKey)
+                        assertEquals(expectedSign, req.url.parameters["sign"])
+                        respondJson("""{"result":{"downloadUrl":"https://cdn.yandex.net/lyrics.lrc"}}""")
+                    }
+                    else -> if (req.url.toString() == "https://cdn.yandex.net/lyrics.lrc") {
+                        respond("[00:01.00]Hello", HttpStatusCode.OK)
+                    } else {
+                        error("Unexpected request: ${req.url}")
+                    }
+                }
+            }
+            try {
+                api.setClientHeader(client)
+                api.setHasPlus(true)
+                assertEquals("FLAC", api.streamUrl("100", quality = 0).getOrThrow().format)
+                assertEquals("Hello", api.lyrics("100").getOrThrow().synced.first().text)
+            } finally {
+                api.close()
+            }
         }
     }
 }

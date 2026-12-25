@@ -12,6 +12,7 @@ data class AuthSession(
     val accountStatus: com.yawave.app.network.model.AccountStatusResult? = null,
     val sessionSchemaVersion: Int = 0,
     val statusVerifiedAtEpochSec: Long? = null,
+    val clientHeader: String? = null,
 ) {
     val hasVerifiedTruthfulPlus: Boolean
         get() = sessionSchemaVersion >= CURRENT_SESSION_SCHEMA_VERSION &&

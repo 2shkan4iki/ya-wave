@@ -1,5 +1,6 @@
 package com.yawave.app.auth
 
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.YaMusicApi
@@ -395,5 +396,76 @@ class AuthControllerLifecycleTest {
                 verificationUriComplete = "https://ya.ru/device?custom=1",
             ).urlWithCode,
         )
+    }
+
+    @Test
+    fun deviceLoginPicksAndPersistsClientHeaderAcrossRestoreAndRefresh() = runTest {
+        val seenStatusClients = mutableListOf<String?>()
+        var refreshCalls = 0
+        var failOldWith401 = false
+        val storage = Storage()
+        val engine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { request ->
+                when (request.url.encodedPath) {
+                    "/device/code" -> respond(deviceCode, headers = jsonHeaders)
+                    "/token" -> {
+                        val tokenName = if (refreshCalls++ == 0) "token-1" else "token-2"
+                        respond("""{"access_token":"$tokenName","refresh_token":"refresh-$refreshCalls"}""", headers = jsonHeaders)
+                    }
+                    "/account/status" -> {
+                        seenStatusClients.add(request.headers["X-Yandex-Music-Client"])
+                        if (failOldWith401 && request.headers[HttpHeaders.Authorization] == "OAuth token-1") {
+                            respond("{}", status = HttpStatusCode.Unauthorized, headers = jsonHeaders)
+                        } else {
+                            respond(status(42), headers = jsonHeaders)
+                        }
+                    }
+                    else -> error("Unexpected request ${request.url.encodedPath}")
+                }
+            }
+        }
+        val api = YaMusicApi(
+            HttpClientFactory.create(engine),
+            protectionGuard = ApiProtectionGuard(sleepMs = {}),
+        ).apply { offlineMode = false }
+        try {
+            val controller = AuthController(api, storage, "test", backgroundScope, openVerificationUrl = { true })
+            runCurrent()
+            controller.startDeviceFlow()
+            runCurrent()
+            advanceTimeBy(3_000)
+            runCurrent()
+
+            val chosenClient = assertNotNull(storage.session?.clientHeader)
+            assertTrue(chosenClient in YaMusicApi.CLIENTS)
+            assertEquals(chosenClient, api.clientHeader)
+            assertEquals(listOf<String?>(chosenClient), seenStatusClients)
+
+            // Restore keeps the saved clientHeader instead of picking a new one
+            api.setClientHeader(YaMusicApi.CLIENTS.first { it != chosenClient })
+            controller.restoreSession()
+            runCurrent()
+            assertEquals(chosenClient, api.clientHeader)
+            assertEquals(chosenClient, storage.session?.clientHeader)
+            assertEquals(chosenClient, seenStatusClients.last())
+
+            // Token refresh on 401 preserves the same clientHeader
+            failOldWith401 = true
+            controller.restoreSession()
+            runCurrent()
+            assertEquals("token-2", storage.session?.accessToken)
+            assertEquals(chosenClient, api.clientHeader)
+            assertEquals(chosenClient, storage.session?.clientHeader)
+            assertEquals(chosenClient, seenStatusClients.last())
+
+            // Logout resets clientHeader to default
+            controller.logout()
+            runCurrent()
+            assertNull(storage.session)
+            assertEquals(YaMusicApi.CLIENT, api.clientHeader)
+        } finally {
+            api.close()
+        }
     }
 }

@@ -84,13 +84,21 @@ class AuthController(
             }
 
             api.setToken(saved.accessToken)
+            val effectiveClient = saved.clientHeader?.takeIf { it.isNotBlank() } ?: YaMusicApi.CLIENT
+            api.setClientHeader(effectiveClient)
             val isLegacySession = saved.sessionSchemaVersion < CURRENT_SESSION_SCHEMA_VERSION
             val initialStatus = if (isLegacySession) {
                 saved.accountStatus?.copy(plus = null) ?: AccountStatusResult()
             } else {
                 saved.accountStatus ?: AccountStatusResult()
             }
-            val initialSession = if (isLegacySession) saved.copy(accountStatus = initialStatus) else saved
+            val initialSession = if (isLegacySession) {
+                saved.copy(accountStatus = initialStatus, clientHeader = effectiveClient)
+            } else if (saved.clientHeader.isNullOrBlank()) {
+                saved.copy(clientHeader = effectiveClient)
+            } else {
+                saved
+            }
             api.setSubscriptionTier(initialStatus.resolveSubscriptionTier(verified = !isLegacySession))
             currentSession = initialSession
             _state.value = AuthUiState.Authenticated(initialStatus, statusVerified = !isLegacySession)
@@ -101,7 +109,7 @@ class AuthController(
             val needsRefresh = saved.expiresAtEpochSec != null && now >= saved.expiresAtEpochSec - 60
 
             if (needsRefresh && !saved.refreshToken.isNullOrBlank()) {
-                val refreshed = tryRefresh(saved.refreshToken)
+                val refreshed = tryRefresh(saved.refreshToken, effectiveClient)
                 if (!isCurrent(generation)) return@launch
                 if (refreshed != null) {
                     verifyAndApplySession(refreshed, saveOnSuccess = true, generation = generation)
@@ -117,6 +125,7 @@ class AuthController(
                         accountStatus = status,
                         sessionSchemaVersion = CURRENT_SESSION_SCHEMA_VERSION,
                         statusVerifiedAtEpochSec = currentEpochSeconds(),
+                        clientHeader = effectiveClient,
                     )
                     withContext(ioDispatcher) {
                         storageMutex.withLock {
@@ -136,7 +145,7 @@ class AuthController(
                     val isAuthFailure = isAuthenticationFailure(err)
                     val refresh = saved.refreshToken
                     if (isAuthFailure && !refresh.isNullOrBlank()) {
-                        val refreshed = tryRefresh(refresh)
+                        val refreshed = tryRefresh(refresh, effectiveClient)
                         if (!isCurrent(generation)) return@launch
                         if (refreshed != null) {
                             verifyAndApplySession(refreshed, saveOnSuccess = true, generation = generation)
@@ -205,7 +214,7 @@ class AuthController(
                 if (!isCurrent(generation)) return@launch
                 when (poll) {
                     is DevicePollResult.Authorized -> {
-                        val session = poll.tokens.toAuthSession()
+                        val session = poll.tokens.toAuthSession(clientHeader = YaMusicApi.pickRandomClient())
                         verifyAndApplySession(session, saveOnSuccess = true, generation = generation)
                         return@launch
                     }
@@ -296,12 +305,14 @@ class AuthController(
         }
     }
 
-    private suspend fun tryRefresh(refreshToken: String): AuthSession? {
-        return api.refreshToken(refreshToken).getOrNull()?.toAuthSession()
+    private suspend fun tryRefresh(refreshToken: String, clientHeader: String): AuthSession? {
+        return api.refreshToken(refreshToken).getOrNull()?.toAuthSession(clientHeader = clientHeader)
     }
 
     private suspend fun verifyAndApplySession(session: AuthSession, saveOnSuccess: Boolean, generation: Long) {
         if (!isCurrent(generation)) return
+        val effectiveClient = session.clientHeader?.takeIf { it.isNotBlank() } ?: YaMusicApi.CLIENT
+        api.setClientHeader(effectiveClient)
         val result = api.getAccountStatus(session.accessToken)
         if (!isCurrent(generation)) return
         result.fold(
@@ -310,6 +321,7 @@ class AuthController(
                     accountStatus = status,
                     sessionSchemaVersion = CURRENT_SESSION_SCHEMA_VERSION,
                     statusVerifiedAtEpochSec = currentEpochSeconds(),
+                    clientHeader = effectiveClient,
                 )
                 if (saveOnSuccess) {
                     withContext(ioDispatcher) {
@@ -324,6 +336,7 @@ class AuthController(
                 }
                 currentSession = updatedSession
                 api.setToken(updatedSession.accessToken)
+                api.setClientHeader(effectiveClient)
                 api.setSubscriptionTier(status.resolveSubscriptionTier(verified = true))
                 _state.value = AuthUiState.Authenticated(status, statusVerified = true)
                 refreshOfflineReserveBackgroundWork()
@@ -338,6 +351,7 @@ class AuthController(
                         previous.accountStatus?.copy(plus = null) ?: AccountStatusResult()
                     }
                     api.setToken(previous.accessToken)
+                    api.setClientHeader(previous.clientHeader)
                     api.setSubscriptionTier(prevStatus.resolveSubscriptionTier(verified = verified))
                     _state.value = AuthUiState.Authenticated(prevStatus, statusVerified = verified)
                     refreshOfflineReserveBackgroundWork()
@@ -363,12 +377,13 @@ class AuthController(
         )
     }
 
-    private fun TokenPair.toAuthSession(): AuthSession {
+    private fun TokenPair.toAuthSession(clientHeader: String): AuthSession {
         val expiresAt = expiresIn?.let { currentEpochSeconds() + it }
         return AuthSession(
             accessToken = accessToken,
             refreshToken = refreshToken,
             expiresAtEpochSec = expiresAt,
+            clientHeader = clientHeader,
         )
     }
 
@@ -393,6 +408,7 @@ class AuthController(
         api.clearToken()
         if (session != null) {
             api.setToken(session.accessToken)
+            api.setClientHeader(session.clientHeader)
             val verified = session.sessionSchemaVersion >= CURRENT_SESSION_SCHEMA_VERSION
             api.setSubscriptionTier(session.accountStatus.resolveSubscriptionTier(verified = verified))
         }
