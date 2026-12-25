@@ -31,6 +31,7 @@ import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 enum class MixVisualSurface {
     Bar,
@@ -312,8 +313,6 @@ fun MixTransitionOverlay(
                     inColor = inColor,
                     blendColor = blendColor,
                     midBloomColor = midBloomColor,
-                    fusionColor = fusionColor,
-                    hotCoreColor = hotCoreColor,
                     beat = beat,
                     isDjMix = mix.isDjMix,
                     djStyle = mix.djStyle,
@@ -519,13 +518,15 @@ private fun DrawScope.drawFullscreenMixOverlay(
     inColor: Color,
     blendColor: Color,
     midBloomColor: Color,
-    fusionColor: Color,
-    hotCoreColor: Color,
     beat: Float,
     isDjMix: Boolean,
     djStyle: DjTransitionStyle?,
 ) {
-    val breath = 1f + 0.12f * beat
+    val fsBell = sin(p * PI.toFloat()).coerceIn(0f, 1f)
+    val fsEnv = (env * fsBell * sqrt(fsBell)).coerceIn(0f, 1f)
+    if (fsEnv <= 0.001f) return
+
+    val breath = 1f + 0.10f * beat
     val cloudSpread = when (djStyle) {
         DjTransitionStyle.EchoWash -> 1.16f
         DjTransitionStyle.FilterSweep -> 1.06f
@@ -539,44 +540,35 @@ private fun DrawScope.drawFullscreenMixOverlay(
         DjTransitionStyle.EchoWash -> 0.92f
         else -> if (isDjMix) 1.0f else 0.94f
     }
-    val swellBoost = when (djStyle) {
-        DjTransitionStyle.DropSlam -> 1.20f
-        DjTransitionStyle.BassSwap -> 1.14f
-        DjTransitionStyle.VocalDuck -> 0.80f
-        DjTransitionStyle.EchoWash -> 0.94f
-        else -> if (isDjMix) 1.04f else 0.90f
-    }
 
-    val seamFrac = (0.04f + 0.92f * wavePos).coerceIn(0.04f, 0.96f)
-    val seamX = w * seamFrac
-    val leftStop = (seamFrac - 0.24f).coerceIn(0.01f, seamFrac)
-    val rightStop = (seamFrac + 0.24f).coerceIn(seamFrac, 0.99f)
-
-    // 1. Full-canvas sweeping dual-color liquid wash (balanced alpha for crisp cover art & controls)
-    val baseWash = env * 0.26f
-    val seamCoreColor = lerp(midBloomColor, fusionColor, 0.45f)
+    // Layer 1: Ultra-wide, whisper-soft chromatic sweep (purely chromatic, no curtain seam)
+    val seamFrac = (0.08f + 0.84f * wavePos).coerceIn(0.08f, 0.92f)
+    val leftStop = (seamFrac - 0.38f).coerceIn(0.01f, seamFrac)
+    val rightStop = (seamFrac + 0.38f).coerceIn(seamFrac, 0.99f)
+    val baseWash = fsEnv * 0.14f
+    val seamMidColor = lerp(midBloomColor, blendColor, 0.35f)
     drawRect(
         brush = Brush.horizontalGradient(
-            0.00f to inColor.copy(alpha = (baseWash * (0.34f + 0.66f * inWeight)).coerceIn(0f, 0.36f)),
-            leftStop to inColor.copy(alpha = (baseWash * (0.64f + 0.36f * mixPeak)).coerceIn(0f, 0.36f)),
-            seamFrac to seamCoreColor.copy(alpha = (baseWash * (0.86f + 0.46f * fusion) * centerGain).coerceIn(0f, 0.38f)),
-            rightStop to outColor.copy(alpha = (baseWash * (0.58f + 0.42f * outWeight)).coerceIn(0f, 0.36f)),
-            1.00f to outColor.copy(alpha = (baseWash * (0.28f + 0.72f * outWeight)).coerceIn(0f, 0.34f)),
+            0.00f to inColor.copy(alpha = (baseWash * (0.30f + 0.70f * inWeight)).coerceIn(0f, 0.18f)),
+            leftStop to inColor.copy(alpha = (baseWash * (0.55f + 0.45f * mixPeak)).coerceIn(0f, 0.18f)),
+            seamFrac to seamMidColor.copy(alpha = (baseWash * (0.72f + 0.38f * fusion) * centerGain).coerceIn(0f, 0.18f)),
+            rightStop to outColor.copy(alpha = (baseWash * (0.55f + 0.45f * outWeight)).coerceIn(0f, 0.18f)),
+            1.00f to outColor.copy(alpha = (baseWash * (0.30f + 0.70f * outWeight)).coerceIn(0f, 0.18f)),
         ),
     )
 
-    // 2. Volumetric incoming & outgoing soft aurora clouds flanking the sweeping wavefront
+    // Layer 2: Two huge, deeply feathered, overlapping chromatic clouds
     val inCenter = Offset(
-        x = (seamX - w * 0.20f).coerceIn(-w * 0.15f, w * 0.95f),
-        y = h * (0.52f + 0.04f * mixPeak),
+        x = w * (0.12f + 0.38f * wavePos),
+        y = h * (0.54f - 0.04f * mixPeak),
     )
-    val inRadius = (max(w * 0.48f, h * 0.44f) * (0.90f + 0.22f * p) * cloudSpread * breath).coerceAtLeast(1f)
-    val inCloudAlpha = (env * (0.24f * inWeight + 0.10f * mixPeak)).coerceIn(0f, 0.34f)
+    val inRadius = (max(w, h) * 0.78f * (0.94f + 0.14f * p) * cloudSpread * breath).coerceAtLeast(1f)
+    val inAlpha = (fsEnv * (0.20f * inWeight + 0.08f * mixPeak)).coerceIn(0f, 0.24f)
     drawCircle(
         brush = Brush.radialGradient(
-            0.00f to inColor.copy(alpha = inCloudAlpha),
-            0.40f to midBloomColor.copy(alpha = inCloudAlpha * 0.46f),
-            0.76f to inColor.copy(alpha = inCloudAlpha * 0.12f),
+            0.00f to inColor.copy(alpha = inAlpha),
+            0.36f to midBloomColor.copy(alpha = inAlpha * 0.52f),
+            0.70f to inColor.copy(alpha = inAlpha * 0.14f),
             1.00f to Color.Transparent,
             center = inCenter,
             radius = inRadius,
@@ -586,16 +578,16 @@ private fun DrawScope.drawFullscreenMixOverlay(
     )
 
     val outCenter = Offset(
-        x = (seamX + w * 0.20f).coerceIn(w * 0.05f, w * 1.15f),
-        y = h * (0.46f - 0.04f * mixPeak),
+        x = w * (0.50f + 0.38f * wavePos),
+        y = h * (0.46f + 0.04f * mixPeak),
     )
-    val outRadius = (max(w * 0.46f, h * 0.42f) * (1.08f - 0.22f * p) * cloudSpread * breath).coerceAtLeast(1f)
-    val outCloudAlpha = (env * (0.22f * outWeight + 0.09f * mixPeak)).coerceIn(0f, 0.32f)
+    val outRadius = (max(w, h) * 0.76f * (1.06f - 0.14f * p) * cloudSpread * breath).coerceAtLeast(1f)
+    val outAlpha = (fsEnv * (0.19f * outWeight + 0.07f * mixPeak)).coerceIn(0f, 0.23f)
     drawCircle(
         brush = Brush.radialGradient(
-            0.00f to outColor.copy(alpha = outCloudAlpha),
-            0.40f to blendColor.copy(alpha = outCloudAlpha * 0.44f),
-            0.76f to outColor.copy(alpha = outCloudAlpha * 0.11f),
+            0.00f to outColor.copy(alpha = outAlpha),
+            0.36f to blendColor.copy(alpha = outAlpha * 0.52f),
+            0.70f to outColor.copy(alpha = outAlpha * 0.14f),
             1.00f to Color.Transparent,
             center = outCenter,
             radius = outRadius,
@@ -604,106 +596,23 @@ private fun DrawScope.drawFullscreenMixOverlay(
         center = outCenter,
     )
 
-    // 3. Broad feathered volumetric convergence veil + centered soft fusion bloom
-    val seamBandW = max(w * 0.20f, 120.dp.toPx()) * (0.90f + 0.28f * fusion) * cloudSpread
-    val seamBandAlpha = (env * (0.10f + 0.14f * fusion) * centerGain).coerceIn(0f, 0.26f)
-    drawRect(
-        brush = Brush.horizontalGradient(
-            0.00f to Color.Transparent,
-            0.26f to midBloomColor.copy(alpha = seamBandAlpha * 0.42f),
-            0.50f to fusionColor.copy(alpha = seamBandAlpha),
-            0.74f to midBloomColor.copy(alpha = seamBandAlpha * 0.42f),
-            1.00f to Color.Transparent,
-            startX = seamX - seamBandW,
-            endX = seamX + seamBandW,
-        ),
-        topLeft = Offset(seamX - seamBandW, 0f),
-        size = Size(seamBandW * 2f, h),
+    // Layer 3: Subtle central chromatic blend glow (zero white haze)
+    val blendCenter = Offset(
+        x = w * (0.36f + 0.28f * wavePos),
+        y = h * 0.48f,
     )
-
-    val seamBloomCenter = Offset(x = seamX, y = h * 0.50f)
-    val seamBloomRadius = (max(w * 0.30f, h * 0.34f) * (0.92f + 0.26f * fusion) * breath).coerceAtLeast(1f)
-    val seamBloomAlpha = (env * (0.12f + 0.16f * fusion) * centerGain).coerceIn(0f, 0.28f)
+    val blendRadius = (max(w, h) * 0.60f * (0.95f + 0.15f * fusion) * breath).coerceAtLeast(1f)
+    val blendAlpha = (fsEnv * (0.06f + 0.12f * fusion) * centerGain).coerceIn(0f, 0.18f)
     drawCircle(
         brush = Brush.radialGradient(
-            0.00f to fusionColor.copy(alpha = seamBloomAlpha),
-            0.36f to midBloomColor.copy(alpha = seamBloomAlpha * 0.48f),
-            0.74f to blendColor.copy(alpha = seamBloomAlpha * 0.12f),
+            0.00f to midBloomColor.copy(alpha = blendAlpha),
+            0.36f to blendColor.copy(alpha = blendAlpha * 0.52f),
+            0.70f to midBloomColor.copy(alpha = blendAlpha * 0.14f),
             1.00f to Color.Transparent,
-            center = seamBloomCenter,
-            radius = seamBloomRadius,
+            center = blendCenter,
+            radius = blendRadius,
         ),
-        radius = seamBloomRadius,
-        center = seamBloomCenter,
-    )
-
-    // 4. Smooth midpoint atmospheric swell (p in 0.36..0.82)
-    if (p in 0.36f..0.82f) {
-        val swellU = ((p - 0.36f) / 0.46f).coerceIn(0f, 1f)
-        val invSwell = 1f - swellU
-        val swellEase = 1f - invSwell * invSwell * invSwell
-        val swellFade = sin(swellU * PI.toFloat()).coerceIn(0f, 1f)
-        val halfSpan = w * (0.14f + 0.46f * swellEase)
-        val swellAlpha = (env * swellFade * (0.12f + 0.08f * beat) * swellBoost).coerceIn(0f, 0.24f)
-        val swellStart = (seamX - halfSpan).coerceAtLeast(0f)
-        val swellEnd = (seamX + halfSpan).coerceAtMost(w)
-        if (swellEnd - swellStart > 2f && swellAlpha > 0.004f) {
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    0.00f to Color.Transparent,
-                    0.22f to inColor.copy(alpha = swellAlpha * 0.52f),
-                    0.50f to hotCoreColor.copy(alpha = swellAlpha * 0.85f),
-                    0.78f to outColor.copy(alpha = swellAlpha * 0.52f),
-                    1.00f to Color.Transparent,
-                    startX = swellStart,
-                    endX = swellEnd,
-                ),
-                topLeft = Offset(swellStart, 0f),
-                size = Size(swellEnd - swellStart, h),
-            )
-
-            val swellRad = (max(w, h) * (0.24f + 0.34f * swellEase)).coerceAtLeast(1f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0.00f to hotCoreColor.copy(alpha = swellAlpha * 0.72f),
-                    0.42f to fusionColor.copy(alpha = swellAlpha * 0.30f),
-                    0.82f to Color.Transparent,
-                    center = seamBloomCenter,
-                    radius = swellRad,
-                ),
-                radius = swellRad,
-                center = seamBloomCenter,
-            )
-        }
-    }
-
-    // 5. Subtle top-horizon luminous sheen (top 14% of height, zero hard bar line)
-    val sheenH = (h * 0.14f).coerceAtLeast(1f)
-    val sheenAlpha = (env * (0.14f + 0.12f * fusion + 0.04f * beat)).coerceIn(0f, 0.28f)
-    drawRect(
-        brush = Brush.verticalGradient(
-            0.00f to blendColor.copy(alpha = sheenAlpha * 0.65f),
-            0.48f to midBloomColor.copy(alpha = sheenAlpha * 0.24f),
-            1.00f to Color.Transparent,
-            startY = 0f,
-            endY = sheenH,
-        ),
-        topLeft = Offset.Zero,
-        size = Size(w, sheenH),
-    )
-
-    val horizonGlowCenter = Offset(x = seamX, y = 0f)
-    val horizonGlowR = max(w * 0.34f, sheenH * 1.55f).coerceAtLeast(1f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.00f to hotCoreColor.copy(alpha = sheenAlpha * 0.90f),
-            0.34f to fusionColor.copy(alpha = sheenAlpha * 0.42f),
-            0.76f to blendColor.copy(alpha = sheenAlpha * 0.10f),
-            1.00f to Color.Transparent,
-            center = horizonGlowCenter,
-            radius = horizonGlowR,
-        ),
-        radius = horizonGlowR,
-        center = horizonGlowCenter,
+        radius = blendRadius,
+        center = blendCenter,
     )
 }

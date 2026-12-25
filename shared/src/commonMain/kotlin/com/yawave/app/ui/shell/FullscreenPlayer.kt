@@ -144,6 +144,7 @@ import com.yawave.app.ui.state.ActiveMixVisual
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.LocalWinterMotion
 import com.yawave.app.ui.theme.RgbColor
 import com.yawave.app.ui.theme.WavePalette
@@ -160,6 +161,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private data class ProcessedArtwork(
+    val coverUrl: String,
+    val rawBitmap: ImageBitmap?,
     val color: Color,
     val auraColors: CoverAuraColors?,
     val blurredBottom: ImageBitmap?,
@@ -312,27 +315,35 @@ fun FullscreenPlayer(
     val heroPainter = rememberAsyncImagePainter(model = heroRequest)
     val painterState by heroPainter.state.collectAsState()
 
-    var extractedColor by remember { mutableStateOf<Color?>(null) }
-    var extractedAuraColors by remember { mutableStateOf<CoverAuraColors?>(null) }
-    var blurredBottomBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    var blurredFullBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    val lightMode = LocalLightMode.current
+    val latestLightMode by rememberUpdatedState(lightMode)
+    val latestActiveMixVisual by rememberUpdatedState(activeMixVisual)
+    val latestMixTransitionAnimation by rememberUpdatedState(mixTransitionAnimation)
+
+    var currentBackdrop by remember { mutableStateOf<ProcessedArtwork?>(null) }
+    var previousBackdrop by remember { mutableStateOf<ProcessedArtwork?>(null) }
+    var backdropCrossfadeDurationMs by remember { mutableIntStateOf(750) }
+    val backdropCrossfade = remember { Animatable(1f) }
 
     LaunchedEffect(painterState, heroCoverUrl) {
         if (heroCoverUrl == null) {
-            extractedColor = null
-            extractedAuraColors = null
-            blurredBottomBitmap = null
-            blurredFullBitmap = null
+            previousBackdrop = null
+            currentBackdrop = null
+            backdropCrossfade.snapTo(1f)
             return@LaunchedEffect
         }
         when (val current = painterState) {
             is AsyncImagePainter.State.Success -> {
+                if (current.result.request.data != heroCoverUrl) return@LaunchedEffect
+                if (currentBackdrop?.coverUrl == heroCoverUrl) return@LaunchedEffect
                 val processed = withContext(Dispatchers.Default) {
                     val bitmap = current.result.image.toReadableImageBitmap() ?: return@withContext null
                     val avgColor = extractBottomAverageColor(bitmap)
                     val auraColors = extractCoverAuraColors(bitmap)
                     val useCpuBlur = needsCpuBlurFallback()
                     ProcessedArtwork(
+                        coverUrl = heroCoverUrl,
+                        rawBitmap = bitmap,
                         color = avgColor,
                         auraColors = auraColors,
                         blurredBottom = if (useCpuBlur) {
@@ -348,32 +359,63 @@ fun FullscreenPlayer(
                     )
                 }
                 if (processed != null) {
-                    extractedColor = processed.color
-                    extractedAuraColors = processed.auraColors
-                    blurredBottomBitmap = processed.blurredBottom
-                    blurredFullBitmap = processed.blurredFull
+                    val prev = currentBackdrop
+                    if (prev != null && !latestLightMode) {
+                        val mix = latestActiveMixVisual
+                        backdropCrossfadeDurationMs = if (mix != null && latestMixTransitionAnimation) {
+                            (mix.durationMs * 0.65).toInt().coerceIn(850, 1800)
+                        } else {
+                            750
+                        }
+                        previousBackdrop = prev
+                        backdropCrossfade.snapTo(0f)
+                        currentBackdrop = processed
+                    } else {
+                        previousBackdrop = null
+                        currentBackdrop = processed
+                        backdropCrossfade.snapTo(1f)
+                    }
                 } else {
-                    extractedColor = null
-                    extractedAuraColors = null
-                    blurredBottomBitmap = null
-                    blurredFullBitmap = null
+                    previousBackdrop = null
+                    currentBackdrop = null
+                    backdropCrossfade.snapTo(1f)
                 }
             }
 
             is AsyncImagePainter.State.Empty,
             is AsyncImagePainter.State.Error -> {
-                extractedColor = null
-                extractedAuraColors = null
-                blurredBottomBitmap = null
-                blurredFullBitmap = null
+                previousBackdrop = null
+                currentBackdrop = null
+                backdropCrossfade.snapTo(1f)
             }
 
             is AsyncImagePainter.State.Loading -> {
-                blurredBottomBitmap = null
-                blurredFullBitmap = null
+                // Keep previous track's artwork visible until the new cover finishes loading.
             }
         }
     }
+
+    LaunchedEffect(currentBackdrop) {
+        if (currentBackdrop != null && previousBackdrop != null && !latestLightMode) {
+            backdropCrossfade.snapTo(0f)
+            backdropCrossfade.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = backdropCrossfadeDurationMs,
+                    easing = FastOutSlowInEasing,
+                ),
+            )
+            previousBackdrop = null
+        } else {
+            if (backdropCrossfade.value != 1f) {
+                backdropCrossfade.snapTo(1f)
+            }
+            previousBackdrop = null
+        }
+    }
+
+    val extractedColor = currentBackdrop?.color
+    val extractedAuraColors = currentBackdrop?.auraColors
 
     val isWinter = YaWaveTheme.isNewYearTheme
     val rgb = track?.color?.let { RgbColor(it.r, it.g, it.b) }
@@ -383,7 +425,10 @@ fun FullscreenPlayer(
 
     val bgColor by animateColorAsState(
         targetValue = targetBg,
-        animationSpec = tween(durationMillis = 700),
+        animationSpec = tween(
+            durationMillis = if (activeMixVisual != null && mixTransitionAnimation) 1100 else 700,
+            easing = FastOutSlowInEasing,
+        ),
         label = "fullscreenBgColor",
     )
 
@@ -502,21 +547,49 @@ fun FullscreenPlayer(
                             clip = true
                         },
                 ) {
-                    CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides blurredBottomBitmap) {
-                        Image(
-                            painter = heroPainter,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    if (beatPulse && coverShake) {
-                                        scaleX = coverScale
-                                        scaleY = coverScale
-                                    }
-                                }
-                                .progressiveBottomBlur(startYFraction = 0.55f, maxRadiusPx = 80f),
-                        )
+                    val heroImageModifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            if (beatPulse && coverShake) {
+                                scaleX = coverScale
+                                scaleY = coverScale
+                            }
+                        }
+                        .progressiveBottomBlur(startYFraction = 0.55f, maxRadiusPx = 80f)
+                    val fade = backdropCrossfade.value.coerceIn(0f, 1f)
+                    val prevSlot = previousBackdrop
+                    val currSlot = currentBackdrop
+                    if (prevSlot != null && prevSlot.rawBitmap != null && fade < 1f) {
+                        CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides prevSlot.blurredBottom) {
+                            Image(
+                                bitmap = prevSlot.rawBitmap,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alpha = 1f - fade,
+                                modifier = heroImageModifier,
+                            )
+                        }
+                    }
+                    val currRaw = currSlot?.rawBitmap
+                    if (currRaw != null) {
+                        CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides currSlot.blurredBottom) {
+                            Image(
+                                bitmap = currRaw,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alpha = fade,
+                                modifier = heroImageModifier,
+                            )
+                        }
+                    } else {
+                        CompositionLocalProvider(LocalProgressiveBlurFallbackBitmap provides null) {
+                            Image(
+                                painter = heroPainter,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = heroImageModifier,
+                            )
+                        }
                     }
                     Box(
                         modifier = Modifier
@@ -590,27 +663,78 @@ fun FullscreenPlayer(
                         translationX = driftX
                         translationY = driftY
                     }
-                if (needsCpuBlurFallback()) {
-                    val cpuBlurred = blurredFullBitmap
-                    if (cpuBlurred != null) {
-                        Image(
-                            bitmap = cpuBlurred,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            alpha = 0.58f,
-                            modifier = driftModifier,
-                        )
+                val useCpuBlur = needsCpuBlurFallback()
+                val baseAlpha = if (useCpuBlur) 0.58f else 0.62f
+                val fade = backdropCrossfade.value.coerceIn(0f, 1f)
+                val prevSlot = previousBackdrop
+                val currSlot = currentBackdrop
+                Box(modifier = driftModifier) {
+                    if (prevSlot != null && fade < 1f) {
+                        val prevAlpha = baseAlpha * (1f - fade)
+                        if (useCpuBlur) {
+                            val prevCpu = prevSlot.blurredFull
+                            if (prevCpu != null) {
+                                Image(
+                                    bitmap = prevCpu,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    alpha = prevAlpha,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        } else {
+                            val prevRaw = prevSlot.rawBitmap
+                            if (prevRaw != null) {
+                                Image(
+                                    bitmap = prevRaw,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    alpha = prevAlpha,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .blur(72.dp)
+                                        .progressiveBottomBlur(startYFraction = 0.30f, maxRadiusPx = 96f),
+                                )
+                            }
+                        }
                     }
-                } else {
-                    Image(
-                        painter = heroPainter,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        alpha = 0.62f,
-                        modifier = driftModifier
-                            .blur(72.dp)
-                            .progressiveBottomBlur(startYFraction = 0.30f, maxRadiusPx = 96f),
-                    )
+                    if (useCpuBlur) {
+                        val currCpu = currSlot?.blurredFull
+                        if (currCpu != null) {
+                            Image(
+                                bitmap = currCpu,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alpha = baseAlpha * fade,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    } else {
+                        val currRaw = currSlot?.rawBitmap
+                        if (currRaw != null) {
+                            Image(
+                                bitmap = currRaw,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alpha = baseAlpha * fade,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .blur(72.dp)
+                                    .progressiveBottomBlur(startYFraction = 0.30f, maxRadiusPx = 96f),
+                            )
+                        } else {
+                            Image(
+                                painter = heroPainter,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alpha = baseAlpha,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .blur(72.dp)
+                                    .progressiveBottomBlur(startYFraction = 0.30f, maxRadiusPx = 96f),
+                            )
+                        }
+                    }
                 }
                 Box(
                     modifier = Modifier
