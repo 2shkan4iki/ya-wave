@@ -20,6 +20,8 @@ interface FullscreenAuraGpuShader {
         colorTop: Color,
         colorMid: Color,
         colorBot: Color,
+        topFadeStartY: Float = 0f,
+        topFadeEndY: Float = 0f,
     )
 }
 
@@ -39,6 +41,7 @@ uniform float uOpacity;
 uniform float3 uColorTop;
 uniform float3 uColorMid;
 uniform float3 uColorBot;
+uniform float2 uVerticalMask;
 
 float safeSmoothstep(float e0, float e1, float x) {
     float d = e1 - e0;
@@ -129,6 +132,14 @@ float snoise3(float vx, float vy, float vz) {
 }
 
 half4 main(float2 fragCoord) {
+    float vMask = 1.0;
+    if (uVerticalMask.y > uVerticalMask.x) {
+        if (fragCoord.y <= uVerticalMask.x) {
+            return half4(0.0);
+        }
+        vMask = safeSmoothstep(uVerticalMask.x, uVerticalMask.y, fragCoord.y);
+    }
+
     float beat = clamp(uBeat, 0.0, 1.0);
     float invHalfSide = 2.0 / max(uSide, 1.0);
     float ux = ((fragCoord.x - uCenter.x) * invHalfSide) / 0.52;
@@ -189,7 +200,7 @@ half4 main(float2 fragCoord) {
     // Soft feathered alpha: dissolves imperceptibly into the blurred backdrop
     float rawAlpha = clamp(cloud0 * 0.52 + cloud1 * 0.48 + core * 0.42, 0.0, 1.0);
     float edgeGuard = 1.0 - safeSmoothstep(1.95, 2.55, len);
-    float outA = rawAlpha * edgeGuard * clamp(uOpacity, 0.0, 1.0);
+    float outA = rawAlpha * edgeGuard * vMask * clamp(uOpacity, 0.0, 1.0);
     if (outA < (0.5 / 255.0)) {
         return half4(0.0);
     }

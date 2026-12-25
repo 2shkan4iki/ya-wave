@@ -31,6 +31,8 @@ class FullscreenAuraShaderTest {
         top: Color = colorTop,
         mid: Color = colorMid,
         bot: Color = colorBot,
+        topFadeStartY: Float = 0f,
+        topFadeEndY: Float = 0f,
     ): ByteArray {
         val surface = Surface.makeRasterN32Premul(size, size)
         try {
@@ -44,6 +46,8 @@ class FullscreenAuraShaderTest {
                 colorTop = top,
                 colorMid = mid,
                 colorBot = bot,
+                topFadeStartY = topFadeStartY,
+                topFadeEndY = topFadeEndY,
             )
             val paint = Paint().apply {
                 this.shader = skiaShader
@@ -205,5 +209,36 @@ class FullscreenAuraShaderTest {
             sumR > sumG * 22 / 10 && sumR > sumB * 22 / 10,
             "Expected saturated red without pink/blue washout, got sums R=$sumR G=$sumG B=$sumB",
         )
+    }
+
+    @Test
+    fun verticalMaskClearsTopRegionAndFeathersSmoothlyIntoLowerHalf() {
+        val shader = createFullscreenAuraGpuShader()
+        assertNotNull(shader)
+
+        val size = 256
+        val fadeStartY = 96f
+        val fadeEndY = 160f
+        val rgba = renderAuraToRgba(
+            shader = shader,
+            size = size,
+            time = 4.2f,
+            beat = 0.85f,
+            topFadeStartY = fadeStartY,
+            topFadeEndY = fadeEndY,
+        )
+        analyzePremulFrame(rgba, size)
+
+        // All pixels strictly above fadeStartY must be completely transparent (zero seam over cover art)
+        for (y in 0 until fadeStartY.toInt()) {
+            for (x in 0 until size) {
+                val alpha = rgba[(y * size + x) * 4 + 3].toInt() and 0xFF
+                assertEquals(0, alpha, "Expected alpha=0 above vertical mask at ($x,$y), got $alpha")
+            }
+        }
+
+        // Pixels below fadeEndY near horizontal center must remain luminous
+        val belowCenterAlpha = rgba[(180 * size + size / 2) * 4 + 3].toInt() and 0xFF
+        assertTrue(belowCenterAlpha > 20, "Expected visible aura below vertical mask, got $belowCenterAlpha")
     }
 }

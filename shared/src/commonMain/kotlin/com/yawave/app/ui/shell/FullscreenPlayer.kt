@@ -145,6 +145,7 @@ import com.yawave.app.ui.player.createEaseInOutScrimStops
 import com.yawave.app.ui.player.disableHardwareBitmaps
 import com.yawave.app.ui.player.extractBottomAverageColor
 import com.yawave.app.ui.player.extractCoverAuraColors
+import com.yawave.app.ui.player.extractTopRegionLuminance
 import com.yawave.app.ui.player.needsCpuBlurFallback
 import com.yawave.app.ui.player.progressiveBottomBlur
 import com.yawave.app.ui.player.toReadableImageBitmap
@@ -176,7 +177,77 @@ private data class ProcessedArtwork(
     val auraColors: CoverAuraColors?,
     val blurredBottom: ImageBitmap?,
     val blurredFull: ImageBitmap?,
+    val topLuminance: Float = 0f,
 )
+
+internal const val MOBILE_TOP_BAR_LIGHT_LUMINANCE_THRESHOLD = 0.56f
+
+internal fun resolveMobileTopBarDarkContent(
+    narrow: Boolean,
+    hasHeroCover: Boolean,
+    mobileHeroAlpha: Float,
+    sidePanel: PlayerSidePanel,
+    lyricsFullscreen: Boolean,
+    topLuminance: Float,
+    scrollY: Float,
+    heroHeightPx: Float,
+): Boolean =
+    narrow &&
+        hasHeroCover &&
+        mobileHeroAlpha > 0.5f &&
+        sidePanel != PlayerSidePanel.Queue &&
+        !lyricsFullscreen &&
+        topLuminance >= MOBILE_TOP_BAR_LIGHT_LUMINANCE_THRESHOLD &&
+        heroHeightPx > 0f &&
+        scrollY < heroHeightPx * 0.45f
+
+internal fun computeMobileAuraVerticalMaskPx(
+    hasHeroCover: Boolean,
+    mobileHeroAlpha: Float,
+    scrollY: Float,
+    heroHeightPx: Float,
+): Pair<Float, Float> {
+    if (!hasHeroCover || mobileHeroAlpha <= 0.005f || heroHeightPx <= 0f) {
+        return 0f to 0f
+    }
+    val visibleHeroRatio = ((heroHeightPx - scrollY) / heroHeightPx).coerceIn(0f, 1f)
+    val heroPresence = mobileHeroAlpha * visibleHeroRatio
+    if (heroPresence <= 0.005f) {
+        return 0f to 0f
+    }
+    val rawStartY = (heroHeightPx * 0.46f - scrollY).coerceAtLeast(0f)
+    val rawEndY = (heroHeightPx * 0.96f - scrollY).coerceAtLeast(rawStartY + 1f)
+    val scaledStartY = rawStartY * mobileHeroAlpha
+    val scaledEndY = (rawEndY * mobileHeroAlpha).coerceAtLeast(scaledStartY + 1f)
+    return scaledStartY to scaledEndY
+}
+
+internal fun computeMobileAuraCenterYFraction(
+    hasHeroCover: Boolean,
+    mobileHeroAlpha: Float,
+    scrollY: Float,
+    heroHeightPx: Float,
+    containerHeightPx: Float,
+): Float {
+    if (!hasHeroCover || mobileHeroAlpha <= 0.005f || heroHeightPx <= 0f || containerHeightPx <= 0f) {
+        return 0.50f
+    }
+    val heroBottomFrac = ((heroHeightPx - scrollY).coerceIn(0f, heroHeightPx) / containerHeightPx)
+        .coerceIn(0f, 0.72f) * mobileHeroAlpha
+    return 0.50f + heroBottomFrac * 0.42f
+}
+
+internal fun computeMobileAuraIntensity(
+    hasHeroCover: Boolean,
+    mobileHeroAlpha: Float,
+    scrollY: Float = 0f,
+    heroHeightPx: Float = 1f,
+): Float {
+    if (!hasHeroCover || mobileHeroAlpha <= 0.005f || heroHeightPx <= 0f) return 0.86f
+    val visibleHeroRatio = ((heroHeightPx - scrollY) / heroHeightPx).coerceIn(0f, 1f)
+    val heroPresence = mobileHeroAlpha.coerceIn(0f, 1f) * visibleHeroRatio
+    return (0.86f - 0.10f * heroPresence).coerceIn(0f, 1f)
+}
 
 enum class LyricsPhase {
     Waiting,
@@ -350,6 +421,7 @@ fun FullscreenPlayer(
                     val bitmap = current.result.image.toReadableImageBitmap() ?: return@withContext null
                     val avgColor = extractBottomAverageColor(bitmap)
                     val auraColors = extractCoverAuraColors(bitmap)
+                    val topLuminance = extractTopRegionLuminance(bitmap)
                     val useCpuBlur = needsCpuBlurFallback()
                     ProcessedArtwork(
                         coverUrl = heroCoverUrl,
@@ -366,6 +438,7 @@ fun FullscreenPlayer(
                         } else {
                             null
                         },
+                        topLuminance = topLuminance,
                     )
                 }
                 if (processed != null) {
@@ -443,14 +516,14 @@ fun FullscreenPlayer(
     )
 
     val beatLevelState = rememberBeatLevelState(
-        active = beatPulse || coverShake,
+        active = beatPulse || (!narrow && coverShake),
         isPlaying = player.isPlaying,
         sharpnessPercent = pulseSharpness,
     )
     val auraTimeState = rememberAuraClockState(active = beatPulse && player.isPlaying)
     val coverScaleProvider: () -> Float = {
         computeBeatCoverScale(
-            enabled = beatPulse && coverShake,
+            enabled = !narrow && beatPulse && coverShake,
             isPlaying = player.isPlaying,
             bassLevel = beatLevelState.value,
             sharpnessPercent = pulseSharpness,
@@ -523,7 +596,7 @@ fun FullscreenPlayer(
                 }
             },
     ) {
-        val mobileHeroAlpha by animateFloatAsState(
+        val mobileHeroAlphaState = animateFloatAsState(
             targetValue = if (
                 narrow &&
                 heroCoverUrl != null &&
@@ -533,24 +606,44 @@ fun FullscreenPlayer(
             animationSpec = tween(durationMillis = 280),
             label = "mobileHeroBackdropAlpha",
         )
-
-        if (narrow) {
-            val auraAlpha = if (heroCoverUrl != null) 1f - mobileHeroAlpha else 1f
-            if (beatPulse && auraAlpha > 0.005f) {
-                BeatAuraCanvas(
-                    baseColor = track?.color,
-                    bassLevelProvider = { beatLevelState.value },
-                    timeSecProvider = { auraTimeState.value },
-                    centerXFraction = 0.5f,
-                    centerYFraction = 0.50f,
-                    intensity = 0.86f * auraAlpha,
-                    fallbackColor = extractedColor,
-                    coverColors = extractedAuraColors,
-                    modifier = Modifier.fillMaxSize(),
+        val mobileHeroAlpha = mobileHeroAlphaState.value
+        val heroHeightPx = constraints.maxWidth * (4f / 3f)
+        val containerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val topLuminance = currentBackdrop?.topLuminance ?: 0f
+        val topIsLight = topLuminance >= MOBILE_TOP_BAR_LIGHT_LUMINANCE_THRESHOLD
+        val topBarDarkContent by remember(
+            narrow,
+            heroCoverUrl,
+            player.sidePanel,
+            mobileLyricsFullscreen,
+            topLuminance,
+            heroHeightPx,
+        ) {
+            derivedStateOf {
+                resolveMobileTopBarDarkContent(
+                    narrow = narrow,
+                    hasHeroCover = heroCoverUrl != null,
+                    mobileHeroAlpha = mobileHeroAlphaState.value,
+                    sidePanel = player.sidePanel,
+                    lyricsFullscreen = mobileLyricsFullscreen,
+                    topLuminance = topLuminance,
+                    scrollY = mobileScrollState.value.toFloat(),
+                    heroHeightPx = heroHeightPx,
                 )
             }
+        }
+        val topScrimColor by animateColorAsState(
+            targetValue = if (topIsLight) {
+                Color.White.copy(alpha = 0.18f)
+            } else {
+                Color.Black.copy(alpha = 0.28f)
+            },
+            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+            label = "mobileTopScrimColor",
+        )
+
+        if (narrow) {
             if (heroCoverUrl != null && mobileHeroAlpha > 0.005f) {
-                val heroHeightPx = constraints.maxWidth * (4f / 3f)
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -559,19 +652,12 @@ fun FullscreenPlayer(
                         .graphicsLayer {
                             val scrollY = mobileScrollState.value.toFloat()
                             translationY = -scrollY
-                            alpha = if (scrollY >= heroHeightPx) 0f else mobileHeroAlpha
+                            alpha = if (scrollY >= heroHeightPx) 0f else mobileHeroAlphaState.value
                             clip = true
                         },
                 ) {
                     val heroImageModifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            if (beatPulse && coverShake) {
-                                val s = coverScaleProvider()
-                                scaleX = s
-                                scaleY = s
-                            }
-                        }
                         .progressiveBottomBlur(startYFraction = 0.55f, maxRadiusPx = 80f)
                     val fade = backdropCrossfade.value.coerceIn(0f, 1f)
                     val prevSlot = previousBackdrop
@@ -621,6 +707,45 @@ fun FullscreenPlayer(
                             ),
                     )
                 }
+            }
+            if (beatPulse) {
+                BeatAuraCanvas(
+                    baseColor = track?.color,
+                    bassLevelProvider = { beatLevelState.value },
+                    timeSecProvider = { auraTimeState.value },
+                    centerXFraction = 0.5f,
+                    centerYFraction = 0.50f,
+                    centerYFractionProvider = {
+                        computeMobileAuraCenterYFraction(
+                            hasHeroCover = heroCoverUrl != null,
+                            mobileHeroAlpha = mobileHeroAlphaState.value,
+                            scrollY = mobileScrollState.value.toFloat(),
+                            heroHeightPx = heroHeightPx,
+                            containerHeightPx = containerHeightPx,
+                        )
+                    },
+                    intensityProvider = {
+                        computeMobileAuraIntensity(
+                            hasHeroCover = heroCoverUrl != null,
+                            mobileHeroAlpha = mobileHeroAlphaState.value,
+                            scrollY = mobileScrollState.value.toFloat(),
+                            heroHeightPx = heroHeightPx,
+                        )
+                    },
+                    verticalFadeMaskPxProvider = {
+                        computeMobileAuraVerticalMaskPx(
+                            hasHeroCover = heroCoverUrl != null,
+                            mobileHeroAlpha = mobileHeroAlphaState.value,
+                            scrollY = mobileScrollState.value.toFloat(),
+                            heroHeightPx = heroHeightPx,
+                        )
+                    },
+                    fallbackColor = extractedColor,
+                    coverColors = extractedAuraColors,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (heroCoverUrl != null && mobileHeroAlpha > 0.005f) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -630,12 +755,12 @@ fun FullscreenPlayer(
                             val fadeStartPx = heroHeightPx * 0.50f
                             val fadeRangePx = (heroHeightPx * 0.40f).coerceAtLeast(1f)
                             val scrollFactor = (1f - (mobileScrollState.value - fadeStartPx) / fadeRangePx).coerceIn(0f, 1f)
-                            alpha = mobileHeroAlpha * scrollFactor
+                            alpha = mobileHeroAlphaState.value * scrollFactor
                         }
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.Black.copy(alpha = 0.28f),
+                                    topScrimColor,
                                     Color.Transparent,
                                 ),
                             ),
@@ -884,6 +1009,7 @@ fun FullscreenPlayer(
                     scrollState = mobileScrollState,
                     lyricsFullscreen = mobileLyricsFullscreen,
                     onLyricsFullscreenChange = { mobileLyricsFullscreen = it },
+                    topBarDarkContent = topBarDarkContent,
                 )
             } else {
                 DesktopFullscreenContent(

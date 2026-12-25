@@ -24,6 +24,8 @@ private class AndroidFullscreenAuraGpuShader(
         colorTop: Color,
         colorMid: Color,
         colorBot: Color,
+        topFadeStartY: Float,
+        topFadeEndY: Float,
     ) {
         shader.setFloatUniform("uCenter", centerX, centerY)
         shader.setFloatUniform("uSide", side)
@@ -33,6 +35,7 @@ private class AndroidFullscreenAuraGpuShader(
         shader.setFloatUniform("uColorTop", colorTop.red, colorTop.green, colorTop.blue)
         shader.setFloatUniform("uColorMid", colorMid.red, colorMid.green, colorMid.blue)
         shader.setFloatUniform("uColorBot", colorBot.red, colorBot.green, colorBot.blue)
+        shader.setFloatUniform("uVerticalMask", topFadeStartY, topFadeEndY)
         scope.drawRect(brush = brush)
     }
 }

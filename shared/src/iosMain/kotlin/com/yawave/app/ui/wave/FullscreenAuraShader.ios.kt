@@ -13,6 +13,7 @@ private class SkiaFullscreenAuraGpuShader(
     effect: RuntimeEffect,
 ) : FullscreenAuraGpuShader {
     private val builder = RuntimeShaderBuilder(effect)
+    private val paint = Paint()
 
     override fun draw(
         scope: DrawScope,
@@ -25,6 +26,8 @@ private class SkiaFullscreenAuraGpuShader(
         colorTop: Color,
         colorMid: Color,
         colorBot: Color,
+        topFadeStartY: Float,
+        topFadeEndY: Float,
     ) {
         builder.uniform("uCenter", centerX, centerY)
         builder.uniform("uSide", side)
@@ -34,8 +37,9 @@ private class SkiaFullscreenAuraGpuShader(
         builder.uniform("uColorTop", colorTop.red, colorTop.green, colorTop.blue)
         builder.uniform("uColorMid", colorMid.red, colorMid.green, colorMid.blue)
         builder.uniform("uColorBot", colorBot.red, colorBot.green, colorBot.blue)
+        builder.uniform("uVerticalMask", topFadeStartY, topFadeEndY)
         val skiaShader = builder.makeShader()
-        val paint = Paint().apply { shader = skiaShader }
+        paint.shader = skiaShader
         try {
             scope.drawIntoCanvas { canvas ->
                 canvas.skiaCanvas.drawRect(
@@ -44,7 +48,7 @@ private class SkiaFullscreenAuraGpuShader(
                 )
             }
         } finally {
-            paint.close()
+            paint.shader = null
             skiaShader.close()
         }
     }

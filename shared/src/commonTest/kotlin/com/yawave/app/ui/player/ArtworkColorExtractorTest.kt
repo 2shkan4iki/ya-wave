@@ -114,4 +114,50 @@ class ArtworkColorExtractorTest {
         stackBlurPixels(IntArray(0), 0, 0, 5)
         stackBlurPixels(IntArray(1) { 0xFF112233.toInt() }, 1, 1, 0)
     }
+
+    @Test
+    fun extractTopRegionLuminanceDetectsLightDarkAndCenterCroppedCovers() {
+        val w = 60
+        val h = 80
+
+        // 1. Pure white -> ~1f
+        val whitePixels = IntArray(w * h) { 0xFFFFFFFF.toInt() }
+        val whiteLum = extractTopRegionLuminance(intArrayToImageBitmap(whitePixels, w, h))
+        assertEquals(1f, whiteLum, 0.01f)
+
+        // 2. Pure black -> ~0f
+        val blackPixels = IntArray(w * h) { 0xFF000000.toInt() }
+        val blackLum = extractTopRegionLuminance(intArrayToImageBitmap(blackPixels, w, h))
+        assertEquals(0f, blackLum, 0.01f)
+
+        // 3. Light top + dark bottom -> high luminance
+        val lightTopPixels = IntArray(w * h) { idx ->
+            val y = idx / w
+            if (y < h / 4) 0xFFF5F5F5.toInt() else 0xFF101010.toInt()
+        }
+        val lightTopLum = extractTopRegionLuminance(intArrayToImageBitmap(lightTopPixels, w, h))
+        assertTrue(lightTopLum > 0.85f, "Expected high luminance for light top, got $lightTopLum")
+
+        // 4. Dark top + light bottom -> low luminance
+        val darkTopPixels = IntArray(w * h) { idx ->
+            val y = idx / w
+            if (y < h / 4) 0xFF101010.toInt() else 0xFFF5F5F5.toInt()
+        }
+        val darkTopLum = extractTopRegionLuminance(intArrayToImageBitmap(darkTopPixels, w, h))
+        assertTrue(darkTopLum < 0.05f, "Expected low luminance for dark top, got $darkTopLum")
+
+        // 5. Wide landscape cover (160x80) center-cropped to 3:4 (visible x in 50..110):
+        //    dark outer wings + pure white center -> should sample ONLY the white center!
+        val wideW = 160
+        val wideH = 80
+        val widePixels = IntArray(wideW * wideH) { idx ->
+            val x = idx % wideW
+            if (x in 50 until 110) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+        }
+        val wideLum = extractTopRegionLuminance(
+            bitmap = intArrayToImageBitmap(widePixels, wideW, wideH),
+            targetAspectRatio = 3f / 4f,
+        )
+        assertEquals(1f, wideLum, 0.01f)
+    }
 }

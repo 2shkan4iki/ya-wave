@@ -26,6 +26,8 @@ internal class SkiaFullscreenAuraGpuShader(
         colorTop: Color,
         colorMid: Color,
         colorBot: Color,
+        topFadeStartY: Float = 0f,
+        topFadeEndY: Float = 0f,
     ): Shader {
         builder.uniform("uCenter", centerX, centerY)
         builder.uniform("uSide", side)
@@ -35,6 +37,7 @@ internal class SkiaFullscreenAuraGpuShader(
         builder.uniform("uColorTop", colorTop.red, colorTop.green, colorTop.blue)
         builder.uniform("uColorMid", colorMid.red, colorMid.green, colorMid.blue)
         builder.uniform("uColorBot", colorBot.red, colorBot.green, colorBot.blue)
+        builder.uniform("uVerticalMask", topFadeStartY, topFadeEndY)
         return builder.makeShader()
     }
 
@@ -49,6 +52,8 @@ internal class SkiaFullscreenAuraGpuShader(
         colorTop: Color,
         colorMid: Color,
         colorBot: Color,
+        topFadeStartY: Float,
+        topFadeEndY: Float,
     ) {
         val skiaShader = buildSkiaShader(
             centerX = centerX,
@@ -60,6 +65,8 @@ internal class SkiaFullscreenAuraGpuShader(
             colorTop = colorTop,
             colorMid = colorMid,
             colorBot = colorBot,
+            topFadeStartY = topFadeStartY,
+            topFadeEndY = topFadeEndY,
         )
         paint.shader = skiaShader
         try {

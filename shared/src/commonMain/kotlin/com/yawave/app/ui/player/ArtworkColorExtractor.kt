@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -279,6 +280,80 @@ fun extractBottomAverageColor(
         alpha = 1f,
     )
     return adjustColorForPlayerBackground(rawColor)
+}
+
+/**
+ * Computes the average WCAG relative luminance (0f..1f) of the top strip of [bitmap]
+ * after simulating a [androidx.compose.ui.layout.ContentScale.Crop] center-crop to
+ * [targetAspectRatio]. Returns `0f` if the bitmap is empty or fully transparent.
+ */
+fun extractTopRegionLuminance(
+    bitmap: ImageBitmap,
+    targetAspectRatio: Float = 3f / 4f,
+    topFraction: Float = 0.16f,
+    targetSamplesPerAxis: Int = 36,
+): Float {
+    val width = bitmap.width
+    val height = bitmap.height
+    if (width <= 0 || height <= 0 || targetAspectRatio <= 0f) return 0f
+
+    val bitmapAspect = width.toFloat() / height.toFloat()
+    val cropX: Int
+    val cropY: Int
+    val cropW: Int
+    val cropH: Int
+    if (bitmapAspect > targetAspectRatio) {
+        cropH = height
+        cropY = 0
+        cropW = (height * targetAspectRatio).roundToInt().coerceIn(1, width)
+        cropX = ((width - cropW) / 2).coerceIn(0, width - cropW)
+    } else {
+        cropW = width
+        cropX = 0
+        cropH = (width / targetAspectRatio).roundToInt().coerceIn(1, height)
+        cropY = ((height - cropH) / 2).coerceIn(0, height - cropH)
+    }
+
+    val clampedTopFraction = topFraction.coerceIn(0.01f, 1f)
+    val sampleHeight = (cropH * clampedTopFraction).roundToInt().coerceIn(1, cropH)
+    val sampleEndY = (cropY + sampleHeight).coerceAtMost(cropY + cropH)
+    val samples = targetSamplesPerAxis.coerceAtLeast(1)
+    val stepX = (cropW / samples).coerceAtLeast(1)
+    val stepY = (sampleHeight / samples).coerceAtLeast(1)
+
+    val rowBuffer = IntArray(cropW)
+    var lumSum = 0.0
+    var count = 0
+
+    var y = cropY
+    while (y < sampleEndY) {
+        bitmap.readPixels(
+            buffer = rowBuffer,
+            startX = cropX,
+            startY = y,
+            width = cropW,
+            height = 1,
+            bufferOffset = 0,
+            stride = cropW,
+        )
+        var dx = 0
+        while (dx < cropW) {
+            val argb = rowBuffer[dx]
+            val alpha = (argb ushr 24) and 0xFF
+            if (alpha > 0) {
+                val r = ((argb ushr 16) and 0xFF) / 255f
+                val g = ((argb ushr 8) and 0xFF) / 255f
+                val b = (argb and 0xFF) / 255f
+                lumSum += Color(r, g, b, 1f).luminance().toDouble()
+                count++
+            }
+            dx += stepX
+        }
+        y += stepY
+    }
+
+    if (count == 0) return 0f
+    return (lumSum / count.toDouble()).toFloat().coerceIn(0f, 1f)
 }
 
 /**

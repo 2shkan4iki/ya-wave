@@ -2,6 +2,7 @@ package com.yawave.app.ui.shell
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -317,6 +318,7 @@ internal fun MobileFullscreenPlayerView(
     scrollState: ScrollState = rememberScrollState(),
     lyricsFullscreen: Boolean = false,
     onLyricsFullscreenChange: (Boolean) -> Unit = {},
+    topBarDarkContent: Boolean = false,
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
@@ -450,6 +452,11 @@ internal fun MobileFullscreenPlayerView(
             .nestedScroll(dismissNestedScrollConnection),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            val topBarBaseColor by animateColorAsState(
+                targetValue = if (topBarDarkContent) Color(0xFF141414) else Color.White,
+                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                label = "mobileTopBarTint",
+            )
             // Sticky Top Bar: Chevron Down | Source Context Title | Queue (drag down to dismiss)
             Row(
                 modifier = Modifier
@@ -489,11 +496,11 @@ internal fun MobileFullscreenPlayerView(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    YaIcon(icon = YaIconId.ArrowDown, size = 22.dp, tint = Color.White.copy(alpha = 0.85f))
+                    YaIcon(icon = YaIconId.ArrowDown, size = 22.dp, tint = topBarBaseColor.copy(alpha = 0.88f))
                 }
                 Text(
                     text = player.sourceTitle.ifBlank { player.sourceHeader.ifBlank { strings.nowPlaying } },
-                    color = Color.White.copy(alpha = 0.9f),
+                    color = topBarBaseColor.copy(alpha = 0.92f),
                     fontSize = typo.fontSizeLabelM,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -506,14 +513,17 @@ internal fun MobileFullscreenPlayerView(
                         .size(38.dp)
                         .clip(CircleShape)
                         .background(
-                            if (player.sidePanel == PlayerSidePanel.Queue) Color.White.copy(alpha = 0.22f)
-                            else Color.Transparent,
+                            if (player.sidePanel == PlayerSidePanel.Queue) {
+                                topBarBaseColor.copy(alpha = if (topBarDarkContent) 0.14f else 0.22f)
+                            } else {
+                                Color.Transparent
+                            },
                         )
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable { onSelectSidePanel(PlayerSidePanel.Queue) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    YaIcon(icon = YaIconId.Queue, size = 21.dp, tint = Color.White.copy(alpha = 0.88f))
+                    YaIcon(icon = YaIconId.Queue, size = 21.dp, tint = topBarBaseColor.copy(alpha = 0.88f))
                 }
             }
 

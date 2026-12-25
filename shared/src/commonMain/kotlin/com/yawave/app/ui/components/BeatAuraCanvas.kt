@@ -11,8 +11,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
@@ -391,6 +394,9 @@ fun BeatAuraCanvas(
     @Suppress("UNUSED_PARAMETER") isWinter: Boolean = false,
     fallbackColor: Color? = null,
     coverColors: CoverAuraColors? = null,
+    centerYFractionProvider: (() -> Float)? = null,
+    intensityProvider: (() -> Float)? = null,
+    verticalFadeMaskPxProvider: (() -> Pair<Float, Float>)? = null,
 ) {
     val targetPalette = remember(coverColors, baseColor, fallbackColor) {
         resolveWaveAuraPalette(
@@ -417,11 +423,12 @@ fun BeatAuraCanvas(
     val gpuShader = remember { createFullscreenAuraGpuShader() }
     val phaseAccumulator = remember { AuraPhaseAccumulator() }
     val fallbackBrushCache = remember { FallbackAuraBrushCache() }
+    val fallbackLayerPaint = remember { Paint() }
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val alphaScale = intensity.coerceIn(0f, 1f)
+        val alphaScale = (intensityProvider?.invoke() ?: intensity).coerceIn(0f, 1f)
         if (w <= 1f || h <= 1f || alphaScale <= 0.001f) return@Canvas
 
         val animTop = animTopState.value
@@ -430,7 +437,9 @@ fun BeatAuraCanvas(
         val e = easeBeat(bassLevelProvider())
         val phase = phaseAccumulator.advance(timeSecProvider(), e)
         val cx = w * centerXFraction
-        val cy = h * centerYFraction
+        val effectiveCenterY = centerYFractionProvider?.invoke() ?: centerYFraction
+        val cy = h * effectiveCenterY
+        val (fadeStartY, fadeEndY) = verticalFadeMaskPxProvider?.invoke() ?: (0f to 0f)
 
         if (gpuShader != null) {
             val side = computeAuraSide(w, h, e)
@@ -446,23 +455,55 @@ fun BeatAuraCanvas(
                 colorTop = animTop,
                 colorMid = animMid,
                 colorBot = animBot,
+                topFadeStartY = fadeStartY,
+                topFadeEndY = fadeEndY,
             )
             return@Canvas
         }
 
-        drawVolumetricFallbackAura(
-            cx = cx,
-            cy = cy,
-            width = w,
-            height = h,
-            phase = phase,
-            beat = e,
-            alphaScale = alphaScale,
-            brushes = fallbackBrushCache,
-            top = animTop,
-            middle = animMid,
-            bottom = animBot,
-        )
+        if (fadeEndY > fadeStartY) {
+            val canvas = drawContext.canvas
+            canvas.saveLayer(Rect(Offset.Zero, size), fallbackLayerPaint)
+            try {
+                drawVolumetricFallbackAura(
+                    cx = cx,
+                    cy = cy,
+                    width = w,
+                    height = h,
+                    phase = phase,
+                    beat = e,
+                    alphaScale = alphaScale,
+                    brushes = fallbackBrushCache,
+                    top = animTop,
+                    middle = animMid,
+                    bottom = animBot,
+                )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Black),
+                        startY = fadeStartY,
+                        endY = fadeEndY,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            } finally {
+                canvas.restore()
+            }
+        } else {
+            drawVolumetricFallbackAura(
+                cx = cx,
+                cy = cy,
+                width = w,
+                height = h,
+                phase = phase,
+                beat = e,
+                alphaScale = alphaScale,
+                brushes = fallbackBrushCache,
+                top = animTop,
+                middle = animMid,
+                bottom = animBot,
+            )
+        }
     }
 }
 
