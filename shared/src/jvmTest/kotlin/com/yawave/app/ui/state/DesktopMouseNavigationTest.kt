@@ -3,9 +3,13 @@ package com.yawave.app.ui.state
 import androidx.compose.ui.input.pointer.PointerButton
 import com.yawave.app.ui.shell.APPCOMMAND_BROWSER_BACKWARD
 import com.yawave.app.ui.shell.APPCOMMAND_BROWSER_FORWARD
+import com.yawave.app.ui.shell.FAPPCOMMAND_KEY
+import com.yawave.app.ui.shell.FAPPCOMMAND_MOUSE
+import com.yawave.app.ui.shell.FAPPCOMMAND_OEM
 import com.yawave.app.ui.shell.MouseNavDirection
 import com.yawave.app.ui.shell.WM_APPCOMMAND
 import com.yawave.app.ui.shell.WM_NCXBUTTONDOWN
+import com.yawave.app.ui.shell.Win32MouseNavAction
 import com.yawave.app.ui.shell.XBUTTON1
 import com.yawave.app.ui.shell.XBUTTON2
 import com.yawave.app.ui.shell.classifyMouseNavButton
@@ -73,23 +77,32 @@ class DesktopMouseNavigationTest {
     @Test
     fun win32NonClientAndAppCommandMouseNavClassification() {
         assertEquals(
-            MouseNavDirection.Back,
+            Win32MouseNavAction.Dispatch(MouseNavDirection.Back),
             classifyWin32MouseNavMessage(WM_NCXBUTTONDOWN, (XBUTTON1.toLong() shl 16) or 2L, 0L),
         )
         assertEquals(
-            MouseNavDirection.Forward,
+            Win32MouseNavAction.Dispatch(MouseNavDirection.Forward),
             classifyWin32MouseNavMessage(WM_NCXBUTTONDOWN, (XBUTTON2.toLong() shl 16) or 9L, 0L),
         )
         assertNull(classifyWin32MouseNavMessage(WM_NCXBUTTONDOWN, 0L, 0L))
 
-        // WM_APPCOMMAND encodes device flags (e.g. FAPPCOMMAND_MOUSE = 0x8000) in upper nibble of HIWORD(lParam)
+        // WM_APPCOMMAND with FAPPCOMMAND_MOUSE must be consumed without dispatching to avoid double-triggering
         assertEquals(
-            MouseNavDirection.Back,
-            classifyWin32MouseNavMessage(WM_APPCOMMAND, 0L, ((0x8000 or APPCOMMAND_BROWSER_BACKWARD).toLong() shl 16)),
+            Win32MouseNavAction.ConsumeOnly,
+            classifyWin32MouseNavMessage(WM_APPCOMMAND, 0L, ((FAPPCOMMAND_MOUSE or APPCOMMAND_BROWSER_BACKWARD).toLong() shl 16)),
         )
         assertEquals(
-            MouseNavDirection.Forward,
-            classifyWin32MouseNavMessage(WM_APPCOMMAND, 0L, (APPCOMMAND_BROWSER_FORWARD.toLong() shl 16)),
+            Win32MouseNavAction.ConsumeOnly,
+            classifyWin32MouseNavMessage(WM_APPCOMMAND, 0L, ((FAPPCOMMAND_MOUSE or APPCOMMAND_BROWSER_FORWARD).toLong() shl 16)),
+        )
+        // Non-mouse WM_APPCOMMAND (keyboard / OEM multimedia keys) must dispatch
+        assertEquals(
+            Win32MouseNavAction.Dispatch(MouseNavDirection.Back),
+            classifyWin32MouseNavMessage(WM_APPCOMMAND, 0L, ((FAPPCOMMAND_KEY or APPCOMMAND_BROWSER_BACKWARD).toLong() shl 16)),
+        )
+        assertEquals(
+            Win32MouseNavAction.Dispatch(MouseNavDirection.Forward),
+            classifyWin32MouseNavMessage(WM_APPCOMMAND, 0L, ((FAPPCOMMAND_OEM or APPCOMMAND_BROWSER_FORWARD).toLong() shl 16)),
         )
         assertNull(classifyWin32MouseNavMessage(WM_APPCOMMAND, 0L, (9L shl 16)))
         assertNull(classifyWin32MouseNavMessage(0x0000, (XBUTTON1.toLong() shl 16), (APPCOMMAND_BROWSER_BACKWARD.toLong() shl 16)))

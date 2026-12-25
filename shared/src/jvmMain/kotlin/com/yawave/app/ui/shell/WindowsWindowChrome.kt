@@ -937,16 +937,25 @@ class WindowsWindowChromeController {
                     }
                 }
                 WM_NCXBUTTONDOWN, WM_APPCOMMAND -> {
-                    val navDir = classifyWin32MouseNavMessage(
-                        uMsg = uMsg,
-                        wParamValue = wParam?.let(Pointer::nativeValue) ?: 0L,
-                        lParamValue = lParam?.let(Pointer::nativeValue) ?: 0L,
-                    )
-                    if (navDir != null && PlatformMouseNavHooks.hasHandlers()) {
-                        PlatformMouseNavHooks.dispatch(navDir)
-                        Pointer(1L)
-                    } else {
-                        callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
+                    when (
+                        val action = classifyWin32MouseNavMessage(
+                            uMsg = uMsg,
+                            wParamValue = wParam?.let(Pointer::nativeValue) ?: 0L,
+                            lParamValue = lParam?.let(Pointer::nativeValue) ?: 0L,
+                        )
+                    ) {
+                        is Win32MouseNavAction.Dispatch -> if (PlatformMouseNavHooks.hasHandlers()) {
+                            PlatformMouseNavHooks.dispatch(action.direction)
+                            Pointer(1L)
+                        } else {
+                            callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
+                        }
+                        Win32MouseNavAction.ConsumeOnly -> if (PlatformMouseNavHooks.hasHandlers()) {
+                            Pointer(1L)
+                        } else {
+                            callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
+                        }
+                        null -> callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
                     }
                 }
                 WM_NCXBUTTONUP -> {
@@ -1199,23 +1208,47 @@ internal const val WM_APPCOMMAND = 0x0319
 internal const val XBUTTON1 = 0x0001
 internal const val XBUTTON2 = 0x0002
 private const val APPCOMMAND_MASK = 0x0FFFL
+private const val APPCOMMAND_DEVICE_MASK = 0xF000L
+internal const val FAPPCOMMAND_KEY = 0x0000
+internal const val FAPPCOMMAND_OEM = 0x1000
+internal const val FAPPCOMMAND_MOUSE = 0x8000
 internal const val APPCOMMAND_BROWSER_BACKWARD = 1
 internal const val APPCOMMAND_BROWSER_FORWARD = 2
+
+internal sealed interface Win32MouseNavAction {
+    data class Dispatch(val direction: MouseNavDirection) : Win32MouseNavAction
+    data object ConsumeOnly : Win32MouseNavAction
+}
 
 internal fun classifyWin32MouseNavMessage(
     uMsg: Int,
     wParamValue: Long,
     lParamValue: Long,
-): MouseNavDirection? = when (uMsg) {
+): Win32MouseNavAction? = when (uMsg) {
     WM_NCXBUTTONDOWN -> when (((wParamValue ushr 16) and 0xFFFFL).toInt()) {
-        XBUTTON1 -> MouseNavDirection.Back
-        XBUTTON2 -> MouseNavDirection.Forward
+        XBUTTON1 -> Win32MouseNavAction.Dispatch(MouseNavDirection.Back)
+        XBUTTON2 -> Win32MouseNavAction.Dispatch(MouseNavDirection.Forward)
         else -> null
     }
-    WM_APPCOMMAND -> when (((lParamValue ushr 16) and APPCOMMAND_MASK).toInt()) {
-        APPCOMMAND_BROWSER_BACKWARD -> MouseNavDirection.Back
-        APPCOMMAND_BROWSER_FORWARD -> MouseNavDirection.Forward
-        else -> null
+    WM_APPCOMMAND -> {
+        val hiWord = lParamValue ushr 16
+        val direction = when ((hiWord and APPCOMMAND_MASK).toInt()) {
+            APPCOMMAND_BROWSER_BACKWARD -> MouseNavDirection.Back
+            APPCOMMAND_BROWSER_FORWARD -> MouseNavDirection.Forward
+            else -> null
+        }
+        if (direction == null) {
+            null
+        } else {
+            val device = (hiWord and APPCOMMAND_DEVICE_MASK).toInt()
+            // Client-area mouse clicks are handled by AWT and title-bar clicks by WM_NCXBUTTONDOWN;
+            // DefWindowProc translates WM_XBUTTONUP into WM_APPCOMMAND with FAPPCOMMAND_MOUSE.
+            if (device == FAPPCOMMAND_MOUSE) {
+                Win32MouseNavAction.ConsumeOnly
+            } else {
+                Win32MouseNavAction.Dispatch(direction)
+            }
+        }
     }
     else -> null
 }

@@ -2549,7 +2549,7 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     private fun needsAudioTap(): Boolean =
-        BassMeterBus.captureEnabled || djMixEnabled ||
+        BassMeterBus.captureEnabled || djMixEnabled || normalizeVolume ||
             (fadeDjMode && outgoingPlayer != null) || syncDeckBPlayer != null || syncTransitionActive
 
     private fun tryAttachOptionalAudioTap(item: AVPlayerItem, gen: Long) {

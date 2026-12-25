@@ -1591,8 +1591,8 @@ internal class AndroidAudioPlayer(
         normalizationGainDb: Float,
     ) {
         if (released || url.isBlank()) return
-        syncDeckBNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
         releaseSyncDeckBOnly()
+        syncDeckBNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
         syncTransitionActive = false
         val deckBGen = ++syncDeckBGen
         syncDeckBPrepared = false
