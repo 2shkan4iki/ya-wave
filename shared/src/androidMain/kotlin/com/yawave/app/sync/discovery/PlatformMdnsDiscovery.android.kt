@@ -237,7 +237,7 @@ actual class PlatformMdnsDiscovery actual constructor() {
             launch(Dispatchers.IO) {
                 for (candidate in resolveQueue) {
                     val resolved = resolveSingleServiceWithRetry(nsdManager, candidate) ?: continue
-                    if (resolved.txtValue("token").isNullOrBlank()) continue
+                    if (resolved.txtValue("roomId").isNullOrBlank()) continue
                     synchronized(servicesLock) {
                         servicesByName[resolved.serviceName] = resolved
                     }
@@ -271,7 +271,7 @@ actual class PlatformMdnsDiscovery actual constructor() {
 
                         override fun onServiceUpdated(updated: NsdServiceInfo) {
                             val parsed = buildMdnsServiceInfo(updated) ?: return
-                            if (parsed.txtValue("token").isNullOrBlank()) return
+                            if (parsed.txtValue("roomId").isNullOrBlank()) return
                             synchronized(servicesLock) {
                                 servicesByName[parsed.serviceName] = parsed
                             }

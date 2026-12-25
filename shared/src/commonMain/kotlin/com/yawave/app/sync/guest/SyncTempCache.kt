@@ -1,7 +1,13 @@
 package com.yawave.app.sync.guest
 
+interface SyncTempWriter : AutoCloseable {
+    fun write(bytes: ByteArray, length: Int)
+    override fun close()
+}
+
 expect object SyncTempCache {
     fun createSessionTrackPath(sessionId: String, trackId: String, extension: String): String
+    fun openWriter(path: String, startOffset: Long = 0L): SyncTempWriter
     fun writeChunk(path: String, offset: Long, bytes: ByteArray, length: Int)
     fun fileSize(path: String): Long
     fun exists(path: String): Boolean

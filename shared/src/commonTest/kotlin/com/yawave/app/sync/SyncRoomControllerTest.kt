@@ -1539,12 +1539,13 @@ class SyncRoomControllerTest {
         assertTrue(hostController.state.value.isActive)
 
         // Invite claims v1/min1 so pre-join passes, then Ping/Pong reveals host is v4/min3.
+        val hostSessionToken = SyncInvitePayload.fromUri(hostController.state.value.inviteUri!!).sessionToken
         val misleadingInvite = SyncInvitePayload(
             protocolVersion = 1,
             roomId = hostController.state.value.roomId ?: "room-v4",
             hostPlatform = "android",
             transportMode = InviteTransportMode.BLE_ONLY,
-            sessionToken = "tok",
+            sessionToken = hostSessionToken,
             minCompatibleVersion = 1,
             compatibilityTag = "or1-compat1",
         )
@@ -1621,12 +1622,13 @@ class SyncRoomControllerTest {
         )
         hostController.startHostRoom(preferBleOnly = true)
         runCurrent()
+        val hostSessionToken = SyncInvitePayload.fromUri(hostController.state.value.inviteUri!!).sessionToken
         val misleadingInvite = SyncInvitePayload(
             protocolVersion = 1,
             roomId = "room-v4",
             hostPlatform = "android",
             transportMode = InviteTransportMode.BLE_ONLY,
-            sessionToken = "tok",
+            sessionToken = hostSessionToken,
             minCompatibleVersion = 1,
             compatibilityTag = "or1-compat1",
         )
@@ -2093,5 +2095,72 @@ class SyncRoomControllerTest {
         assertTrue(res2.isSuccess)
         assertEquals(1, advertiseCalls)
         coordinatorWithBlePerm.stopAll()
+    }
+
+    @Test
+    fun syncDiscoveryRedactsBlePreviewSecretsAndRejectsNonLanHosts() = runTest {
+        var capturedPreviewJson: String? = null
+        val capturingBle = object : BleLinkAdapter {
+            override val isSupported: Boolean = true
+            override val incomingGattPackets: Flow<BlePacket> = emptyFlow()
+            override val connectedPeerCount: StateFlow<Int> = MutableStateFlow(0)
+            override suspend fun startAdvertising(serviceUuid: String, handshakePayload: ByteArray): Result<Unit> =
+                Result.success(Unit)
+            override suspend fun startAdvertisingWithBeacon(
+                serviceUuid: String,
+                handshakePayload: ByteArray,
+                beacon: BleProximityBeacon?,
+                roomPreviewJson: ByteArray?,
+            ): Result<Unit> {
+                capturedPreviewJson = roomPreviewJson?.decodeToString()
+                return Result.success(Unit)
+            }
+            override suspend fun stopAdvertising() = Unit
+            override fun scanPeers(serviceUuid: String): Flow<BleDiscoveredPeer> = emptyFlow()
+            override suspend fun connectAsCentral(serviceUuid: String): Result<ByteArray?> =
+                Result.failure(UnsupportedOperationException("unused"))
+            override suspend fun sendGattPacket(bytes: ByteArray, targetPeerId: String?) = Unit
+            override suspend fun close() = Unit
+        }
+
+        val coordinator = SyncDiscoveryCoordinator(
+            bleLink = capturingBle,
+            hotspotController = PlatformHotspotController(),
+            mdnsDiscovery = PlatformMdnsDiscovery(),
+            lanIpProvider = { "127.0.0.1" },
+            clock = fixedClock,
+            parentScope = backgroundScope,
+            blePermissionsRequester = { SyncPermissionStatus.Granted },
+            blePermissionGrantedChecker = { true },
+        )
+
+        val server = LocalSyncHostServer(clock = fixedClock)
+        val hostSession = coordinator.startHost(
+            roomId = "room-secret-check",
+            hostPlatform = "android",
+            preferBleOnly = false,
+            preferHotspot = false,
+            hostServer = server,
+        ).getOrThrow()
+
+        // SEC-7: Public BLE preview JSON must never contain sessionToken or inviteUri
+        val preview = assertNotNull(capturedPreviewJson)
+        assertFalse(preview.contains(hostSession.invite.sessionToken), "BLE preview must not leak sessionToken")
+        assertFalse(preview.contains("yawave-sync://"), "BLE preview must not leak inviteUri")
+
+        // SEC-15: Non-LAN host IP in invite must be rejected
+        val nonLanOutcome = coordinator.joinFromInvite(
+            SyncInvitePayload(
+                roomId = "evil-room",
+                hostPlatform = "android",
+                transportMode = InviteTransportMode.LAN_BONJOUR,
+                hostIp = "8.8.8.8",
+                port = 41731,
+                sessionToken = "tok",
+            ),
+        )
+        assertTrue(nonLanOutcome is GuestJoinOutcome.Failed)
+
+        coordinator.stopAll()
     }
 }

@@ -5,6 +5,8 @@ import com.yawave.app.sync.clock.SystemMonotonicSyncClock
 import com.yawave.app.sync.discovery.BleLinkAdapter
 import com.yawave.app.sync.discovery.PlatformBleLink
 import com.yawave.app.sync.discovery.SYNC_BLE_SERVICE_UUID
+import com.yawave.app.sync.host.SessionTokenValidator
+import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.protocol.SyncMessage
 import com.yawave.app.sync.protocol.SyncProtocolCodec
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +44,7 @@ class BleRoomTransport(
     private val clock: SyncClock = SystemMonotonicSyncClock,
     parentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val alreadyAdvertising: Boolean = false,
+    private val sessionToken: String? = null,
 ) : RoomTransport {
     override val kind: TransportKind = TransportKind.LOCAL_BLE
 
@@ -50,6 +53,8 @@ class BleRoomTransport(
     )
     private val lifecycleMutex = Mutex()
     private val sendMutex = Mutex()
+    private val authMutex = Mutex()
+    private val authenticatedPeers = HashSet<String>()
 
     private val _connectionState = MutableStateFlow<TransportConnectionState>(TransportConnectionState.Disconnected)
     override val connectionState: StateFlow<TransportConnectionState> = _connectionState.asStateFlow()
@@ -61,6 +66,7 @@ class BleRoomTransport(
     private var peerCountJob: Job? = null
     private var started = false
     private var lastHandshakePayload: ByteArray? = null
+    private var effectiveGuestSessionToken: String? = null
 
     val latestHandshakePayload: ByteArray?
         get() = lastHandshakePayload
@@ -120,6 +126,12 @@ class BleRoomTransport(
                         throw err
                     }
                     lastHandshakePayload = connectResult.getOrNull()
+                    effectiveGuestSessionToken = sessionToken?.takeIf { it.isNotBlank() }
+                        ?: lastHandshakePayload?.let { payload ->
+                            runCatching {
+                                SyncInvitePayload.fromUri(payload.decodeToString()).sessionToken.takeIf { it.isNotBlank() }
+                            }.getOrNull()
+                        }
                     started = true
                     _connectionState.value = TransportConnectionState.Connected(
                         peerCount = bleLink.connectedPeerCount.value.coerceAtLeast(1),
@@ -133,7 +145,16 @@ class BleRoomTransport(
     }
 
     override suspend fun send(message: SyncMessage, targetPeerId: String?) {
-        val bytes = SyncProtocolCodec.encode(message).encodeToByteArray()
+        val outgoing = if (role == BleRole.GUEST &&
+            message is SyncMessage.Ping &&
+            message.sessionToken.isNullOrBlank() &&
+            !effectiveGuestSessionToken.isNullOrBlank()
+        ) {
+            message.copy(sessionToken = effectiveGuestSessionToken)
+        } else {
+            message
+        }
+        val bytes = SyncProtocolCodec.encode(outgoing).encodeToByteArray()
         sendMutex.withLock {
             check(started) { "BleRoomTransport is not started" }
             bleLink.sendGattPacket(bytes = bytes, targetPeerId = targetPeerId)
@@ -143,6 +164,8 @@ class BleRoomTransport(
     override suspend fun stop() {
         lifecycleMutex.withLock {
             started = false
+            effectiveGuestSessionToken = null
+            authMutex.withLock { authenticatedPeers.clear() }
             cancelCollectorsLocked()
             if (role == BleRole.HOST) {
                 runCatching { bleLink.stopAdvertising() }
@@ -158,11 +181,31 @@ class BleRoomTransport(
             bleLink.incomingGattPackets.collect { packet ->
                 val raw = runCatching { packet.bytes.decodeToString() }.getOrNull() ?: return@collect
                 val decoded = runCatching { SyncProtocolCodec.decode(raw) }.getOrNull() ?: return@collect
+                if (role == BleRole.HOST && !sessionToken.isNullOrBlank()) {
+                    val authorized = authMutex.withLock {
+                        if (packet.senderPeerId in authenticatedPeers) {
+                            true
+                        } else if (decoded is SyncMessage.Ping &&
+                            SessionTokenValidator.constantTimeEquals(sessionToken, decoded.sessionToken)
+                        ) {
+                            authenticatedPeers.add(packet.senderPeerId)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (!authorized) return@collect
+                }
+                val envelopeMessage = if (role == BleRole.HOST && decoded is SyncMessage.Ping && decoded.sessionToken != null) {
+                    decoded.copy(sessionToken = null)
+                } else {
+                    decoded
+                }
                 _incoming.emit(
                     IncomingSyncEnvelope(
                         senderPeerId = packet.senderPeerId,
                         receivedLocalMonoMs = clock.nowMs(),
-                        message = decoded,
+                        message = envelopeMessage,
                     ),
                 )
             }
@@ -179,6 +222,11 @@ class BleRoomTransport(
                 if (!started) return@collect
                 when (role) {
                     BleRole.HOST -> {
+                        if (count <= 0) {
+                            authMutex.withLock { authenticatedPeers.clear() }
+                        } else if (peerIds.isNotEmpty()) {
+                            authMutex.withLock { authenticatedPeers.retainAll(peerIds) }
+                        }
                         _connectionState.value = TransportConnectionState.Connected(
                             peerCount = count.coerceAtLeast(0),
                             transportKind = TransportKind.LOCAL_BLE,

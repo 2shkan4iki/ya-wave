@@ -1,6 +1,7 @@
 package com.yawave.app.sync.guest
 
 import com.yawave.app.sync.transport.createLocalLanHttpClient
+import com.yawave.app.sync.transport.isLocalLanHost
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutConfig
@@ -49,12 +50,28 @@ class LocalTrackFetcher(
         authToken: String? = null,
         onProgress: (Float) -> Unit = {},
     ): String {
+        if (!isLocalLanHost(hostIp)) {
+            throw SyncTrackDownloadException("Host address is not a local network address: $hostIp")
+        }
+        if (!isValidTransferPath(transferPath)) {
+            throw SyncTrackDownloadException("Invalid transferPath for track $trackId")
+        }
+        if (expectedSizeBytes > MAX_TRACK_DOWNLOAD_BYTES) {
+            throw SyncTrackDownloadException(
+                "Track $trackId exceeds maximum allowed size ($expectedSizeBytes > $MAX_TRACK_DOWNLOAD_BYTES)",
+            )
+        }
+
         val targetPath = SyncTempCache.createSessionTrackPath(
             sessionId = sessionId,
             trackId = trackId,
             extension = extension,
         )
         var existingSize = if (SyncTempCache.exists(targetPath)) SyncTempCache.fileSize(targetPath) else 0L
+        if (existingSize > MAX_TRACK_DOWNLOAD_BYTES) {
+            SyncTempCache.delete(targetPath)
+            existingSize = 0L
+        }
         if (expectedSizeBytes > 0L && existingSize == expectedSizeBytes) {
             onProgress(1f)
             return targetPath
@@ -64,17 +81,18 @@ class LocalTrackFetcher(
             existingSize = 0L
         }
 
-        val normalizedTransferPath = if (transferPath.startsWith('/')) transferPath else "/$transferPath"
+        val (sanitizedPath, extractedQueryToken) = stripTokenFromTransferPath(transferPath)
+        val effectiveAuthToken = authToken?.takeIf { it.isNotBlank() } ?: extractedQueryToken
         val formattedHost = if (hostIp.contains(':') && !hostIp.startsWith('[')) "[$hostIp]" else hostIp
-        val url = "http://$formattedHost:$port$normalizedTransferPath"
+        val url = "http://$formattedHost:$port$sanitizedPath"
 
         var totalBytes = expectedSizeBytes.takeIf { it > 0L } ?: -1L
         var completedBy416 = false
 
         resolvedClient.prepareGet(url) {
             header(HttpHeaders.AcceptEncoding, "identity")
-            if (!authToken.isNullOrBlank()) {
-                header("X-Sync-Token", authToken)
+            if (!effectiveAuthToken.isNullOrBlank()) {
+                header("X-Sync-Token", effectiveAuthToken)
             }
             if (existingSize > 0L) {
                 header(HttpHeaders.Range, "bytes=$existingSize-")
@@ -139,6 +157,13 @@ class LocalTrackFetcher(
                 }
             }
 
+            if (totalBytes > MAX_TRACK_DOWNLOAD_BYTES) {
+                SyncTempCache.delete(targetPath)
+                throw SyncTrackDownloadException(
+                    "Track $trackId exceeds maximum allowed size ($totalBytes > $MAX_TRACK_DOWNLOAD_BYTES)",
+                )
+            }
+
             var lastReportedPercent = -1
             if (totalBytes > 0L && writeOffset > 0L) {
                 val fraction = (writeOffset.toFloat() / totalBytes).coerceIn(0f, 1f)
@@ -148,24 +173,43 @@ class LocalTrackFetcher(
 
             val channel = response.bodyAsChannel()
             val buffer = ByteArray(DOWNLOAD_CHUNK_SIZE)
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                val read = channel.readAvailable(buffer, 0, buffer.size)
-                if (read < 0) break
-                if (read == 0) {
-                    if (channel.isClosedForRead) break
-                    continue
-                }
-                SyncTempCache.writeChunk(targetPath, writeOffset, buffer, read)
-                writeOffset += read
-                if (totalBytes > 0L) {
-                    val fraction = (writeOffset.toFloat() / totalBytes).coerceIn(0f, 1f)
-                    val percent = (fraction * 100f).toInt()
-                    if (percent != lastReportedPercent) {
-                        lastReportedPercent = percent
-                        onProgress(fraction)
+            var exceededLimit = false
+            try {
+                SyncTempCache.openWriter(targetPath, writeOffset).use { writer ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = channel.readAvailable(buffer, 0, buffer.size)
+                        if (read < 0) break
+                        if (read == 0) {
+                            if (channel.isClosedForRead) break
+                            continue
+                        }
+                        val nextOffset = writeOffset + read
+                        if (nextOffset > MAX_TRACK_DOWNLOAD_BYTES ||
+                            (expectedSizeBytes > 0L && nextOffset > expectedSizeBytes)
+                        ) {
+                            exceededLimit = true
+                            throw SyncTrackDownloadException(
+                                "Track $trackId download exceeded size limit (received=$nextOffset, expected=$expectedSizeBytes, max=$MAX_TRACK_DOWNLOAD_BYTES)",
+                            )
+                        }
+                        writer.write(buffer, read)
+                        writeOffset = nextOffset
+                        if (totalBytes > 0L) {
+                            val fraction = (writeOffset.toFloat() / totalBytes).coerceIn(0f, 1f)
+                            val percent = (fraction * 100f).toInt()
+                            if (percent != lastReportedPercent) {
+                                lastReportedPercent = percent
+                                onProgress(fraction)
+                            }
+                        }
                     }
                 }
+            } catch (err: Throwable) {
+                if (exceededLimit) {
+                    SyncTempCache.delete(targetPath)
+                }
+                throw err
             }
 
             if (totalBytes > 0L && writeOffset != totalBytes) {
@@ -202,7 +246,43 @@ class LocalTrackFetcher(
     }
 
     companion object {
+        const val MAX_TRACK_DOWNLOAD_BYTES: Long = 250L * 1024L * 1024L
         private const val DOWNLOAD_CHUNK_SIZE = 32 * 1024
         private val CONTENT_RANGE_REGEX = Regex("""^bytes\s+(\d+)-(\d+)/(\d+|\*)$""", RegexOption.IGNORE_CASE)
+
+        internal fun isValidTransferPath(transferPath: String): Boolean {
+            if (!transferPath.startsWith("/sync/track/")) return false
+            if (transferPath.contains("..") ||
+                transferPath.contains('@') ||
+                transferPath.contains('\\') ||
+                transferPath.any { it.isWhitespace() }
+            ) {
+                return false
+            }
+            val pathOnly = transferPath.substringBefore('?').substringBefore('#')
+            return pathOnly.length > "/sync/track/".length
+        }
+
+        internal fun stripTokenFromTransferPath(transferPath: String): Pair<String, String?> {
+            val qIdx = transferPath.indexOf('?')
+            if (qIdx < 0) return transferPath to null
+            val pathPart = transferPath.substring(0, qIdx)
+            val queryPart = transferPath.substring(qIdx + 1)
+            var extractedToken: String? = null
+            val keptParams = mutableListOf<String>()
+            for (part in queryPart.split('&')) {
+                if (part.isEmpty()) continue
+                val eqIdx = part.indexOf('=')
+                val key = if (eqIdx >= 0) part.substring(0, eqIdx) else part
+                val value = if (eqIdx >= 0) part.substring(eqIdx + 1) else ""
+                if (key == "token" && extractedToken == null) {
+                    extractedToken = value.takeIf { it.isNotBlank() }
+                } else {
+                    keptParams += part
+                }
+            }
+            val rebuilt = if (keptParams.isEmpty()) pathPart else "$pathPart?${keptParams.joinToString("&")}"
+            return rebuilt to extractedToken
+        }
     }
 }

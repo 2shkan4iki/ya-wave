@@ -170,7 +170,7 @@ actual class PlatformMdnsDiscovery actual constructor() {
                 port = hostPort.second,
                 txtRecords = txtRecords,
             )
-            if (info.txtValue("token").isNullOrBlank()) return false
+            if (info.txtValue("roomId").isNullOrBlank()) return false
             servicesByName[service.name] = info
             emitSnapshot()
             pendingResolves.remove(service.name)?.let { (oldService, _) ->

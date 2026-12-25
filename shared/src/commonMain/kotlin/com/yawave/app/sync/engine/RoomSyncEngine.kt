@@ -166,22 +166,35 @@ class RoomSyncEngine(
     private var operationsCancelled: Boolean = false
     @Volatile
     private var guestAudioStopped: Boolean = false
+    @Volatile
     private var guestTransitionEventCounter: Long = 0L
 
+    @Volatile
     private var activeLoadCommandId: String? = null
+    @Volatile
     private var activeLoadTrackId: String? = null
+    @Volatile
     private var activeLoadExpectedPeers: Int = 0
     @Volatile
     private var activeLoadReadyDeferred: CompletableDeferred<Unit>? = null
+    @Volatile
     private var pendingStartPositionMs: Long? = null
 
+    @Volatile
     private var activePreloadCommandId: String? = null
+    @Volatile
     private var activePreloadTrackId: String? = null
+    @Volatile
     private var preloadedNextTrack: SyncTrackMetadata? = null
+    @Volatile
     private var preloadedNextTrackUrl: String? = null
+    @Volatile
     private var preloadedNextExpectFlac: Boolean = false
+    @Volatile
     private var preloadedNextUserAgent: String = ""
+    @Volatile
     private var activeTransitionParams: SyncTransitionParams? = null
+    @Volatile
     private var transitionDriftMultiplier: Float = 1.0f
 
     suspend fun start(role: SyncRole) {

@@ -5,6 +5,7 @@ import com.yawave.app.sync.discovery.BleDiscoveredPeer
 import com.yawave.app.sync.discovery.BleLinkAdapter
 import com.yawave.app.sync.discovery.BlePacket
 import com.yawave.app.sync.protocol.SyncMessage
+import com.yawave.app.sync.protocol.SyncProtocolCodec
 import com.yawave.app.sync.protocol.TrackReadySource
 import com.yawave.app.sync.transport.BlePacketFramer
 import com.yawave.app.sync.transport.BleRole
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
@@ -414,5 +416,73 @@ class BleRoomTransportTest {
         assertEquals(setOf("ble-p1"), afterDisconnect.connectedPeerIds)
 
         transport.stop()
+    }
+
+    @Test
+    fun bleHostRejectsUnauthenticatedFramesUntilValidTokenPing() = runTest {
+        val secretToken = "ble-secret-token-1234"
+        val handshake = "yawave-sync://v1?room=r-auth&platform=Android&mode=BLE_ONLY&token=$secretToken".encodeToByteArray()
+        val bus = InMemoryBleBus(handshakePayload = handshake, mtuChunkSize = 32)
+        val clock = FixedClock(5_000L)
+
+        val hostTransport = BleRoomTransport(
+            role = BleRole.HOST,
+            handshakePayload = handshake,
+            bleLink = bus.hostLink,
+            clock = clock,
+            parentScope = backgroundScope,
+            sessionToken = secretToken,
+        )
+        // Guest without explicit sessionToken relies on encrypted handshake payload.
+        val guestTransport = BleRoomTransport(
+            role = BleRole.GUEST,
+            bleLink = bus.guestLink,
+            clock = clock,
+            parentScope = backgroundScope,
+        )
+
+        val hostReceived = mutableListOf<IncomingSyncEnvelope>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            hostTransport.incoming.collect { hostReceived += it }
+        }
+
+        hostTransport.start()
+        guestTransport.start()
+        runCurrent()
+
+        // 1) Non-Ping frame from unauthenticated peer must be dropped
+        val unauthReady = SyncMessage.Ready(
+            seq = 1L,
+            commandId = "cmd-unauth",
+            peerId = "attacker",
+            trackId = "t1",
+            source = TrackReadySource.LOCAL_CACHE,
+            bufferedPositionMs = 0L,
+        )
+        bus.guestLink.sendGattPacket(SyncProtocolCodec.encode(unauthReady).encodeToByteArray())
+        runCurrent()
+        assertEquals(0, hostReceived.size)
+
+        // 2) Ping with wrong token must be dropped and NOT authenticate the peer
+        val badPing = SyncMessage.Ping(seq = 2L, clientSendMonoMs = 5_000L, sessionToken = "wrong-token")
+        bus.guestLink.sendGattPacket(SyncProtocolCodec.encode(badPing).encodeToByteArray())
+        runCurrent()
+        assertEquals(0, hostReceived.size)
+
+        // 3) Guest send(Ping) auto-attaches token extracted from encrypted handshake payload -> authenticates peer
+        guestTransport.send(SyncMessage.Ping(seq = 3L, clientSendMonoMs = 5_100L))
+        runCurrent()
+        assertEquals(1, hostReceived.size)
+        assertIs<SyncMessage.Ping>(hostReceived[0].message)
+
+        // 4) Subsequent non-Ping frame from authenticated peer is delivered
+        guestTransport.send(unauthReady)
+        runCurrent()
+        assertEquals(2, hostReceived.size)
+        assertEquals(unauthReady, hostReceived[1].message)
+
+        collectJob.cancel()
+        guestTransport.stop()
+        hostTransport.stop()
     }
 }

@@ -22,6 +22,31 @@ actual object SyncTempCache {
         return File(sessionDir(sessionId), "$safeTrack.$safeExt").absolutePath
     }
 
+    actual fun openWriter(path: String, startOffset: Long): SyncTempWriter {
+        require(startOffset >= 0L) { "startOffset must be non-negative: $startOffset" }
+        val file = File(path)
+        file.parentFile?.mkdirs()
+        val raf = RandomAccessFile(file, "rw")
+        try {
+            raf.seek(startOffset)
+        } catch (err: Throwable) {
+            runCatching { raf.close() }
+            throw err
+        }
+        return object : SyncTempWriter {
+            override fun write(bytes: ByteArray, length: Int) {
+                require(length in 0..bytes.size) { "invalid length $length for buffer size ${bytes.size}" }
+                if (length > 0) {
+                    raf.write(bytes, 0, length)
+                }
+            }
+
+            override fun close() {
+                raf.close()
+            }
+        }
+    }
+
     actual fun writeChunk(path: String, offset: Long, bytes: ByteArray, length: Int) {
         require(offset >= 0L) { "offset must be non-negative: $offset" }
         require(length in 0..bytes.size) { "invalid length $length for buffer size ${bytes.size}" }

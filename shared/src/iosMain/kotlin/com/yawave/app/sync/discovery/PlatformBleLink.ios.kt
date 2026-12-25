@@ -26,6 +26,7 @@ import platform.CoreBluetooth.CBATTRequest
 import platform.CoreBluetooth.CBAdvertisementDataLocalNameKey
 import platform.CoreBluetooth.CBAdvertisementDataManufacturerDataKey
 import platform.CoreBluetooth.CBAdvertisementDataServiceUUIDsKey
+import platform.CoreBluetooth.CBAttributePermissionsReadEncryptionRequired
 import platform.CoreBluetooth.CBAttributePermissionsReadable
 import platform.CoreBluetooth.CBAttributePermissionsWriteable
 import platform.CoreBluetooth.CBCentral
@@ -546,7 +547,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
             type = CBUUID.UUIDWithString(SYNC_BLE_HANDSHAKE_CHAR_UUID),
             properties = CBCharacteristicPropertyRead,
             value = null,
-            permissions = CBAttributePermissionsReadable,
+            permissions = CBAttributePermissionsReadEncryptionRequired,
         )
         val roomInfoChar = CBMutableCharacteristic(
             type = CBUUID.UUIDWithString(SYNC_BLE_ROOM_INFO_CHAR_UUID),

@@ -7,11 +7,10 @@ import com.yawave.app.sync.engine.SyncTrackMetadata
 import com.yawave.app.sync.engine.SyncTrackResolver
 import com.yawave.app.sync.host.HostServerEndpoint
 import com.yawave.app.sync.protocol.TrackReadySource
-import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 import kotlinx.coroutines.CancellationException
 
-@OptIn(ExperimentalAtomicApi::class)
 class OfflineSyncTrackResolver(
     private val accountUid: String,
     private val sessionId: String,
@@ -23,19 +22,10 @@ class OfflineSyncTrackResolver(
     private val onlineStreamResolver: (suspend (trackId: String) -> ResolvedSyncTrack?)? = null,
     private val allowOnlineStreamProvider: () -> Boolean = { true },
 ) : SyncTrackResolver {
-    private val leaseLock = AtomicBoolean(false)
+    private val leaseLock = SyncReLock()
     private val acquiredLeasePaths = mutableListOf<String>()
 
-    private inline fun <T> withLeaseLock(block: () -> T): T {
-        while (!leaseLock.compareAndSet(expectedValue = false, newValue = true)) {
-            // Brief spin to synchronize short in-memory lease bookkeeping across threads.
-        }
-        return try {
-            block()
-        } finally {
-            leaseLock.store(false)
-        }
-    }
+    private inline fun <T> withLeaseLock(block: () -> T): T = leaseLock.withLock(block)
 
     override suspend fun resolveTrack(
         track: SyncTrackMetadata,

@@ -50,6 +50,45 @@ actual object SyncTempCache {
         return "${sessionDir(sessionId)}/$safeTrack.$safeExt"
     }
 
+    actual fun openWriter(path: String, startOffset: Long): SyncTempWriter {
+        require(startOffset >= 0L) { "startOffset must be non-negative: $startOffset" }
+        val slashIdx = path.lastIndexOf('/')
+        if (slashIdx > 0) {
+            ensureDirectory(path.substring(0, slashIdx))
+        }
+        val fm = NSFileManager.defaultManager
+        if (!fm.fileExistsAtPath(path)) {
+            fm.createFileAtPath(path, contents = null, attributes = null)
+        }
+        val handle = NSFileHandle.fileHandleForWritingAtPath(path)
+            ?: error("Cannot open temp cache file for writing: $path")
+        try {
+            handle.seekToFileOffset(startOffset.toULong())
+        } catch (err: Throwable) {
+            runCatching { handle.closeFile() }
+            throw err
+        }
+        return object : SyncTempWriter {
+            override fun write(bytes: ByteArray, length: Int) {
+                require(length in 0..bytes.size) { "invalid length $length for buffer size ${bytes.size}" }
+                if (length == 0) return
+                autoreleasepool {
+                    bytes.usePinned { pinned ->
+                        val data = NSData.create(
+                            bytes = pinned.addressOf(0),
+                            length = length.toULong(),
+                        )
+                        handle.writeData(data)
+                    }
+                }
+            }
+
+            override fun close() {
+                handle.closeFile()
+            }
+        }
+    }
+
     actual fun writeChunk(path: String, offset: Long, bytes: ByteArray, length: Int) {
         require(offset >= 0L) { "offset must be non-negative: $offset" }
         require(length in 0..bytes.size) { "invalid length $length for buffer size ${bytes.size}" }

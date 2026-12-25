@@ -291,7 +291,7 @@ actual class PlatformBleLink actual constructor() : BleLinkAdapter {
         val hsChar = BluetoothGattCharacteristic(
             hsUuid,
             BluetoothGattCharacteristic.PROPERTY_READ,
-            BluetoothGattCharacteristic.PERMISSION_READ,
+            BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED_MITM,
         )
         val roomInfoChar = BluetoothGattCharacteristic(
             roomInfoUuid,

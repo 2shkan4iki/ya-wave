@@ -4,6 +4,7 @@ import com.yawave.app.sync.clock.SyncClock
 import com.yawave.app.sync.guest.LocalTrackFetcher
 import com.yawave.app.sync.guest.SyncTempCache
 import com.yawave.app.sync.guest.SyncTrackAuthException
+import com.yawave.app.sync.guest.SyncTrackDownloadException
 import com.yawave.app.sync.host.LocalSyncHostServer
 import com.yawave.app.sync.host.audioContentTypeForExtension
 import com.yawave.app.sync.protocol.SyncMessage
@@ -492,6 +493,122 @@ class LocalSyncHostServerTest {
         assertFalse(isLocalLanCoverUrl("https://172.20.10.1:41731/covers/123"))
         assertFalse(isLocalLanCoverUrl("http://172.20.10.1:41731/sync/track/123"))
         assertFalse(isLocalLanCoverUrl("http://avatars.yandex.net/covers/123"))
+    }
+
+    @Test
+    fun trackEndpointReturnsUniform401AndCoverEndpointRejectsOversizedFile() = runBlocking {
+        val oversizedCover = Files.createTempFile("yawave-oversized-cover-", ".jpg")
+        val largeBytes = ByteArray((LocalSyncHostServer.MAX_COVER_SIZE_BYTES + 1024L).toInt())
+        Files.write(oversizedCover, largeBytes)
+
+        val server = LocalSyncHostServer(clock = FixedClock(1_000L))
+        val httpClient = HttpClient()
+        try {
+            val endpoint = server.start(port = 0, hostIp = "127.0.0.1")
+            server.registerCoverForTransfer("big-cover", oversizedCover.toAbsolutePath().toString())
+
+            // SEC-23: unknown track with dummy token returns 401 (no 404 existence oracle)
+            val unknownTrackResp = httpClient.get("http://127.0.0.1:${endpoint.port}/sync/track/no-such-track") {
+                header("X-Sync-Token", "dummy-token")
+            }
+            assertEquals(HttpStatusCode.Unauthorized, unknownTrackResp.status)
+
+            // SEC-13: cover larger than 4 MB is rejected with 413 Payload Too Large
+            val oversizedCoverResp = httpClient.get("http://127.0.0.1:${endpoint.port}/covers/big-cover") {
+                header("X-Sync-Token", endpoint.sessionToken)
+            }
+            assertEquals(HttpStatusCode.PayloadTooLarge, oversizedCoverResp.status)
+        } finally {
+            httpClient.close()
+            server.stop()
+            Files.deleteIfExists(oversizedCover)
+        }
+    }
+
+    @Test
+    fun localTrackFetcherEnforcesLanHostTransferPathAndSizeLimit(): Unit = runBlocking {
+        val tempFile = Files.createTempFile("yawave-cap-track-", ".mp3")
+        val payload = ByteArray(16 * 1024) { idx -> (idx % 251).toByte() }
+        Files.write(tempFile, payload)
+
+        val server = LocalSyncHostServer(clock = FixedClock(1_000L))
+        val fetcher = LocalTrackFetcher()
+        val sessionId = "sec-guard-test-${System.nanoTime()}"
+        try {
+            val endpoint = server.start(port = 0, hostIp = "127.0.0.1")
+            val transferPath = server.registerTrackForTransfer(
+                trackId = "track-cap",
+                filePath = tempFile.toAbsolutePath().toString(),
+                contentType = "audio/mpeg",
+            )
+
+            // SEC-15: non-LAN host rejected
+            assertFailsWith<SyncTrackDownloadException> {
+                fetcher.fetchTrack(
+                    hostIp = "8.8.8.8",
+                    port = endpoint.port,
+                    transferPath = transferPath,
+                    sessionId = sessionId,
+                    trackId = "track-cap",
+                    extension = "mp3",
+                )
+            }
+
+            // SEC-15: invalid transferPath patterns rejected
+            val badPaths = listOf(
+                "/covers/123",
+                "/sync/track/../etc/passwd",
+                "/sync/track/foo@evil.com",
+                "/sync/track/foo\\bar",
+                "/sync/track/foo bar",
+            )
+            for (bad in badPaths) {
+                assertFailsWith<SyncTrackDownloadException>("Expected rejection for path: $bad") {
+                    fetcher.fetchTrack(
+                        hostIp = "127.0.0.1",
+                        port = endpoint.port,
+                        transferPath = bad,
+                        sessionId = sessionId,
+                        trackId = "track-cap",
+                        extension = "mp3",
+                    )
+                }
+            }
+
+            // SEC-9: payload exceeding expectedSizeBytes aborts and deletes partial file
+            val targetPath = SyncTempCache.createSessionTrackPath(sessionId, "track-overrun", "mp3")
+            assertFailsWith<SyncTrackDownloadException> {
+                fetcher.fetchTrack(
+                    hostIp = "127.0.0.1",
+                    port = endpoint.port,
+                    transferPath = transferPath,
+                    sessionId = sessionId,
+                    trackId = "track-overrun",
+                    extension = "mp3",
+                    expectedSizeBytes = 1024L,
+                )
+            }
+            assertFalse(SyncTempCache.exists(targetPath), "Partial file must be deleted when download exceeds size limit")
+
+            // SEC-9: expectedSizeBytes exceeding MAX_TRACK_DOWNLOAD_BYTES rejected before download
+            assertFailsWith<SyncTrackDownloadException> {
+                fetcher.fetchTrack(
+                    hostIp = "127.0.0.1",
+                    port = endpoint.port,
+                    transferPath = transferPath,
+                    sessionId = sessionId,
+                    trackId = "track-too-big",
+                    extension = "mp3",
+                    expectedSizeBytes = LocalTrackFetcher.MAX_TRACK_DOWNLOAD_BYTES + 1L,
+                )
+            }
+            Unit
+        } finally {
+            fetcher.close()
+            server.stop()
+            SyncTempCache.clearSession(sessionId)
+            Files.deleteIfExists(tempFile)
+        }
     }
 
     private fun restoreSystemProperty(key: String, value: String?) {

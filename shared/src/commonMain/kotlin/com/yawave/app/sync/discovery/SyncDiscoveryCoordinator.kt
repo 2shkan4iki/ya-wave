@@ -13,6 +13,7 @@ import com.yawave.app.sync.transport.BleRole
 import com.yawave.app.sync.transport.BleRoomTransport
 import com.yawave.app.sync.transport.LocalWebSocketRoomTransport
 import com.yawave.app.sync.transport.RoomTransport
+import com.yawave.app.sync.transport.isLocalLanHost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -222,7 +223,6 @@ class SyncDiscoveryCoordinator(
         if (mdnsDiscovery.isSupported) {
             val txtRecords = mapOf(
                 "roomId" to roomId,
-                "token" to endpoint.sessionToken,
                 "platform" to hostPlatform,
                 "mode" to transportMode.name,
                 "ver" to localCapabilities.roomVersion.toString(),
@@ -319,6 +319,7 @@ class SyncDiscoveryCoordinator(
                             bleLink = bleLink,
                             clock = clock,
                             parentScope = parentScope,
+                            sessionToken = invite.sessionToken.takeIf { it.isNotBlank() },
                         )
                         GuestJoinOutcome.Connected(transport = transport, endpoint = null)
                     }
@@ -433,7 +434,8 @@ class SyncDiscoveryCoordinator(
             hostName = hostName.ifBlank { "Хост YaWave" },
             currentTrackTitle = currentTrackTitle?.takeIf { it.isNotBlank() },
             currentTrackArtist = currentTrackArtist?.takeIf { it.isNotBlank() },
-            inviteUri = inviteUri?.takeIf { it.isNotBlank() },
+            // Never expose inviteUri (sessionToken / wifiPassphrase) on the unauthenticated BLE preview characteristic (SEC-7).
+            inviteUri = null,
             needsWifi = needsWifi,
             roomVersion = localCapabilities.roomVersion,
             minCompatibleVersion = localCapabilities.minCompatibleVersion,
@@ -454,6 +456,9 @@ class SyncDiscoveryCoordinator(
         }
         val hostIp = invite.hostIp?.takeIf { it.isNotBlank() }
             ?: return GuestJoinOutcome.Failed("Sync invite is missing host IP address")
+        if (!isLocalLanHost(hostIp)) {
+            return GuestJoinOutcome.Failed("Host address is not a local network address")
+        }
         val port = invite.port?.takeIf { it in 1..65535 }
             ?: return GuestJoinOutcome.Failed("Sync invite is missing valid port")
 

@@ -44,6 +44,7 @@ sealed interface SyncMessage {
         val supportedFeatures: List<String>? = null,
         val offlineMode: Boolean? = null,
         val networkAvailable: Boolean? = null,
+        val sessionToken: String? = null,
     ) : SyncMessage
 
     @Serializable

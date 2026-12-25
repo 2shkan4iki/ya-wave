@@ -11,6 +11,7 @@ import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.request.header
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
@@ -176,7 +177,14 @@ class LocalWebSocketRoomTransport(
             var closedByHost = false
             var dropReason = "Connection closed"
             try {
-                client.webSocket(urlString = wsUrl) {
+                client.webSocket(
+                    urlString = wsUrl,
+                    request = {
+                        if (sessionToken.isNotBlank()) {
+                            header("X-Sync-Token", sessionToken)
+                        }
+                    },
+                ) {
                     activeSession = this
                     attempt = 0
                     backoffMs = initialBackoffMs.coerceAtLeast(50L)
@@ -302,7 +310,7 @@ class LocalWebSocketRoomTransport(
     private fun buildWsUrl(): String {
         val normalizedPath = if (wsPath.startsWith('/')) wsPath else "/$wsPath"
         val formattedHost = if (hostIp.contains(':') && !hostIp.startsWith('[')) "[$hostIp]" else hostIp
-        return "ws://$formattedHost:$port$normalizedPath?token=$sessionToken"
+        return "ws://$formattedHost:$port$normalizedPath"
     }
 
     companion object {

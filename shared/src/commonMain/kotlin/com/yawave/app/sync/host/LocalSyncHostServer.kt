@@ -23,7 +23,6 @@ import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.partialcontent.PartialContent
 import io.ktor.server.response.respond
-import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
@@ -78,9 +77,10 @@ class LocalSyncHostServer(
 
     private class RangeAwareFileContent(
         private val fileSource: LocalAudioFileSource,
+        contentTypeOverride: ContentType? = null,
     ) : OutgoingContent.ReadChannelContent() {
         override val contentLength: Long = fileSource.fileSizeBytes
-        override val contentType: ContentType = ContentType.parse(fileSource.contentType)
+        override val contentType: ContentType = contentTypeOverride ?: ContentType.parse(fileSource.contentType)
         override val headers: Headers = Headers.build {
             append(HttpHeaders.AcceptRanges, "bytes")
         }
@@ -126,146 +126,17 @@ class LocalSyncHostServer(
 
         _connectionState.value = TransportConnectionState.Connecting
 
-        val engineServer = embeddedServer(
-            factory = CIO,
-            configure = {
-                reuseAddress = true
-                connector {
-                    host = "0.0.0.0"
-                    this.port = port
-                }
-            },
-        ) {
-            install(WebSockets) {
-                pingPeriod = 15.seconds
-                timeout = 60.seconds
-            }
-            install(PartialContent)
-
-            routing {
-                get("/sync/health") {
-                    call.respondText("ok", ContentType.Text.Plain, HttpStatusCode.OK)
-                }
-
-                get("/sync/track/{trackId}") {
-                    val trackId = call.parameters["trackId"]
-                    val token = call.request.queryParameters["token"]
-                        ?: call.request.headers["X-Sync-Token"]
-                    if (trackId.isNullOrBlank()) {
-                        call.respond(HttpStatusCode.NotFound, "Missing trackId")
-                        return@get
-                    }
-                    val registered = tracksMutex.withLock { registeredTracks[trackId] }
-                    if (registered == null) {
-                        if (token.isNullOrBlank()) {
-                            call.respond(HttpStatusCode.Unauthorized, "Missing token")
-                        } else {
-                            call.respond(HttpStatusCode.NotFound, "Track not registered")
-                        }
-                        return@get
-                    }
-                    if (!SessionTokenValidator.constantTimeEquals(registered.downloadToken, token)) {
-                        call.respond(HttpStatusCode.Unauthorized, "Invalid track token")
-                        return@get
-                    }
-                    call.respond(RangeAwareFileContent(registered.source))
-                }
-
-                get("/covers/{trackId}") {
-                    val token = call.request.queryParameters["token"]
-                        ?: call.request.headers["X-Sync-Token"]
-                    val expectedToken = activeEndpoint?.sessionToken ?: sessionToken
-                    if (!SessionTokenValidator.constantTimeEquals(expectedToken, token)) {
-                        call.respond(HttpStatusCode.Unauthorized, "Invalid or missing token")
-                        return@get
-                    }
-                    val trackId = call.parameters["trackId"]
-                    if (trackId.isNullOrBlank()) {
-                        call.respond(HttpStatusCode.NotFound, "Missing trackId")
-                        return@get
-                    }
-                    val filePath = coversMutex.withLock { registeredCovers[trackId] }
-                        ?: coverFileResolver?.invoke(trackId)
-                    if (filePath.isNullOrBlank()) {
-                        call.respond(HttpStatusCode.NotFound, "Cover not found")
-                        return@get
-                    }
-                    val source = runCatching {
-                        openLocalAudioFileSource(filePath = filePath, contentType = "application/octet-stream")
-                    }.getOrNull()
-                    if (source == null || source.fileSizeBytes <= 0L) {
-                        source?.close()
-                        call.respond(HttpStatusCode.NotFound, "Cover not found")
-                        return@get
-                    }
-                    val bytes = try {
-                        readCoverBytes(source)
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (_: Throwable) {
-                        call.respond(HttpStatusCode.NotFound, "Cover unreadable")
-                        return@get
-                    } finally {
-                        runCatching { source.close() }
-                    }
-                    if (bytes.isEmpty()) {
-                        call.respond(HttpStatusCode.NotFound, "Cover empty")
-                        return@get
-                    }
-                    val isPng = bytes.size >= 4 &&
-                        bytes[0] == 0x89.toByte() &&
-                        bytes[1] == 0x50.toByte() &&
-                        bytes[2] == 0x4E.toByte() &&
-                        bytes[3] == 0x47.toByte()
-                    val contentType = if (isPng) ContentType.Image.PNG else ContentType.Image.JPEG
-                    call.response.headers.append(HttpHeaders.CacheControl, "private, max-age=3600")
-                    call.respondBytes(bytes = bytes, contentType = contentType, status = HttpStatusCode.OK)
-                }
-
-                webSocket("/sync/ws") {
-                    val token = call.request.queryParameters["token"]
-                        ?: call.request.headers["X-Sync-Token"]
-                    val expectedToken = activeEndpoint?.sessionToken ?: sessionToken
-                    if (!SessionTokenValidator.constantTimeEquals(expectedToken, token)) {
-                        close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "Invalid session token"))
-                        return@webSocket
-                    }
-
-                    val peerId = "peer-${peerIdCounter.fetchAndAdd(1L)}"
-                    peersMutex.withLock {
-                        peers[peerId] = this
-                        updateConnectedStateLocked()
-                    }
-                    try {
-                        for (frame in incoming) {
-                            if (frame is Frame.Text) {
-                                val decoded = runCatching { SyncProtocolCodec.decode(frame.readText()) }.getOrNull()
-                                    ?: continue
-                                _incoming.emit(
-                                    IncomingSyncEnvelope(
-                                        senderPeerId = peerId,
-                                        receivedLocalMonoMs = clock.nowMs(),
-                                        message = decoded,
-                                    ),
-                                )
-                            }
-                        }
-                    } finally {
-                        withContext(NonCancellable) {
-                            peersMutex.withLock {
-                                peers.remove(peerId)
-                                if (server != null) {
-                                    updateConnectedStateLocked()
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
+        val preferredBindHost = hostIp.trim().takeIf { it.isNotBlank() && it != "0.0.0.0" } ?: "0.0.0.0"
+        var engineServer = createEngineServer(bindHost = preferredBindHost, port = port, sessionToken = sessionToken)
         try {
-            engineServer.start(wait = false)
+            try {
+                engineServer.start(wait = false)
+            } catch (err: Throwable) {
+                if (err is CancellationException || preferredBindHost == "0.0.0.0") throw err
+                runCatching { engineServer.stop(gracePeriodMillis = 100L, timeoutMillis = 500L) }
+                engineServer = createEngineServer(bindHost = "0.0.0.0", port = port, sessionToken = sessionToken)
+                engineServer.start(wait = false)
+            }
             val boundPort = engineServer.engine.resolvedConnectors().first().port
             val resolved = HostServerEndpoint(
                 hostIp = hostIp,
@@ -286,6 +157,152 @@ class LocalSyncHostServer(
                 recoverable = true,
             )
             throw err
+        }
+    }
+
+    private fun createEngineServer(
+        bindHost: String,
+        port: Int,
+        sessionToken: String,
+    ): EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration> = embeddedServer(
+        factory = CIO,
+        configure = {
+            reuseAddress = true
+            connector {
+                host = bindHost
+                this.port = port
+            }
+        },
+    ) {
+        install(WebSockets) {
+            pingPeriod = 15.seconds
+            timeout = 60.seconds
+            maxFrameSize = MAX_WS_FRAME_SIZE_BYTES
+        }
+        install(PartialContent)
+
+        routing {
+            get("/sync/health") {
+                call.respondText("ok", ContentType.Text.Plain, HttpStatusCode.OK)
+            }
+
+            get("/sync/track/{trackId}") {
+                val trackId = call.parameters["trackId"]
+                val token = call.request.headers["X-Sync-Token"]
+                    ?: call.request.queryParameters["token"]
+                if (trackId.isNullOrBlank()) {
+                    call.respond(HttpStatusCode.Unauthorized, "Unauthorized")
+                    return@get
+                }
+                val registered = tracksMutex.withLock { registeredTracks[trackId] }
+                if (token.isNullOrBlank() ||
+                    registered == null ||
+                    !SessionTokenValidator.constantTimeEquals(registered.downloadToken, token)
+                ) {
+                    call.respond(HttpStatusCode.Unauthorized, "Unauthorized")
+                    return@get
+                }
+                call.respond(RangeAwareFileContent(registered.source))
+            }
+
+            get("/covers/{trackId}") {
+                val token = call.request.headers["X-Sync-Token"]
+                    ?: call.request.queryParameters["token"]
+                val expectedToken = activeEndpoint?.sessionToken ?: sessionToken
+                if (!SessionTokenValidator.constantTimeEquals(expectedToken, token)) {
+                    call.respond(HttpStatusCode.Unauthorized, "Invalid or missing token")
+                    return@get
+                }
+                val trackId = call.parameters["trackId"]
+                if (trackId.isNullOrBlank()) {
+                    call.respond(HttpStatusCode.NotFound, "Missing trackId")
+                    return@get
+                }
+                val filePath = coversMutex.withLock { registeredCovers[trackId] }
+                    ?: coverFileResolver?.invoke(trackId)
+                if (filePath.isNullOrBlank()) {
+                    call.respond(HttpStatusCode.NotFound, "Cover not found")
+                    return@get
+                }
+                val source = runCatching {
+                    openLocalAudioFileSource(filePath = filePath, contentType = "application/octet-stream")
+                }.getOrNull()
+                if (source == null || source.fileSizeBytes <= 0L) {
+                    source?.close()
+                    call.respond(HttpStatusCode.NotFound, "Cover not found")
+                    return@get
+                }
+                try {
+                    if (source.fileSizeBytes > MAX_COVER_SIZE_BYTES) {
+                        call.respond(HttpStatusCode.PayloadTooLarge, "Cover too large")
+                        return@get
+                    }
+                    val headerBytes = readCoverHeaderBytes(source)
+                    val isPng = headerBytes.size >= 4 &&
+                        headerBytes[0] == 0x89.toByte() &&
+                        headerBytes[1] == 0x50.toByte() &&
+                        headerBytes[2] == 0x4E.toByte() &&
+                        headerBytes[3] == 0x47.toByte()
+                    val contentType = if (isPng) ContentType.Image.PNG else ContentType.Image.JPEG
+                    call.response.headers.append(HttpHeaders.CacheControl, "private, max-age=3600")
+                    call.respond(RangeAwareFileContent(source, contentTypeOverride = contentType))
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    call.respond(HttpStatusCode.NotFound, "Cover unreadable")
+                } finally {
+                    runCatching { source.close() }
+                }
+            }
+
+            webSocket("/sync/ws") {
+                val token = call.request.headers["X-Sync-Token"]
+                    ?: call.request.queryParameters["token"]
+                val expectedToken = activeEndpoint?.sessionToken ?: sessionToken
+                if (!SessionTokenValidator.constantTimeEquals(expectedToken, token)) {
+                    close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "Invalid session token"))
+                    return@webSocket
+                }
+
+                val peerId = "peer-${peerIdCounter.fetchAndAdd(1L)}"
+                val accepted = peersMutex.withLock {
+                    if (peers.size >= MAX_PEERS) {
+                        false
+                    } else {
+                        peers[peerId] = this
+                        updateConnectedStateLocked()
+                        true
+                    }
+                }
+                if (!accepted) {
+                    close(CloseReason(CloseReason.Codes.TRY_AGAIN_LATER, "Room is full"))
+                    return@webSocket
+                }
+                try {
+                    for (frame in incoming) {
+                        if (frame is Frame.Text) {
+                            val decoded = runCatching { SyncProtocolCodec.decode(frame.readText()) }.getOrNull()
+                                ?: continue
+                            _incoming.emit(
+                                IncomingSyncEnvelope(
+                                    senderPeerId = peerId,
+                                    receivedLocalMonoMs = clock.nowMs(),
+                                    message = decoded,
+                                ),
+                            )
+                        }
+                    }
+                } finally {
+                    withContext(NonCancellable) {
+                        peersMutex.withLock {
+                            peers.remove(peerId)
+                            if (server != null) {
+                                updateConnectedStateLocked()
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -368,11 +385,11 @@ class LocalSyncHostServer(
         }
     }
 
-    private suspend fun readCoverBytes(source: LocalAudioFileSource): ByteArray {
-        val size = source.fileSizeBytes
-        require(size in 1L..MAX_COVER_SIZE_BYTES) { "Unsupported cover size: $size" }
-        val out = ByteArray(size.toInt())
-        val channel = source.openChannel(0L, size - 1L)
+    private suspend fun readCoverHeaderBytes(source: LocalAudioFileSource): ByteArray {
+        val headerLen = minOf(4L, source.fileSizeBytes).toInt()
+        if (headerLen <= 0) return ByteArray(0)
+        val out = ByteArray(headerLen)
+        val channel = source.openChannel(0L, (headerLen - 1).toLong())
         var offset = 0
         while (offset < out.size) {
             val read = channel.readAvailable(out, offset, out.size - offset)
@@ -386,8 +403,10 @@ class LocalSyncHostServer(
         return if (offset == out.size) out else out.copyOf(offset)
     }
 
-    private companion object {
-        private const val MAX_COVER_SIZE_BYTES = 16L * 1024L * 1024L
+    companion object {
+        const val MAX_COVER_SIZE_BYTES: Long = 4L * 1024L * 1024L
+        const val MAX_WS_FRAME_SIZE_BYTES: Long = 256L * 1024L
+        const val MAX_PEERS: Int = 16
     }
 
     suspend fun sendToPeers(message: SyncMessage, targetPeerId: String? = null) {

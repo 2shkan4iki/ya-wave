@@ -15,6 +15,7 @@ import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import platform.Foundation.NSFileHandle
@@ -35,7 +36,7 @@ private class IosLocalAudioFileSource(
     override val contentType: String,
 ) : LocalAudioFileSource {
     private val closed = AtomicBoolean(false)
-    private val streamScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val streamScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun openChannel(startOffset: Long, endInclusive: Long): ByteReadChannel {
         if (closed.load() || fileSizeBytes <= 0L || startOffset > endInclusive || startOffset >= fileSizeBytes) {

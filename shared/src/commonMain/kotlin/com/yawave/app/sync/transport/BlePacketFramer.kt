@@ -1,14 +1,13 @@
 package com.yawave.app.sync.transport
 
-import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 
 /**
  * Length-prefixed GATT frame encoder/chunker and per-peer reassembly buffer.
  *
  * Wire format: `[lenHi, lenLo, payload...]` (2-byte big-endian unsigned length).
  */
-@OptIn(ExperimentalAtomicApi::class)
 class BlePacketFramer(
     private val maxFrameBytes: Int = MAX_FRAME_SIZE_BYTES,
 ) {
@@ -51,7 +50,7 @@ class BlePacketFramer(
         }
     }
 
-    private val lock = AtomicBoolean(false)
+    private val lock = SyncReLock()
     private val peerBuffers = LinkedHashMap<String, PeerBuffer>()
 
     fun encodeFrame(payload: ByteArray): ByteArray =
@@ -71,13 +70,13 @@ class BlePacketFramer(
      */
     fun feed(peerId: String, chunk: ByteArray): List<ByteArray> {
         if (chunk.isEmpty()) return emptyList()
-        return withSpinLock {
+        return lock.withLock {
             val buffer = peerBuffers.getOrPut(peerId) { PeerBuffer() }
             if (buffer.size == 0 && chunk.size > maxFrameBytes + HEADER_SIZE_BYTES) {
                 val declaredLen = readHeaderLength(chunk, 0)
                 if (declaredLen > maxFrameBytes) {
                     buffer.clear()
-                    return@withSpinLock emptyList()
+                    return@withLock emptyList()
                 }
             }
             buffer.append(chunk)
@@ -105,25 +104,14 @@ class BlePacketFramer(
     }
 
     fun clearPeer(peerId: String) {
-        withSpinLock {
+        lock.withLock {
             peerBuffers.remove(peerId)
         }
     }
 
     fun clear() {
-        withSpinLock {
+        lock.withLock {
             peerBuffers.clear()
-        }
-    }
-
-    private inline fun <T> withSpinLock(block: () -> T): T {
-        while (!lock.compareAndSet(expectedValue = false, newValue = true)) {
-            // Short critical section for in-memory buffer copy.
-        }
-        return try {
-            block()
-        } finally {
-            lock.store(false)
         }
     }
 

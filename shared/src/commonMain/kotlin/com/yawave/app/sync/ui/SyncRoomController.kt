@@ -37,6 +37,7 @@ import com.yawave.app.sync.engine.SyncTrackMetadata
 import com.yawave.app.sync.engine.SyncTrackResolver
 import com.yawave.app.sync.engine.SyncTransitionMode
 import com.yawave.app.sync.engine.SyncTransitionParams
+import com.yawave.app.sync.guest.LocalTrackFetcher
 import com.yawave.app.sync.guest.OfflineSyncTrackResolver
 import com.yawave.app.sync.guest.SyncTempCache
 import com.yawave.app.sync.host.HostServerEndpoint
@@ -69,6 +70,7 @@ import com.yawave.app.sync.transport.LocalWebSocketRoomTransport
 import com.yawave.app.sync.transport.RoomTransport
 import com.yawave.app.sync.transport.TransportConnectionState
 import com.yawave.app.sync.transport.TransportKind
+import com.yawave.app.sync.transport.isLocalLanHost
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutConfig
@@ -347,6 +349,13 @@ class SyncRoomController(
             if (parsedInvite != null && !checkPreJoinCompatibility(parsedInvite.toHostCapabilities())) return
             proximityScanner.stop()
             joinByInviteUri(uri)
+        } else if (candidate.needsWifi) {
+            _state.update {
+                it.copy(
+                    errorMessage = "Для подключения к комнате по Wi-Fi отсканируйте QR-код на экране хоста",
+                    errorRequiresSettings = false,
+                )
+            }
         } else {
             proximityScanner.stop()
             val fallbackInvite = SyncInvitePayload(
@@ -466,6 +475,7 @@ class SyncRoomController(
                             clock = clock,
                             parentScope = controllerScope,
                             alreadyAdvertising = true,
+                            sessionToken = session.invite.sessionToken,
                         )
                     } else {
                         activeHostServer = createdHostServer
@@ -631,18 +641,18 @@ class SyncRoomController(
 
     fun joinNearbyHost(service: MdnsServiceInfo) {
         if (!featureEnabled || released) return
+        val hostCaps = service.hostCapabilities()
+        if (!checkPreJoinCompatibility(hostCaps)) return
         val token = service.txtValue("token").orEmpty()
         if (token.isBlank()) {
             _state.update {
                 it.copy(
-                    errorMessage = "У найденного устройства отсутствует токен комнаты",
+                    errorMessage = "Для подключения к найденной комнате отсканируйте QR-код или введите токен",
                     errorRequiresSettings = false,
                 )
             }
             return
         }
-        val hostCaps = service.hostCapabilities()
-        if (!checkPreJoinCompatibility(hostCaps)) return
         val invite = SyncInvitePayload(
             protocolVersion = hostCaps.roomVersion,
             roomId = service.txtValue("roomId")?.takeIf { it.isNotBlank() } ?: service.serviceName,
@@ -686,6 +696,15 @@ class SyncRoomController(
             }
             return
         }
+        if (!isLocalLanHost(cleanIp)) {
+            _state.update {
+                it.copy(
+                    errorMessage = "Адрес хоста должен находиться в локальной сети",
+                    errorRequiresSettings = false,
+                )
+            }
+            return
+        }
         val invite = SyncInvitePayload(
             roomId = "manual-$cleanIp",
             hostPlatform = "unknown",
@@ -708,6 +727,15 @@ class SyncRoomController(
             _state.update {
                 it.copy(
                     errorMessage = "В приглашении отсутствуют адрес или порт хоста",
+                    errorRequiresSettings = false,
+                )
+            }
+            return
+        }
+        if (!isLocalLanHost(hostIp)) {
+            _state.update {
+                it.copy(
+                    errorMessage = "Адрес хоста должен находиться в локальной сети",
                     errorRequiresSettings = false,
                 )
             }
@@ -1305,12 +1333,17 @@ class SyncRoomController(
         val clientToClose = ownedTransferHttpClient
         ownedTransferHttpClient = null
         controllerScope.cancel()
-        CoroutineScope(SupervisorJob() + ioDispatcher).launch {
-            withContext(NonCancellable) {
-                lifecycleMutex.withLock {
-                    teardownDetachedResourcesLocked(detached, stopDiscovery = true)
+        val cleanupJob = SupervisorJob()
+        CoroutineScope(cleanupJob + ioDispatcher).launch {
+            try {
+                withContext(NonCancellable) {
+                    lifecycleMutex.withLock {
+                        teardownDetachedResourcesLocked(detached, stopDiscovery = true)
+                    }
+                    clientToClose?.let { runCatching { it.close() } }
                 }
-                clientToClose?.let { runCatching { it.close() } }
+            } finally {
+                cleanupJob.cancel()
             }
         }
     }
@@ -2620,18 +2653,33 @@ class SyncRoomController(
                     throw IllegalStateException("Unexpected HTTP ${response.status.value} for host track $trackId")
                 }
                 totalBytes = response.contentLength()?.takeIf { it > 0L } ?: -1L
+                if (totalBytes > LocalTrackFetcher.MAX_TRACK_DOWNLOAD_BYTES) {
+                    throw IllegalStateException(
+                        "Host track $trackId exceeds max download size ($totalBytes > ${LocalTrackFetcher.MAX_TRACK_DOWNLOAD_BYTES})",
+                    )
+                }
                 val channel = response.bodyAsChannel()
                 val buffer = ByteArray(HOST_TRANSFER_CHUNK_SIZE)
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val read = channel.readAvailable(buffer, 0, buffer.size)
-                    if (read < 0) break
-                    if (read == 0) {
-                        if (channel.isClosedForRead) break
-                        continue
+                SyncTempCache.openWriter(targetPath, 0L).use { writer ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = channel.readAvailable(buffer, 0, buffer.size)
+                        if (read < 0) break
+                        if (read == 0) {
+                            if (channel.isClosedForRead) break
+                            continue
+                        }
+                        val nextOffset = writeOffset + read
+                        if (nextOffset > LocalTrackFetcher.MAX_TRACK_DOWNLOAD_BYTES ||
+                            (totalBytes > 0L && nextOffset > totalBytes)
+                        ) {
+                            throw IllegalStateException(
+                                "Host track $trackId download exceeded size limit ($nextOffset / $totalBytes)",
+                            )
+                        }
+                        writer.write(buffer, read)
+                        writeOffset = nextOffset
                     }
-                    SyncTempCache.writeChunk(targetPath, writeOffset, buffer, read)
-                    writeOffset += read
                 }
                 if (totalBytes > 0L && writeOffset != totalBytes) {
                     throw IllegalStateException("Incomplete host track download for $trackId: $writeOffset/$totalBytes")

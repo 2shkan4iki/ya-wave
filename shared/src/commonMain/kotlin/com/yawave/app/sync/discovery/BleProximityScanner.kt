@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 
 class BleProximityScanner(
@@ -35,17 +37,20 @@ class BleProximityScanner(
     private val _candidate = MutableStateFlow<ProximityRoomCandidate?>(null)
     val candidate: StateFlow<ProximityRoomCandidate?> = _candidate.asStateFlow()
 
+    private val stateMutex = Mutex()
     private val peerStates = HashMap<String, PeerRssiState>()
     private val dismissedRoomsCache = HashMap<String, Long>()
     private val resolvedRoomCodesByPeer = HashMap<String, String>()
     private val inFlightEnrichPeers = HashSet<String>()
 
     private var scanJob: Job? = null
+    private var activeScope: CoroutineScope? = null
 
     fun start(scope: CoroutineScope) {
         if (scanJob?.isActive == true) return
         if (!bleLink.isSupported) return
 
+        activeScope = scope
         scanJob = scope.launch {
             bleLink.scanPeers(SYNC_BLE_SERVICE_UUID)
                 .catch { /* BLE scan errors are non-fatal for proximity popups */ }
@@ -58,75 +63,111 @@ class BleProximityScanner(
     fun stop() {
         scanJob?.cancel()
         scanJob = null
-        peerStates.clear()
-        resolvedRoomCodesByPeer.clear()
-        inFlightEnrichPeers.clear()
         _candidate.value = null
+        if (stateMutex.tryLock()) {
+            try {
+                peerStates.clear()
+                resolvedRoomCodesByPeer.clear()
+                inFlightEnrichPeers.clear()
+            } finally {
+                stateMutex.unlock()
+            }
+        } else {
+            activeScope?.launch {
+                stateMutex.withLock {
+                    if (scanJob?.isActive != true) {
+                        peerStates.clear()
+                        resolvedRoomCodesByPeer.clear()
+                        inFlightEnrichPeers.clear()
+                    }
+                }
+            }
+        }
+        activeScope = null
     }
 
     fun dismissCurrent() {
         val current = _candidate.value ?: return
-        dismissedRoomsCache[current.roomCode] = clock.nowMs()
-        peerStates.remove(current.peerId)
         _candidate.value = null
+        val nowMs = clock.nowMs()
+        if (stateMutex.tryLock()) {
+            try {
+                dismissedRoomsCache[current.roomCode] = nowMs
+                peerStates.remove(current.peerId)
+            } finally {
+                stateMutex.unlock()
+            }
+        } else {
+            activeScope?.launch {
+                stateMutex.withLock {
+                    dismissedRoomsCache[current.roomCode] = nowMs
+                    peerStates.remove(current.peerId)
+                }
+            }
+        }
     }
 
-    private fun handleDiscoveredPeer(scope: CoroutineScope, peer: BleDiscoveredPeer) {
+    private suspend fun handleDiscoveredPeer(scope: CoroutineScope, peer: BleDiscoveredPeer) {
         val rssi = peer.rssiDbm ?: return
         if (rssi >= 0) return
 
         val beacon = peer.serviceData?.let(BleProximityBeacon::decodeFromBytes)
             ?: BleProximityBeacon.decodeCompactLocalName(peer.name)
-        val roomCode = beacon?.roomCode?.takeIf { it.isNotBlank() }
-            ?: resolvedRoomCodesByPeer[peer.peerId]
-            ?: peer.peerId.take(6)
         val needsWifi = beacon?.let { (it.flags and BleBeaconFlags.NEEDS_WIFI) != 0 } ?: true
         val nowMs = clock.nowMs()
 
-        val dismissedAtMs = dismissedRoomsCache[roomCode]
-        if (dismissedAtMs != null) {
-            val resetByDistance = rssi <= config.rssiResetThresholdDbm
-            val expiredByTime = (nowMs - dismissedAtMs) >= config.dismissCooldownMs
-            if (resetByDistance || expiredByTime) {
-                dismissedRoomsCache.remove(roomCode)
-                peerStates.remove(peer.peerId)
+        val enrichContext = stateMutex.withLock {
+            val roomCode = beacon?.roomCode?.takeIf { it.isNotBlank() }
+                ?: resolvedRoomCodesByPeer[peer.peerId]
+                ?: peer.peerId.take(6)
+
+            val dismissedAtMs = dismissedRoomsCache[roomCode]
+            if (dismissedAtMs != null) {
+                val resetByDistance = rssi <= config.rssiResetThresholdDbm
+                val expiredByTime = (nowMs - dismissedAtMs) >= config.dismissCooldownMs
+                if (resetByDistance || expiredByTime) {
+                    dismissedRoomsCache.remove(roomCode)
+                    peerStates.remove(peer.peerId)
+                } else {
+                    return@withLock null
+                }
+            }
+
+            val prev = peerStates[peer.peerId]
+            val newEma = if (prev == null) {
+                rssi.toFloat()
             } else {
-                return
+                config.emaAlpha * rssi + (1f - config.emaAlpha) * prev.emaRssi
             }
-        }
-
-        val prev = peerStates[peer.peerId]
-        val newEma = if (prev == null) {
-            rssi.toFloat()
-        } else {
-            config.emaAlpha * rssi + (1f - config.emaAlpha) * prev.emaRssi
-        }
-        val newCount = (prev?.sampleCount ?: 0) + 1
-        val aboveSince = if (newEma >= config.rssiTriggerThresholdDbm.toFloat()) {
-            prev?.aboveThresholdSinceMs ?: nowMs
-        } else {
-            null
-        }
-        peerStates[peer.peerId] = PeerRssiState(
-            emaRssi = newEma,
-            sampleCount = newCount,
-            aboveThresholdSinceMs = aboveSince,
-            lastSeenMs = nowMs,
-        )
-
-        val currentCandidate = _candidate.value
-        if (currentCandidate != null) {
-            if (currentCandidate.peerId == peer.peerId) {
-                _candidate.value = currentCandidate.copy(rssiDbm = newEma.roundToInt())
+            val newCount = (prev?.sampleCount ?: 0) + 1
+            val aboveSince = if (newEma >= config.rssiTriggerThresholdDbm.toFloat()) {
+                prev?.aboveThresholdSinceMs ?: nowMs
+            } else {
+                null
             }
-            return
-        }
+            peerStates[peer.peerId] = PeerRssiState(
+                emaRssi = newEma,
+                sampleCount = newCount,
+                aboveThresholdSinceMs = aboveSince,
+                lastSeenMs = nowMs,
+            )
 
-        if (newCount < config.minSamples) return
-        if (aboveSince == null || (nowMs - aboveSince) < config.holdDurationMs) return
-        if (!inFlightEnrichPeers.add(peer.peerId)) return
+            val currentCandidate = _candidate.value
+            if (currentCandidate != null) {
+                if (currentCandidate.peerId == peer.peerId) {
+                    _candidate.value = currentCandidate.copy(rssiDbm = newEma.roundToInt())
+                }
+                return@withLock null
+            }
 
-        val rssiSnapshot = newEma.roundToInt()
+            if (newCount < config.minSamples) return@withLock null
+            if (aboveSince == null || (nowMs - aboveSince) < config.holdDurationMs) return@withLock null
+            if (!inFlightEnrichPeers.add(peer.peerId)) return@withLock null
+
+            roomCode to newEma.roundToInt()
+        } ?: return
+
+        val (roomCode, rssiSnapshot) = enrichContext
         scope.launch {
             try {
                 val previewBytes = try {
@@ -145,9 +186,11 @@ class BleProximityScanner(
                 }
 
                 val effectiveRoomCode = previewInfo?.roomCode?.takeIf { it.isNotBlank() } ?: roomCode
-                resolvedRoomCodesByPeer[peer.peerId] = effectiveRoomCode
-
-                if (isSuppressed(effectiveRoomCode, clock.nowMs())) return@launch
+                val suppressed = stateMutex.withLock {
+                    resolvedRoomCodesByPeer[peer.peerId] = effectiveRoomCode
+                    isSuppressedLocked(effectiveRoomCode, clock.nowMs())
+                }
+                if (suppressed) return@launch
                 if (_candidate.value != null) return@launch
 
                 val hostName = previewInfo?.hostName?.takeIf { it.isNotBlank() }
@@ -195,12 +238,14 @@ class BleProximityScanner(
                     compatibilityTag = resolvedCaps.compatibilityTag,
                 )
             } finally {
-                inFlightEnrichPeers.remove(peer.peerId)
+                stateMutex.withLock {
+                    inFlightEnrichPeers.remove(peer.peerId)
+                }
             }
         }
     }
 
-    private fun isSuppressed(roomCode: String, nowMs: Long): Boolean {
+    private fun isSuppressedLocked(roomCode: String, nowMs: Long): Boolean {
         val dismissedAtMs = dismissedRoomsCache[roomCode] ?: return false
         if ((nowMs - dismissedAtMs) >= config.dismissCooldownMs) {
             dismissedRoomsCache.remove(roomCode)

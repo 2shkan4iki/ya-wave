@@ -26,9 +26,19 @@ actual class PlatformMdnsDiscovery actual constructor() {
     )
 
     private val registrationMutex = Mutex()
-    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val closingServiceTokens = ConcurrentHashMap<String, Any>()
     private var registeredEntries: List<RegisteredEntry> = emptyList()
+
+    private fun launchCleanup(block: suspend () -> Unit) {
+        val job = SupervisorJob()
+        CoroutineScope(job + Dispatchers.IO).launch {
+            try {
+                block()
+            } finally {
+                job.cancel()
+            }
+        }
+    }
 
     actual suspend fun registerService(
         serviceName: String,
@@ -99,7 +109,7 @@ actual class PlatformMdnsDiscovery actual constructor() {
                 name to token
             }
         }
-        cleanupScope.launch {
+        launchCleanup {
             try {
                 for (entry in entries) {
                     runCatching { entry.jmdns.unregisterService(entry.info) }
@@ -178,7 +188,7 @@ actual class PlatformMdnsDiscovery actual constructor() {
                         txtRecords = extractTxtRecords(info),
                     )
                     // JmDNS can emit an initial serviceResolved before TXT records arrive.
-                    if (parsed.txtValue("token").isNullOrBlank()) return
+                    if (parsed.txtValue("roomId").isNullOrBlank()) return
                     val snapshot = synchronized(lock) {
                         if (closingServiceTokens.containsKey(info.name)) {
                             val removed = servicesByNameAndIface.remove(info.name) != null
@@ -203,7 +213,7 @@ actual class PlatformMdnsDiscovery actual constructor() {
             for ((jmdns, listener) in listeners) {
                 runCatching { jmdns.removeServiceListener(SERVICE_TYPE, listener) }
             }
-            cleanupScope.launch {
+            launchCleanup {
                 for (jmdns in instances) {
                     runCatching { jmdns.close() }
                 }

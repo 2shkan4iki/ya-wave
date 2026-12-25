@@ -2243,7 +2243,7 @@ class RoomSyncEngineTest {
                 durationMs = 120_000L,
                 fileSizeBytes = payloadBytes.size.toLong(),
                 audioExtension = "mp3",
-                transferPath = "/sync/v1h-track-a.mp3",
+                transferPath = "/sync/track/v1h-track-a.mp3",
             )
             v1HostEngine.hostLoadTrack(trackA)
             runCurrent()
