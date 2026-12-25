@@ -115,8 +115,10 @@ class DesktopTray(
 
     private var linux: LinuxTray? = null
     private var linuxAvailable = false
+    private var windows: WindowsTray? = null
+    private var windowsAvailable = false
     private var currentImage: Image? = null
-    val isAvailable: Boolean get() = menu?.available == true || linuxAvailable
+    val isAvailable: Boolean get() = menu?.available == true || linuxAvailable || windowsAvailable
 
     fun install(image: Image): Boolean {
         val path = if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
@@ -126,9 +128,10 @@ class DesktopTray(
     }
 
     internal fun install(image: Image, path: Path?): Boolean {
-        if (menu != null || linux != null) return isAvailable
+        if (menu != null || linux != null || windows != null) return isAvailable
         currentImage = image
-        if (path == null || System.getenv("WAYLAND_DISPLAY").isNullOrBlank()) installAwt(image)
+        if (path == null && isWindowsShellOs()) installWindows(image)
+        if (windows == null && (path == null || System.getenv("WAYLAND_DISPLAY").isNullOrBlank())) installAwt(image)
         if (path != null && menu == null) {
             runCatching {
                 lateinit var backend: LinuxTray
@@ -157,6 +160,37 @@ class DesktopTray(
         return isAvailable
     }
 
+    private fun installWindows(image: Image) {
+        if (windows != null) return
+        runCatching {
+            lateinit var backend: WindowsTray
+            backend = WindowsTray(
+                image,
+                desktopTrayState(store?.state?.value, language),
+                activate = { action -> EventQueue.invokeLater { if (windows === backend) activate(action) } },
+                availability = { ready ->
+                    EventQueue.invokeLater {
+                        if (windows === backend) {
+                            val wasAvailable = isAvailable
+                            windowsAvailable = ready
+                            if (ready) removeAwt() else installAwt(currentImage ?: image)
+                            if (wasAvailable && !isAvailable) onUnavailable()
+                        }
+                    }
+                },
+                onScroll = { delta, orientation ->
+                    EventQueue.invokeLater { if (windows === backend) scroll(delta, orientation) }
+                },
+            )
+            if (backend.start()) {
+                windows = backend
+                windowsAvailable = true
+            } else {
+                backend.close()
+            }
+        }
+    }
+
     private fun installAwt(image: Image) {
         if (menu != null) return
         runCatching {
@@ -183,10 +217,11 @@ class DesktopTray(
 
     private fun observePlayer() {
         updates?.cancel()
-        if (menu == null && linux == null) return
+        if (menu == null && linux == null && windows == null) return
         fun update(state: DesktopTrayState) {
             menu?.update(state)
             linux?.update(state)
+            windows?.update(state)
         }
         val activeStore = store
         if (activeStore == null) {
@@ -205,6 +240,7 @@ class DesktopTray(
                 currentImage = image
                 menu?.updateIcon(image)
                 linux?.updateIcon(image)
+                windows?.updateIcon(image)
             }
         }
         if (EventQueue.isDispatchThread()) {
@@ -222,6 +258,9 @@ class DesktopTray(
         linux?.close()
         linux = null
         linuxAvailable = false
+        windows?.close()
+        windows = null
+        windowsAvailable = false
     }
 
     internal fun scroll(delta: Int, orientation: String) {
