@@ -862,7 +862,7 @@ internal class SettingsController(
             val p = store._state.value.player
             val current = p.currentTrack
             if (current != null) {
-                store.startTrackPlayback(current, startPositionSec = p.positionSec)
+                store.startTrackPlayback(current, startPositionSec = store.playbackPositionSec.value)
             }
         }
     }

@@ -557,8 +557,9 @@ internal class LibraryController(
         val sheet = st.trailerSheet
         val trailerLimitSec = TRAILER_PREVIEW_LIMIT_MS / 1000f
         if (p.trailerMode && p.queue.isNotEmpty()) {
-            val atTrackEnd = p.positionSec >= trailerLimitSec ||
-                (p.durationSec > 0f && p.positionSec >= p.durationSec)
+            val posSec = store.playbackPositionSec.value
+            val atTrackEnd = posSec >= trailerLimitSec ||
+                (p.durationSec > 0f && posSec >= p.durationSec)
             when {
                 !p.isPlaying && p.index == p.queue.lastIndex && atTrackEnd -> playTrailerTrack(0)
                 !p.isPlaying && atTrackEnd -> playTrailerTrack(p.index)

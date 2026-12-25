@@ -836,17 +836,27 @@ private fun DjV2AutoStudio(
         store = store,
     )
 
-    val playbackFractionState = rememberUpdatedState(
-        if (!isDemoPlan &&
-            state.player.currentTrack?.id == displayPlan.currentTrackId &&
-            displayPlan.currentProfile.durationSec > 0f
-        ) {
-            (state.player.positionSec / displayPlan.currentProfile.durationSec).coerceIn(0f, 1f)
-        } else {
-            null
-        },
+    val playbackPosProvider = com.yawave.app.ui.shell.rememberPlaybackPositionProvider(
+        fallbackPositionSec = state.player.positionSec,
+        positionSecFlow = store.playbackPositionSec,
     )
-    val playbackFractionProvider = remember { { playbackFractionState.value } }
+    val latestIsDemoPlan by rememberUpdatedState(isDemoPlan)
+    val latestCurrentTrackId by rememberUpdatedState(state.player.currentTrack?.id)
+    val latestPlanTrackId by rememberUpdatedState(displayPlan.currentTrackId)
+    val latestPlanDurationSec by rememberUpdatedState(displayPlan.currentProfile.durationSec)
+    val playbackFractionProvider = remember(playbackPosProvider) {
+        {
+            val durationSec = latestPlanDurationSec
+            if (!latestIsDemoPlan &&
+                latestCurrentTrackId == latestPlanTrackId &&
+                durationSec > 0f
+            ) {
+                (playbackPosProvider() / durationSec).coerceIn(0f, 1f)
+            } else {
+                null
+            }
+        }
+    }
 
     fun editAutoDebounced(transform: (DjMixSettings) -> DjMixSettings) {
         store.updateDjSettings(debounced = true) { cur -> transform(cur).sanitized() }

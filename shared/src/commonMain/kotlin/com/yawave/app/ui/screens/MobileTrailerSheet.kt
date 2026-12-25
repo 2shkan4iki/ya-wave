@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -87,6 +88,7 @@ fun MobileTrailerSheet(
     onToggleLike: (Track) -> Unit,
     onMore: (Track) -> Unit,
     onListenFull: () -> Unit,
+    positionSecFlow: kotlinx.coroutines.flow.StateFlow<Float>? = null,
     modifier: Modifier = Modifier,
     sheetModifier: Modifier = Modifier,
 ) {
@@ -359,8 +361,13 @@ fun MobileTrailerSheet(
                     ) { index, track ->
                         val isActive = player.trailerMode && player.currentTrack?.id == track.id
                         val isLiked = track.id in likedTrackIds
+                        val activePositionSec = if (isActive) {
+                            positionSecFlow?.collectAsState()?.value ?: player.positionSec
+                        } else {
+                            0f
+                        }
                         val progressFraction = if (isActive) {
-                            ((player.positionSec * 1000f).coerceIn(0f, TRAILER_PREVIEW_LIMIT_MS.toFloat()) /
+                            ((activePositionSec * 1000f).coerceIn(0f, TRAILER_PREVIEW_LIMIT_MS.toFloat()) /
                                 TRAILER_PREVIEW_LIMIT_MS.toFloat())
                         } else {
                             0f

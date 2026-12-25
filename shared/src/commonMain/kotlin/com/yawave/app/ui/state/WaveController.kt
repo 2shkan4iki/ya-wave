@@ -642,7 +642,7 @@ internal class WaveController(
         } else {
             val local = OfflineMusicStore.localFilePath(track.id, state.uid) != null
             offline.start(WAVE, keepCurrent = true, advance = !local)
-            if (local) store.startTrackPlayback(track, startPositionSec = state.player.positionSec)
+            if (local) store.startTrackPlayback(track, startPositionSec = store.playbackPositionSec.value)
         }
         return true
     }

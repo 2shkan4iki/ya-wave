@@ -1060,6 +1060,7 @@ fun AppShell(
                 onToggleLike = store::toggleLike,
                 onMore = { track -> store.openModal(ActiveModal.TrackMenu(track)) },
                 onListenFull = store::listenFullFromTrailer,
+                positionSecFlow = store.playbackPositionSec,
                 sheetModifier = Modifier.animateEnterExit(
                     enter = slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it },
                     exit = slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it },
