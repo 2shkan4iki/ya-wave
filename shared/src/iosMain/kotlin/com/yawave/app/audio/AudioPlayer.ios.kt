@@ -273,6 +273,10 @@ internal class IosAudioPlayer : AudioPlayer {
     private val loadGeneration: Long
         get() = loadGenerationAtomic.load()
     private var avQueueStatus: PlaybackStatus = PlaybackStatus.Idle
+    private var crossfadeGateWaiting: Boolean = false
+
+    private fun isAvPlayerActivelyPlaying(avPlayer: AVPlayer): Boolean =
+        avPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying && avPlayer.rate > 0f
     private var playbackStartedGen: Long = -1L
     private var pendingSeekGen: Long = -1L
     private data class PendingSeekState(
@@ -825,6 +829,7 @@ internal class IosAudioPlayer : AudioPlayer {
             releaseSyncDeckBOnly()
             syncTransitionActive = false
         }
+        crossfadeGateWaiting = false
         playbackStartedGen = -1L
         pendingSeekGen = -1L
         pendingSeekSeqGen.incrementAndFetch()
@@ -1355,33 +1360,66 @@ internal class IosAudioPlayer : AudioPlayer {
         if (fadeJob?.isActive == true) return
         fadeJob?.cancel()
         val elapsedBeforeStart = fadeElapsedMs
+        if (elapsedBeforeStart == 0L) {
+            // Mark gate waiting synchronously BEFORE launching fadeJob so finishStart() and
+            // startPolling() keep buffering=true (holding Now Playing clock at startSeekSec)
+            // until incoming actually renders decoded audio and begins fading in.
+            crossfadeGateWaiting = true
+        }
         fadeJob = scope.launch {
-            if (elapsedBeforeStart == 0L) {
-                // Hold outgoing at full volume until incoming has actually decoded/processed
-                // its first PCM frame or advanced past startSeekSec (bounded safety timeout).
-                applyCrossfadeProgress(0f)
-                val gateStartedAt = TimeSource.Monotonic.markNow()
-                while (isActive && sameObjC(player, incoming) && sameObjC(outgoingPlayer, outgoing)) {
-                    val tapProcessed = incomingTapState?.hasProcessedAudio == true
-                    val curSec = CMTimeGetSeconds(incoming.currentTime())
-                    val hasAdvanced = curSec.isFinite() && curSec > startSeekSec + 0.015
-                    if (tapProcessed || hasAdvanced || gateStartedAt.elapsedNow().inWholeMilliseconds >= 3_500L) {
-                        break
+            try {
+                if (elapsedBeforeStart == 0L) {
+                    // Hold outgoing at full volume until incoming has actually decoded/processed
+                    // its first PCM frame or advanced past startSeekSec (bounded safety timeout).
+                    applyCrossfadeProgress(0f)
+                    val gateStartedAt = TimeSource.Monotonic.markNow()
+                    while (isActive && sameObjC(player, incoming) && sameObjC(outgoingPlayer, outgoing)) {
+                        val tapProcessed = incomingTapState?.hasProcessedAudio == true
+                        val curSec = CMTimeGetSeconds(incoming.currentTime())
+                        val hasAdvanced = curSec.isFinite() && curSec > startSeekSec + 0.015
+                        if (tapProcessed || hasAdvanced || gateStartedAt.elapsedNow().inWholeMilliseconds >= 3_500L) {
+                            break
+                        }
+                        fadeElapsedMs = 0L
+                        delay(16L)
                     }
-                    fadeElapsedMs = 0L
-                    delay(16L)
+                    crossfadeGateWaiting = false
+                    if (isActive && sameObjC(player, incoming) && desiredPlaying) {
+                        val liveSec = CMTimeGetSeconds(incoming.currentTime())
+                            .takeIf { it.isFinite() && it >= 0.0 }?.toFloat()
+                            ?: startSeekSec.toFloat().coerceAtLeast(0f)
+                        val actuallyPlaying = isAvPlayerActivelyPlaying(incoming)
+                        val liveRate = if (actuallyPlaying) incoming.rate.also { currentPlaybackRate = it } else currentPlaybackRate
+                        _state.update {
+                            if (it.playbackInstanceId != loadGeneration) it else it.copy(
+                                status = PlaybackStatus.Playing,
+                                positionSec = liveSec,
+                                buffering = !actuallyPlaying,
+                                playbackRate = liveRate,
+                            )
+                        }
+                        updatePositionSnapshot(
+                            positionMs = (liveSec * 1000f).toLong(),
+                            rate = liveRate,
+                            isPlaying = actuallyPlaying,
+                        )
+                    }
                 }
-            }
-            val startedAt = TimeSource.Monotonic.markNow()
-            while (isActive && sameObjC(player, incoming) && sameObjC(outgoingPlayer, outgoing)) {
-                fadeElapsedMs = elapsedBeforeStart + startedAt.elapsedNow().inWholeMilliseconds
-                val progress = (fadeElapsedMs.toFloat() / fadeDurationMs).coerceIn(0f, 1f)
-                applyCrossfadeProgress(progress)
-                if (progress >= 1f) {
-                    finishCrossfade()
-                    return@launch
+                val startedAt = TimeSource.Monotonic.markNow()
+                while (isActive && sameObjC(player, incoming) && sameObjC(outgoingPlayer, outgoing)) {
+                    fadeElapsedMs = elapsedBeforeStart + startedAt.elapsedNow().inWholeMilliseconds
+                    val progress = (fadeElapsedMs.toFloat() / fadeDurationMs).coerceIn(0f, 1f)
+                    applyCrossfadeProgress(progress)
+                    if (progress >= 1f) {
+                        finishCrossfade()
+                        return@launch
+                    }
+                    delay(25L)
                 }
-                delay(25L)
+            } finally {
+                if (sameObjC(player, incoming)) {
+                    crossfadeGateWaiting = false
+                }
             }
         }
     }
@@ -1556,14 +1594,15 @@ internal class IosAudioPlayer : AudioPlayer {
                 if (sec.isFinite() && sec >= 0.0) (sec * 1000.0).toLong() else (_state.value.positionSec * 1000f).toLong()
             }
             val snapRate = if (avPlayer.rate > 0f) avPlayer.rate else currentPlaybackRate
-            updatePositionSnapshot(positionMs = snapMs, rate = snapRate, isPlaying = true)
+            val actuallyPlaying = isAvPlayerActivelyPlaying(avPlayer) && !crossfadeGateWaiting
+            updatePositionSnapshot(positionMs = snapMs, rate = snapRate, isPlaying = actuallyPlaying)
             avQueueStatus = PlaybackStatus.Playing
             _state.update {
                 if (it.playbackInstanceId != gen) it else it.copy(
                     status = PlaybackStatus.Playing,
                     positionSec = if (startSeekSec > 0.0) startSeekSec.toFloat() else it.positionSec,
                     error = null,
-                    buffering = avPlayer.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate,
+                    buffering = !actuallyPlaying,
                     playbackRate = currentPlaybackRate,
                 )
             }
@@ -1723,6 +1762,7 @@ internal class IosAudioPlayer : AudioPlayer {
     private fun finishCrossfade(immediate: Boolean = false) {
         fadeJob?.cancel()
         fadeJob = null
+        crossfadeGateWaiting = false
         incomingTapState?.clearDjFrame(smooth = true)
         val outTap = outgoingTapState
         val outTemp = outgoingTempFilePath
@@ -1865,12 +1905,15 @@ internal class IosAudioPlayer : AudioPlayer {
             } else {
                 PlaybackStatus.Loading
             }
+            val actuallyPlaying = nextStatus == PlaybackStatus.Playing &&
+                isAvPlayerActivelyPlaying(avPlayer) &&
+                !crossfadeGateWaiting
             avQueueStatus = nextStatus
             _state.update {
                 it.copy(
                     status = nextStatus,
                     error = null,
-                    buffering = avPlayer.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate,
+                    buffering = desiredPlaying && !actuallyPlaying,
                     playbackRate = currentPlaybackRate,
                 )
             }
@@ -1883,9 +1926,7 @@ internal class IosAudioPlayer : AudioPlayer {
             updatePositionSnapshot(
                 positionMs = playPosMs,
                 rate = if (avPlayer.rate > 0f) avPlayer.rate else currentPlaybackRate,
-                isPlaying = nextStatus == PlaybackStatus.Playing &&
-                    avPlayer.timeControlStatus != AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate &&
-                    avPlayer.rate > 0f,
+                isPlaying = actuallyPlaying,
             )
             startPolling(loadGeneration)
         }
@@ -1903,6 +1944,7 @@ internal class IosAudioPlayer : AudioPlayer {
             player?.pause()
             fadeJob?.cancel()
             fadeJob = null
+            crossfadeGateWaiting = false
             outgoingPlayer?.pause()
             if (syncTransitionActive && syncDeckBPrepared) {
                 syncDeckBPlayer?.pause()
@@ -2642,8 +2684,8 @@ internal class IosAudioPlayer : AudioPlayer {
             while (isActive && gen == loadGeneration) {
                 if (!firstTick || playbackStartedGen == gen) {
                     val pollDelayMs = when {
-                        playbackStartedGen == gen -> 250L
-                        pollStartMark.elapsedNow().inWholeMilliseconds < 2_000L -> 50L
+                        playbackStartedGen == gen && !_state.value.buffering && !crossfadeGateWaiting -> 250L
+                        pollStartMark.elapsedNow().inWholeMilliseconds < 5_000L -> 50L
                         else -> 200L
                     }
                     delay(pollDelayMs)
@@ -2692,6 +2734,10 @@ internal class IosAudioPlayer : AudioPlayer {
                     } else {
                         1f
                     }
+                    val actuallyPlaying = nextStatus == PlaybackStatus.Playing &&
+                        isAvPlayerActivelyPlaying(avPlayer) &&
+                        !crossfadeGateWaiting
+                    val isBufferingNow = desiredPlaying && !actuallyPlaying
                     avQueueStatus = nextStatus
                     _state.update {
                         it.copy(
@@ -2699,7 +2745,7 @@ internal class IosAudioPlayer : AudioPlayer {
                             positionSec = safePos,
                             durationSec = safeDur,
                             error = null,
-                            buffering = desiredPlaying && avPlayer.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate,
+                            buffering = isBufferingNow,
                             playbackInstanceId = gen,
                             bufferedPositionSec = maxOf(it.bufferedPositionSec, safePos),
                             playbackRate = liveRate,
@@ -2708,9 +2754,7 @@ internal class IosAudioPlayer : AudioPlayer {
                     updatePositionSnapshot(
                         positionMs = (safePos * 1000f).toLong(),
                         rate = liveRate,
-                        isPlaying = nextStatus == PlaybackStatus.Playing &&
-                            avPlayer.timeControlStatus != AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate &&
-                            avPlayer.rate > 0f,
+                        isPlaying = actuallyPlaying,
                     )
                     if (!desiredPlaying) {
                         break

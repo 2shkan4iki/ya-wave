@@ -13,6 +13,7 @@ import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.MediaTimelineState
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
+import kotlin.math.roundToLong
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
@@ -310,7 +311,7 @@ internal actual fun clearPlatformMediaCaches(): Int {
 
 @OptIn(ExperimentalForeignApi::class)
 private class IosNowPlayingController {
-    private val syncTracker = NowPlayingSyncTracker()
+    private val syncTracker = NowPlayingSyncTracker(driftThresholdMs = 500L)
     private val clipsApi = ClipsApi()
 
     private var scope: CoroutineScope? = null
@@ -318,11 +319,27 @@ private class IosNowPlayingController {
     private var coverJob: Job? = null
     private var videoJob: Job? = null
 
+    private var boundTimelineFlow: StateFlow<MediaTimelineState>? = null
     private var latestMetadata: PlatformMediaMetadata? = null
     private var activeCoverUrl: String? = null
     private var loadedCover: Triple<String, UIImage, MPMediaItemArtwork>? = null
     private var activeVideoTrackId: String? = null
     private var resolvedVideo: Pair<String, String?>? = null
+
+    private fun currentLiveMetadata(): PlatformMediaMetadata? {
+        val base = latestMetadata ?: return null
+        val timeline = boundTimelineFlow?.value ?: return base
+        val posMs = timeline.positionSec.takeIf { it.isFinite() && it >= 0f }
+            ?.let { (it * 1000f).roundToLong() }
+            ?: base.positionMs
+        val rate = timeline.playbackRate.takeIf { it.isFinite() && it > 0f } ?: base.playbackRate
+        return base.copy(
+            positionMs = posMs,
+            playbackRate = rate,
+            isBuffering = timeline.isBuffering,
+            syncEpoch = timeline.syncEpoch,
+        )
+    }
 
     fun bind(
         stateFlow: StateFlow<AppUiState>?,
@@ -330,12 +347,13 @@ private class IosNowPlayingController {
         api: YaMusicApi?,
     ) {
         unbind()
+        boundTimelineFlow = timelineFlow
         val mediaScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         scope = mediaScope
 
         IosAnimatedArtworkBridge.onRefreshRequested = {
             mediaScope.launch {
-                publishNowPlaying(latestMetadata)
+                publishNowPlaying(currentLiveMetadata())
             }
         }
 
@@ -373,6 +391,7 @@ private class IosNowPlayingController {
 
     fun unbind() {
         IosAnimatedArtworkBridge.onRefreshRequested = null
+        boundTimelineFlow = null
         collectJob?.cancel()
         collectJob = null
         coverJob?.cancel()
@@ -455,7 +474,7 @@ private class IosNowPlayingController {
                     }
                     if (activeCoverUrl == url && fetched != null) {
                         loadedCover = fetched
-                        publishNowPlaying(latestMetadata)
+                        publishNowPlaying(currentLiveMetadata())
                     }
                 }
             }
@@ -478,7 +497,7 @@ private class IosNowPlayingController {
                         }
                         if (activeVideoTrackId == trackId) {
                             resolvedVideo = trackId to mp4Url
-                            publishNowPlaying(latestMetadata)
+                            publishNowPlaying(currentLiveMetadata())
                         }
                     }
                 } else {
