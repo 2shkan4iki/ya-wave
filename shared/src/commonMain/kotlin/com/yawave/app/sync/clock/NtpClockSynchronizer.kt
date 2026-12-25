@@ -212,7 +212,6 @@ class NtpClockSynchronizer(
     companion object {
         fun recommendedBurstCount(kind: TransportKind): Int = when (kind) {
             TransportKind.LOCAL_BLE -> ClockSynchronizer.DEFAULT_BLE_BURST_COUNT
-            TransportKind.CLOUD_WEBSOCKET,
             TransportKind.LOCAL_WIFI_WEBSOCKET -> ClockSynchronizer.DEFAULT_WIFI_BURST_COUNT
         }
 

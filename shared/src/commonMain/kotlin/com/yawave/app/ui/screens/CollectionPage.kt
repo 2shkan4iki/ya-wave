@@ -95,9 +95,7 @@ fun CollectionPage(
     Column(modifier = modifier.fillMaxSize()) {
         NavArrows(
             canBack = state.canBack,
-            canForward = state.canForward,
             onBack = store::back,
-            onForward = store::forward,
             title = strings.navCollection,
             showBack = true,
             modifier = Modifier

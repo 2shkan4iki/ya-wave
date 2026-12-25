@@ -99,13 +99,6 @@ object ColorExtractor {
         )
     }
 
-    fun paletteFromColor(rgb: RgbColor): List<RgbColor> {
-        val c1 = liftAccent(rgb)
-        val c2 = liftAccent(tonalVariant(c1, +14f, 1.10f))
-        val c3 = liftAccent(tonalVariant(c1, -14f, 0.84f))
-        return listOf(c1, c2, c3)
-    }
-
     /**
      * Resolves `(customAccentEnabled, YaWaveAccent)` from user preferences and current track color.
      */

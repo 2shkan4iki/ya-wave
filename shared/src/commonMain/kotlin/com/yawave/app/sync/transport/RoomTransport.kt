@@ -5,7 +5,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 enum class TransportKind {
-    CLOUD_WEBSOCKET,
     LOCAL_WIFI_WEBSOCKET,
     LOCAL_BLE,
 }

@@ -1,7 +1,5 @@
 package com.yawave.app.ui.player
 
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.lerp
@@ -451,12 +449,6 @@ internal fun hslToRgb(h: Float, s: Float, l: Float): FloatArray {
         (b1 + m).coerceIn(0f, 1f),
     )
 }
-
-fun isSquareArtwork(intrinsicSize: Size): Boolean =
-    intrinsicSize.isSpecified &&
-        intrinsicSize.width > 0f &&
-        intrinsicSize.height > 0f &&
-        (intrinsicSize.width / intrinsicSize.height) in 0.85f..1.18f
 
 fun createEaseInOutScrimStops(
     backgroundColor: Color,

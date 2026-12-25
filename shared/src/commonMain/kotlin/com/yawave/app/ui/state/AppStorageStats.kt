@@ -34,13 +34,6 @@ data class AppStorageBreakdown(
         AppStorageCategory.Text -> textBytes.coerceAtLeast(0L)
         AppStorageCategory.Other -> otherBytes.coerceAtLeast(0L)
     }
-
-    fun countFor(category: AppStorageCategory): Int = when (category) {
-        AppStorageCategory.Audio -> audioFileCount.coerceAtLeast(0)
-        AppStorageCategory.Photos -> photoFileCount.coerceAtLeast(0)
-        AppStorageCategory.Text -> textFileCount.coerceAtLeast(0)
-        AppStorageCategory.Other -> otherFileCount.coerceAtLeast(0)
-    }
 }
 
 @Immutable

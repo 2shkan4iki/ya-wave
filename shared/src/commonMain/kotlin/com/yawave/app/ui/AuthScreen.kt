@@ -50,11 +50,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yawave.app.auth.AuthUiState
 import com.yawave.app.getPlatform
-import com.yawave.app.network.model.AccountStatusResult
 import com.yawave.app.network.model.DeviceCodeResponse
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.components.QrCodeMatrix
-import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.YaWaveLogoMark
 import com.yawave.app.ui.i18n.LocalStrings
@@ -507,88 +505,6 @@ private fun DeviceQrCodeCard(
                         size = Size(right - left, bottom - top),
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun ProfileScreen(
-    status: AccountStatusResult,
-    platformName: String,
-    onLogout: () -> Unit,
-) {
-    val strings = LocalStrings.current
-    val colors = YaWaveTheme.colors
-    val sizes = YaWaveTheme.sizes
-    val typo = YaWaveTheme.typography
-    val account = status.account
-    val hasPlus = status.plus?.hasPlus == true
-    val cardShape = RoundedCornerShape(sizes.radiusSizeXl)
-    val pillShape = RoundedCornerShape(sizes.radiusSizeXxxl)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.backgroundColorPrimaryEnabledBasic)
-            .safeDrawingPadding()
-            .padding(sizes.spacerSizeXxl),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 460.dp)
-                .fillMaxWidth()
-                .clip(cardShape)
-                .background(colors.backgroundColorPrimaryEnabledContent)
-                .border(1.dp, colors.outlineColorPrimaryDisabled, cardShape)
-                .padding(sizes.spacerSizeXxxl),
-            verticalArrangement = Arrangement.spacedBy(sizes.spacerSizeM),
-        ) {
-            Text(
-                text = "YaWave",
-                fontFamily = typo.headlineFontFamily,
-                fontSize = typo.fontSizeHeadlineM,
-                fontWeight = FontWeight.Bold,
-                color = colors.controlsColorPrimaryDefaultEnabled,
-            )
-            YaDivider(color = colors.outlineColorPrimaryDisabled)
-            Text(
-                text = account?.bestName ?: strings.userFallback,
-                fontSize = typo.fontSizeHeadlineXs,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-            )
-            if (!account?.login.isNullOrBlank()) {
-                Text(
-                    text = "@${account.login}  •  UID: ${account.uid}",
-                    fontSize = typo.fontSizeLabelS,
-                    color = colors.controlsColorPrimaryTextEnabled,
-                )
-            }
-            Text(
-                text = strings.authPlatform(platformName),
-                fontSize = typo.fontSizeLabelXs,
-                color = colors.controlsColorPrimaryTextDisabled,
-            )
-            Spacer(modifier = Modifier.height(sizes.spacerSizeXs))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .clip(pillShape)
-                    .background(colors.controlsColorSecondaryDefaultEnabled)
-                    .border(1.dp, colors.outlineColorPrimaryDisabled, pillShape)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(onClick = onLogout),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = strings.logout,
-                    fontSize = typo.fontSizeLabelM,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                )
             }
         }
     }

@@ -25,12 +25,10 @@ expect fun cancelOfflineReserveBackgroundWork()
 /** Finite OS entry point. Restores only durable jobs and never creates UI or audio state. */
 suspend fun runOfflineReserveBackgroundWork(
     expectedUid: String? = null,
-    isManualDownloadActive: () -> Boolean = { false },
 ): OfflineReserveRunResult =
     withContext(Dispatchers.Default) {
         runOfflineReserveBackgroundWork(
             expectedUid, createTokenStorage(), createAppSettingsStorage(), createOfflineWaveStore(),
-            isManualDownloadActive = isManualDownloadActive,
         )
     }
 
@@ -44,8 +42,6 @@ internal suspend fun runOfflineReserveBackgroundWork(
         YaMusicApi(initialToken = token, deviceIdProvider = deviceId)
     },
     downloader: (suspend (Track, OfflineTrackOwner) -> OfflineReserveDownload)? = null,
-    @Suppress("UNUSED_PARAMETER")
-    isManualDownloadActive: () -> Boolean = { false },
     nowMs: () -> Long = ::currentEpochMillis,
 ): OfflineReserveRunResult {
     val session = tokens.loadSession() ?: return OfflineReserveRunResult(cancelled = true)
@@ -77,6 +73,7 @@ internal suspend fun runOfflineReserveBackgroundWork(
         // must never turn it off while restoring its own client.
         api.quality = settings.audioQuality
         api.setLang(settings.lang)
+        session.clientHeader?.takeIf { it.isNotBlank() }?.let(api::setClientHeader)
         api.setSubscriptionTier(session.resolveTruthfulSubscriptionTier())
         val persistedKind = snapshot.apiCooldownKind.takeIf { it.isNotBlank() }?.let { raw ->
             runCatching { ProtectionEventKind.valueOf(raw) }.getOrNull()

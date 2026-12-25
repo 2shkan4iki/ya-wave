@@ -53,9 +53,7 @@ fun HistoryPage(
         if (!narrow) {
             NavArrows(
                 canBack = state.canBack,
-                canForward = state.canForward,
                 onBack = store::back,
-                onForward = store::forward,
                 title = strings.listeningHistory,
                 showBack = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp),

@@ -65,7 +65,6 @@ class AppRouter(initial: AppRoute = AppRoute.Wave) {
     val previousRoute: AppRoute? get() = if (cursor > 0) history[cursor - 1].route else null
     val currentEntryId: Long get() = history[cursor].id
     val previousEntryId: Long? get() = if (cursor > 0) history[cursor - 1].id else null
-    val activeEntryIds: Set<Long> get() = history.mapTo(mutableSetOf()) { it.id }
     val canBack: Boolean get() = cursor > 0
     val canForward: Boolean get() = cursor < history.lastIndex
 

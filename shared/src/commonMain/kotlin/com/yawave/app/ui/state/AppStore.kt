@@ -1663,8 +1663,6 @@ class AppStore(
 
     fun drainEvictedRouteEntryIds(): List<Long> = router.drainDroppedEntryIds()
 
-    fun activeRouteEntryIds(): Set<Long> = router.activeEntryIds
-
     private fun applyRoute(
         route: AppRoute,
         direction: NavDirection = NavDirection.Tab,
@@ -6836,7 +6834,6 @@ class AppStore(
     }
 
     private val offlineDownloadQueue = ArrayDeque<OfflineDownloadRequest>()
-    private val downloadQueueMutex = Mutex()
     private val activeDownloadJobs = LinkedHashMap<String, Job>()
     private val activeDownloadRequests = LinkedHashMap<String, OfflineDownloadRequest>()
     private val artistDownloadPrepareJobs = LinkedHashMap<String, Job>()

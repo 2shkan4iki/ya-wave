@@ -86,7 +86,6 @@ object WinterPalette {
         Color(0xFFF4F9FE),
     )
 
-    val FallbackRgb = com.yawave.app.network.model.RgbColor(0x5C, 0xC3, 0xFF)
     val FallbackThemeRgb = RgbColor(0x5C, 0xC3, 0xFF)
 
     val CardWaveFallbackPalette = listOf(

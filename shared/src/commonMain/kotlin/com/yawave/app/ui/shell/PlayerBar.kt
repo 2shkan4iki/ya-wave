@@ -297,24 +297,6 @@ internal fun rememberSmoothPlaybackProgressState(
     return progressState
 }
 
-/**
- * Interpolates playback progress smoothly at display frame rate between throttled state ticks.
- */
-@Composable
-internal fun rememberSmoothPlaybackProgress(
-    trackId: String?,
-    positionSec: Float,
-    durationSec: Float,
-    isPlaying: Boolean,
-    isDragging: Boolean,
-): Float = rememberSmoothPlaybackProgressState(
-    trackId = trackId,
-    positionSecProvider = { positionSec },
-    durationSec = durationSec,
-    isPlaying = isPlaying,
-    isDragging = isDragging,
-).value
-
 @Composable
 private fun PlaybackTimeLabel(
     progressProvider: () -> Float,

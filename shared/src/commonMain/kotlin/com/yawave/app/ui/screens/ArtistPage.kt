@@ -256,9 +256,7 @@ fun ArtistPage(
             ) {
                 NavArrows(
                     canBack = state.canBack,
-                    canForward = state.canForward,
                     onBack = store::back,
-                    onForward = store::forward,
                 )
                 AnimatedVisibility(
                     visible = scrolledPastHeader && artist != null,

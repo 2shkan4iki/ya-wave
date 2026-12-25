@@ -311,28 +311,9 @@ fun YaPillButton(
 }
 
 @Composable
-fun YaHeaderButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    icon: YaIconId? = null,
-) {
-    YaPillButton(
-        text = text,
-        onClick = onClick,
-        modifier = modifier,
-        icon = icon,
-        primary = false,
-        height = 36.dp,
-    )
-}
-
-@Composable
 fun NavArrows(
     canBack: Boolean,
-    @Suppress("UNUSED_PARAMETER") canForward: Boolean,
     onBack: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onForward: () -> Unit,
     modifier: Modifier = Modifier,
     title: String = "",
     showBack: Boolean = true,

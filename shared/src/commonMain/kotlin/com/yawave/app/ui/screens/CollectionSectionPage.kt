@@ -82,9 +82,7 @@ fun CollectionSectionPage(
                 if (!narrow) {
                     NavArrows(
                         canBack = state.canBack,
-                        canForward = state.canForward,
                         onBack = store::back,
-                        onForward = store::forward,
                         title = section.title.ifEmpty { if (isPlaylistsSection) strings.myPlaylists else strings.favoriteAlbums },
                         showBack = true,
                     )

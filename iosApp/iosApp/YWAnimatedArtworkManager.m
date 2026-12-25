@@ -19,7 +19,6 @@
 
 static Class gAnimatedArtworkClass = Nil;
 static NSString *gKey3x4AnimatedArtwork = nil;
-static NSString *gKey1x1AnimatedArtwork = nil;
 static BOOL gAnimatedArtworkSupported = NO;
 
 static NSString * _Nullable YWResolveMediaPlayerStringSymbol(const char *symbolName) {
@@ -34,12 +33,11 @@ static BOOL YWEnsureAnimatedArtworkRuntime(void) {
     dispatch_once(&onceToken, ^{
         gAnimatedArtworkClass = NSClassFromString(@"MPMediaItemAnimatedArtwork");
         gKey3x4AnimatedArtwork = YWResolveMediaPlayerStringSymbol("MPNowPlayingInfoProperty3x4AnimatedArtwork");
-        gKey1x1AnimatedArtwork = YWResolveMediaPlayerStringSymbol("MPNowPlayingInfoProperty1x1AnimatedArtwork");
 
         SEL initSel = @selector(initWithArtworkID:previewImageRequestHandler:videoAssetFileURLRequestHandler:);
         gAnimatedArtworkSupported = (gAnimatedArtworkClass != Nil &&
                                      [gAnimatedArtworkClass instancesRespondToSelector:initSel] &&
-                                     (gKey3x4AnimatedArtwork.length > 0 || gKey1x1AnimatedArtwork.length > 0));
+                                     gKey3x4AnimatedArtwork.length > 0);
     });
     return gAnimatedArtworkSupported;
 }
@@ -863,9 +861,6 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
     NSMutableDictionary<NSString *, id> *mutableInfo = [nowPlayingInfo mutableCopy];
     if (gKey3x4AnimatedArtwork.length > 0) {
         [mutableInfo removeObjectForKey:gKey3x4AnimatedArtwork];
-    }
-    if (gKey1x1AnimatedArtwork.length > 0) {
-        [mutableInfo removeObjectForKey:gKey1x1AnimatedArtwork];
     }
 
     NSString *normalizedTrackId = YWNormalizeTrackId(trackId);

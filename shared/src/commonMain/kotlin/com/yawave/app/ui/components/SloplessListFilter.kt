@@ -8,7 +8,6 @@ import com.yawave.app.network.model.Artist
 import com.yawave.app.network.model.Card
 import com.yawave.app.network.model.ChartTrack
 import com.yawave.app.network.model.Named
-import com.yawave.app.network.model.TopArtist
 import com.yawave.app.network.model.Track
 
 val LocalSloplessAiArtistIds = compositionLocalOf<Set<String>> { emptySet() }
@@ -114,19 +113,6 @@ fun rememberSloplessFilteredNamedArtists(artists: List<Named>): List<Named> {
             artists
         } else {
             artists.filterNot { isArtistIdHiddenBySlopless(it.id, hide, aiArtistIds) }
-        }
-    }
-}
-
-@Composable
-fun rememberSloplessFilteredTopArtists(artists: List<TopArtist>): List<TopArtist> {
-    val hide = LocalSloplessHideFromLists.current
-    val aiArtistIds = LocalSloplessAiArtistIds.current
-    return remember(artists, hide, aiArtistIds) {
-        if (!hide || aiArtistIds.isEmpty()) {
-            artists
-        } else {
-            artists.filterNot { isArtistIdHiddenBySlopless(it.artist.id, hide, aiArtistIds) }
         }
     }
 }

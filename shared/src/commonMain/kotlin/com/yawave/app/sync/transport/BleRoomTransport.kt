@@ -68,9 +68,6 @@ class BleRoomTransport(
     private var lastHandshakePayload: ByteArray? = null
     private var effectiveGuestSessionToken: String? = null
 
-    val latestHandshakePayload: ByteArray?
-        get() = lastHandshakePayload
-
     override suspend fun start() {
         lifecycleMutex.withLock {
             if (started) return@withLock

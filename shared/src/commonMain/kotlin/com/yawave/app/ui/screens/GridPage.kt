@@ -62,9 +62,7 @@ fun GridPage(
         if (!narrow) {
             NavArrows(
                 canBack = state.canBack,
-                canForward = state.canForward,
                 onBack = store::back,
-                onForward = store::forward,
                 title = title,
                 showBack = true,
             )

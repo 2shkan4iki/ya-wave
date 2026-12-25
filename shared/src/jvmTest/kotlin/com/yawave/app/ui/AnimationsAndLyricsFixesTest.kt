@@ -592,9 +592,7 @@ class AnimationsAndLyricsFixesTest {
                             Column {
                                 NavArrows(
                                     canBack = canBack,
-                                    canForward = false,
                                     onBack = {},
-                                    onForward = {},
                                     title = "Раздел",
                                     showBack = showBack,
                                 )

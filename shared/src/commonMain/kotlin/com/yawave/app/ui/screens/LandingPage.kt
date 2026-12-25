@@ -128,9 +128,7 @@ fun LandingPage(
         if (!narrow) {
             NavArrows(
                 canBack = state.canBack,
-                canForward = state.canForward,
                 onBack = store::back,
-                onForward = store::forward,
                 title = sectionTitle,
                 showBack = state.canBack,
                 modifier = Modifier

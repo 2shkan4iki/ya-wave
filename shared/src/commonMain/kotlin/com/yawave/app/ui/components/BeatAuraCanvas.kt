@@ -106,19 +106,6 @@ fun rememberBeatLevelState(
 }
 
 /**
- * Polls [BassMeterBus.currentTargetEnergy] at [targetFps] (or display refresh rate when `<= 0`)
- * while [active] and [isPlaying] are true, smoothing it through [BeatEnvelopeSmoother]
- * (1:1 port of `YMPlayerBeatPulseDriver.tick:`).
- */
-@Composable
-fun rememberBeatLevel(
-    active: Boolean,
-    isPlaying: Boolean,
-    sharpnessPercent: Int,
-    targetFps: Int = 30,
-): Float = rememberBeatLevelState(active, isPlaying, sharpnessPercent, targetFps).value
-
-/**
  * Continuous time in seconds driven by display frames for smooth aura motion.
  * Returns a [State] so callers can defer reads to draw/graphicsLayer scopes without recomposing.
  */

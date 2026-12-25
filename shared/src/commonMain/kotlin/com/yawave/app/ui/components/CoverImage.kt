@@ -1,11 +1,5 @@
 package com.yawave.app.ui.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,14 +14,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -39,7 +31,6 @@ import coil3.size.Precision
 import com.yawave.app.network.model.pic
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.i18n.LocalStrings
-import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
 
@@ -231,36 +222,4 @@ fun PlaylistCollage(
             CoverImage(url = covers[3], modifier = Modifier.weight(1f).fillMaxHeight(), cornerRadius = 0.dp, requestPx = requestPx)
         }
     }
-}
-
-@Composable
-fun ShimmerBox(
-    modifier: Modifier = Modifier,
-    cornerRadius: Dp = YaWaveTheme.sizes.radiusSizeS,
-) {
-    if (LocalLightMode.current) {
-        Box(
-            modifier = modifier
-                .clip(RoundedCornerShape(cornerRadius))
-                .alpha(0.65f)
-                .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledShimmer),
-        )
-        return
-    }
-    val transition = rememberInfiniteTransition()
-    val alphaState = transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.9f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-    )
-
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(cornerRadius))
-            .graphicsLayer { this.alpha = alphaState.value }
-            .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledShimmer),
-    )
 }

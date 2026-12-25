@@ -1291,9 +1291,7 @@ private fun DesktopOfflineHeader(
     ) {
         NavArrows(
             canBack = state.canBack,
-            canForward = state.canForward,
             onBack = store::back,
-            onForward = store::forward,
             title = title,
             modifier = Modifier.weight(1f),
         )

@@ -1416,7 +1416,6 @@ private fun phaseLabel(phase: SyncSessionPhase): String = when (phase) {
 private fun transportLabel(kind: TransportKind?): String = when (kind) {
     TransportKind.LOCAL_WIFI_WEBSOCKET -> "Локальный Wi-Fi / LAN"
     TransportKind.LOCAL_BLE -> "Bluetooth LE"
-    TransportKind.CLOUD_WEBSOCKET -> "Облако"
     null -> "—"
 }
 

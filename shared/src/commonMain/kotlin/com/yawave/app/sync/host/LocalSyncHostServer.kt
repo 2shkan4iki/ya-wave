@@ -485,13 +485,6 @@ class LocalSyncHostServer(
         return "/sync/track/${trackId.encodeURLPathPart()}?token=$downloadToken"
     }
 
-    suspend fun revokeTrackTransfer(trackId: String) {
-        val removed = tracksMutex.withLock { registeredTracks.remove(trackId) }
-        if (removed != null) {
-            runCatching { removed.source.close() }
-        }
-    }
-
     suspend fun registerCoverForTransfer(trackId: String, filePath: String) {
         if (trackId.isBlank() || filePath.isBlank()) return
         coversMutex.withLock {

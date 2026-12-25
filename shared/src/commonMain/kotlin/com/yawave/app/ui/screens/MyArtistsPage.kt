@@ -314,9 +314,7 @@ fun MyArtistsPage(
     ) {
         NavArrows(
             canBack = state.canBack,
-            canForward = state.canForward,
             onBack = store::back,
-            onForward = store::forward,
             title = strings.favoriteArtists,
             showBack = true,
         )

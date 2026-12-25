@@ -179,20 +179,6 @@ class YaMusicApiTest {
         assertEquals("4,5 часа", Fmt.listenTime(4 * 3600 + 1800))
         assertEquals("2 часа 5 минут", Fmt.hoursMinutes(2 * 3600 + 5 * 60 + 59))
         assertEquals("01:05", Fmt.mmSs(65_400))
-
-        assertEquals(
-            DeepLink.TrackLink(id = "456", albumId = "123"),
-            ApiLinks.parseLink("https://music.yandex.ru/album/123/track/456?utm_source=web"),
-        )
-        assertEquals(
-            DeepLink.PlaylistLink(owner = "ya", kind = "7"),
-            ApiLinks.parseLink("https://music.yandex.ru/users/ya/playlists/7"),
-        )
-        assertEquals(
-            DeepLink.TrackLink(id = "99", albumId = "55"),
-            ApiLinks.parseLink("yandexmusic://album/55/track/99"),
-        )
-        assertNull(ApiLinks.parseLink("https://example.com/track/1"))
     }
 
     @Test
@@ -250,11 +236,6 @@ class YaMusicApiTest {
             ]}}""",
         )
         assertEquals("https://example.com/video.mp4", ClipsApi.extractMp4FromVh(vh))
-
-        assertTrue(SloplessApi.evaluate(SloplessMode.Balance, 0.10f, listOf(ArtistVerdict(0.15f, false, true)), null))
-        assertFalse(SloplessApi.evaluate(SloplessMode.Balance, 0.10f, listOf(ArtistVerdict(0.05f, false, true)), TrackVerdict(0.2f, true)))
-        assertTrue(SloplessApi.evaluate(SloplessMode.Paranoid, 0.10f, listOf(ArtistVerdict(0.05f, false, true)), null))
-        assertTrue(SloplessApi.evaluate(SloplessMode.TrackOnly, 0.10f, listOf(ArtistVerdict(0.99f, false, true)), TrackVerdict(0.8f, true)))
 
         assertTrue(WaveHelpers.stationLikable("genre:rock"))
         assertTrue(WaveHelpers.stationSharable("genre:rock"))

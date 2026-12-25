@@ -61,10 +61,6 @@ internal class OfflineWaveController(private val store: AppStore) {
         failedFiles[trackId] = marker
     }
 
-    fun clearFailedTrack(trackId: String) {
-        failedFiles.remove(trackId)
-    }
-
     private suspend fun candidates(): List<Track> {
         val state = store._state.value
         val uid = state.uid

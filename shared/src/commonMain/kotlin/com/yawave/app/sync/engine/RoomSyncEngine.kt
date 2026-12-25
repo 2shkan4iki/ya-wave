@@ -553,11 +553,6 @@ class RoomSyncEngine(
         _state.update { it.copy(bluetoothLatencyOffsetMs = offsetMs.coerceIn(-300L, 300L)) }
     }
 
-    suspend fun resyncClock() {
-        if (_state.value.role != SyncRole.GUEST) return
-        runGuestClockSync()
-    }
-
     suspend fun onForegroundResumed() {
         if (_state.value.role != SyncRole.GUEST) return
         runCatching { transport.reconnectIfNeeded() }

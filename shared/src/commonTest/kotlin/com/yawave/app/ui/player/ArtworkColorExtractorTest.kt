@@ -1,11 +1,9 @@
 package com.yawave.app.ui.player
 
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ArtworkColorExtractorTest {
@@ -53,18 +51,6 @@ class ArtworkColorExtractorTest {
         val blackHsl = rgbToHsl(adjustedBlack.red, adjustedBlack.green, adjustedBlack.blue)
         assertTrue(blackHsl[2] in 0.075f..0.35f, "Expected black lightness in 0.075..0.35, got ${blackHsl[2]}")
         assertTrue(blackHsl[1] >= 0.40f, "Expected black saturation >= 0.40, got ${blackHsl[1]}")
-    }
-
-    @Test
-    fun isSquareArtworkMatchesRatioTolerance() {
-        assertTrue(isSquareArtwork(Size(1000f, 1000f)))
-        assertTrue(isSquareArtwork(Size(1000f, 860f)))
-        assertTrue(isSquareArtwork(Size(860f, 1000f)))
-        assertFalse(isSquareArtwork(Size(1920f, 1080f)))
-        assertFalse(isSquareArtwork(Size(1080f, 1920f)))
-        assertFalse(isSquareArtwork(Size.Unspecified))
-        assertFalse(isSquareArtwork(Size.Zero))
-        assertFalse(isSquareArtwork(Size(0f, 500f)))
     }
 
     @Test

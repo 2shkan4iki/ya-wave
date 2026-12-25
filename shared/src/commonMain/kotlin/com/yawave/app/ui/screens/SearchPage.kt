@@ -107,9 +107,7 @@ fun SearchPage(
             ) {
                 NavArrows(
                     canBack = state.canBack || search.query.isNotEmpty(),
-                    canForward = state.canForward,
                     onBack = store::back,
-                    onForward = store::forward,
                 )
                 YaTextField(
                     value = search.query,

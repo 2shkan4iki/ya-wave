@@ -108,7 +108,6 @@ class SyncDiscoveryCoordinator(
     private var activeHostServer: LocalSyncHostServer? = null
     private var startedHotspot: Boolean = false
     private var registeredMdns: Boolean = false
-    private var startedBleAdvertising: Boolean = false
     private var joinedHotspotSsid: String? = null
 
     suspend fun startHost(
@@ -175,7 +174,6 @@ class SyncDiscoveryCoordinator(
             if (err != null) {
                 return@withLock Result.failure(err)
             }
-            startedBleAdvertising = true
             return@withLock Result.success(
                 HostSessionInfo(
                     invite = invite,
@@ -310,15 +308,12 @@ class SyncDiscoveryCoordinator(
                 needsWifi = true,
                 localCapabilities = localCapabilities,
             )
-            val bleResult = bleLink.startAdvertisingWithBeacon(
+            bleLink.startAdvertisingWithBeacon(
                 serviceUuid = SYNC_BLE_SERVICE_UUID,
                 handshakePayload = inviteUri.encodeToByteArray(),
                 beacon = beacon,
                 roomPreviewJson = previewBytes,
             )
-            if (bleResult.isSuccess) {
-                startedBleAdvertising = true
-            }
         }
 
         Result.success(
@@ -621,7 +616,6 @@ class SyncDiscoveryCoordinator(
     }
 
     private suspend fun stopAllLocked() {
-        startedBleAdvertising = false
         runCatching { bleLink.close() }
         if (registeredMdns) {
             runCatching { mdnsDiscovery.unregisterService() }
@@ -642,7 +636,6 @@ class SyncDiscoveryCoordinator(
     }
 
     companion object {
-        const val MDNS_SERVICE_TYPE: String = "_yawave._tcp"
         const val DEFAULT_HOST_PORT: Int = 41731
         private const val DEFAULT_FALLBACK_HOST_IP: String = "127.0.0.1"
         private val MDNS_INVALID_CHARS_REGEX = Regex("[^A-Za-z0-9_-]")
