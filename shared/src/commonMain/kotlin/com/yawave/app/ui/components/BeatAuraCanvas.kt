@@ -29,6 +29,7 @@ import com.yawave.app.ui.player.CoverAuraColors
 import com.yawave.app.ui.player.hslToRgb
 import com.yawave.app.ui.player.rgbToHsl
 import com.yawave.app.ui.wave.createFullscreenAuraGpuShader
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -46,9 +47,11 @@ fun rememberBeatLevelState(
     active: Boolean,
     isPlaying: Boolean,
     sharpnessPercent: Int,
+    targetFps: Int = 30,
 ): State<Float> {
     val levelState = remember { mutableFloatStateOf(0f) }
     val smoother = remember { BeatEnvelopeSmoother() }
+    val currentTargetFps by rememberUpdatedState(targetFps)
 
     LaunchedEffect(sharpnessPercent) {
         BassMeterBus.setSharpnessPercent(sharpnessPercent)
@@ -57,20 +60,44 @@ fun rememberBeatLevelState(
     LaunchedEffect(active, isPlaying) {
         if (!active || !isPlaying) {
             smoother.reset()
-            levelState.floatValue = 0f
+            if (levelState.floatValue != 0f) {
+                levelState.floatValue = 0f
+            }
             return@LaunchedEffect
         }
-        var lastNanos = 0L
+        var lastEmitNanos = 0L
         while (true) {
-            withFrameNanos { frameNanos ->
-                val dtSec = if (lastNanos == 0L) {
-                    1.0 / 60.0
-                } else {
-                    (frameNanos - lastNanos) / 1_000_000_000.0
+            val waitMs = withFrameNanos { frameNanos ->
+                val fps = currentTargetFps
+                if (fps > 0 && lastEmitNanos != 0L) {
+                    val frameIntervalMs = 1000.0 / fps.toDouble()
+                    val elapsedMs = (frameNanos - lastEmitNanos) / 1_000_000.0
+                    val remainingMs = frameIntervalMs - elapsedMs
+                    if (remainingMs >= 2.0) {
+                        return@withFrameNanos if (fps < 60 && remainingMs >= 4.0) (remainingMs - 4.0).toLong() else 0L
+                    }
                 }
-                lastNanos = frameNanos
+                val dtSec = if (lastEmitNanos == 0L) {
+                    if (fps > 0) 1.0 / fps.toDouble() else 1.0 / 60.0
+                } else {
+                    (frameNanos - lastEmitNanos) / 1_000_000_000.0
+                }
+                lastEmitNanos = frameNanos
                 val rawTarget = BassMeterBus.currentTargetEnergy()
-                levelState.floatValue = smoother.step(rawTarget, dtSec, BassMeterBus.sharpness)
+                val next = smoother.step(rawTarget, dtSec, BassMeterBus.sharpness)
+                val current = levelState.floatValue
+                if (abs(next - current) >= 0.0005f || (next == 0f && current != 0f)) {
+                    levelState.floatValue = next
+                }
+                if (fps in 1..59) {
+                    val nextWait = (1000.0 / fps.toDouble()) - 4.0
+                    if (nextWait >= 2.0) nextWait.toLong() else 0L
+                } else {
+                    0L
+                }
+            }
+            if (waitMs > 0L) {
+                delay(waitMs)
             }
         }
     }
@@ -79,15 +106,17 @@ fun rememberBeatLevelState(
 }
 
 /**
- * Polls [BassMeterBus.currentTargetEnergy] at display refresh rate while [active] and [isPlaying]
- * are true, smoothing it through [BeatEnvelopeSmoother] (1:1 port of `YMPlayerBeatPulseDriver.tick:`).
+ * Polls [BassMeterBus.currentTargetEnergy] at [targetFps] (or display refresh rate when `<= 0`)
+ * while [active] and [isPlaying] are true, smoothing it through [BeatEnvelopeSmoother]
+ * (1:1 port of `YMPlayerBeatPulseDriver.tick:`).
  */
 @Composable
 fun rememberBeatLevel(
     active: Boolean,
     isPlaying: Boolean,
     sharpnessPercent: Int,
-): Float = rememberBeatLevelState(active, isPlaying, sharpnessPercent).value
+    targetFps: Int = 30,
+): Float = rememberBeatLevelState(active, isPlaying, sharpnessPercent, targetFps).value
 
 /**
  * Continuous time in seconds driven by display frames for smooth aura motion.
@@ -110,16 +139,21 @@ fun rememberAuraClockState(
                 if (startNanos == 0L) startNanos = frameNanos
                 val fps = currentTargetFps
                 if (fps > 0 && lastEmitNanos != 0L) {
-                    val minIntervalMs = 1000.0 / fps.toDouble()
+                    val frameIntervalMs = 1000.0 / fps.toDouble()
                     val elapsedMs = (frameNanos - lastEmitNanos) / 1_000_000.0
-                    if (elapsedMs < minIntervalMs) {
-                        val remainingMs = minIntervalMs - elapsedMs
-                        return@withFrameNanos if (remainingMs >= 4.0) remainingMs.toLong() else 0L
+                    val remainingMs = frameIntervalMs - elapsedMs
+                    if (remainingMs >= 2.0) {
+                        return@withFrameNanos if (fps < 60 && remainingMs >= 4.0) (remainingMs - 4.0).toLong() else 0L
                     }
                 }
                 lastEmitNanos = frameNanos
                 timeSecState.floatValue = baseTimeSec + ((frameNanos - startNanos) / 1_000_000_000.0).toFloat()
-                0L
+                if (fps in 1..59) {
+                    val nextWait = (1000.0 / fps.toDouble()) - 4.0
+                    if (nextWait >= 2.0) nextWait.toLong() else 0L
+                } else {
+                    0L
+                }
             }
             if (waitMs > 0L) {
                 delay(waitMs)

@@ -521,6 +521,7 @@ fun FullscreenPlayer(
         active = beatPulse || (!narrow && coverShake),
         isPlaying = player.isPlaying,
         sharpnessPercent = pulseSharpness,
+        targetFps = waveFps,
     )
     val auraTimeState = rememberAuraClockState(
         active = beatPulse && player.isPlaying,
