@@ -28,6 +28,13 @@ object WidgetUpdater {
         Thread(runnable, "YaWaveWidgetArt").apply { isDaemon = true }
     }
     private val inFlightFetches = ConcurrentHashMap.newKeySet<String>()
+    private val playbackLock = Any()
+
+    @Volatile
+    private var hasPublishedPlayback = false
+
+    @Volatile
+    private var lastPublishedPlaybackKey: WidgetPlaybackState? = null
 
     private val tileViewIds = intArrayOf(
         R.id.widget_tile_0,
@@ -39,7 +46,27 @@ object WidgetUpdater {
 
     fun onPlaybackUpdated(context: Context, snapshot: MediaPlaybackSnapshot?) {
         val appCtx = context.applicationContext
-        WidgetStateStore.savePlayback(appCtx, snapshot)
+        val nextKey = snapshot?.let {
+            WidgetPlaybackState(
+                trackId = it.trackId,
+                title = it.title,
+                artist = it.artist,
+                coverUrl = it.coverUrl?.takeIf { url -> url.isNotBlank() },
+                isPlaying = it.isPlaying,
+                isLiked = it.isLiked,
+            )
+        }
+        val changed = synchronized(playbackLock) {
+            if (hasPublishedPlayback && lastPublishedPlaybackKey == nextKey) {
+                false
+            } else {
+                hasPublishedPlayback = true
+                lastPublishedPlaybackKey = nextKey
+                WidgetStateStore.savePlayback(appCtx, snapshot)
+                true
+            }
+        }
+        if (!changed) return
         updateAllWidgets(appCtx)
     }
 

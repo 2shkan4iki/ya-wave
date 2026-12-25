@@ -56,7 +56,8 @@ private class IosConnectivityMonitor : PlatformConnectivityMonitor {
     private companion object {
         const val INTERNET_PROBE_URL = "https://api.music.yandex.net/"
         const val INTERNET_PROBE_TIMEOUT_SECONDS = 4.0
-        const val INTERNET_PROBE_INTERVAL_MS = 20_000L
+        val RETRY_BACKOFF_MS = longArrayOf(10_000L, 20_000L, 40_000L, 60_000L)
+        const val MAX_PROBE_ATTEMPTS = 5
     }
 
     private var monitorGeneration = 0
@@ -68,11 +69,13 @@ private class IosConnectivityMonitor : PlatformConnectivityMonitor {
     private var started = false
     private var pathHasRoute = false
     private var probeJob: Job? = null
+    private val observers = mutableListOf<Any>()
 
     override fun start() {
         if (started) return
         started = true
         probeClient = createProbeClient()
+        registerLifecycleObservers()
         nw_path_monitor_start(monitor)
     }
 
@@ -82,11 +85,54 @@ private class IosConnectivityMonitor : PlatformConnectivityMonitor {
         pathHasRoute = false
         probeJob?.cancel()
         probeJob = null
+        unregisterLifecycleObservers()
         _networkAvailable.value = false
         nw_path_monitor_cancel(monitor)
         monitor = createMonitor()
         probeClient?.close()
         probeClient = null
+    }
+
+    private fun isAppActive(): Boolean =
+        UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive
+
+    private fun registerLifecycleObservers() {
+        if (observers.isNotEmpty()) return
+        val center = NSNotificationCenter.defaultCenter
+        val queue = NSOperationQueue.mainQueue
+        observers += center.addObserverForName(
+            name = UIApplicationDidEnterBackgroundNotification,
+            `object` = null,
+            queue = queue,
+        ) {
+            probeJob?.cancel()
+            probeJob = null
+        }
+        observers += center.addObserverForName(
+            name = UIApplicationWillEnterForegroundNotification,
+            `object` = null,
+            queue = queue,
+        ) {
+            if (started && pathHasRoute && !_networkAvailable.value) {
+                scheduleProbe()
+            }
+        }
+        observers += center.addObserverForName(
+            name = UIApplicationDidBecomeActiveNotification,
+            `object` = null,
+            queue = queue,
+        ) {
+            if (started && pathHasRoute && !_networkAvailable.value) {
+                scheduleProbe()
+            }
+        }
+    }
+
+    private fun unregisterLifecycleObservers() {
+        if (observers.isEmpty()) return
+        val center = NSNotificationCenter.defaultCenter
+        observers.forEach(center::removeObserver)
+        observers.clear()
     }
 
     private fun updateNetworkPath(hasRoute: Boolean) {
@@ -98,12 +144,31 @@ private class IosConnectivityMonitor : PlatformConnectivityMonitor {
             _networkAvailable.value = false
             return
         }
+        scheduleProbe()
+    }
+
+    private fun scheduleProbe() {
+        if (!started || !pathHasRoute) return
         if (probeJob?.isActive == true) return
 
         probeJob = scope.launch {
-            while (pathHasRoute) {
-                _networkAvailable.value = canReachInternet()
-                if (pathHasRoute) delay(INTERNET_PROBE_INTERVAL_MS)
+            var attempt = 0
+            while (started && pathHasRoute && attempt < MAX_PROBE_ATTEMPTS) {
+                val reachable = canReachInternet()
+                if (!started || !pathHasRoute) return@launch
+                _networkAvailable.value = reachable
+                if (reachable) return@launch
+                attempt++
+                if (attempt >= MAX_PROBE_ATTEMPTS || !isAppActive()) return@launch
+                val backoffMs = RETRY_BACKOFF_MS[(attempt - 1).coerceAtMost(RETRY_BACKOFF_MS.lastIndex)]
+                delay(backoffMs)
+                if (!isAppActive()) return@launch
+            }
+        }.also { job ->
+            job.invokeOnCompletion {
+                if (probeJob === job) {
+                    probeJob = null
+                }
             }
         }
     }

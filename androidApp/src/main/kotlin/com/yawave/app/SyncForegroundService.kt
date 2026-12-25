@@ -25,6 +25,15 @@ class SyncForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var isInForeground: Boolean = false
+    private val wakeLockRenewRunnable = object : Runnable {
+        override fun run() {
+            if (!shouldBeRunning || !isInForeground || activeRoomTitle.isNullOrBlank()) {
+                releaseLocks()
+                return
+            }
+            acquireLocks()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -64,7 +73,11 @@ class SyncForegroundService : Service() {
 
         val roomTitle = intent?.getStringExtra(EXTRA_ROOM_TITLE) ?: activeRoomTitle.orEmpty()
         val isHost = intent?.getBooleanExtra(EXTRA_IS_HOST, activeIsHost) ?: activeIsHost
-        acquireLocks()
+        if (roomTitle.isNotBlank()) {
+            acquireLocks()
+        } else {
+            releaseLocks()
+        }
         val notification = buildNotification(roomTitle, isHost)
         if (!startForegroundCompat(notification)) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -85,6 +98,7 @@ class SyncForegroundService : Service() {
     }
 
     private fun acquireLocks() {
+        mainHandler.removeCallbacks(wakeLockRenewRunnable)
         runCatching {
             wakeLock?.acquire(WAKE_LOCK_TIMEOUT_MS)
         }
@@ -94,9 +108,13 @@ class SyncForegroundService : Service() {
                 wifi.acquire()
             }
         }
+        if (shouldBeRunning && !activeRoomTitle.isNullOrBlank()) {
+            mainHandler.postDelayed(wakeLockRenewRunnable, WAKE_LOCK_RENEW_INTERVAL_MS)
+        }
     }
 
     private fun releaseLocks() {
+        mainHandler.removeCallbacks(wakeLockRenewRunnable)
         runCatching {
             val wl = wakeLock
             if (wl != null && wl.isHeld) {
@@ -211,7 +229,8 @@ class SyncForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "yawave_sync_session"
         private const val NOTIFICATION_ID = 4104
-        private const val WAKE_LOCK_TIMEOUT_MS = 4L * 60L * 60L * 1000L
+        private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L
+        private const val WAKE_LOCK_RENEW_INTERVAL_MS = 25L * 60L * 1000L
 
         private const val ACTION_START = "com.yawave.app.action.SYNC_SESSION_START"
         private const val ACTION_STOP = "com.yawave.app.action.SYNC_SESSION_STOP"

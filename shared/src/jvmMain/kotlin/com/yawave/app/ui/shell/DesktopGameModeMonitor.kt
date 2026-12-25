@@ -172,6 +172,10 @@ internal class DesktopGameModeMonitor(
     private val shell32 by lazy { runCatching { Native.load("shell32", GameModeShell32::class.java) }.getOrNull() }
     private val advapi32 by lazy { runCatching { Native.load("advapi32", GameModeAdvapi32::class.java) }.getOrNull() }
     private val user32 by lazy { runCatching { Native.load("user32", GameModeUser32::class.java) }.getOrNull() }
+    private val winProbeLock = Any()
+    private val qunsStateRef by lazy { IntByReference(0) }
+    private val regDwordBuffer by lazy { Memory(4L) }
+    private val regDwordSizeRef by lazy { IntByReference(4) }
 
     fun setEnabled(enable: Boolean) {
         val shouldNotifyFalse: Boolean
@@ -300,10 +304,15 @@ internal class DesktopGameModeMonitor(
 
     private fun probeWindowsGameMode(): Boolean {
         val s32 = shell32 ?: return false
-        val stateRef = IntByReference(0)
-        val hr = runCatching { s32.SHQueryUserNotificationState(stateRef) }.getOrDefault(-1)
+        val hr: Int
+        val quns: Int
+        synchronized(winProbeLock) {
+            qunsStateRef.value = 0
+            hr = runCatching { s32.SHQueryUserNotificationState(qunsStateRef) }.getOrDefault(-1)
+            quns = qunsStateRef.value
+        }
         if (hr != 0) return false
-        val quns = stateRef.value
+        if (quns != QUNS_BUSY && quns != QUNS_RUNNING_D3D_FULL_SCREEN) return false
         val settingEnabled = isWindowsAutoGameModeSettingEnabled()
         val isGameWindow = if (quns == QUNS_BUSY && settingEnabled) {
             isForegroundWindowLikelyGame()
@@ -319,21 +328,26 @@ internal class DesktopGameModeMonitor(
 
     private fun isWindowsAutoGameModeSettingEnabled(): Boolean {
         val adv = advapi32 ?: return true
-        val data = Memory(4L)
-        val sizeRef = IntByReference(4)
-        val res = runCatching {
-            adv.RegGetValueW(
-                hkey = Pointer.createConstant(HKEY_CURRENT_USER_VAL),
-                lpSubKey = WString(GAME_BAR_REG_KEY),
-                lpValue = WString(AUTO_GAME_MODE_REG_VALUE),
-                dwFlags = RRF_RT_REG_DWORD,
-                pdwType = null,
-                pvData = data,
-                pcbData = sizeRef,
-            )
-        }.getOrDefault(-1)
+        val res: Int
+        val value: Int
+        synchronized(winProbeLock) {
+            regDwordBuffer.setInt(0L, 0)
+            regDwordSizeRef.value = 4
+            res = runCatching {
+                adv.RegGetValueW(
+                    hkey = Pointer.createConstant(HKEY_CURRENT_USER_VAL),
+                    lpSubKey = WString(GAME_BAR_REG_KEY),
+                    lpValue = WString(AUTO_GAME_MODE_REG_VALUE),
+                    dwFlags = RRF_RT_REG_DWORD,
+                    pdwType = null,
+                    pvData = regDwordBuffer,
+                    pcbData = regDwordSizeRef,
+                )
+            }.getOrDefault(-1)
+            value = if (res == ERROR_SUCCESS) regDwordBuffer.getInt(0L) else 1
+        }
         return if (res == ERROR_SUCCESS) {
-            data.getInt(0L) != 0
+            value != 0
         } else {
             // Windows 10/11 defaults Game Mode to enabled when the value is absent.
             true
