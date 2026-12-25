@@ -52,7 +52,15 @@ fun <T> MobileItemColumnsGrid(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            itemsIndexed(columns) { colIdx, colItems ->
+            itemsIndexed(
+                items = columns,
+                key = { colIdx, colItems ->
+                    colItems.firstOrNull()?.let { first ->
+                        if (first is com.yawave.app.network.model.Track) "${first.id}_$colIdx" else colIdx
+                    } ?: colIdx
+                },
+                contentType = { _, _ -> "track_column" },
+            ) { colIdx, colItems ->
                 Column(
                     modifier = Modifier.width(columnWidth),
                     verticalArrangement = Arrangement.spacedBy(2.dp),

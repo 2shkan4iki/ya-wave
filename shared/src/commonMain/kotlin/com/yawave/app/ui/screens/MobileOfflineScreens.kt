@@ -285,7 +285,7 @@ private fun MobileOfflineHubScreen(
             ),
         ) {
             if (narrow) {
-                item(key = "hub_header") {
+                item(key = "hub_header", contentType = "header") {
                     Text(
                         text = strings.offlineHubTitle,
                         fontFamily = typo.headlineFontFamily,
@@ -304,7 +304,7 @@ private fun MobileOfflineHubScreen(
 
         if (isSearching) {
             if (visibleMatchingTracks.isEmpty() && matchingPlaylists.isEmpty() && matchingAlbums.isEmpty() && visibleMatchingArtists.isEmpty()) {
-                item(key = "search_empty") {
+                item(key = "search_empty", contentType = "empty") {
                     Text(
                         text = strings.searchNothingFound,
                         color = colors.controlsColorPrimaryTextEnabled,
@@ -317,12 +317,13 @@ private fun MobileOfflineHubScreen(
                 }
             } else {
                 if (visibleMatchingTracks.isNotEmpty()) {
-                    item(key = "search_tracks_header") {
+                    item(key = "search_tracks_header", contentType = "section_header") {
                         OfflineSectionTitle(title = strings.offlineTracksTitle, horizontalPadding = hPad)
                     }
                     itemsIndexed(
                         items = visibleMatchingTracks,
                         key = { idx, t -> "search_track_${t.id}_$idx" },
+                        contentType = { _, _ -> "track_row" },
                     ) { idx, track ->
                         MobileOfflineTrackRow(
                             track = track,
@@ -342,14 +343,15 @@ private fun MobileOfflineHubScreen(
                     }
                 }
                 if (matchingPlaylists.isNotEmpty()) {
-                    item(key = "search_playlists_header") {
+                    item(key = "search_playlists_header", contentType = "section_header") {
                         Spacer(Modifier.height(12.dp))
                         OfflineSectionTitle(title = strings.playlists, horizontalPadding = hPad)
                     }
-                    items(
+                    itemsIndexed(
                         items = matchingPlaylists,
-                        key = { "search_pl_${it.target}" },
-                    ) { playlist ->
+                        key = { idx, it -> "search_pl_${it.target}_$idx" },
+                        contentType = { _, _ -> "playlist_row" },
+                    ) { _, playlist ->
                         OfflinePlaylistRow(
                             playlist = playlist,
                             onClick = { store.openTarget(playlist.target, playlist.title) },
@@ -358,14 +360,15 @@ private fun MobileOfflineHubScreen(
                     }
                 }
                 if (matchingAlbums.isNotEmpty()) {
-                    item(key = "search_albums_header") {
+                    item(key = "search_albums_header", contentType = "section_header") {
                         Spacer(Modifier.height(12.dp))
                         OfflineSectionTitle(title = strings.albums, horizontalPadding = hPad)
                     }
-                    items(
+                    itemsIndexed(
                         items = matchingAlbums,
-                        key = { "search_alb_${it.id}" },
-                    ) { album ->
+                        key = { idx, it -> "search_alb_${it.id}_$idx" },
+                        contentType = { _, _ -> "album_row" },
+                    ) { _, album ->
                         OfflineAlbumRow(
                             album = album,
                             onClick = { store.openTarget("album:${album.id}", album.title) },
@@ -374,14 +377,15 @@ private fun MobileOfflineHubScreen(
                     }
                 }
                 if (visibleMatchingArtists.isNotEmpty()) {
-                    item(key = "search_artists_header") {
+                    item(key = "search_artists_header", contentType = "section_header") {
                         Spacer(Modifier.height(12.dp))
                         OfflineSectionTitle(title = strings.offlineArtistsTitle, horizontalPadding = hPad)
                     }
-                    items(
+                    itemsIndexed(
                         items = visibleMatchingArtists,
-                        key = { "search_art_${it.id}_${it.name}" },
-                    ) { artist ->
+                        key = { idx, it -> "search_art_${it.id}_${it.name}_$idx" },
+                        contentType = { _, _ -> "artist_row" },
+                    ) { _, artist ->
                         OfflineArtistRow(
                             artist = artist,
                             onClick = {
@@ -396,7 +400,7 @@ private fun MobileOfflineHubScreen(
             }
         } else {
             // Section 1: "Скачанные треки >"
-            item(key = "tracks_section") {
+            item(key = "tracks_section", contentType = "section") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     OfflineSectionNavHeader(
                         title = strings.offlineDownloads,
@@ -447,7 +451,7 @@ private fun MobileOfflineHubScreen(
 
             // Section 2: "Ещё в скачанном"
             if (state.downloadedPlaylists.isNotEmpty() || state.downloadedAlbums.isNotEmpty()) {
-                item(key = "more_section") {
+                item(key = "more_section", contentType = "shelf") {
                     Spacer(Modifier.height(22.dp))
                     OfflineSectionTitle(title = strings.offlineMoreTitle, horizontalPadding = hPad)
                     Spacer(Modifier.height(12.dp))
@@ -456,7 +460,7 @@ private fun MobileOfflineHubScreen(
                         horizontalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
                         if (state.downloadedPlaylists.isNotEmpty()) {
-                            item(key = "more_playlists") {
+                            item(key = "more_playlists", contentType = "summary_tile") {
                                 val firstPlaylist = state.downloadedPlaylists.first()
                                 OfflineMoreSummaryTile(
                                     title = strings.playlists,
@@ -468,7 +472,7 @@ private fun MobileOfflineHubScreen(
                             }
                         }
                         if (state.downloadedAlbums.isNotEmpty()) {
-                            item(key = "more_albums") {
+                            item(key = "more_albums", contentType = "summary_tile") {
                                 val firstAlbum = state.downloadedAlbums.first()
                                 OfflineMoreSummaryTile(
                                     title = strings.albums,
@@ -485,7 +489,7 @@ private fun MobileOfflineHubScreen(
 
             // Section 3: "Исполнители >"
             if (visibleDownloadedArtists.isNotEmpty()) {
-                item(key = "artists_section") {
+                item(key = "artists_section", contentType = "shelf") {
                     Spacer(Modifier.height(24.dp))
                     OfflineSectionNavHeader(
                         title = strings.offlineArtistsTitle,
@@ -497,10 +501,11 @@ private fun MobileOfflineHubScreen(
                         contentPadding = PaddingValues(horizontal = hPad),
                         horizontalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 20.dp),
                     ) {
-                        items(
+                        itemsIndexed(
                             items = visibleDownloadedArtists,
-                            key = { "hub_artist_${it.id}_${it.name}" },
-                        ) { artist ->
+                            key = { idx, it -> "hub_artist_${it.id}_${it.name}_$idx" },
+                            contentType = { _, _ -> "artist_card" },
+                        ) { _, artist ->
                             OfflineHubArtistCard(
                                 artist = artist,
                                 avatarSize = if (narrow) 144.dp else 160.dp,
@@ -553,7 +558,8 @@ private fun OfflineHubTracksColumns(
         ) {
             itemsIndexed(
                 items = columns,
-                key = { colIdx, colTracks -> colTracks.firstOrNull()?.id ?: colIdx },
+                key = { colIdx, colTracks -> colTracks.firstOrNull()?.id?.let { "${it}_$colIdx" } ?: colIdx },
+                contentType = { _, _ -> "track_column" },
             ) { colIdx, colTracks ->
                 Column(
                     modifier = Modifier.width(columnWidth),
@@ -797,7 +803,7 @@ private fun MobileOfflineTracksScreen(
             ) {
 
         if (visibleTracks.isEmpty()) {
-            item(key = "tracks_empty") {
+            item(key = "tracks_empty", contentType = "empty") {
                 Text(
                     text = when {
                         trimmedQuery.isNotEmpty() -> strings.searchNothingFound
@@ -816,6 +822,7 @@ private fun MobileOfflineTracksScreen(
             itemsIndexed(
                 items = visibleTracks,
                 key = { idx, t -> "offline_track_${t.id}_$idx" },
+                contentType = { _, _ -> "track_row" },
             ) { idx, track ->
                 MobileOfflineTrackRow(
                     track = track,
@@ -950,7 +957,7 @@ private fun MobileOfflinePlaylistsScreen(
         ) {
 
         if (displayedPlaylists.isEmpty()) {
-            item(key = "playlists_empty") {
+            item(key = "playlists_empty", contentType = "empty") {
                 Text(
                     text = if (trimmedQuery.isNotEmpty()) strings.searchNothingFound else strings.offlineEmptyFilter,
                     color = colors.controlsColorPrimaryTextEnabled,
@@ -962,10 +969,11 @@ private fun MobileOfflinePlaylistsScreen(
                 )
             }
         } else {
-            items(
+            itemsIndexed(
                 items = displayedPlaylists,
-                key = { "offline_pl_${it.target}" },
-            ) { playlist ->
+                key = { idx, it -> "offline_pl_${it.target}_$idx" },
+                contentType = { _, _ -> "playlist_row" },
+            ) { _, playlist ->
                 OfflinePlaylistRow(
                     playlist = playlist,
                     fallbackOwner = if (playlist.isLikes || playlist.isCreatedByUser) {
@@ -1090,7 +1098,7 @@ private fun MobileOfflineAlbumsScreen(
             ),
         ) {
             if (narrow) {
-                item(key = "albums_header") {
+                item(key = "albums_header", contentType = "header") {
                     Text(
                         text = strings.offlineAlbumsTitle,
                         fontFamily = typo.headlineFontFamily,
@@ -1108,7 +1116,7 @@ private fun MobileOfflineAlbumsScreen(
             }
 
         if (displayedAlbums.isEmpty()) {
-            item(key = "albums_empty") {
+            item(key = "albums_empty", contentType = "empty") {
                 Text(
                     text = if (trimmedQuery.isNotEmpty()) strings.searchNothingFound else strings.offlineEmptyFilter,
                     color = colors.controlsColorPrimaryTextEnabled,
@@ -1120,10 +1128,11 @@ private fun MobileOfflineAlbumsScreen(
                 )
             }
         } else {
-            items(
+            itemsIndexed(
                 items = displayedAlbums,
-                key = { "offline_alb_${it.id}" },
-            ) { album ->
+                key = { idx, it -> "offline_alb_${it.id}_$idx" },
+                contentType = { _, _ -> "album_row" },
+            ) { _, album ->
                 OfflineAlbumRow(
                     album = album,
                     onClick = { store.openTarget("album:${album.id}", album.title) },
@@ -1232,7 +1241,7 @@ private fun MobileOfflineArtistsScreen(
         ) {
 
         if (visibleArtists.isEmpty()) {
-            item(key = "artists_empty") {
+            item(key = "artists_empty", contentType = "empty") {
                 Text(
                     text = if (trimmedQuery.isNotEmpty()) strings.searchNothingFound else strings.offlineEmptyFilter,
                     color = colors.controlsColorPrimaryTextEnabled,
@@ -1244,10 +1253,11 @@ private fun MobileOfflineArtistsScreen(
                 )
             }
         } else {
-            items(
+            itemsIndexed(
                 items = visibleArtists,
-                key = { "offline_art_${it.id}_${it.name}" },
-            ) { artist ->
+                key = { idx, it -> "offline_art_${it.id}_${it.name}_$idx" },
+                contentType = { _, _ -> "artist_row" },
+            ) { _, artist ->
                 OfflineArtistRow(
                     artist = artist,
                     onClick = {

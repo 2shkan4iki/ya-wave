@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.yawave.app.auth.openBrowserUrl
 import com.yawave.app.network.ApiLinks
 import com.yawave.app.network.ApiTarget
@@ -131,11 +135,16 @@ fun ArtistPage(
         remember(artistTrackIdSet, state.downloadedTrackIds) {
             artistTrackIdSet.all { it in state.downloadedTrackIds }
         }
+    val downloadProgressMap = if (isArtistDownloading && !isArtistPreparing) {
+        store.downloadProgress.collectAsState().value
+    } else {
+        emptyMap()
+    }
     val artistDownloadProgress = remember(
         isArtistPreparing,
         artistTrackIdSet,
         state.downloadedTrackIds,
-        state.downloadProgressByTrackId,
+        downloadProgressMap,
     ) {
         if (isArtistPreparing || artistTrackIdSet.isEmpty()) {
             0f
@@ -146,7 +155,7 @@ fun ArtistPage(
                 if (id in state.downloadedTrackIds) {
                     doneCount++
                 } else {
-                    inFlightSum += (state.downloadProgressByTrackId[id] ?: 0f).coerceIn(0f, 1f)
+                    inFlightSum += (downloadProgressMap[id] ?: 0f).coerceIn(0f, 1f)
                 }
             }
             ((doneCount + inFlightSum) / artistTrackIdSet.size.toFloat()).coerceIn(0f, 1f)
@@ -282,7 +291,7 @@ fun ArtistPage(
         ) {
 
         if (page.loading && artist == null) {
-            item {
+            item(key = "artist_loading", contentType = "loading") {
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -297,7 +306,7 @@ fun ArtistPage(
         }
 
         if (artist == null) {
-            item {
+            item(key = "artist_error", contentType = "error") {
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -311,7 +320,7 @@ fun ArtistPage(
         }
 
         // Artist header
-        item {
+        item(key = "artist_header_${artist.id}", contentType = "header") {
             val artistTarget = ApiTarget.artist(artist.id)
             val isArtistLiked = artist.id in state.likedArtistIds
             val isArtistDisliked = artist.id in state.dislikedArtistIds
@@ -346,8 +355,17 @@ fun ArtistPage(
                         .background(heroTint),
                 ) {
                     if (!heroCoverUrl.isNullOrBlank()) {
+                        val platformContext = LocalPlatformContext.current
+                        val heroDecodePx = with(density) { (390.dp + topOverlay).roundToPx() }.coerceIn(200, 1080)
+                        val heroRequest = remember(platformContext, heroCoverUrl, heroDecodePx) {
+                            ImageRequest.Builder(platformContext)
+                                .data(heroCoverUrl)
+                                .size(heroDecodePx, heroDecodePx)
+                                .precision(Precision.INEXACT)
+                                .build()
+                        }
                         AsyncImage(
-                            model = heroCoverUrl,
+                            model = heroRequest,
                             contentDescription = artist.name,
                             contentScale = ContentScale.Crop,
                             filterQuality = FilterQuality.Medium,
@@ -694,7 +712,7 @@ fun ArtistPage(
 
         // 60% / 40% split: Popular tracks + New release
         if (visiblePopular.isNotEmpty() || artist.release != null) {
-            item {
+            item(key = "artist_popular_${artist.id}", contentType = "popular_tracks") {
                 if (narrow) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         if (artist.release != null) {
@@ -937,7 +955,7 @@ fun ArtistPage(
         }
 
         if (artist.studio.isNotEmpty()) {
-            item {
+            item(key = "artist_studio_${artist.id}", contentType = "shelf") {
                 Shelf(
                     title = strings.albums,
                     items = artist.studio,
@@ -954,7 +972,7 @@ fun ArtistPage(
         }
 
         if (artist.albums.isNotEmpty()) {
-            item {
+            item(key = "artist_albums_${artist.id}", contentType = "shelf") {
                 Shelf(
                     title = strings.popularReleases,
                     items = artist.albums,
@@ -971,7 +989,7 @@ fun ArtistPage(
         }
 
         if (artist.compilations.isNotEmpty()) {
-            item {
+            item(key = "artist_compilations_${artist.id}", contentType = "shelf") {
                 Shelf(title = strings.compilations, items = artist.compilations) { _, card ->
                     ArtistAlbumCardTile(
                         card = card,
@@ -985,7 +1003,7 @@ fun ArtistPage(
         }
 
         if (artist.playlists.isNotEmpty()) {
-            item {
+            item(key = "artist_playlists_${artist.id}", contentType = "shelf") {
                 Shelf(title = strings.playlists, items = artist.playlists) { _, card ->
                     val isPinned = state.isTargetPinned(card.target)
                     CardTile(
@@ -1014,7 +1032,7 @@ fun ArtistPage(
         }
 
         if (visibleSimilar.isNotEmpty()) {
-            item {
+            item(key = "artist_similar_${artist.id}", contentType = "shelf") {
                 Shelf(title = strings.similarArtists, items = visibleSimilar) { _, card ->
                     ObserveSloplessArtist(extractSloplessArtistId(card.target))
                     CardTile(

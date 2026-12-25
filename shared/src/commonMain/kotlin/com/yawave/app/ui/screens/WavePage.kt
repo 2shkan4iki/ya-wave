@@ -76,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
@@ -88,6 +89,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -115,6 +117,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.yawave.app.audio.BassMeterBus
 import com.yawave.app.audio.BeatEnvelopeSmoother
 import com.yawave.app.audio.easeBeat
@@ -727,54 +732,68 @@ fun WavePage(
                     val bottomOverlayPx = with(density) { bottomOverlayPadding.toPx() }
                     val wheelHeightPx = with(density) { stageMetrics.wheelHeight.toPx() }
                     val startRadiusPx = with(density) { 42.dp.toPx() }
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val originX = (size.width * currentBurst.originXFraction).coerceIn(0f, size.width)
-                        val originY = (size.height - bottomOverlayPx - wheelHeightPx + currentBurst.originYInWheelPx)
-                            .coerceIn(0f, size.height)
-                        val maxDx = maxOf(originX, size.width - originX)
-                        val maxDy = maxOf(originY, size.height - originY)
-                        val maxRadius = hypot(maxDx, maxDy) * 1.12f
-                        val metrics = computeWaveApplyBurstMetrics(
-                            progress = activeBurstProgress,
-                            startRadiusPx = startRadiusPx,
-                            maxRadiusPx = maxRadius,
-                        )
-                        val radius = metrics.radiusPx.coerceAtLeast(1f)
-                        val center = Offset(originX, originY)
-                        if (metrics.fillAlpha > 0.005f) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithCache {
+                                val originX = (size.width * currentBurst.originXFraction).coerceIn(0f, size.width)
+                                val originY = (size.height - bottomOverlayPx - wheelHeightPx + currentBurst.originYInWheelPx)
+                                    .coerceIn(0f, size.height)
+                                val maxDx = maxOf(originX, size.width - originX)
+                                val maxDy = maxOf(originY, size.height - originY)
+                                val maxRadius = hypot(maxDx, maxDy) * 1.12f
+                                val fillBrush = Brush.radialGradient(
                                     colorStops = arrayOf(
-                                        0.0f to currentBurst.color.copy(alpha = metrics.fillAlpha * 0.72f),
-                                        0.62f to currentBurst.color.copy(alpha = metrics.fillAlpha * 0.42f),
-                                        0.92f to currentBurst.color.copy(alpha = metrics.fillAlpha * 0.16f),
+                                        0.0f to currentBurst.color.copy(alpha = 0.72f),
+                                        0.62f to currentBurst.color.copy(alpha = 0.42f),
+                                        0.92f to currentBurst.color.copy(alpha = 0.16f),
                                         1.0f to Color.Transparent,
                                     ),
-                                    center = center,
-                                    radius = radius,
-                                ),
-                                radius = radius,
-                                center = center,
-                            )
-                        }
-                        if (metrics.ringAlpha > 0.005f) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
+                                    center = Offset.Zero,
+                                    radius = 1f,
+                                )
+                                val ringBrush = Brush.radialGradient(
                                     colorStops = arrayOf(
                                         0.0f to Color.Transparent,
                                         0.76f to Color.Transparent,
-                                        0.90f to currentBurst.color.copy(alpha = metrics.ringAlpha * 0.85f),
-                                        0.96f to Color.White.copy(alpha = metrics.ringAlpha * 0.55f),
+                                        0.90f to currentBurst.color.copy(alpha = 0.85f),
+                                        0.96f to Color.White.copy(alpha = 0.55f),
                                         1.0f to Color.Transparent,
                                     ),
-                                    center = center,
-                                    radius = radius,
-                                ),
-                                radius = radius,
-                                center = center,
-                            )
-                        }
-                    }
+                                    center = Offset.Zero,
+                                    radius = 1f,
+                                )
+                                onDrawBehind {
+                                    val metrics = computeWaveApplyBurstMetrics(
+                                        progress = activeBurstProgress,
+                                        startRadiusPx = startRadiusPx,
+                                        maxRadiusPx = maxRadius,
+                                    )
+                                    val radius = metrics.radiusPx.coerceAtLeast(1f)
+                                    withTransform({
+                                        translate(left = originX, top = originY)
+                                        scale(scaleX = radius, scaleY = radius, pivot = Offset.Zero)
+                                    }) {
+                                        if (metrics.fillAlpha > 0.005f) {
+                                            drawCircle(
+                                                brush = fillBrush,
+                                                radius = 1f,
+                                                center = Offset.Zero,
+                                                alpha = metrics.fillAlpha.coerceIn(0f, 1f),
+                                            )
+                                        }
+                                        if (metrics.ringAlpha > 0.005f) {
+                                            drawCircle(
+                                                brush = ringBrush,
+                                                radius = 1f,
+                                                center = Offset.Zero,
+                                                alpha = metrics.ringAlpha.coerceIn(0f, 1f),
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                    )
                 }
                 Column(
                     modifier = Modifier
@@ -2042,8 +2061,17 @@ private fun WaveArcWheel(
                     ) {
                         val resolvedCover = resolveCoverUrl(item.cover, requestPx = 240)
                         if (resolvedCover != null) {
+                            val platformContext = LocalPlatformContext.current
+                            val decodePx = with(density) { 80.dp.roundToPx() }.coerceIn(48, 800)
+                            val iconRequest = remember(platformContext, resolvedCover, decodePx) {
+                                ImageRequest.Builder(platformContext)
+                                    .data(resolvedCover)
+                                    .size(decodePx, decodePx)
+                                    .precision(Precision.INEXACT)
+                                    .build()
+                            }
                             AsyncImage(
-                                model = resolvedCover,
+                                model = iconRequest,
                                 contentDescription = item.name,
                                 contentScale = if (item.round) ContentScale.Crop else ContentScale.Fit,
                                 filterQuality = FilterQuality.Medium,
@@ -2345,10 +2373,29 @@ private fun WaveBackgroundLayers(
         val hasClipBackdrop = !lightMode && state.waveVideoClips && (clipFrame != null || nativeClipReady)
         val showCover = !hasClipBackdrop && state.waveTrackCover && coverUrl != null
 
+        val topScrimBrush = remember {
+            Brush.verticalGradient(
+                0.00f to Color.Black.copy(alpha = 0.74f),
+                0.52f to Color.Black.copy(alpha = 0.34f),
+                1.00f to Color.Transparent,
+            )
+        }
+        val bottomScrimBrush = remember {
+            Brush.verticalGradient(
+                0.00f to Color.Transparent,
+                0.42f to Color.Black.copy(alpha = 0.34f),
+                0.78f to Color.Black.copy(alpha = 0.62f),
+                1.00f to Color.Black.copy(alpha = 0.76f),
+            )
+        }
+
         @Composable
-        fun MobileMediaEdgeBlurAndScrim(mediaLayer: @Composable (Modifier) -> Unit) {
+        fun MobileMediaEdgeBlurAndScrim(
+            blurMedia: Boolean = true,
+            mediaLayer: @Composable (Modifier) -> Unit,
+        ) {
             if (!hasMobileEdgeBlur) return
-            if (!lightMode) {
+            if (blurMedia && !lightMode) {
                 val blurMaskStops = remember(topFadeFraction, bottomFadeFraction) {
                     val topEnd = topFadeFraction.coerceIn(0.01f, 0.35f)
                     val bottomStart = (1f - bottomFadeFraction).coerceIn(0.45f, 0.99f)
@@ -2365,12 +2412,15 @@ private fun WaveBackgroundLayers(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.verticalGradient(colorStops = blurMaskStops),
-                                blendMode = BlendMode.DstIn,
-                            )
+                        .drawWithCache {
+                            val maskBrush = Brush.verticalGradient(colorStops = blurMaskStops)
+                            onDrawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = maskBrush,
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            }
                         },
                 ) {
                     mediaLayer(Modifier.fillMaxSize().blur(20.dp))
@@ -2382,13 +2432,7 @@ private fun WaveBackgroundLayers(
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .height(mobileTopFadeHeight)
-                        .background(
-                            Brush.verticalGradient(
-                                0.00f to Color.Black.copy(alpha = 0.74f),
-                                0.52f to Color.Black.copy(alpha = 0.34f),
-                                1.00f to Color.Transparent,
-                            ),
-                        ),
+                        .background(topScrimBrush),
                 )
             }
             if (mobileBottomFadeHeight > 0.dp) {
@@ -2397,14 +2441,7 @@ private fun WaveBackgroundLayers(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .height(mobileBottomFadeHeight)
-                        .background(
-                            Brush.verticalGradient(
-                                0.00f to Color.Transparent,
-                                0.42f to Color.Black.copy(alpha = 0.34f),
-                                0.78f to Color.Black.copy(alpha = 0.62f),
-                                1.00f to Color.Black.copy(alpha = 0.76f),
-                            ),
-                        ),
+                        .background(bottomScrimBrush),
                 )
             }
         }
@@ -2422,14 +2459,7 @@ private fun WaveBackgroundLayers(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    MobileMediaEdgeBlurAndScrim { m ->
-                        Image(
-                            bitmap = clipFrame,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = m,
-                        )
-                    }
+                    MobileMediaEdgeBlurAndScrim(blurMedia = false) { }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -2455,20 +2485,31 @@ private fun WaveBackgroundLayers(
             }
 
             showCover -> {
+                val platformContext = LocalPlatformContext.current
+                val density = LocalDensity.current
+                val decodeW = with(density) { stageWidthDp.roundToPx() }.coerceIn(200, 1200)
+                val decodeH = with(density) { totalHeightDp.roundToPx() }.coerceIn(200, 1200)
+                val coverRequest = remember(platformContext, coverUrl, decodeW, decodeH) {
+                    ImageRequest.Builder(platformContext)
+                        .data(coverUrl)
+                        .size(decodeW, decodeH)
+                        .precision(Precision.INEXACT)
+                        .build()
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(start = stageStartDp),
                 ) {
                     AsyncImage(
-                        model = coverUrl,
+                        model = coverRequest,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
                     MobileMediaEdgeBlurAndScrim { m ->
                         AsyncImage(
-                            model = coverUrl,
+                            model = coverRequest,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = m,
@@ -2534,13 +2575,7 @@ private fun WaveBackgroundLayers(
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
                                 .height(mobileTopFadeHeight)
-                                .background(
-                                    Brush.verticalGradient(
-                                        0.00f to Color.Black.copy(alpha = 0.74f),
-                                        0.52f to Color.Black.copy(alpha = 0.34f),
-                                        1.00f to Color.Transparent,
-                                    ),
-                                ),
+                                .background(topScrimBrush),
                         )
                     }
                     if (mobileBottomFadeHeight > 0.dp) {
@@ -2549,14 +2584,7 @@ private fun WaveBackgroundLayers(
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
                                 .height(mobileBottomFadeHeight)
-                                .background(
-                                    Brush.verticalGradient(
-                                        0.00f to Color.Transparent,
-                                        0.42f to Color.Black.copy(alpha = 0.34f),
-                                        0.78f to Color.Black.copy(alpha = 0.62f),
-                                        1.00f to Color.Black.copy(alpha = 0.76f),
-                                    ),
-                                ),
+                                .background(bottomScrimBrush),
                         )
                     }
                     Box(
@@ -3597,8 +3625,17 @@ private fun MobileHorizontalWaveArcWheel(
                         ) {
                             val resolvedCover = resolveCoverUrl(item.cover, requestPx = 200)
                             if (resolvedCover != null) {
+                                val platformContext = LocalPlatformContext.current
+                                val decodePx = with(density) { 64.dp.roundToPx() }.coerceIn(48, 800)
+                                val iconRequest = remember(platformContext, resolvedCover, decodePx) {
+                                    ImageRequest.Builder(platformContext)
+                                        .data(resolvedCover)
+                                        .size(decodePx, decodePx)
+                                        .precision(Precision.INEXACT)
+                                        .build()
+                                }
                                 AsyncImage(
-                                    model = resolvedCover,
+                                    model = iconRequest,
                                     contentDescription = item.name,
                                     contentScale = if (item.round) ContentScale.Crop else ContentScale.Fit,
                                     filterQuality = FilterQuality.Medium,

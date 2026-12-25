@@ -42,12 +42,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.BlockDef
 import com.yawave.app.network.model.LBlock
@@ -421,8 +425,19 @@ internal fun WavePillCard(
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         if (!coverUrl.isNullOrBlank()) {
+            val platformContext = LocalPlatformContext.current
+            val density = LocalDensity.current
+            val decodeW = with(density) { wavePillWidth(narrow).roundToPx() }.coerceIn(100, 800)
+            val decodeH = with(density) { WAVE_PILL_HEIGHT.roundToPx() }.coerceIn(48, 400)
+            val coverRequest = remember(platformContext, coverUrl, decodeW, decodeH) {
+                ImageRequest.Builder(platformContext)
+                    .data(coverUrl)
+                    .size(decodeW, decodeH)
+                    .precision(Precision.INEXACT)
+                    .build()
+            }
             AsyncImage(
-                model = coverUrl,
+                model = coverRequest,
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxSize()

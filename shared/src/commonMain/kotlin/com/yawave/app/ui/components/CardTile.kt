@@ -816,6 +816,8 @@ fun <T> Shelf(
     onMoreClick: (() -> Unit)? = null,
     itemSpacing: Dp = 16.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 24.dp),
+    key: ((Int, T) -> Any)? = null,
+    contentType: (Int, T) -> Any? = { _, _ -> "shelf_item" },
     headerContent: (@Composable () -> Unit)? = null,
     itemContent: @Composable (Int, T) -> Unit,
 ) {
@@ -877,7 +879,11 @@ fun <T> Shelf(
             contentPadding = contentPadding,
             horizontalArrangement = Arrangement.spacedBy(itemSpacing),
         ) {
-            itemsIndexed(items) { index, item ->
+            itemsIndexed(
+                items = items,
+                key = key,
+                contentType = contentType,
+            ) { index, item ->
                 itemContent(index, item)
             }
         }

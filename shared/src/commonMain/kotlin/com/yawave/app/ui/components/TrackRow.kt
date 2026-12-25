@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,7 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -177,16 +177,18 @@ fun TrackRow(
                 requestPx = 100,
             )
 
-            val overlayAlpha by animateFloatAsState(
+            val overlayAlphaState = animateFloatAsState(
                 targetValue = if (hovered || isCurrent) 1f else 0f,
                 animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                label = "trackRowOverlayAlpha",
             )
+            val showOverlay by remember { derivedStateOf { overlayAlphaState.value > 0.01f } }
 
-            if (overlayAlpha > 0.01f) {
+            if (showOverlay) {
                 Box(
                     modifier = Modifier
                         .size(coverSize)
-                        .alpha(overlayAlpha)
+                        .graphicsLayer { alpha = overlayAlphaState.value }
                         .clip(RoundedCornerShape(sizes.radiusSizeXs))
                         .background(colors.backgroundColorPrimaryEnabledOverlay),
                     contentAlignment = Alignment.Center,
@@ -202,7 +204,7 @@ fun TrackRow(
                         } else {
                             val pulseTransition = rememberInfiniteTransition(label = "trackRowPlayingBubble")
 
-                            val bubbleScale by pulseTransition.animateFloat(
+                            val bubbleScaleState = pulseTransition.animateFloat(
                                 initialValue = 1.0f,
                                 targetValue = 1.6f,
                                 animationSpec = infiniteRepeatable(
@@ -215,7 +217,11 @@ fun TrackRow(
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
-                                    .scale(bubbleScale)
+                                    .graphicsLayer {
+                                        val s = bubbleScaleState.value
+                                        scaleX = s
+                                        scaleY = s
+                                    }
                                     .clip(CircleShape)
                                     .background(colors.controlsColorPrimaryDefaultEnabled),
                             )

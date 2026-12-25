@@ -151,7 +151,7 @@ fun LandingPage(
             ) {
 
             if (page == null || (page.loading && skeleton == null)) {
-                item(key = "${skeletonId}_loading") {
+                item(key = "${skeletonId}_loading", contentType = "loading") {
                     Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
                         YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
                     }
@@ -160,7 +160,7 @@ fun LandingPage(
             }
 
             if (skeleton == null) {
-                item(key = "${skeletonId}_error") {
+                item(key = "${skeletonId}_error", contentType = "error") {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -187,7 +187,7 @@ fun LandingPage(
             }
 
             if (hasMultipleTabs) {
-                item(key = "${skeletonId}_tabs") {
+                item(key = "${skeletonId}_tabs", contentType = "tabs") {
                     val useRichTabs = skeleton.tabs.any { it.covers.isNotEmpty() || it.subtitle.isNotEmpty() }
                     if (useRichTabs) {
                         RichLandingTabs(
@@ -211,7 +211,7 @@ fun LandingPage(
                     skeleton.tabs.getOrNull(selectedTabIndex)?.blocks.orEmpty()
 
             if (shouldShowFallbackLikesAndHistory(skeletonId, selectedTabIndex, activeBlocks)) {
-                item(key = "${skeletonId}_fallback_likes_history") {
+                item(key = "${skeletonId}_fallback_likes_history", contentType = "likes_history") {
                     LikesAndHistoryRow(
                         block = null,
                         state = state,
@@ -227,7 +227,7 @@ fun LandingPage(
                 def.kind == "LIKES_AND_HISTORY" || (data != null && hasLandingBlockContent(data))
             }
             if (!renderedAny && !page.loading && skeletonId == "concerts") {
-                item(key = "${skeletonId}_empty_concerts") {
+                item(key = "${skeletonId}_empty_concerts", contentType = "empty") {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         Text(strings.concertsNotFound, color = colors.controlsColorPrimaryTextEnabled)
                     }
@@ -238,7 +238,7 @@ fun LandingPage(
                 val data = page.blocks[def.id]
                 if (data?.banner?.ad == true) return@forEach
                 if (def.kind == "LIKES_AND_HISTORY") {
-                    item(key = "${skeletonId}_${def.id}") {
+                    item(key = "${skeletonId}_${def.id}", contentType = "likes_history") {
                         LikesAndHistoryRow(
                             block = data,
                             state = state,
@@ -247,7 +247,7 @@ fun LandingPage(
                         )
                     }
                 } else if (data != null && hasLandingBlockContent(data)) {
-                    item(key = "${skeletonId}_${def.id}") {
+                    item(key = "${skeletonId}_${def.id}", contentType = "section") {
                         LandingBlockView(
                             skeletonId = skeletonId,
                             def = def,
@@ -258,7 +258,7 @@ fun LandingPage(
                         )
                     }
                 } else if (def.text.isNotBlank()) {
-                    item(key = "${skeletonId}_${def.id}_text") {
+                    item(key = "${skeletonId}_${def.id}_text", contentType = "text_section") {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),

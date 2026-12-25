@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -251,15 +253,13 @@ fun TrackDropdownMenu(
                 },
             )
 
-            callbacks.ownPlaylists.forEach { pl ->
-                YaDropdownMenuItem(
-                    text = pl.title,
-                    onClick = {
-                        callbacks.onAddToPlaylist(track, pl)
-                        onDismiss()
-                    },
-                )
-            }
+            PlaylistPickerMenuItems(
+                ownPlaylists = callbacks.ownPlaylists,
+                onSelect = { pl ->
+                    callbacks.onAddToPlaylist(track, pl)
+                    onDismiss()
+                },
+            )
         }
 
         if (isCurrent) {
@@ -518,15 +518,13 @@ fun WaveVibeDropdownMenu(
                 },
             )
 
-            callbacks.ownPlaylists.forEach { pl ->
-                YaDropdownMenuItem(
-                    text = pl.title,
-                    onClick = {
-                        callbacks.onAddToPlaylist(track, pl)
-                        onDismiss()
-                    },
-                )
-            }
+            PlaylistPickerMenuItems(
+                ownPlaylists = callbacks.ownPlaylists,
+                onSelect = { pl ->
+                    callbacks.onAddToPlaylist(track, pl)
+                    onDismiss()
+                },
+            )
         }
 
         val directShare = shouldUseDirectSystemShare(
@@ -812,15 +810,13 @@ fun ListEntityDropdownMenu(
                 },
             )
 
-            ownPlaylists.forEach { pl ->
-                YaDropdownMenuItem(
-                    text = pl.title,
-                    onClick = {
-                        onAddToPlaylist(pl)
-                        onDismiss()
-                    },
-                )
-            }
+            PlaylistPickerMenuItems(
+                ownPlaylists = ownPlaylists,
+                onSelect = { pl ->
+                    onAddToPlaylist(pl)
+                    onDismiss()
+                },
+            )
         }
 
         if (kind == ListEntityKind.Playlist || kind == ListEntityKind.Album) {
@@ -914,6 +910,31 @@ fun ListEntityDropdownMenu(
                     onDismiss()
                     onDeletePlaylist()
                 },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistPickerMenuItems(
+    ownPlaylists: List<Playlist>,
+    onSelect: (Playlist) -> Unit,
+) {
+    if (ownPlaylists.isEmpty()) return
+    val isMobile = LocalIsMobileLayout.current || LocalMobileTopBarController.current != null
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = if (isMobile) 360.dp else 280.dp),
+    ) {
+        itemsIndexed(
+            items = ownPlaylists,
+            key = { idx, pl -> "${pl.uid}_${pl.kind}_$idx" },
+            contentType = { _, _ -> "playlist_item" },
+        ) { _, pl ->
+            YaDropdownMenuItem(
+                text = pl.title,
+                onClick = { onSelect(pl) },
             )
         }
     }
@@ -2679,16 +2700,14 @@ fun MobileTrackMenuSheetContent(
                         onCreatePlaylist()
                     },
                 )
-                ownPlaylists.forEach { pl ->
-                    YaDropdownMenuItem(
-                        text = pl.title,
-                        onClick = {
-                            playlistSubmenuOpen = false
-                            onAddToPlaylist(pl)
-                            onDismiss()
-                        },
-                    )
-                }
+                PlaylistPickerMenuItems(
+                    ownPlaylists = ownPlaylists,
+                    onSelect = { pl ->
+                        playlistSubmenuOpen = false
+                        onAddToPlaylist(pl)
+                        onDismiss()
+                    },
+                )
             }
 
             YaDropdownMenuItem(

@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -419,7 +420,12 @@ fun ListPage(
     val isCollectionDownloaded = remember(pageTrackIds, state.downloadedTrackIds) {
         pageTrackIds.isNotEmpty() && pageTrackIds.all { it in state.downloadedTrackIds }
     }
-    val collectionDownloadProgress = remember(pageTrackIds, state.downloadedTrackIds, state.downloadProgressByTrackId) {
+    val downloadProgressMap = if (isCollectionDownloading) {
+        store.downloadProgress.collectAsState().value
+    } else {
+        emptyMap()
+    }
+    val collectionDownloadProgress = remember(pageTrackIds, state.downloadedTrackIds, downloadProgressMap) {
         if (pageTrackIds.isEmpty()) {
             0f
         } else {
@@ -429,7 +435,7 @@ fun ListPage(
                 if (id in state.downloadedTrackIds) {
                     doneCount++
                 } else {
-                    inFlightProgressSum += (state.downloadProgressByTrackId[id] ?: 0f).coerceIn(0f, 1f)
+                    inFlightProgressSum += (downloadProgressMap[id] ?: 0f).coerceIn(0f, 1f)
                 }
             }
             ((doneCount + inFlightProgressSum) / pageTrackIds.size.toFloat()).coerceIn(0f, 1f)
@@ -832,7 +838,7 @@ fun ListPage(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
             // Header
-            item(key = "list_header") {
+            item(key = "list_header", contentType = "header") {
 
             if (narrow) {
                 val heroTitleColor = if (hasDarkHero) Color.White else colors.controlsColorPrimaryTextEnabledVariant
@@ -1460,7 +1466,7 @@ fun ListPage(
 
         // Filter bar (desktop only; on narrow it expands in MobileTopBar)
         if (!narrow && page.tracks.size > 5) {
-            item(key = "list_filter_bar") {
+            item(key = "list_filter_bar", contentType = "filter_bar") {
                 YaTextField(
                     value = page.filterQuery,
                     onValueChange = store::updateListFilter,
@@ -1473,13 +1479,13 @@ fun ListPage(
         }
 
         if (page.loading) {
-            item {
+            item(key = "list_loading", contentType = "loading") {
                 Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
                     YaSpinner(color = colors.controlsColorPrimaryDefaultEnabled)
                 }
             }
         } else if (page.error != null) {
-            item {
+            item(key = "list_error", contentType = "error") {
                 Text(
                     text = page.error,
                     color = colors.messageColorErrorTextEnabled,
@@ -1487,7 +1493,7 @@ fun ListPage(
                 )
             }
         } else if (visibleTracks.isNotEmpty() && filtered.isEmpty()) {
-            item {
+            item(key = "list_empty", contentType = "empty") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1505,7 +1511,11 @@ fun ListPage(
         } else {
             val hasMultipleDisks = isAlbum && filtered.mapNotNull { it.disk }.distinct().size > 1
             val rowPadModifier = if (narrow) Modifier.padding(horizontal = 12.dp) else Modifier
-            itemsIndexed(filtered, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
+            itemsIndexed(
+                items = filtered,
+                key = { idx, t -> "${t.id}_$idx" },
+                contentType = { _, _ -> "track_row" },
+            ) { idx, track ->
                 val prevDisk = if (idx > 0) filtered[idx - 1].disk else null
                 val showDiskHeader = hasMultipleDisks && track.disk != null && track.disk != prevDisk
                 if (isAlbum) {

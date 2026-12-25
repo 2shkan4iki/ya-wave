@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,11 +45,15 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.ArtistFull
 import com.yawave.app.network.model.ArtistLink
@@ -743,19 +748,31 @@ fun MobileArtistAboutSheetContent(
         if (photos.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
             val pagerState = rememberPagerState(pageCount = { photos.size })
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(116.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(colors.controlsColorSecondaryDefaultEnabled),
             ) {
+                val platformContext = LocalPlatformContext.current
+                val density = LocalDensity.current
+                val decodeW = with(density) { maxWidth.roundToPx() }.coerceIn(200, 1200)
+                val decodeH = with(density) { 116.dp.roundToPx() }.coerceIn(100, 600)
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
                 ) { pageIndex ->
+                    val photoUrl = picWide(photos[pageIndex])
+                    val photoRequest = remember(platformContext, photoUrl, decodeW, decodeH) {
+                        ImageRequest.Builder(platformContext)
+                            .data(photoUrl)
+                            .size(decodeW, decodeH)
+                            .precision(Precision.INEXACT)
+                            .build()
+                    }
                     AsyncImage(
-                        model = picWide(photos[pageIndex]),
+                        model = photoRequest,
                         contentDescription = artist.name,
                         contentScale = ContentScale.Crop,
                         filterQuality = FilterQuality.Medium,
