@@ -936,6 +936,7 @@ fun App(
                                 val observer = LifecycleEventObserver { _, event ->
                                     when (event) {
                                         Lifecycle.Event.ON_RESUME -> {
+                                            appStore.refreshSeasonalTheme()
                                             appStore.refreshOfflineDownloads()
                                             com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
                                             appStore.syncRoomController.setAppForeground(true)

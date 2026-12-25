@@ -7,6 +7,7 @@ import com.yawave.app.ui.shell.resolveMixPairColors
 import com.yawave.app.ui.state.AppIconVariant
 import com.yawave.app.ui.state.AppSettingsStorage
 import com.yawave.app.ui.state.AppStore
+import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.PersistedSettings
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.wave.VibePalette
@@ -303,5 +304,50 @@ class SeasonalThemeTest {
         assertNotEquals(lightOut, lightIn)
         assertTrue(lightOut.blue > lightOut.red, "Winter light outgoing should be cool: $lightOut")
         assertTrue(lightIn.blue > lightIn.red, "Winter light incoming should be cool: $lightIn")
+    }
+
+    @Test
+    fun newYearThemeEnabledByDefaultAndRefreshesOnSeasonChange() = runTest {
+        assertTrue(PersistedSettings().newYearThemeEnabled)
+        assertTrue(PersistedSettings.decodeOrDefault("{}").newYearThemeEnabled)
+        assertTrue(AppUiState().newYearThemeEnabled)
+
+        var persisted = PersistedSettings()
+        val storage = object : AppSettingsStorage {
+            override fun load(): PersistedSettings = persisted
+            override fun save(settings: PersistedSettings) {
+                persisted = settings
+            }
+        }
+        val engine = MockEngine {
+            respond(
+                content = """{"result":{}}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        val api = YaMusicApi(HttpClient(engine))
+
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            settingsStorage = storage,
+            initialIsNewYearSeason = false,
+        )
+        assertFalse(store.state.value.isNewYearSeason)
+        assertFalse(store.state.value.isNewYearThemeActive)
+        assertEquals(AppIconVariant.Default, store.state.value.effectiveAppIcon)
+
+        store.refreshSeasonalTheme(true)
+        assertTrue(store.state.value.isNewYearSeason)
+        assertTrue(store.state.value.isNewYearThemeActive)
+        assertEquals(AppIconVariant.Winter, store.state.value.effectiveAppIcon)
+
+        store.refreshSeasonalTheme(false)
+        assertFalse(store.state.value.isNewYearSeason)
+        assertFalse(store.state.value.isNewYearThemeActive)
+        assertEquals(AppIconVariant.Default, store.state.value.effectiveAppIcon)
+
+        api.close()
     }
 }

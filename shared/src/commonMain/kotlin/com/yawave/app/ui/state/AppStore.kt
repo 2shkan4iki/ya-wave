@@ -1713,6 +1713,8 @@ class AppStore(
     fun setAccentColorHex(hex: String) = settingsController.setAccentColorHex(hex)
     fun setAppIcon(variant: AppIconVariant) = settingsController.setAppIcon(variant)
     fun setNewYearThemeEnabled(enabled: Boolean) = settingsController.setNewYearThemeEnabled(enabled)
+    fun refreshSeasonalTheme(isNewYearSeason: Boolean = isNewYearSeasonNow()) =
+        settingsController.refreshSeasonalTheme(isNewYearSeason)
     fun setPlayerBlurredBg(enabled: Boolean) = settingsController.setPlayerBlurredBg(enabled)
     fun setPlayerBeatPulse(enabled: Boolean) = settingsController.setPlayerBeatPulse(enabled)
     fun setPlayerCoverShake(enabled: Boolean) = settingsController.setPlayerCoverShake(enabled)

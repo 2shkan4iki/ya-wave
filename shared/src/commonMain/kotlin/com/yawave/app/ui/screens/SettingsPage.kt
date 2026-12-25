@@ -128,6 +128,26 @@ private val SloplessThresholdOptions = listOf(5, 10, 25, 50)
 private val DownloadSpeedLimitPresets = listOf(256, 512, 1024, 2048, 5120, 0)
 private val ParallelDownloadsPresets = listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 0)
 
+internal val LocalSettingsSectionNavigator = androidx.compose.runtime.compositionLocalOf<((SettingsSection) -> Unit)?> { null }
+internal val LocalInsideOnboarding = androidx.compose.runtime.compositionLocalOf { false }
+
+@Composable
+private fun rememberOpenSettingsSection(store: AppStore): (SettingsSection) -> Unit {
+    val override = LocalSettingsSectionNavigator.current
+    return remember(override, store) {
+        { section ->
+            if (override != null) override(section) else store.navigate(AppRoute.SettingsDetail(section))
+        }
+    }
+}
+
+internal fun isWaveAppearancePreviewActive(
+    fullscreenOpen: Boolean,
+    showOnboarding: Boolean,
+    insideOnboarding: Boolean,
+    splashVisible: Boolean,
+): Boolean = !fullscreenOpen && (insideOnboarding || !showOnboarding) && !splashVisible
+
 internal fun shouldShowDesktopSettings(platform: Platform = getPlatform()): Boolean = platform.isDesktop
 
 @Composable
@@ -139,6 +159,7 @@ fun SettingsPage(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
+    val openSection = rememberOpenSettingsSection(store)
 
     SettingsPageScaffold(
         title = strings.settings,
@@ -149,22 +170,22 @@ fun SettingsPage(
     ) {
         SettingItemRow(
             title = strings.settingsGeneralPlayback,
-            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.GeneralPlayback)) },
+            onClick = { openSection(SettingsSection.GeneralPlayback) },
         )
 
         SettingItemRow(
             title = strings.settingsAppearance,
-            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Appearance)) },
+            onClick = { openSection(SettingsSection.Appearance) },
         )
 
         SettingItemRow(
             title = if (narrow) strings.settingsNavigationBar else strings.settingsSidebarSections,
-            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.SidebarSections)) },
+            onClick = { openSection(SettingsSection.SidebarSections) },
         )
 
         SettingItemRow(
             title = strings.settingsSystem,
-            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.System)) },
+            onClick = { openSection(SettingsSection.System) },
         )
 
         SettingItemRow(
@@ -198,7 +219,7 @@ fun SettingsPage(
         SettingItemRow(
             title = strings.settingsOfflineRoom,
             description = offlineRoomSummary,
-            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.OfflineRoom)) },
+            onClick = { openSection(SettingsSection.OfflineRoom) },
         )
 
         SettingItemRow(
@@ -272,6 +293,7 @@ internal fun GeneralPlaybackSettingsContent(
     store: AppStore,
 ) {
     val strings = LocalStrings.current
+    val openSection = rememberOpenSettingsSection(store)
 
     SettingItemRow(
         title = strings.settingsDjMix,
@@ -285,7 +307,7 @@ internal fun GeneralPlaybackSettingsContent(
     SettingItemRow(
         title = strings.settingsDjOpenStudio,
         description = formatDjSettingsStatus(state, strings),
-        onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.DjMix)) },
+        onClick = { openSection(SettingsSection.DjMix) },
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -319,12 +341,12 @@ internal fun GeneralPlaybackSettingsContent(
 
     SettingItemRow(
         title = strings.settingsSlopless,
-        onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Slopless)) },
+        onClick = { openSection(SettingsSection.Slopless) },
     )
 
     SettingItemRow(
         title = strings.settingsCensorship,
-        onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Censorship)) },
+        onClick = { openSection(SettingsSection.Censorship) },
     )
 }
 
@@ -334,6 +356,7 @@ internal fun SystemSettingsContent(
     store: AppStore,
 ) {
     val strings = LocalStrings.current
+    val openSection = rememberOpenSettingsSection(store)
     var languageExpanded by remember { mutableStateOf(false) }
     val languageOptions = remember {
         listOf(
@@ -384,13 +407,13 @@ internal fun SystemSettingsContent(
 
     SettingItemRow(
         title = strings.settingsNetwork,
-        onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Network)) },
+        onClick = { openSection(SettingsSection.Network) },
     )
 
     SettingItemRow(
         title = strings.settingsStorage,
         description = store.formatStorageSummary(state.storageBreakdown, state.downloadedTracks.size, state.offlineSizeBytes),
-        onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Storage)) },
+        onClick = { openSection(SettingsSection.Storage) },
     )
 
     SettingItemRow(
@@ -1185,6 +1208,13 @@ private fun WaveAppearancePreview(
                     .background(Color.Black.copy(alpha = 0.48f)),
             )
         } else {
+            val insideOnboarding = LocalInsideOnboarding.current
+            val previewActive = isWaveAppearancePreviewActive(
+                fullscreenOpen = state.player.fullscreenOpen,
+                showOnboarding = state.showOnboarding,
+                insideOnboarding = insideOnboarding,
+                splashVisible = LocalSplashVisible.current,
+            )
             OriginalWaveVibeCanvas(
                 accentRgb = previewRgb,
                 isPlaying = !state.effectiveLightMode,
@@ -1193,7 +1223,7 @@ private fun WaveAppearancePreview(
                 beatReactive = state.waveAuraPulse && !state.effectiveLightMode,
                 centerXFraction = 0.5f,
                 centerYFraction = 0.52f,
-                active = !state.player.fullscreenOpen && !state.showOnboarding && !LocalSplashVisible.current,
+                active = previewActive,
                 paletteOverride = if (state.isNewYearThemeActive) VibePalette.winterFromRgb(previewRgb) else null,
                 lightMode = state.effectiveLightMode,
                 modifier = Modifier.fillMaxSize(),
@@ -1202,7 +1232,7 @@ private fun WaveAppearancePreview(
                 WinterSnowOverlay(
                     animate = state.waveMotion,
                     smoothMotion = state.smoothMotion,
-                    active = !state.player.fullscreenOpen && !state.showOnboarding && !LocalSplashVisible.current,
+                    active = previewActive,
                     darkTheme = true,
                     flakeCount = 20,
                     modifier = Modifier.fillMaxSize(),
@@ -1393,7 +1423,7 @@ internal fun CensorshipSettingsContent(
 }
 
 @Composable
-private fun SidebarSectionsSettingsContent(
+internal fun SidebarSectionsSettingsContent(
     state: AppUiState,
     store: AppStore,
 ) {

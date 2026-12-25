@@ -40,8 +40,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,16 +57,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.YaCircleButton
 import com.yawave.app.ui.components.YaDivider
 import com.yawave.app.ui.components.YaWaveLogoMark
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalSplashVisible
 import com.yawave.app.ui.shell.LocalWindowControlsHeight
+import com.yawave.app.ui.shell.PlatformBackHandler
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.theme.WinterSnowOverlay
 import com.yawave.app.ui.theme.YaWaveTheme
+
+private data class OnboardingViewKey(
+    val stepIndex: Int,
+    val subDepth: Int,
+    val section: SettingsSection,
+)
 
 private val OnboardingSteps: List<SettingsSection> = listOf(
     SettingsSection.GeneralPlayback,
@@ -92,9 +103,16 @@ fun OnboardingOverlay(
     val isDark = YaWaveTheme.isDark
 
     var currentStep by remember { mutableIntStateOf(0) }
+    var subSectionStack by remember { mutableStateOf<List<SettingsSection>>(emptyList()) }
     val safeStep = currentStep.coerceIn(0, OnboardingSteps.lastIndex)
+    val activeSubSection = subSectionStack.lastOrNull()
+    val displayedSection = activeSubSection ?: OnboardingSteps[safeStep]
     val isFirstStep = safeStep == 0
     val isLastStep = safeStep == OnboardingSteps.lastIndex
+
+    PlatformBackHandler(enabled = subSectionStack.isNotEmpty()) {
+        subSectionStack = subSectionStack.dropLast(1)
+    }
 
     fun sectionTitle(section: SettingsSection): String = when (section) {
         SettingsSection.GeneralPlayback -> strings.settingsGeneralPlayback
@@ -109,7 +127,15 @@ fun OnboardingOverlay(
         SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
     }
 
-    BoxWithConstraints(
+    CompositionLocalProvider(
+        LocalInsideOnboarding provides true,
+        LocalSettingsSectionNavigator provides { target ->
+            if (subSectionStack.lastOrNull() != target) {
+                subSectionStack = subSectionStack + target
+            }
+        },
+    ) {
+        BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(
@@ -265,7 +291,10 @@ fun OnboardingOverlay(
                                 .clip(RoundedCornerShape(100.dp))
                                 .background(pillBackground)
                                 .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable { currentStep = idx }
+                                .clickable {
+                                    subSectionStack = emptyList()
+                                    currentStep = idx
+                                }
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -285,13 +314,21 @@ fun OnboardingOverlay(
 
             // Active settings section content with directional slide + fade transition
             AnimatedContent(
-                targetState = safeStep,
+                targetState = OnboardingViewKey(
+                    stepIndex = safeStep,
+                    subDepth = subSectionStack.size,
+                    section = displayedSection,
+                ),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .clipToBounds(),
                 transitionSpec = {
-                    val forward = targetState > initialState
+                    val forward = when {
+                        targetState.stepIndex != initialState.stepIndex -> targetState.stepIndex > initialState.stepIndex
+                        targetState.subDepth != initialState.subDepth -> targetState.subDepth > initialState.subDepth
+                        else -> true
+                    }
                     val enterSlide = slideInHorizontally(
                         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
                         initialOffsetX = { fullWidth ->
@@ -313,8 +350,9 @@ fun OnboardingOverlay(
                         .using(SizeTransform(clip = false))
                 },
                 label = "onboardingStepContent",
-            ) { stepIndex ->
-                val section = OnboardingSteps[stepIndex]
+            ) { viewKey ->
+                val section = viewKey.section
+                val isSubSection = viewKey.subDepth > 0
                 val stepScroll = rememberScrollState()
                 Column(
                     modifier = Modifier
@@ -323,14 +361,39 @@ fun OnboardingOverlay(
                         .padding(horizontal = if (compact) 20.dp else 28.dp, vertical = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
-                    Text(
-                        text = sectionTitle(section),
-                        fontFamily = typo.bodyFontFamily,
-                        fontSize = if (compact) 19.sp else 21.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.2.sp,
-                        color = colors.controlsColorPrimaryTextEnabledVariant,
-                    )
+                    if (isSubSection) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            YaCircleButton(
+                                icon = YaIconId.ArrowLeftSmall,
+                                onClick = { subSectionStack = subSectionStack.dropLast(1) },
+                                size = 32.dp,
+                                iconSize = 16.dp,
+                                contentDescription = strings.back,
+                            )
+                            Text(
+                                text = sectionTitle(section),
+                                fontFamily = typo.bodyFontFamily,
+                                fontSize = if (compact) 19.sp else 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.2.sp,
+                                color = colors.controlsColorPrimaryTextEnabledVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = sectionTitle(section),
+                            fontFamily = typo.bodyFontFamily,
+                            fontSize = if (compact) 19.sp else 21.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.2.sp,
+                            color = colors.controlsColorPrimaryTextEnabledVariant,
+                        )
+                    }
 
                     when (section) {
                         SettingsSection.GeneralPlayback -> GeneralPlaybackSettingsContent(state, store)
@@ -340,7 +403,7 @@ fun OnboardingOverlay(
                         SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
                         SettingsSection.Network -> NetworkSettingsContent(state, store)
                         SettingsSection.Storage -> StorageSettingsContent(state, store)
-                        SettingsSection.SidebarSections -> GeneralPlaybackSettingsContent(state, store)
+                        SettingsSection.SidebarSections -> SidebarSectionsSettingsContent(state, store)
                         SettingsSection.System -> SystemSettingsContent(state, store)
                         SettingsSection.OfflineRoom -> OfflineRoomSettingsContent(state, store)
                     }
@@ -380,7 +443,7 @@ fun OnboardingOverlay(
                 Spacer(Modifier.weight(1f))
 
                 AnimatedVisibility(
-                    visible = !isFirstStep,
+                    visible = subSectionStack.isNotEmpty() || !isFirstStep,
                     enter = fadeIn(tween(durationMillis = 180)) + expandHorizontally(
                         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                     ),
@@ -394,7 +457,13 @@ fun OnboardingOverlay(
                             .clip(RoundedCornerShape(100.dp))
                             .background(colors.controlsColorSecondaryDefaultEnabled)
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { currentStep = (safeStep - 1).coerceAtLeast(0) }
+                            .clickable {
+                                if (subSectionStack.isNotEmpty()) {
+                                    subSectionStack = subSectionStack.dropLast(1)
+                                } else {
+                                    currentStep = (safeStep - 1).coerceAtLeast(0)
+                                }
+                            }
                             .padding(horizontal = if (compact) 14.dp else 18.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -418,6 +487,9 @@ fun OnboardingOverlay(
                         .animateContentSize(tween(durationMillis = 220, easing = FastOutSlowInEasing))
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable {
+                            if (subSectionStack.isNotEmpty()) {
+                                subSectionStack = emptyList()
+                            }
                             if (isLastStep) {
                                 store.completeOnboarding()
                             } else {
@@ -460,5 +532,6 @@ fun OnboardingOverlay(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+    }
     }
 }

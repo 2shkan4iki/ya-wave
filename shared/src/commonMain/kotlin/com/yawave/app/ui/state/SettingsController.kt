@@ -387,6 +387,12 @@ internal class SettingsController(
         com.yawave.app.PlatformAppIcon.apply(store._state.value.effectiveAppIcon)
     }
 
+    fun refreshSeasonalTheme(isNewYearSeason: Boolean = com.yawave.app.ui.theme.isNewYearSeasonNow()) {
+        if (store._state.value.isNewYearSeason == isNewYearSeason) return
+        store._state.update { it.copy(isNewYearSeason = isNewYearSeason) }
+        com.yawave.app.PlatformAppIcon.apply(store._state.value.effectiveAppIcon)
+    }
+
     fun setPlayerBlurredBg(enabled: Boolean) {
         store._state.update { it.copy(playerBlurredBg = enabled) }
         store.persistSettingsNow()

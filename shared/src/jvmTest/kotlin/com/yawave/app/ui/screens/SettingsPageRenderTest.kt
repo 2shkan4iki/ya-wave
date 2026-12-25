@@ -1471,6 +1471,117 @@ class SettingsPageRenderTest {
         api.close()
     }
 
+    @Test
+    fun onboardingOverlayOpensNestedSettingsInsideOverlayAndRendersWavePreview() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+        val ruStrings = com.yawave.app.ui.i18n.stringsForLang("ru")
+
+        // Verify LocalInsideOnboarding keeps WaveAppearancePreview active even when showOnboarding is true
+        assertFalse(
+            isWaveAppearancePreviewActive(
+                fullscreenOpen = false,
+                showOnboarding = true,
+                insideOnboarding = false,
+                splashVisible = false,
+            ),
+        )
+        assertTrue(
+            isWaveAppearancePreviewActive(
+                fullscreenOpen = false,
+                showOnboarding = true,
+                insideOnboarding = true,
+                splashVisible = false,
+            ),
+        )
+        assertFalse(
+            isWaveAppearancePreviewActive(
+                fullscreenOpen = true,
+                showOnboarding = true,
+                insideOnboarding = true,
+                splashVisible = false,
+            ),
+        )
+
+        assertEquals(AppRoute.Wave, store.state.value.route)
+
+        val scene = ImageComposeScene(width = 1024, height = 820, density = Density(1f)) {
+            val liveState by store.state.collectAsState()
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    OnboardingOverlay(
+                        state = liveState.copy(
+                            showOnboarding = true,
+                            lang = "ru",
+                        ),
+                        store = store,
+                    )
+                }
+            }
+        }
+        try {
+            scene.render(nanoTime = 100_000_000L)
+            val initialTexts = collectSemanticsTexts(scene)
+            assertTrue(ruStrings.settingsDjOpenStudio in initialTexts, "Expected DJ studio row on GeneralPlayback step")
+
+            // Click "Настроить DJ-студию" inside OnboardingOverlay
+            val djRow = findSemanticsNodeByText(scene, ruStrings.settingsDjOpenStudio)
+            assertTrue(djRow != null, "Expected settingsDjOpenStudio semantics node")
+            val djCenter = djRow.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, djCenter)
+            scene.sendPointerEvent(PointerEventType.Release, djCenter)
+            scene.render(nanoTime = 400_000_000L)
+            scene.render(nanoTime = 900_000_000L)
+            scene.render(nanoTime = 1_100_000_000L)
+
+            // Main app route behind onboarding must NOT have navigated away
+            assertEquals(AppRoute.Wave, store.state.value.route)
+
+            // DJ settings content should render inside OnboardingOverlay
+            val djTexts = collectSemanticsTexts(scene)
+            assertTrue(ruStrings.settingsMixTransitionAnimation in djTexts, "Expected DJ settings content inside onboarding")
+            assertFalse(ruStrings.settingsDjOpenStudio in djTexts, "Expected GeneralPlayback content to be replaced by DjMix")
+
+            // Click Back in footer to return to GeneralPlayback
+            val backButton = findSemanticsNodeByText(scene, ruStrings.back)
+            assertTrue(backButton != null, "Expected Back button while inside nested settings sub-screen")
+            val backCenter = backButton.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, backCenter)
+            scene.sendPointerEvent(PointerEventType.Release, backCenter)
+            scene.render(nanoTime = 1_400_000_000L)
+            scene.render(nanoTime = 1_900_000_000L)
+            scene.render(nanoTime = 2_100_000_000L)
+
+            val returnedTexts = collectSemanticsTexts(scene)
+            assertTrue(ruStrings.settingsDjOpenStudio in returnedTexts, "Expected Back to return to GeneralPlayback")
+            assertEquals(AppRoute.Wave, store.state.value.route)
+
+            // Switch to Appearance step with showOnboarding = true and verify WaveAppearancePreview renders cleanly
+            val appearancePill = findSemanticsNodeByText(scene, ruStrings.settingsAppearance)
+            assertTrue(appearancePill != null, "Expected Appearance step pill")
+            val appearanceCenter = appearancePill.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, appearanceCenter)
+            scene.sendPointerEvent(PointerEventType.Release, appearanceCenter)
+            scene.render(nanoTime = 2_200_000_000L)
+            val appearanceImage = scene.render(nanoTime = 2_700_000_000L)
+            assertEquals(1024, appearanceImage.width)
+            assertEquals(820, appearanceImage.height)
+            val appearanceTexts = collectSemanticsTexts(scene)
+            assertTrue(ruStrings.settingsColorsGroup in appearanceTexts, "Expected Appearance settings content to render")
+        } finally {
+            scene.close()
+        }
+
+        store.release()
+        scope.cancel()
+        api.close()
+    }
+
     private fun findSemanticsNodeByText(scene: ImageComposeScene, target: String): SemanticsNode? {
         fun descendants(node: SemanticsNode): Sequence<SemanticsNode> = sequence {
             yield(node)
