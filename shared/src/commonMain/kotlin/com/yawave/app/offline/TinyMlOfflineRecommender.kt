@@ -34,6 +34,8 @@ class TinyMlOfflineRecommender(
     private val mutex = Mutex()
     private var runtime: Runtime? = null
     private var invocationContext: CoroutineContext? = null
+    private var lastVerifiedProgram: List<Int>? = null
+    private var lastVerifiedProgramHash: String? = null
 
     init { require(uid.isNotBlank()) { "Offline wave requires a known account UID" } }
 
@@ -46,6 +48,8 @@ class TinyMlOfflineRecommender(
                 val program = validateProgram(replacement)
                 newVm(program)
                 val hash = programHash(replacement)
+                lastVerifiedProgram = replacement
+                lastVerifiedProgramHash = hash
                 currentCoroutineContext().ensureActive()
                 store.update(uid) { snapshot ->
                     if (snapshot.program == replacement && snapshot.programHash == hash) snapshot
@@ -101,7 +105,7 @@ class TinyMlOfflineRecommender(
             .mapNotNull { track -> track.id.toIntOrNull()?.let { it to track } }
             .distinctBy { it.first }.toMap()
         if (byId.isEmpty()) return null
-        val hash = programHash(snapshot.program)
+        val hash = verifiedProgramHash(snapshot.program)
         if (hash != snapshot.programHash) { runtime = null; return null }
         var active = runtime?.takeIf { it.matches(snapshot, hash) }
         val isStart = active == null
@@ -129,7 +133,7 @@ class TinyMlOfflineRecommender(
             active = Runtime(hash, vm, started.tracks[0], started.tracks[1],
                 queuedBatchId = started.batchId,
                 downloadIds = byId.keys,
-                serverData = snapshot.serverData.toList(),
+                serverData = snapshot.serverData,
                 serverDataSessionId = snapshot.serverDataSessionId,
                 serverDataBatchId = snapshot.serverDataBatchId,
                 appliedFeedbackEventId = if (restored != null) snapshot.appliedFeedbackEventId else null)
@@ -189,6 +193,16 @@ class TinyMlOfflineRecommender(
             "TinyML wave entry is outside code"
         }
         return parsed
+    }
+
+    private fun verifiedProgramHash(words: List<Int>): String {
+        if (words === lastVerifiedProgram) {
+            lastVerifiedProgramHash?.let { return it }
+        }
+        return programHash(words).also { hash ->
+            lastVerifiedProgram = words
+            lastVerifiedProgramHash = hash
+        }
     }
 
     private fun programHash(words: List<Int>): String {

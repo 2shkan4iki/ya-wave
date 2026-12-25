@@ -2,17 +2,22 @@
 
 package com.yawave.app.offline
 
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import platform.Foundation.NSApplicationSupportDirectory
+import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSString
 import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
+import platform.Foundation.dataWithContentsOfFile
 import platform.Foundation.stringWithContentsOfFile
 import platform.Foundation.writeToFile
+import platform.posix.memcpy
 
 private class IosOfflineWaveStore : OfflineWaveStore {
     private val directory: String by lazy {
@@ -45,6 +50,43 @@ private class IosOfflineWaveStore : OfflineWaveStore {
                     encoding = NSUTF8StringEncoding,
                     error = null,
                 )) { "Cannot publish offline wave state" }
+            }
+        },
+        readBinary = { name ->
+            withContext(Dispatchers.Default) {
+                val path = "$directory/$name"
+                val data = NSData.dataWithContentsOfFile(path) ?: return@withContext null
+                val length = data.length.toInt()
+                if (length <= 0) ByteArray(0) else ByteArray(length).also { out ->
+                    out.usePinned { pinned ->
+                        memcpy(pinned.addressOf(0), data.bytes, data.length)
+                    }
+                }
+            }
+        },
+        writeBinary = { name, bytes ->
+            withContext(Dispatchers.Default) {
+                check(NSFileManager.defaultManager.createDirectoryAtPath(
+                    path = directory,
+                    withIntermediateDirectories = true,
+                    attributes = null,
+                    error = null,
+                )) { "Cannot create offline wave storage" }
+                val data = if (bytes.isEmpty()) {
+                    NSData()
+                } else {
+                    bytes.usePinned { pinned ->
+                        NSData.create(bytes = pinned.addressOf(0), length = bytes.size.toULong())
+                    }
+                }
+                check(data.writeToFile("$directory/$name", atomically = true)) {
+                    "Cannot publish offline wave binary state"
+                }
+            }
+        },
+        deleteBinary = { name ->
+            withContext(Dispatchers.Default) {
+                NSFileManager.defaultManager.removeItemAtPath("$directory/$name", error = null)
             }
         },
     )

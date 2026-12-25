@@ -4,8 +4,8 @@ import com.yawave.app.network.model.Lyrics
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.Track
-import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import com.yawave.app.sync.util.SyncReLock
+import com.yawave.app.sync.util.withLock
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -273,38 +273,39 @@ data class OfflineArtistSummary(
     val isExplicitlySaved: Boolean = false,
 )
 
-@OptIn(ExperimentalAtomicApi::class)
 object OfflineCollectionsStore {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
-    private val lock = AtomicBoolean(false)
+    private val lock = SyncReLock()
+    private var cachedIndex: OfflineCollectionsIndex? = null
 
-    private inline fun <T> withLock(block: () -> T): T {
-        while (!lock.compareAndSet(expectedValue = false, newValue = true)) {
-            // Brief spin to serialize small JSON index read-modify-write operations across threads.
-        }
-        return try {
-            block()
-        } finally {
-            lock.store(false)
-        }
-    }
+    private inline fun <T> withLock(block: () -> T): T = lock.withLock(block)
 
     private fun loadUnlocked(): OfflineCollectionsIndex {
+        cachedIndex?.let { return it }
         val raw = runCatching { OfflineMusicStore.readCollectionsJson() }.getOrNull()
-            ?: return OfflineCollectionsIndex()
-        if (raw.isBlank()) return OfflineCollectionsIndex()
-        return runCatching { json.decodeFromString<OfflineCollectionsIndex>(raw) }
-            .getOrDefault(OfflineCollectionsIndex())
+        val loaded = if (raw.isNullOrBlank()) {
+            OfflineCollectionsIndex()
+        } else {
+            runCatching { json.decodeFromString<OfflineCollectionsIndex>(raw) }
+                .getOrDefault(OfflineCollectionsIndex())
+        }
+        cachedIndex = loaded
+        return loaded
     }
 
     private fun saveUnlocked(index: OfflineCollectionsIndex) {
+        cachedIndex = index
         runCatching {
             val encoded = json.encodeToString(index)
             OfflineMusicStore.writeCollectionsJson(encoded)
         }
+    }
+
+    internal fun invalidateCache() = withLock {
+        cachedIndex = null
     }
 
     fun load(): OfflineCollectionsIndex = withLock { loadUnlocked() }
@@ -465,6 +466,7 @@ object OfflineCollectionsStore {
     }
 
     fun clear() = withLock {
+        cachedIndex = null
         runCatching { OfflineMusicStore.clearCollectionsJson() }
     }
 }

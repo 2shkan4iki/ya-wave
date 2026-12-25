@@ -128,17 +128,18 @@ class OfflineReserveCoordinator(
             var staged: OfflineReserveDownload? = null
             val removedIds = mutableSetOf<String>()
             try {
-                val indexed = catalog.loadIndex().firstOrNull { it.id == job.trackId }
+                val initialIndex = catalog.loadIndex()
+                val indexed = initialIndex.firstOrNull { it.id == job.trackId }
                 check(indexed == null || indexed.visibleTo(uid)) { "Track belongs to another account cache" }
                 val existing = indexed?.takeIf { it.visibleTo(uid) }
                 val victims: List<OfflineTrackMeta>
                 if (existing != null && catalog.isDownloaded(job.trackId)) {
                     if (!valid(currentGeneration)) return@withLock result.copy(cancelled = true)
                     check(catalog.addOwner(job.trackId, job.owner)) { "Cannot retain downloaded track" }
-                    victims = evictionCandidates(0L, store.load(uid).settings.quotaBytes)
+                    victims = evictionCandidates(0L, store.load(uid).settings.quotaBytes, initialIndex)
                 } else {
                     if (job.owner == OfflineTrackOwner.AutoLikes &&
-                        (result.likesQuotaReached || automaticReserveSize() >= snapshot.settings.quotaBytes)) {
+                        (result.likesQuotaReached || automaticReserveSize(initialIndex) >= snapshot.settings.quotaBytes)) {
                         removeLikesJobs()
                         result = result.copy(likesQuotaReached = true)
                         continue
@@ -157,7 +158,8 @@ class OfflineReserveCoordinator(
                     if (!settings.enabled(job.owner)) { removeJob(job); continue }
                     require(completed.meta.id == job.trackId) { "Download returned another track" }
                     require(completed.meta.accountUid.isBlank() || completed.meta.accountUid == uid) { "Download belongs to another account" }
-                    check(catalog.loadIndex().none { it.id == job.trackId && !it.visibleTo(uid) }) {
+                    val postDownloadIndex = catalog.loadIndex()
+                    check(postDownloadIndex.none { it.id == job.trackId && !it.visibleTo(uid) }) {
                         "Track belongs to another account cache"
                     }
                     val download = completed.copy(meta = completed.meta.copy(
@@ -165,14 +167,14 @@ class OfflineReserveCoordinator(
                     ))
                     if (job.owner == OfflineTrackOwner.AutoLikes) {
                         require(download.meta.sizeBytes >= 0L) { "Invalid automatic download size" }
-                        if (download.meta.sizeBytes > (settings.quotaBytes - automaticReserveSize()).coerceAtLeast(0L)) {
+                        if (download.meta.sizeBytes > (settings.quotaBytes - automaticReserveSize(postDownloadIndex)).coerceAtLeast(0L)) {
                             removeLikesJobs()
                             result = result.copy(likesQuotaReached = true)
                             continue
                         }
                         victims = emptyList()
                     } else {
-                        victims = evictionCandidates(download.meta.sizeBytes, settings.quotaBytes)
+                        victims = evictionCandidates(download.meta.sizeBytes, settings.quotaBytes, postDownloadIndex)
                     }
                     if (!valid(currentGeneration)) return@withLock result.copy(cancelled = true)
                     catalog.importDownload(download).getOrThrow()
@@ -218,9 +220,13 @@ class OfflineReserveCoordinator(
     private fun valid(expectedGeneration: Long): Boolean =
         generation == expectedGeneration && isAccountActive() && canRun()
 
-    private fun evictionCandidates(incomingBytes: Long, quota: Long): List<OfflineTrackMeta> {
+    private fun evictionCandidates(
+        incomingBytes: Long,
+        quota: Long,
+        index: List<OfflineTrackMeta> = catalog.loadIndex(),
+    ): List<OfflineTrackMeta> {
         require(incomingBytes >= 0 && incomingBytes <= quota) { "Track exceeds the automatic reserve quota" }
-        val automatic = catalog.loadIndex().filter { it.accountUid == uid && it.isAutomaticOnly }
+        val automatic = index.filter { it.accountUid == uid && it.isAutomaticOnly }
         var size = automatic.sumOf { it.sizeBytes.coerceAtLeast(0L) } + incomingBytes
         val victims = mutableListOf<OfflineTrackMeta>()
         for (candidate in automatic.sortedBy { it.savedAtMs }) {
@@ -232,7 +238,7 @@ class OfflineReserveCoordinator(
         return victims
     }
 
-    private fun automaticReserveSize(): Long = catalog.loadIndex()
+    private fun automaticReserveSize(index: List<OfflineTrackMeta> = catalog.loadIndex()): Long = index
         .filter { it.accountUid == uid && it.isAutomaticOnly }
         .sumOf { it.sizeBytes.coerceAtLeast(0L) }
 

@@ -32,6 +32,43 @@ class OfflineWaveStoreTest {
     }
 
     @Test
+    fun persistsLargeIntArraysInBinarySidecarsAndMigratesLegacyJson() = runTest {
+        val directory = Files.createTempDirectory("offline-wave-sidecars")
+        try {
+            val uid = "user-42"
+            val key = offlineWaveAccountKey(uid)
+            val legacyJson = """
+                {
+                  "schemaVersion": 1,
+                  "program": [1, -2, 305419896],
+                  "machineState": [42, -99, 2147483647, -2147483648],
+                  "serverData": [7, 8, 9]
+                }
+            """.trimIndent()
+            Files.writeString(directory.resolve("$key.json"), legacyJson)
+
+            val store = DesktopOfflineWaveStore(directory)
+            val loadedLegacy = store.load(uid)
+            assertEquals(listOf(1, -2, 305419896), loadedLegacy.program)
+            assertEquals(listOf(42, -99, Int.MAX_VALUE, Int.MIN_VALUE), loadedLegacy.machineState)
+            assertEquals(listOf(7, 8, 9), loadedLegacy.serverData)
+
+            // Updating an unrelated field migrates legacy arrays into binary sidecars.
+            store.update(uid) { it.copy(serverDataSessionId = "session-1") }
+            assertTrue(Files.exists(directory.resolve("$key.program.bin")))
+            assertTrue(Files.exists(directory.resolve("$key.ram.bin")))
+            assertTrue(Files.exists(directory.resolve("$key.server.bin")))
+            val migratedJson = Files.readString(directory.resolve("$key.json"))
+            assertTrue(!migratedJson.contains("305419896"))
+
+            val reloaded = DesktopOfflineWaveStore(directory).load(uid)
+            assertEquals(loadedLegacy.copy(serverDataSessionId = "session-1"), reloaded)
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun updateSerializesConcurrentWriters() = runTest {
         val store = InMemoryOfflineWaveStore()
         (1..20).map { index ->

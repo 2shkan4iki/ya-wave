@@ -11,6 +11,22 @@ import kotlinx.coroutines.withContext
 internal class DesktopOfflineWaveStore(
     private val directory: Path = defaultDirectory(),
 ) : OfflineWaveStore {
+    private fun atomicWriteBytes(fileName: String, bytes: ByteArray) {
+        Files.createDirectories(directory)
+        val destination = directory.resolve(fileName)
+        val temporary = Files.createTempFile(directory, "$fileName-", ".tmp")
+        try {
+            Files.write(temporary, bytes)
+            try {
+                Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+    }
+
     private val delegate = JsonOfflineWaveStore(
         read = { key ->
             withContext(Dispatchers.IO) {
@@ -20,19 +36,23 @@ internal class DesktopOfflineWaveStore(
         },
         write = { key, payload ->
             withContext(Dispatchers.IO) {
-                Files.createDirectories(directory)
-                val destination = directory.resolve("$key.json")
-                val temporary = Files.createTempFile(directory, "$key-", ".tmp")
-                try {
-                    Files.writeString(temporary, payload)
-                    try {
-                        Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-                    } catch (_: AtomicMoveNotSupportedException) {
-                        Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING)
-                    }
-                } finally {
-                    Files.deleteIfExists(temporary)
-                }
+                atomicWriteBytes("$key.json", payload.toByteArray(Charsets.UTF_8))
+            }
+        },
+        readBinary = { name ->
+            withContext(Dispatchers.IO) {
+                val path = directory.resolve(name)
+                if (Files.exists(path)) Files.readAllBytes(path) else null
+            }
+        },
+        writeBinary = { name, bytes ->
+            withContext(Dispatchers.IO) {
+                atomicWriteBytes(name, bytes)
+            }
+        },
+        deleteBinary = { name ->
+            withContext(Dispatchers.IO) {
+                Files.deleteIfExists(directory.resolve(name))
             }
         },
     )

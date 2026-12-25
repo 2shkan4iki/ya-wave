@@ -4,6 +4,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineDispatcher
@@ -21,6 +22,9 @@ actual object OfflineMusicStore {
 
     @Volatile
     private var loaded = false
+
+    @Volatile
+    private var cachedIndex: List<OfflineTrackMeta>? = null
 
     internal fun baseDir(): Path {
         val home = System.getProperty("user.home") ?: "."
@@ -49,6 +53,7 @@ actual object OfflineMusicStore {
 
     private fun reloadLocked(base: Path) {
         metaById.clear()
+        cachedIndex = null
         val idx = indexFile(base)
         if (!Files.isRegularFile(idx)) return
         val raw = runCatching { Files.readString(idx) }.getOrNull() ?: return
@@ -68,13 +73,19 @@ actual object OfflineMusicStore {
         val idx = indexFile(base)
         val tmp = base.resolve("$INDEX_FILE.tmp")
         val sorted = metaById.values.sortedByDescending { it.savedAtMs }
-        Files.writeString(tmp, OfflineIndexCodec.encode(sorted))
-        Files.move(tmp, idx, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        try {
+            Files.writeString(tmp, OfflineIndexCodec.encode(sorted))
+            Files.move(tmp, idx, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            cachedIndex = sorted
+        } catch (error: Throwable) {
+            cachedIndex = null
+            throw error
+        }
     }
 
     actual fun loadIndex(): List<OfflineTrackMeta> = synchronized(lock) {
         ensureLoaded()
-        metaById.values.sortedByDescending { it.savedAtMs }
+        cachedIndex ?: metaById.values.sortedByDescending { it.savedAtMs }.also { cachedIndex = it }
     }
 
     actual fun loadIndex(accountUid: String): List<OfflineTrackMeta> = loadIndex().filter {
@@ -117,14 +128,7 @@ actual object OfflineMusicStore {
         val key = OfflineIndexCodec.storageKey(trackId, accountUid)
         val entry = metaById[key] ?: return@synchronized null
         if (accountUid.isBlank() && !entry.hasManualOwnership) return@synchronized null
-        val path = tracksDir().resolve(entry.fileName)
-        if (Files.isRegularFile(path)) {
-            path.toAbsolutePath().toString()
-        } else {
-            metaById.remove(key)
-            runCatching { persistIndexLocked(baseDir()) }
-            null
-        }
+        tracksDir().resolve(entry.fileName).toAbsolutePath().toString()
     }
 
     actual fun trackMeta(trackId: String, accountUid: String): OfflineTrackMeta? = synchronized(lock) {
@@ -132,18 +136,14 @@ actual object OfflineMusicStore {
         val key = OfflineIndexCodec.storageKey(trackId, accountUid)
         val entry = metaById[key] ?: return@synchronized null
         if (accountUid.isBlank() && !entry.hasManualOwnership) return@synchronized null
-        val path = tracksDir().resolve(entry.fileName)
-        if (Files.isRegularFile(path)) {
-            entry
-        } else {
-            metaById.remove(key)
-            runCatching { persistIndexLocked(baseDir()) }
-            null
-        }
+        entry
     }
 
-    actual fun isDownloaded(trackId: String): Boolean = localFilePath(trackId) != null
-    actual fun isDownloaded(trackId: String, accountUid: String): Boolean = localFilePath(trackId, accountUid) != null
+    actual fun isDownloaded(trackId: String): Boolean = synchronized(lock) {
+        val entry = findUnscoped(trackId) ?: return@synchronized false
+        entry.accountUid.isNotBlank() || entry.hasManualOwnership
+    }
+    actual fun isDownloaded(trackId: String, accountUid: String): Boolean = trackMeta(trackId, accountUid) != null
 
     actual fun acquireTrack(trackId: String): String? = synchronized(lock) {
         val path = localFilePath(trackId) ?: return@synchronized null
@@ -186,29 +186,30 @@ actual object OfflineMusicStore {
         }
 
     private fun storeTrack(meta: OfflineTrackMeta, write: (Path) -> Long): Result<String> = runCatching {
-        synchronized(lock) {
-            ensureLoaded()
-            val key = OfflineIndexCodec.storageKey(meta.id, meta.accountUid)
-            val previous = metaById[key]
-            val base = baseDir()
-            val tDir = tracksDir(base)
-            Files.createDirectories(tDir)
-            val requestedName = OfflineIndexCodec.fileName(meta)
-            var safeName = requestedName
-            var version = 1
-            while (Files.exists(tDir.resolve(safeName))) {
-                safeName = OfflineIndexCodec.replacementFileName(requestedName, meta.savedAtMs, version++)
-            }
-            val target = tDir.resolve(safeName)
-            val temporary = tDir.resolve("$safeName.tmp")
-            try {
-                val sizeBytes = write(temporary)
+        val base = baseDir()
+        val tDir = tracksDir(base)
+        Files.createDirectories(tDir)
+        val temporary = tDir.resolve(".staging-${UUID.randomUUID()}.tmp")
+        try {
+            val sizeBytes = write(temporary)
+            synchronized(lock) {
+                ensureLoaded(base)
+                val key = OfflineIndexCodec.storageKey(meta.id, meta.accountUid)
+                val previous = metaById[key]
+                val requestedName = OfflineIndexCodec.fileName(meta)
+                var safeName = requestedName
+                var version = 1
+                while (Files.exists(tDir.resolve(safeName))) {
+                    safeName = OfflineIndexCodec.replacementFileName(requestedName, meta.savedAtMs, version++)
+                }
+                val target = tDir.resolve(safeName)
                 Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE)
                 metaById[key] = meta.preservingOwners(previous).copy(fileName = safeName, sizeBytes = sizeBytes)
                 try {
                     persistIndexLocked(base)
                 } catch (error: Throwable) {
                     if (previous == null) metaById.remove(key) else metaById[key] = previous
+                    cachedIndex = null
                     Files.deleteIfExists(target)
                     throw error
                 }
@@ -216,9 +217,9 @@ actual object OfflineMusicStore {
                     deleteWhenUnused(tDir.resolve(previous.fileName))
                 }
                 target.toAbsolutePath().toString()
-            } finally {
-                runCatching { Files.deleteIfExists(temporary) }
             }
+        } finally {
+            runCatching { Files.deleteIfExists(temporary) }
         }
     }
 
@@ -344,7 +345,7 @@ actual object OfflineMusicStore {
         ensureLoaded()
         val base = baseDir()
         val tDir = tracksDir(base)
-        return synchronized(lock) {
+        val hadAny = synchronized(lock) {
             val colFile = collectionsFile(base)
             val colTmp = base.resolve("$COLLECTIONS_FILE.tmp")
             val artwork = artworkDir(base)
@@ -355,14 +356,16 @@ actual object OfflineMusicStore {
                 persistIndexLocked(base)
             } catch (_: Throwable) {
                 previousEntries.forEach { metaById[OfflineIndexCodec.storageKey(it.id, it.accountUid)] = it }
-                return@synchronized false
+                return@synchronized null
             }
             previousEntries.forEach { entry -> deleteWhenUnused(tDir.resolve(entry.fileName)) }
             runCatching { Files.deleteIfExists(colTmp) }
             runCatching { Files.deleteIfExists(colFile) }
             runCatching { artwork.toFile().deleteRecursively() }
             hadAny
-        }
+        } ?: return false
+        OfflineCollectionsStore.invalidateCache()
+        return hadAny
     }
 
     actual fun totalSizeBytes(): Long = loadIndex().sumOf { it.sizeBytes.coerceAtLeast(0L) }
