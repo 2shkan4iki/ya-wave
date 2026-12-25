@@ -160,10 +160,12 @@ import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.WavePlaybackMode
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.WinterSnowOverlay
 import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.ui.wave.OriginalVibeRenderer
+import com.yawave.app.ui.wave.VibeHsl
 import com.yawave.app.ui.wave.VibePalette
 import com.yawave.app.ui.wave.VibeUniforms
 import com.yawave.app.ui.wave.VibeWorkerState
@@ -1089,6 +1091,7 @@ fun WavePage(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                                             ) {
                                                 key(currentTrack.id, pillDisplayTitle) {
+                                                    val lightMode = LocalLightMode.current
                                                     Text(
                                                         text = pillDisplayTitle,
                                                         fontFamily = typo.headlineFontFamily,
@@ -1097,15 +1100,22 @@ fun WavePage(
                                                         fontWeight = FontWeight.Bold,
                                                         maxLines = 1,
                                                         softWrap = false,
+                                                        overflow = if (lightMode) TextOverflow.Ellipsis else TextOverflow.Clip,
                                                         modifier = Modifier
                                                             .weight(1f, fill = false)
-                                                            .basicMarquee(
-                                                                iterations = Int.MAX_VALUE,
-                                                                animationMode = MarqueeAnimationMode.Immediately,
-                                                                repeatDelayMillis = 1200,
-                                                                initialDelayMillis = 1200,
-                                                                spacing = MarqueeSpacing(40.dp),
-                                                                velocity = 36.dp,
+                                                            .then(
+                                                                if (lightMode) {
+                                                                    Modifier
+                                                                } else {
+                                                                    Modifier.basicMarquee(
+                                                                        iterations = Int.MAX_VALUE,
+                                                                        animationMode = MarqueeAnimationMode.Immediately,
+                                                                        repeatDelayMillis = 1200,
+                                                                        initialDelayMillis = 1200,
+                                                                        spacing = MarqueeSpacing(40.dp),
+                                                                        velocity = 36.dp,
+                                                                    )
+                                                                },
                                                             ),
                                                     )
                                                 }
@@ -2325,37 +2335,45 @@ private fun WaveBackgroundLayers(
         val bottomFadeFraction = (mobileBottomFadeHeight / totalHeightDp).coerceIn(0f, 0.55f)
         val hasMobileEdgeBlur = topFadeFraction > 0f || bottomFadeFraction > 0f
 
-        val hasClipBackdrop = state.waveVideoClips && (clipFrame != null || nativeClipReady)
+        val lightMode = state.effectiveLightMode || LocalLightMode.current
+        val waveBackdropActive = !state.player.fullscreenOpen &&
+            !state.showOnboarding &&
+            state.activeModal == null &&
+            !state.trailerSheet.open &&
+            !LocalSplashVisible.current
+        val hasClipBackdrop = !lightMode && state.waveVideoClips && (clipFrame != null || nativeClipReady)
         val showCover = !hasClipBackdrop && state.waveTrackCover && coverUrl != null
 
         @Composable
         fun MobileMediaEdgeBlurAndScrim(mediaLayer: @Composable (Modifier) -> Unit) {
             if (!hasMobileEdgeBlur) return
-            val blurMaskStops = remember(topFadeFraction, bottomFadeFraction) {
-                val topEnd = topFadeFraction.coerceIn(0.01f, 0.35f)
-                val bottomStart = (1f - bottomFadeFraction).coerceIn(0.45f, 0.99f)
-                arrayOf(
-                    0.0f to Color.White,
-                    (topEnd * 0.45f) to Color.White.copy(alpha = 0.78f),
-                    topEnd to Color.Transparent,
-                    bottomStart to Color.Transparent,
-                    (bottomStart + (1f - bottomStart) * 0.38f) to Color.White.copy(alpha = 0.82f),
-                    1.0f to Color.White,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.verticalGradient(colorStops = blurMaskStops),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    },
-            ) {
-                mediaLayer(Modifier.fillMaxSize().blur(20.dp))
+            if (!lightMode) {
+                val blurMaskStops = remember(topFadeFraction, bottomFadeFraction) {
+                    val topEnd = topFadeFraction.coerceIn(0.01f, 0.35f)
+                    val bottomStart = (1f - bottomFadeFraction).coerceIn(0.45f, 0.99f)
+                    arrayOf(
+                        0.0f to Color.White,
+                        (topEnd * 0.45f) to Color.White.copy(alpha = 0.78f),
+                        topEnd to Color.Transparent,
+                        bottomStart to Color.Transparent,
+                        (bottomStart + (1f - bottomStart) * 0.38f) to Color.White.copy(alpha = 0.82f),
+                        1.0f to Color.White,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(colorStops = blurMaskStops),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        },
+                ) {
+                    mediaLayer(Modifier.fillMaxSize().blur(20.dp))
+                }
             }
             if (mobileTopFadeHeight > 0.dp) {
                 Box(
@@ -2391,7 +2409,7 @@ private fun WaveBackgroundLayers(
         }
 
         when {
-            state.waveVideoClips && clipFrame != null -> {
+            !lightMode && state.waveVideoClips && clipFrame != null -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -2479,23 +2497,24 @@ private fun WaveBackgroundLayers(
                 }
             }
 
-            !nativeClipReady -> {
+            !nativeClipReady || lightMode -> {
                 OriginalWaveVibeCanvas(
                     accentRgb = accentRgb,
                     isPlaying = isPlaying,
                     likePulseCount = likePulseCount,
                     beatSharpnessPercent = beatSharpnessPercent,
-                    beatReactive = state.waveAuraPulse,
+                    beatReactive = state.waveAuraPulse && !lightMode,
                     centerXFraction = centerXFraction,
                     centerYFraction = centerYFraction,
-                    active = !state.player.fullscreenOpen,
+                    active = waveBackdropActive,
                     paletteOverride = if (state.isNewYearThemeActive) VibePalette.winterFromRgb(accentRgb) else null,
+                    lightMode = lightMode,
                     modifier = Modifier.fillMaxSize().alpha(auraAlpha),
                 )
             }
         }
 
-        if (state.waveVideoClips && clipFrame == null && !clipVideoUrl.isNullOrBlank()) {
+        if (!lightMode && state.waveVideoClips && clipFrame == null && !clipVideoUrl.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2548,19 +2567,113 @@ private fun WaveBackgroundLayers(
             }
         }
 
-        if (state.isNewYearThemeActive) {
+        if (state.isNewYearThemeActive && !lightMode) {
             WinterSnowOverlay(
                 animate = state.waveMotion,
                 smoothMotion = state.smoothMotion,
-                active = !state.player.fullscreenOpen &&
-                    !state.showOnboarding &&
-                    state.activeModal == null &&
-                    !state.trailerSheet.open &&
-                    !LocalSplashVisible.current,
+                active = waveBackdropActive,
                 darkTheme = useDarkSnowBackdrop,
                 modifier = Modifier.fillMaxSize(),
             )
         }
+    }
+}
+
+private fun VibeHsl.toComposeColor(alpha: Float = 1f): Color {
+    val hue = ((h % 360.0) + 360.0) % 360.0
+    val sat = s.coerceIn(0.0, 1.0)
+    val lig = l.coerceIn(0.0, 1.0)
+    val c = (1.0 - abs(2.0 * lig - 1.0)) * sat
+    val x = c * (1.0 - abs((hue / 60.0) % 2.0 - 1.0))
+    val m = lig - c / 2.0
+    val (r1, g1, b1) = when {
+        hue < 60.0 -> Triple(c, x, 0.0)
+        hue < 120.0 -> Triple(x, c, 0.0)
+        hue < 180.0 -> Triple(0.0, c, x)
+        hue < 240.0 -> Triple(0.0, x, c)
+        hue < 300.0 -> Triple(x, 0.0, c)
+        else -> Triple(c, 0.0, x)
+    }
+    return Color(
+        red = (r1 + m).toFloat().coerceIn(0f, 1f),
+        green = (g1 + m).toFloat().coerceIn(0f, 1f),
+        blue = (b1 + m).toFloat().coerceIn(0f, 1f),
+        alpha = alpha.coerceIn(0f, 1f),
+    )
+}
+
+@Composable
+internal fun StaticAdaptiveWaveBackdrop(
+    palette: VibePalette,
+    centerXFraction: Float,
+    centerYFraction: Float,
+    modifier: Modifier = Modifier,
+) {
+    val topColor = remember(palette) { palette.top.toComposeColor() }
+    val midColor = remember(palette) { palette.middle.toComposeColor() }
+    val bottomColor = remember(palette) { palette.bottom.toComposeColor() }
+
+    Canvas(modifier = modifier) {
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
+        val cx = size.width * centerXFraction
+        val cy = size.height * centerYFraction
+        val baseRadius = (maxOf(size.width, size.height) * 0.56f).coerceAtLeast(1f)
+
+        val outerCenter = Offset(cx + baseRadius * 0.05f, cy + baseRadius * 0.06f)
+        val outerRadius = baseRadius * 1.12f
+        drawCircle(
+            brush = Brush.radialGradient(
+                0.00f to bottomColor.copy(alpha = 0.42f),
+                0.50f to bottomColor.copy(alpha = 0.16f),
+                1.00f to Color.Transparent,
+                center = outerCenter,
+                radius = outerRadius,
+            ),
+            radius = outerRadius,
+            center = outerCenter,
+        )
+
+        val midCenter = Offset(cx - baseRadius * 0.06f, cy - baseRadius * 0.02f)
+        val midRadius = baseRadius * 0.84f
+        drawCircle(
+            brush = Brush.radialGradient(
+                0.00f to midColor.copy(alpha = 0.56f),
+                0.52f to midColor.copy(alpha = 0.22f),
+                1.00f to Color.Transparent,
+                center = midCenter,
+                radius = midRadius,
+            ),
+            radius = midRadius,
+            center = midCenter,
+        )
+
+        val topCenter = Offset(cx + baseRadius * 0.04f, cy - baseRadius * 0.05f)
+        val topRadius = baseRadius * 0.56f
+        drawCircle(
+            brush = Brush.radialGradient(
+                0.00f to topColor.copy(alpha = 0.52f),
+                0.54f to topColor.copy(alpha = 0.18f),
+                1.00f to Color.Transparent,
+                center = topCenter,
+                radius = topRadius,
+            ),
+            radius = topRadius,
+            center = topCenter,
+        )
+
+        val coreCenter = Offset(cx, cy)
+        val coreRadius = baseRadius * 0.34f
+        drawCircle(
+            brush = Brush.radialGradient(
+                0.00f to topColor.copy(alpha = 0.28f),
+                0.60f to midColor.copy(alpha = 0.10f),
+                1.00f to Color.Transparent,
+                center = coreCenter,
+                radius = coreRadius,
+            ),
+            radius = coreRadius,
+            center = coreCenter,
+        )
     }
 }
 
@@ -2578,10 +2691,20 @@ internal fun OriginalWaveVibeCanvas(
     centerYFraction: Float,
     active: Boolean = true,
     paletteOverride: VibePalette? = null,
+    lightMode: Boolean = LocalLightMode.current,
     modifier: Modifier = Modifier,
 ) {
     val palette = remember(accentRgb, paletteOverride) {
         paletteOverride ?: if (accentRgb != null) VibePalette.fromRgb(accentRgb) else VibePalette.DEFAULT
+    }
+    if (lightMode) {
+        StaticAdaptiveWaveBackdrop(
+            palette = palette,
+            centerXFraction = centerXFraction,
+            centerYFraction = centerYFraction,
+            modifier = modifier,
+        )
+        return
     }
     val currentPalette by rememberUpdatedState(palette)
     val currentPlaying by rememberUpdatedState(isPlaying)
@@ -2606,16 +2729,17 @@ internal fun OriginalWaveVibeCanvas(
             var handledLikePulse = currentLikePulse
             var lastNanos = 0L
             while (isActive) {
-                withFrameNanos { frameNanos ->
+                val waitMs = withFrameNanos { frameNanos ->
                     val rawDtMs = if (lastNanos == 0L) {
                         16.6667
                     } else {
                         (frameNanos - lastNanos) / 1_000_000.0
                     }
-                    // When paused with no pending like pulse, cap idle breathing at ~24 FPS to save GPU/battery.
+                    // Cap to ~30 FPS while playing / on like pulse and ~15 FPS when paused to save GPU/battery.
                     val hasLike = currentLikePulse != handledLikePulse
-                    if (!currentPlaying && !hasLike && lastNanos != 0L && rawDtMs < 40.0) {
-                        return@withFrameNanos
+                    val minFrameMs = if (currentPlaying || hasLike) 33.3 else 66.7
+                    if (lastNanos != 0L && rawDtMs < minFrameMs) {
+                        return@withFrameNanos (minFrameMs - rawDtMs).toLong().coerceAtLeast(1L)
                     }
                     val dtMs = rawDtMs.coerceIn(4.0, 60.0)
                     lastNanos = frameNanos
@@ -2643,6 +2767,10 @@ internal fun OriginalWaveVibeCanvas(
                         beatReactive = currentBeatReactive,
                     )
                     gpuFrameTick++
+                    0L
+                }
+                if (waitMs > 0L) {
+                    delay(waitMs)
                 }
             }
         }
@@ -3057,6 +3185,7 @@ internal fun WaveTrackTitlePill(
                             contentAlignment = Alignment.Center,
                         ) {
                             key(trackId, targetTitle) {
+                                val lightMode = LocalLightMode.current
                                 Text(
                                     text = targetTitle,
                                     fontFamily = typo.headlineFontFamily,
@@ -3065,7 +3194,8 @@ internal fun WaveTrackTitlePill(
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
-                                    modifier = if (overflows) {
+                                    overflow = if (lightMode) TextOverflow.Ellipsis else TextOverflow.Clip,
+                                    modifier = if (overflows && !lightMode) {
                                         Modifier.basicMarquee(
                                             iterations = Int.MAX_VALUE,
                                             animationMode = MarqueeAnimationMode.Immediately,

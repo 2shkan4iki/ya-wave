@@ -31,6 +31,8 @@ data class WinterMotionConfig(
 
 val LocalWinterMotion = staticCompositionLocalOf { WinterMotionConfig() }
 
+val LocalLightMode = staticCompositionLocalOf { false }
+
 /**
  * Shared glacial winter palette tokens used across theme, shell, wave stage, search, and splash.
  */

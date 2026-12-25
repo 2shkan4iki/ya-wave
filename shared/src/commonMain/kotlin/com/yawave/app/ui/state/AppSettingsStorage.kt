@@ -100,6 +100,8 @@ data class PersistedSettings(
     val lessAi: Boolean = false,
     val autostart: Boolean = false,
     val runInBackground: Boolean = true,
+    val lightMode: Boolean = false,
+    val autoLightModeInGameMode: Boolean = true,
     val djMix: Boolean = false,
     val djSettings: DjMixSettings = DjMixSettings(),
     val trackColorAccent: Boolean = false,

@@ -62,6 +62,7 @@ import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.shell.LocalIsMobileLayout
 import com.yawave.app.ui.shell.LocalMobileTopBarController
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 
 @Composable
@@ -191,25 +192,34 @@ fun TrackRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isCurrent && isPlaying && !hovered) {
-                        val pulseTransition = rememberInfiniteTransition(label = "trackRowPlayingBubble")
+                        if (LocalLightMode.current) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.controlsColorPrimaryDefaultEnabled),
+                            )
+                        } else {
+                            val pulseTransition = rememberInfiniteTransition(label = "trackRowPlayingBubble")
 
-                        val bubbleScale by pulseTransition.animateFloat(
-                            initialValue = 1.0f,
-                            targetValue = 1.6f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
-                                repeatMode = RepeatMode.Reverse,
-                            ),
-                            label = "trackRowBubbleScale",
-                        )
+                            val bubbleScale by pulseTransition.animateFloat(
+                                initialValue = 1.0f,
+                                targetValue = 1.6f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+                                    repeatMode = RepeatMode.Reverse,
+                                ),
+                                label = "trackRowBubbleScale",
+                            )
 
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .scale(bubbleScale)
-                                .clip(CircleShape)
-                                .background(colors.controlsColorPrimaryDefaultEnabled),
-                        )
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .scale(bubbleScale)
+                                    .clip(CircleShape)
+                                    .background(colors.controlsColorPrimaryDefaultEnabled),
+                            )
+                        }
                     } else {
                         AnimatedContent(
                             targetState = isCurrent && isPlaying,

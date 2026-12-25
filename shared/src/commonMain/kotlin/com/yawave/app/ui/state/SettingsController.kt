@@ -136,8 +136,7 @@ internal class SettingsController(
 
     internal fun syncBeatCaptureEnabled(state: AppUiState = store._state.value) {
         com.yawave.app.audio.BassMeterBus.captureEnabled =
-            state.playerBeatPulse ||
-            state.waveAuraPulse ||
+            (!state.effectiveLightMode && (state.playerBeatPulse || state.waveAuraPulse)) ||
             (state.djMix && state.djSettings.requiresAudioAnalysis())
     }
 
@@ -225,6 +224,29 @@ internal class SettingsController(
     fun setRunInBackground(enabled: Boolean) {
         store._state.update { it.copy(runInBackground = enabled) }
         store.persistSettingsNow()
+    }
+
+    fun setLightMode(enabled: Boolean) {
+        store._state.update { it.copy(lightMode = enabled) }
+        syncBeatCaptureEnabled()
+        store.persistSettingsNow()
+    }
+
+    fun setAutoLightModeInGameMode(enabled: Boolean) {
+        store._state.update {
+            it.copy(
+                autoLightModeInGameMode = enabled,
+                gameModeActive = if (enabled) it.gameModeActive else false,
+            )
+        }
+        syncBeatCaptureEnabled()
+        store.persistSettingsNow()
+    }
+
+    fun setGameModeActive(active: Boolean) {
+        if (store._state.value.gameModeActive == active) return
+        store._state.update { it.copy(gameModeActive = active) }
+        syncBeatCaptureEnabled()
     }
 
     fun setDjMix(enabled: Boolean) = updateDjOrCrossfadeSettings { cur ->

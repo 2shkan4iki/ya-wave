@@ -234,6 +234,8 @@ class AppStore(
             lessAi = initialSettings.lessAi,
             autostart = initialSettings.autostart,
             runInBackground = initialSettings.runInBackground,
+            lightMode = initialSettings.lightMode,
+            autoLightModeInGameMode = initialSettings.autoLightModeInGameMode,
             djMix = initialSettings.djMix,
             djSettings = initialSettings.djSettings.sanitized(),
             trackColorAccent = initialSettings.trackColorAccent,
@@ -462,8 +464,7 @@ class AppStore(
         com.yawave.app.audio.BassMeterBus.setSharpnessPercent(initialSettings.playerPulseSharpness)
         val initialUi = _state.value
         com.yawave.app.audio.BassMeterBus.captureEnabled =
-            initialUi.playerBeatPulse ||
-            initialUi.waveAuraPulse ||
+            (!initialUi.effectiveLightMode && (initialUi.playerBeatPulse || initialUi.waveAuraPulse)) ||
             (initialUi.djMix && initialUi.djSettings.requiresAudioAnalysis())
         settingsController.applyBypass451ToApi()
         com.yawave.app.PlatformAppIcon.apply(initialUi.effectiveAppIcon)
@@ -699,6 +700,8 @@ class AppStore(
             lessAi = st.lessAi,
             autostart = st.autostart,
             runInBackground = st.runInBackground,
+            lightMode = st.lightMode,
+            autoLightModeInGameMode = st.autoLightModeInGameMode,
             djMix = persistedDj?.djMix ?: st.djMix,
             djSettings = (persistedDj?.djSettings ?: st.djSettings).sanitized(),
             trackColorAccent = st.trackColorAccent,
@@ -1685,6 +1688,9 @@ class AppStore(
     fun setLessAi(enabled: Boolean) = settingsController.setLessAi(enabled)
     fun setAutostart(enabled: Boolean) = settingsController.setAutostart(enabled)
     fun setRunInBackground(enabled: Boolean) = settingsController.setRunInBackground(enabled)
+    fun setLightMode(enabled: Boolean) = settingsController.setLightMode(enabled)
+    fun setAutoLightModeInGameMode(enabled: Boolean) = settingsController.setAutoLightModeInGameMode(enabled)
+    fun setGameModeActive(active: Boolean) = settingsController.setGameModeActive(active)
     fun setAutoDownloadListened(enabled: Boolean) = settingsController.setAutoDownloadListened(enabled)
     fun setDjMix(enabled: Boolean) = settingsController.setDjMix(enabled)
     fun setDjEngineVersion(version: DjEngineVersion) = settingsController.setDjEngineVersion(version)

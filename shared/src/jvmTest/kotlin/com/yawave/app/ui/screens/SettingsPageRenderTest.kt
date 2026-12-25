@@ -1315,6 +1315,8 @@ class SettingsPageRenderTest {
         try {
             systemScene.render()
             val initialTexts = collectSemanticsTexts(systemScene)
+            assertTrue(ruStrings.settingsLightMode in initialTexts)
+            assertTrue(ruStrings.settingsAutoLightModeGameMode in initialTexts)
             assertTrue(ruStrings.settingsAutostart in initialTexts)
             assertTrue(ruStrings.settingsRunInBackground in initialTexts)
             assertTrue(ruStrings.settingsNetwork in initialTexts)
@@ -1324,6 +1326,25 @@ class SettingsPageRenderTest {
             assertTrue("Русский" in initialTexts)
             assertFalse("English" in initialTexts, "Language list should start collapsed")
             assertFalse(ruStrings.settingsAutoDownloadListened in initialTexts, "Storage section should start collapsed")
+
+            // Toggle Light mode and Auto-enable in Game Mode rows
+            assertFalse(store.state.value.lightMode)
+            val lightModeNode = findSemanticsNodeByText(systemScene, ruStrings.settingsLightMode)
+            assertTrue(lightModeNode != null, "Expected light mode row semantics node")
+            val lightModeCenter = lightModeNode.boundsInRoot.center
+            systemScene.sendPointerEvent(PointerEventType.Press, lightModeCenter)
+            systemScene.sendPointerEvent(PointerEventType.Release, lightModeCenter)
+            systemScene.render(nanoTime = 100_000_000L)
+            assertTrue(store.state.value.lightMode, "Light mode should toggle on")
+
+            assertTrue(store.state.value.autoLightModeInGameMode)
+            val autoGameModeNode = findSemanticsNodeByText(systemScene, ruStrings.settingsAutoLightModeGameMode)
+            assertTrue(autoGameModeNode != null, "Expected auto game mode row semantics node")
+            val autoGameModeCenter = autoGameModeNode.boundsInRoot.center
+            systemScene.sendPointerEvent(PointerEventType.Press, autoGameModeCenter)
+            systemScene.sendPointerEvent(PointerEventType.Release, autoGameModeCenter)
+            systemScene.render(nanoTime = 200_000_000L)
+            assertFalse(store.state.value.autoLightModeInGameMode, "Auto-enable in Game Mode should toggle off")
 
             // Click storage row to expand storage options
             val storageNode = findSemanticsNodeByText(systemScene, ruStrings.settingsStorage)

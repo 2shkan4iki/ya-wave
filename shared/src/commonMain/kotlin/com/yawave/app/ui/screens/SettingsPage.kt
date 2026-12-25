@@ -332,7 +332,27 @@ internal fun SystemSettingsContent(
     val selectedLang = if (state.lang == "en") "en" else "ru"
     val currentLangLabel = languageOptions.firstOrNull { it.value == selectedLang }?.title ?: "Русский"
 
+    val lightModeDesc = if (!state.lightMode && state.effectiveLightMode) {
+        strings.settingsLightModeActiveByGameMode
+    } else {
+        strings.settingsLightModeDesc
+    }
+    SettingItemRow(
+        title = strings.settingsLightMode,
+        description = lightModeDesc,
+        toggle = true,
+        checked = state.lightMode,
+        onClick = { store.setLightMode(!state.lightMode) },
+    )
+
     if (remember { shouldShowDesktopSettings() }) {
+        SettingItemRow(
+            title = strings.settingsAutoLightModeGameMode,
+            description = strings.settingsAutoLightModeGameModeDesc,
+            toggle = true,
+            checked = state.autoLightModeInGameMode,
+            onClick = { store.setAutoLightModeInGameMode(!state.autoLightModeInGameMode) },
+        )
         SettingItemRow(
             title = strings.settingsAutostart,
             description = strings.settingsAutostartDesc,
@@ -688,13 +708,15 @@ private fun WaveAppearancePreview(
         } else {
             OriginalWaveVibeCanvas(
                 accentRgb = previewRgb,
-                isPlaying = true,
+                isPlaying = !state.effectiveLightMode,
                 likePulseCount = 0,
                 beatSharpnessPercent = state.playerPulseSharpness,
-                beatReactive = state.waveAuraPulse,
+                beatReactive = state.waveAuraPulse && !state.effectiveLightMode,
                 centerXFraction = 0.5f,
                 centerYFraction = 0.52f,
+                active = !state.player.fullscreenOpen && !state.showOnboarding && !LocalSplashVisible.current,
                 paletteOverride = if (state.isNewYearThemeActive) VibePalette.winterFromRgb(previewRgb) else null,
+                lightMode = state.effectiveLightMode,
                 modifier = Modifier.fillMaxSize(),
             )
             if (state.isNewYearThemeActive) {

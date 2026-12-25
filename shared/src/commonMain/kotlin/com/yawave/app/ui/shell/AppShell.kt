@@ -1,6 +1,8 @@
 package com.yawave.app.ui.shell
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -602,7 +604,7 @@ fun AppShell(
                                             onSeek = {},
                                             transitionStartFraction = transitionStartFraction,
                                             activeMixVisual = state.activeMixVisual,
-                                            mixTransitionAnimation = state.mixTransitionAnimation,
+                                            mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
                                         )
                                     }
                                     MobileNavbar(
@@ -678,7 +680,7 @@ fun AppShell(
                                 onSeek = store::seekTo,
                                 transitionStartFraction = transitionStartFraction,
                                 activeMixVisual = state.activeMixVisual,
-                                mixTransitionAnimation = state.mixTransitionAnimation,
+                                mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
                             )
                         }
                         MobileNavbar(
@@ -877,7 +879,7 @@ fun AppShell(
                             onTrackTitleClick = { track -> store.onTrackTitleClick(track) },
                             transitionStartFraction = transitionStartFraction,
                             activeMixVisual = state.activeMixVisual,
-                            mixTransitionAnimation = state.mixTransitionAnimation,
+                            mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
                             modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                         )
                     }
@@ -885,7 +887,7 @@ fun AppShell(
             }
         }
 
-        if (state.isNewYearThemeActive && !isWave) {
+        if (state.isNewYearThemeActive && !isWave && !state.effectiveLightMode) {
             WinterSnowOverlay(
                 animate = state.waveMotion,
                 smoothMotion = state.smoothMotion,
@@ -905,12 +907,20 @@ fun AppShell(
 
         AnimatedVisibility(
             visible = state.player.fullscreenOpen,
-            enter = fadeIn(tween(if (narrow) 240 else 220, easing = FastOutSlowInEasing)) +
-                slideInVertically(tween(if (narrow) 300 else 240, easing = FastOutSlowInEasing)) { if (narrow) it / 3 else it / 18 } +
-                scaleIn(tween(if (narrow) 300 else 240, easing = FastOutSlowInEasing), initialScale = if (narrow) 0.92f else 1f),
-            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutVertically(tween(if (narrow) 220 else 180, easing = FastOutSlowInEasing)) { if (narrow) it / 3 else it / 18 } +
-                scaleOut(tween(if (narrow) 220 else 180, easing = FastOutSlowInEasing), targetScale = if (narrow) 0.92f else 1f),
+            enter = if (state.effectiveLightMode) {
+                EnterTransition.None
+            } else {
+                fadeIn(tween(if (narrow) 240 else 220, easing = FastOutSlowInEasing)) +
+                    slideInVertically(tween(if (narrow) 300 else 240, easing = FastOutSlowInEasing)) { if (narrow) it / 3 else it / 18 } +
+                    scaleIn(tween(if (narrow) 300 else 240, easing = FastOutSlowInEasing), initialScale = if (narrow) 0.92f else 1f)
+            },
+            exit = if (state.effectiveLightMode) {
+                ExitTransition.None
+            } else {
+                fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                    slideOutVertically(tween(if (narrow) 220 else 180, easing = FastOutSlowInEasing)) { if (narrow) it / 3 else it / 18 } +
+                    scaleOut(tween(if (narrow) 220 else 180, easing = FastOutSlowInEasing), targetScale = if (narrow) 0.92f else 1f)
+            },
         ) {
             FullscreenPlayer(
                 player = state.player,
@@ -919,12 +929,12 @@ fun AppShell(
                 dislikedTrackIds = state.dislikedTrackIds,
                 likedArtistIds = state.likedArtistIds,
                 ownPlaylists = ownPlaylists,
-                blurredBg = state.playerBlurredBg,
-                beatPulse = state.playerBeatPulse,
-                coverShake = state.playerCoverShake,
+                blurredBg = state.playerBlurredBg && !state.effectiveLightMode,
+                beatPulse = state.playerBeatPulse && !state.effectiveLightMode,
+                coverShake = state.playerCoverShake && !state.effectiveLightMode,
                 pulseSharpness = state.playerPulseSharpness,
                 activeMixVisual = state.activeMixVisual,
-                mixTransitionAnimation = state.mixTransitionAnimation,
+                mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
                 onClose = { store.setFullscreen(false) },
                 onTogglePlay = store::togglePlayPause,
                 onPrev = store::prevTrack,

@@ -97,6 +97,7 @@ import com.yawave.app.ui.state.PersistedSettings
 import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.ui.theme.ColorExtractor
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.LocalWinterMotion
 import com.yawave.app.ui.theme.WinterMotionConfig
 import com.yawave.app.ui.theme.WinterPalette
@@ -817,9 +818,10 @@ fun App(
     }
 
     CompositionLocalProvider(
+        LocalLightMode provides initialSettings.lightMode,
         LocalWinterMotion provides WinterMotionConfig(
-            animate = initialSettings.waveMotion,
-            smoothMotion = initialSettings.smoothMotion,
+            animate = initialSettings.waveMotion && !initialSettings.lightMode,
+            smoothMotion = initialSettings.smoothMotion && !initialSettings.lightMode,
         ),
     ) {
         SplashScreenHost(
@@ -995,9 +997,10 @@ fun App(
                                 LocalSloplessTrackObserver provides sloplessObserver,
                                 LocalRouteScrollRegistry provides scrollRegistry,
                                 LocalAppIconVariant provides uiState.effectiveAppIcon,
+                                LocalLightMode provides uiState.effectiveLightMode,
                                 LocalWinterMotion provides WinterMotionConfig(
-                                    animate = uiState.waveMotion,
-                                    smoothMotion = uiState.smoothMotion,
+                                    animate = uiState.waveMotion && !uiState.effectiveLightMode,
+                                    smoothMotion = uiState.smoothMotion && !uiState.effectiveLightMode,
                                 ),
                             ) {
                                 YaWaveTheme(
@@ -1017,7 +1020,7 @@ fun App(
                                                 AppRouteTransition(
                                                     targetRoute = uiState.route,
                                                     direction = uiState.navDirection,
-                                                    skipAnimation = uiState.skipNextRouteAnimation,
+                                                    skipAnimation = uiState.skipNextRouteAnimation || uiState.effectiveLightMode,
                                                 ) { route ->
                                                     val routeState = if (route == uiState.route) uiState else uiState.stateForRoute(route)
                                                     CompositionLocalProvider(LocalRouteScrollReadOnly provides (route != uiState.route)) {

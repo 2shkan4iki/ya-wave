@@ -537,6 +537,11 @@ interface AppStrings {
     val settingsAutostartDesc: String
     val settingsRunInBackground: String
     val settingsRunInBackgroundDesc: String
+    val settingsLightMode: String
+    val settingsLightModeDesc: String
+    val settingsLightModeActiveByGameMode: String
+    val settingsAutoLightModeGameMode: String
+    val settingsAutoLightModeGameModeDesc: String
     val settingsInterfaceLanguage: String
     val settingsClearCache: String
     val settingsStorage: String

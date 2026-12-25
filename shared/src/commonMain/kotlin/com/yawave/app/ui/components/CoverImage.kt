@@ -39,6 +39,7 @@ import coil3.size.Precision
 import com.yawave.app.network.model.pic
 import com.yawave.app.ui.assets.YaIconId
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.math.roundToInt
 
@@ -236,6 +237,15 @@ fun ShimmerBox(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = YaWaveTheme.sizes.radiusSizeS,
 ) {
+    if (LocalLightMode.current) {
+        Box(
+            modifier = modifier
+                .clip(RoundedCornerShape(cornerRadius))
+                .alpha(0.65f)
+                .background(YaWaveTheme.colors.backgroundColorPrimaryEnabledShimmer),
+        )
+        return
+    }
     val transition = rememberInfiniteTransition()
     val alpha by transition.animateFloat(
         initialValue = 0.45f,
