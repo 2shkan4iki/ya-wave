@@ -12,7 +12,8 @@ AudioEngine::AudioEngine(const yw_http_callbacks_t* http_callbacks)
       scratch_active_(static_cast<size_t>(kMaxBlockFrames) * 2, 0.0f),
       scratch_outgoing_(static_cast<size_t>(kMaxBlockFrames) * 2, 0.0f),
       scratch_retiring_(static_cast<size_t>(kMaxBlockFrames) * 2, 0.0f),
-      mix_buf_(static_cast<size_t>(kMaxBlockFrames) * 2, 0.0f) {
+      mix_buf_(static_cast<size_t>(kMaxBlockFrames) * 2, 0.0f),
+      transport_env_scratch_(static_cast<size_t>(kMaxBlockFrames), 0.0f) {
     if (http_callbacks) {
         http_cb_ = *http_callbacks;
     }
@@ -51,7 +52,18 @@ void AudioEngine::publish_master_params_locked() {
     output_latency_ms_atomic_.store(master_params_.output_latency_ms, std::memory_order_release);
 }
 
+void AudioEngine::reap_finished_retiring_slot_locked() {
+    const int r = retiring_slot_.load(std::memory_order_seq_cst);
+    if (r >= 0 && !decks_[r].retire_fade().active()) {
+        retiring_slot_.store(-1, std::memory_order_seq_cst);
+        wait_rt_idle();
+        decks_[r].close_and_join();
+    }
+}
+
 int AudioEngine::allocate_free_slot_locked() {
+    reap_finished_retiring_slot_locked();
+
     const int a = active_slot_.load(std::memory_order_acquire);
     const int o = outgoing_slot_.load(std::memory_order_acquire);
     const int p = preload_slot_.load(std::memory_order_acquire);
@@ -65,7 +77,7 @@ int AudioEngine::allocate_free_slot_locked() {
 
     /* All 4 slots busy: reclaim retiring slot first */
     if (r >= 0) {
-        retiring_slot_.store(-1, std::memory_order_release);
+        retiring_slot_.store(-1, std::memory_order_seq_cst);
         wait_rt_idle();
         decks_[r].close_and_join();
         return r;
@@ -73,7 +85,7 @@ int AudioEngine::allocate_free_slot_locked() {
 
     /* Fallback: reclaim preload slot */
     if (p >= 0) {
-        preload_slot_.store(-1, std::memory_order_release);
+        preload_slot_.store(-1, std::memory_order_seq_cst);
         wait_rt_idle();
         decks_[p].close_and_join();
         return p;
@@ -89,7 +101,7 @@ void AudioEngine::retire_or_close_slot_locked(int slot, float fade_ms) {
                           has_audible_output_.load(std::memory_order_acquire);
 
     if (can_fade) {
-        const int old_ret = retiring_slot_.exchange(-1, std::memory_order_acq_rel);
+        const int old_ret = retiring_slot_.exchange(-1, std::memory_order_seq_cst);
         if (old_ret >= 0 && old_ret != slot) {
             wait_rt_idle();
             decks_[old_ret].close_and_join();
@@ -101,7 +113,7 @@ void AudioEngine::retire_or_close_slot_locked(int slot, float fade_ms) {
             ))
         );
         decks_[slot].retire_fade().start(1.0f, fade_samples);
-        retiring_slot_.store(slot, std::memory_order_release);
+        retiring_slot_.store(slot, std::memory_order_seq_cst);
     } else {
         wait_rt_idle();
         decks_[slot].close_and_join();
@@ -140,14 +152,14 @@ void AudioEngine::load(
     std::lock_guard<std::mutex> lock(control_mutex_);
 
     /* Cancel any active outgoing crossfade/sync deck */
-    const int old_out = outgoing_slot_.exchange(-1, std::memory_order_acq_rel);
+    const int old_out = outgoing_slot_.exchange(-1, std::memory_order_seq_cst);
     if (old_out >= 0) {
         wait_rt_idle();
         decks_[old_out].close_and_join();
     }
 
     /* Smoothly retire or close current active deck */
-    const int old_active = active_slot_.exchange(-1, std::memory_order_acq_rel);
+    const int old_active = active_slot_.exchange(-1, std::memory_order_seq_cst);
     if (old_active >= 0) {
         retire_or_close_slot_locked(old_active, retire_fade_out_ms);
     }
@@ -166,7 +178,7 @@ void AudioEngine::load(
         active_ended_.store(false, std::memory_order_release);
         rt_buffering_.store(false, std::memory_order_release);
         active_gen_id_.store(gen_id, std::memory_order_release);
-        active_slot_.store(pre, std::memory_order_release);
+        active_slot_.store(pre, std::memory_order_seq_cst);
     } else {
         const int slot = allocate_free_slot_locked();
         DeckLoadSpec spec;
@@ -183,7 +195,7 @@ void AudioEngine::load(
         active_ended_.store(false, std::memory_order_release);
         rt_buffering_.store(false, std::memory_order_release);
         active_gen_id_.store(gen_id, std::memory_order_release);
-        active_slot_.store(slot, std::memory_order_release);
+        active_slot_.store(slot, std::memory_order_seq_cst);
     }
 
     master_params_.playing_requested = auto_play;
@@ -249,7 +261,7 @@ bool AudioEngine::commit_crossfade_if_ready(int64_t new_gen_id) {
     }
 
     /* Close any stale outgoing deck */
-    const int stale_out = outgoing_slot_.exchange(-1, std::memory_order_acq_rel);
+    const int stale_out = outgoing_slot_.exchange(-1, std::memory_order_seq_cst);
     if (stale_out >= 0) {
         wait_rt_idle();
         decks_[stale_out].close_and_join();
@@ -262,21 +274,22 @@ bool AudioEngine::commit_crossfade_if_ready(int64_t new_gen_id) {
     decks_[pre].fade_ramp().reset(0.0f);
     decks_[pre].fade_ramp().set_target(1.0f, fade_in_samples);
 
-    /* Atomically swap roles: prev_active -> outgoing, pre -> active */
-    outgoing_slot_.store(prev_active, std::memory_order_release);
+    /* Atomically swap roles: prev_active -> outgoing, pre -> active.
+     * Preserve staged DSP frame on pre and preserve current playing_requested (do not unpause!). */
+    outgoing_slot_.store(prev_active, std::memory_order_seq_cst);
     active_ended_.store(false, std::memory_order_release);
     rt_buffering_.store(false, std::memory_order_release);
     active_gen_id_.store(new_gen_id, std::memory_order_release);
-    active_slot_.store(pre, std::memory_order_release);
+    active_slot_.store(pre, std::memory_order_seq_cst);
 
-    master_params_.playing_requested = true;
     publish_master_params_locked();
     return true;
 }
 
 void AudioEngine::finish_crossfade() {
     std::lock_guard<std::mutex> lock(control_mutex_);
-    const int out = outgoing_slot_.exchange(-1, std::memory_order_acq_rel);
+    reap_finished_retiring_slot_locked();
+    const int out = outgoing_slot_.exchange(-1, std::memory_order_seq_cst);
     if (out >= 0) {
         wait_rt_idle();
         decks_[out].close_and_join();
@@ -295,13 +308,14 @@ void AudioEngine::prepare_sync_deck_b(
 
 bool AudioEngine::start_sync_deck_b() {
     std::lock_guard<std::mutex> lock(control_mutex_);
+    reap_finished_retiring_slot_locked();
 
     const int pre = preload_slot_.load(std::memory_order_acquire);
     if (pre < 0 || decks_[pre].state() != DeckState::Ready) {
         return false;
     }
 
-    const int stale_out = outgoing_slot_.exchange(-1, std::memory_order_acq_rel);
+    const int stale_out = outgoing_slot_.exchange(-1, std::memory_order_seq_cst);
     if (stale_out >= 0) {
         wait_rt_idle();
         decks_[stale_out].close_and_join();
@@ -313,12 +327,13 @@ bool AudioEngine::start_sync_deck_b() {
     decks_[pre].fade_ramp().set_target(1.0f, fade_in_samples);
 
     /* Deck B enters outgoing_slot_ (audible secondary) while Deck A remains active_slot_ (clock owner) */
-    outgoing_slot_.store(pre, std::memory_order_release);
+    outgoing_slot_.store(pre, std::memory_order_seq_cst);
     return true;
 }
 
 bool AudioEngine::complete_sync_transition(int64_t new_gen_id) {
     std::lock_guard<std::mutex> lock(control_mutex_);
+    reap_finished_retiring_slot_locked();
 
     const int deck_b = outgoing_slot_.load(std::memory_order_acquire);
     if (deck_b < 0) {
@@ -328,11 +343,11 @@ bool AudioEngine::complete_sync_transition(int64_t new_gen_id) {
     const int deck_a = active_slot_.load(std::memory_order_acquire);
 
     /* Promote Deck B to Active (clock owner), detach from Outgoing */
-    outgoing_slot_.store(-1, std::memory_order_release);
+    outgoing_slot_.store(-1, std::memory_order_seq_cst);
     active_ended_.store(false, std::memory_order_release);
     rt_buffering_.store(false, std::memory_order_release);
     active_gen_id_.store(new_gen_id, std::memory_order_release);
-    active_slot_.store(deck_b, std::memory_order_release);
+    active_slot_.store(deck_b, std::memory_order_seq_cst);
 
     /* Smoothly retire Deck A (12ms cosine ramp) */
     if (deck_a >= 0 && deck_a != deck_b) {
@@ -343,14 +358,15 @@ bool AudioEngine::complete_sync_transition(int64_t new_gen_id) {
 
 void AudioEngine::cancel_sync_transition(bool keep_incoming, int64_t gen_id) {
     std::lock_guard<std::mutex> lock(control_mutex_);
+    reap_finished_retiring_slot_locked();
 
-    const int deck_b = outgoing_slot_.exchange(-1, std::memory_order_acq_rel);
+    const int deck_b = outgoing_slot_.exchange(-1, std::memory_order_seq_cst);
     if (keep_incoming && deck_b >= 0) {
         const int deck_a = active_slot_.load(std::memory_order_acquire);
         active_ended_.store(false, std::memory_order_release);
         rt_buffering_.store(false, std::memory_order_release);
         active_gen_id_.store(gen_id, std::memory_order_release);
-        active_slot_.store(deck_b, std::memory_order_release);
+        active_slot_.store(deck_b, std::memory_order_seq_cst);
         if (deck_a >= 0 && deck_a != deck_b) {
             retire_or_close_slot_locked(deck_a, 12.0f);
         }
@@ -390,10 +406,10 @@ void AudioEngine::stop() {
     master_params_.playing_requested = false;
     publish_master_params_locked();
 
-    const int a = active_slot_.exchange(-1, std::memory_order_acq_rel);
-    const int o = outgoing_slot_.exchange(-1, std::memory_order_acq_rel);
-    const int p = preload_slot_.exchange(-1, std::memory_order_acq_rel);
-    const int r = retiring_slot_.exchange(-1, std::memory_order_acq_rel);
+    const int a = active_slot_.exchange(-1, std::memory_order_seq_cst);
+    const int o = outgoing_slot_.exchange(-1, std::memory_order_seq_cst);
+    const int p = preload_slot_.exchange(-1, std::memory_order_seq_cst);
+    const int r = retiring_slot_.exchange(-1, std::memory_order_seq_cst);
 
     wait_rt_idle();
 
@@ -405,9 +421,9 @@ void AudioEngine::stop() {
     active_ended_.store(false, std::memory_order_release);
     rt_buffering_.store(false, std::memory_order_release);
     has_audible_output_.store(false, std::memory_order_release);
-    eq_processor_.reset();
-    bass_tap_.reset();
-    bass_ring_.reset_unsafe();
+    /* Defer RT-owned DSP resets to RT thread and bass_ring_ drain to consumer thread */
+    reset_master_dsp_pending_.store(true, std::memory_order_release);
+    bass_ring_clear_pending_.store(true, std::memory_order_release);
 }
 
 void AudioEngine::seek_to(float position_sec) {
@@ -416,9 +432,7 @@ void AudioEngine::seek_to(float position_sec) {
     if (a >= 0) {
         active_ended_.store(false, std::memory_order_release);
         rt_buffering_.store(false, std::memory_order_release);
-        const int32_t fade_in_samples = std::max(1, master_params_.sample_rate * 8 / 1000);
-        decks_[a].fade_ramp().reset(0.0f);
-        decks_[a].fade_ramp().set_target(1.0f, fade_in_samples);
+        /* fade_ramp_ reset happens safely inside Deck::flush_ring_and_reset_rt() under Dekker fence */
         decks_[a].request_seek(position_sec);
     }
 }
@@ -564,13 +578,15 @@ void AudioEngine::render_block_rt(
     const MasterParams& mp = master_params_tb_.read();
     const yw_eq_settings_t& eq = eq_settings_tb_.read();
 
+    if (reset_master_dsp_pending_.exchange(false, std::memory_order_acq_rel)) {
+        eq_processor_.reset();
+        bass_tap_.reset();
+    }
+
     if (mp.sample_rate != rt_sample_rate_ && mp.sample_rate >= 8000 && mp.sample_rate <= 192000) {
         rt_sample_rate_ = mp.sample_rate;
         eq_processor_.prepare(static_cast<float>(rt_sample_rate_));
         bass_tap_.prepare(static_cast<double>(rt_sample_rate_));
-        for (int i = 0; i < kDeckSlotCount; ++i) {
-            decks_[i].dj_dsp().prepare(static_cast<double>(rt_sample_rate_));
-        }
     }
     eq_processor_.update(eq);
 
@@ -580,9 +596,10 @@ void AudioEngine::render_block_rt(
     const float target_master = mp.muted ? 0.0f : (mp.volume_gain * mp.duck_gain);
     master_gain_ramp_.set_target(target_master, ramp_10ms);
 
-    const int active_idx = active_slot_.load(std::memory_order_acquire);
-    const int outgoing_idx = outgoing_slot_.load(std::memory_order_acquire);
-    const int retiring_idx = retiring_slot_.load(std::memory_order_acquire);
+    /* seq_cst loads matching seq_cst slot stores + rt_in_render_ Dekker fence */
+    const int active_idx = active_slot_.load(std::memory_order_seq_cst);
+    const int outgoing_idx = outgoing_slot_.load(std::memory_order_seq_cst);
+    const int retiring_idx = retiring_slot_.load(std::memory_order_seq_cst);
 
     const bool active_ready = (active_idx >= 0) &&
                               (decks_[active_idx].state() == DeckState::Ready) &&
@@ -590,6 +607,16 @@ void AudioEngine::render_block_rt(
 
     const bool want_audio = mp.playing_requested && active_ready;
     transport_ramp_.set_target(want_audio ? 1.0f : 0.0f, ramp_10ms);
+
+    /* Advance transport envelope ONCE per frame so Active and Outgoing share identical ramp */
+    bool any_transport = want_audio;
+    for (int32_t i = 0; i < frames; ++i) {
+        const float tg = transport_ramp_.next();
+        transport_env_scratch_[static_cast<size_t>(i)] = tg;
+        if (tg > 1e-6f) {
+            any_transport = true;
+        }
+    }
 
     /* Clear mix buffer */
     std::memset(mix_buf_.data(), 0, static_cast<size_t>(frames) * 2 * sizeof(float));
@@ -604,7 +631,7 @@ void AudioEngine::render_block_rt(
     float master_limiter_ceiling = 1.0f;
     bool block_audible = false;
 
-    const bool should_render_transport = want_audio || (transport_ramp_.value() > 1e-6f);
+    const bool should_render_transport = any_transport;
 
     /* 1. Render Active Deck */
     bool is_buffering = rt_buffering_.load(std::memory_order_acquire);
@@ -677,6 +704,7 @@ void AudioEngine::render_block_rt(
 
                     /* Apply per-deck DJ DSP (without per-deck limiter; limiter runs once on Master Bus) */
                     if (dsp.enabled) {
+                        deck.dj_dsp().ensure_sample_rate(static_cast<double>(rt_sample_rate_));
                         deck.dj_dsp().process_interleaved(
                             scratch_active_.data(),
                             r.frames_produced,
@@ -690,7 +718,7 @@ void AudioEngine::render_block_rt(
                         const float env = norm_gain * headroom *
                                           deck.fade_ramp().next() *
                                           buffer_ramp_.next() *
-                                          transport_ramp_.next();
+                                          transport_env_scratch_[static_cast<size_t>(i)];
                         mix_buf_[static_cast<size_t>(i) * 2] += scratch_active_[static_cast<size_t>(i) * 2] * env;
                         mix_buf_[static_cast<size_t>(i) * 2 + 1] += scratch_active_[static_cast<size_t>(i) * 2 + 1] * env;
                     }
@@ -698,7 +726,6 @@ void AudioEngine::render_block_rt(
                     for (int32_t i = r.frames_produced; i < frames; ++i) {
                         (void)deck.fade_ramp().next();
                         (void)buffer_ramp_.next();
-                        (void)transport_ramp_.next();
                     }
 
                     if (r.frames_produced < frames) {
@@ -713,7 +740,6 @@ void AudioEngine::render_block_rt(
                 } else {
                     for (int32_t i = 0; i < frames; ++i) {
                         (void)buffer_ramp_.next();
-                        (void)transport_ramp_.next();
                     }
                     if (eof) {
                         active_ended_.store(true, std::memory_order_release);
@@ -726,20 +752,10 @@ void AudioEngine::render_block_rt(
             } else {
                 for (int32_t i = 0; i < frames; ++i) {
                     (void)buffer_ramp_.next();
-                    (void)transport_ramp_.next();
                 }
             }
 
             deck.end_rt_read();
-        } else {
-            /* Flush in progress on Active deck: keep silent for this block */
-            for (int32_t i = 0; i < frames; ++i) {
-                (void)transport_ramp_.next();
-            }
-        }
-    } else {
-        for (int32_t i = 0; i < frames; ++i) {
-            (void)transport_ramp_.next();
         }
     }
 
@@ -772,6 +788,7 @@ void AudioEngine::render_block_rt(
                 block_audible = true;
 
                 if (dsp.enabled) {
+                    deck.dj_dsp().ensure_sample_rate(static_cast<double>(rt_sample_rate_));
                     deck.dj_dsp().process_interleaved(
                         scratch_outgoing_.data(),
                         r.frames_produced,
@@ -781,9 +798,10 @@ void AudioEngine::render_block_rt(
                 }
 
                 const float norm_gain = mp.normalize_enabled ? db_to_linear(deck.normalization_db()) : 1.0f;
-                const float trans_gain = transport_ramp_.value();
                 for (int32_t i = 0; i < r.frames_produced; ++i) {
-                    const float env = norm_gain * headroom * deck.fade_ramp().next() * trans_gain;
+                    const float env = norm_gain * headroom *
+                                      deck.fade_ramp().next() *
+                                      transport_env_scratch_[static_cast<size_t>(i)];
                     mix_buf_[static_cast<size_t>(i) * 2] += scratch_outgoing_[static_cast<size_t>(i) * 2] * env;
                     mix_buf_[static_cast<size_t>(i) * 2 + 1] += scratch_outgoing_[static_cast<size_t>(i) * 2 + 1] * env;
                 }
@@ -870,14 +888,17 @@ int64_t AudioEngine::exact_position_ms() const noexcept {
     return pos;
 }
 
-void AudioEngine::get_snapshot(yw_engine_snapshot_t* out_snapshot) const {
+void AudioEngine::get_snapshot(yw_engine_snapshot_t* out_snapshot) {
     if (!out_snapshot) return;
     std::memset(out_snapshot, 0, sizeof(*out_snapshot));
+
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    reap_finished_retiring_slot_locked();
 
     const int a = active_slot_.load(std::memory_order_acquire);
     const int o = outgoing_slot_.load(std::memory_order_acquire);
     const int p = preload_slot_.load(std::memory_order_acquire);
-    const bool playing_req = playing_requested_atomic_.load(std::memory_order_acquire);
+    const bool playing_req = master_params_.playing_requested;
 
     out_snapshot->active_gen_id = active_gen_id_.load(std::memory_order_acquire);
     out_snapshot->buffering = rt_buffering_.load(std::memory_order_acquire);
@@ -921,6 +942,10 @@ void AudioEngine::get_snapshot(yw_engine_snapshot_t* out_snapshot) const {
 }
 
 int32_t AudioEngine::drain_bass_samples(yw_bass_sample_t* out_samples, int32_t max_count) noexcept {
+    if (bass_ring_clear_pending_.exchange(false, std::memory_order_acq_rel)) {
+        yw_bass_sample_t discard{};
+        while (bass_ring_.pop(discard)) {}
+    }
     if (!out_samples || max_count <= 0) return 0;
     return static_cast<int32_t>(bass_ring_.drain(out_samples, static_cast<size_t>(max_count)));
 }

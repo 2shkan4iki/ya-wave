@@ -20,6 +20,11 @@ public:
 
     /* RT-safe: never allocates. Recomputes smoothing alpha and echo window length. */
     void prepare(double sample_rate) noexcept;
+    void ensure_sample_rate(double sample_rate) noexcept {
+        if (sample_rate != sample_rate_) {
+            prepare(sample_rate);
+        }
+    }
     void reset() noexcept;
 
     /**

@@ -124,11 +124,54 @@ void test_wsola_pitch_preservation() {
                 kRate, measured_hz);
 }
 
+void test_wsola_eof_terminates_cleanly() {
+    constexpr double kSr = 48000.0;
+    constexpr int32_t kSrcFrames = 24000; /* 0.5s finite sine */
+
+    for (const float rate : {1.15f, 0.85f}) {
+        yw::PcmRingBuffer ring(32768);
+        yw::RateProcessor rp;
+
+        std::vector<float> src(static_cast<size_t>(kSrcFrames) * 2);
+        for (int32_t i = 0; i < kSrcFrames; ++i) {
+            const float s = 0.5f * static_cast<float>(std::sin(2.0 * kPi * 440.0 * i / kSr));
+            src[static_cast<size_t>(i) * 2] = s;
+            src[static_cast<size_t>(i) * 2 + 1] = s;
+        }
+        assert(ring.write_frames(src.data(), kSrcFrames) == kSrcFrames);
+
+        float block[512 * 2];
+        int32_t total_out_frames = 0;
+        bool reached_eof = false;
+
+        /* Must reach EOF cleanly within a tight bounded iteration count (no infinite loop!) */
+        for (int iter = 0; iter < 200; ++iter) {
+            const yw::RateRenderResult r = rp.render(ring, block, 512, rate, true, true);
+            for (int i = 0; i < r.frames_produced * 2; ++i) {
+                assert(std::isfinite(block[i]));
+            }
+            total_out_frames += r.frames_produced;
+            if (r.frames_produced == 0) {
+                reached_eof = true;
+                break;
+            }
+        }
+
+        assert(reached_eof);
+        const double expected_frames = static_cast<double>(kSrcFrames) / static_cast<double>(rate);
+        assert(total_out_frames > static_cast<int32_t>(expected_frames * 0.7));
+        assert(total_out_frames < static_cast<int32_t>(expected_frames * 1.3));
+        std::printf("[PASS] test_wsola_eof_terminates_cleanly (rate=%.2fx, out_frames=%d, expected~%.0f)\n",
+                    rate, total_out_frames, expected_frames);
+    }
+}
+
 }  // namespace
 
 int main() {
     test_bypass_bit_exact();
     test_varispeed_frequency_shift();
     test_wsola_pitch_preservation();
+    test_wsola_eof_terminates_cleanly();
     return 0;
 }

@@ -29,6 +29,7 @@ public:
     enum class Mode {
         Range206,
         NonSeekable200,
+        Range206AtZeroThen200,
         StallForever
     };
 
@@ -118,7 +119,8 @@ private:
             const uint8_t* body_ptr = payload_.data();
             size_t body_len = payload_.size();
 
-            if (mode_ == Mode::Range206 && has_range) {
+            if ((mode_ == Mode::Range206 && has_range) ||
+                (mode_ == Mode::Range206AtZeroThen200 && has_range && range_start == 0)) {
                 if (range_start < 0) range_start = 0;
                 if (range_end >= static_cast<int64_t>(payload_.size())) {
                     range_end = static_cast<int64_t>(payload_.size()) - 1;
@@ -414,6 +416,51 @@ void test_instant_mid_request_cancellation() {
                 static_cast<long long>(cancel_ms));
 }
 
+void test_200_at_nonzero_offset_rejected() {
+    /* 1. Seekable stream whose server later returns 200 OK for offset > 0 must reject it (no byte-0 corruption) */
+    {
+        auto data = make_pattern(512 * 1024);
+        LoopbackHttpServer server(data, LoopbackHttpServer::Mode::Range206AtZeroThen200);
+        TcpHttpClient client;
+
+        yw::PagedHttpStream stream(client.callbacks());
+        assert(stream.open(server.url(), "YaWave/Test", false));
+        assert(stream.is_seekable());
+
+        const int64_t seek_off = 256 * 1024;
+        assert(stream.seek(seek_off, SEEK_SET) == seek_off);
+        std::vector<uint8_t> buf(4096, 0xAA);
+        const int r = stream.read(buf.data(), static_cast<int>(buf.size()));
+        assert(r < 0); /* Must fail with error, NOT return byte-0 data */
+        stream.close();
+    }
+
+    /* 2. Non-seekable 200 OK stream larger than kInitialFetchSize must NOT issue offset > 0 requests or replay byte 0 */
+    {
+        auto data = make_pattern(256 * 1024);
+        LoopbackHttpServer server(data, LoopbackHttpServer::Mode::NonSeekable200);
+        TcpHttpClient client;
+
+        yw::PagedHttpStream stream(client.callbacks());
+        assert(stream.open(server.url(), "YaWave/Test", false));
+        assert(!stream.is_seekable());
+
+        std::vector<uint8_t> out;
+        uint8_t chunk[8192];
+        while (true) {
+            const int r = stream.read(chunk, sizeof(chunk));
+            if (r <= 0) break;
+            out.insert(out.end(), chunk, chunk + r);
+        }
+        assert(out.size() == static_cast<size_t>(yw::PagedHttpStream::kInitialFetchSize));
+        assert(std::memcmp(out.data(), data.data(), out.size()) == 0);
+        assert(stream.http_requests() == 1);
+        stream.close();
+    }
+
+    std::printf("[PASS] test_200_at_nonzero_offset_rejected\n");
+}
+
 }  // namespace
 
 int main() {
@@ -421,5 +468,6 @@ int main() {
     test_200_non_seekable_fallback();
     test_transient_retry_recovery();
     test_instant_mid_request_cancellation();
+    test_200_at_nonzero_offset_rejected();
     return 0;
 }

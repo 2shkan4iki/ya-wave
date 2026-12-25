@@ -101,6 +101,7 @@ private:
     /* Pre-allocated stereo input staging buffer (linearized on compaction) */
     std::vector<float> in_buf_;
     int32_t in_count_{0};
+    int32_t real_in_count_{0};
 
     /* Varispeed fractional phase within in_buf_ */
     double varispeed_phase_{0.0};

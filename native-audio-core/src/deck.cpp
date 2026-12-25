@@ -210,6 +210,10 @@ void Deck::flush_ring_and_reset_rt(double new_pos_frames) {
     }
     ring_.reset_unsafe();
     rate_processor_.reset();
+    const int32_t sr = std::max(8000, active_sample_rate_.load(std::memory_order_acquire));
+    const int32_t fade_in_samples = std::max(1, sr * 8 / 1000);
+    fade_ramp_.reset(0.0f);
+    fade_ramp_.set_target(1.0f, fade_in_samples);
     set_played_source_frames(new_pos_frames);
     eof_reached_.store(false, std::memory_order_release);
     flush_pending_.store(0, std::memory_order_seq_cst);
@@ -433,8 +437,15 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
         return;
     }
 
-    /* Record codec and duration */
+    /* Record codec, start_time offset, and duration */
     set_codec(normalize_codec_name(static_cast<int>(codec_ctx->codec_id)));
+    double stream_start_sec = 0.0;
+    if (audio_stream->start_time != AV_NOPTS_VALUE) {
+        stream_start_sec = static_cast<double>(audio_stream->start_time) * av_q2d(audio_stream->time_base);
+    } else if (fmt_ctx->start_time != AV_NOPTS_VALUE) {
+        stream_start_sec = static_cast<double>(fmt_ctx->start_time) / static_cast<double>(AV_TIME_BASE);
+    }
+
     int64_t dur_ms = 0;
     if (audio_stream->duration != AV_NOPTS_VALUE && audio_stream->duration > 0) {
         const double sec = static_cast<double>(audio_stream->duration) * av_q2d(audio_stream->time_base);
@@ -465,23 +476,32 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
     }
 
     double discard_before_sec = -1.0;
-    auto perform_seek = [&](double target_sec) {
+    auto perform_seek = [&](double target_sec) -> bool {
         const double clamped_sec = std::max(0.0, target_sec);
         if (stream->is_seekable()) {
-            const int64_t target_us = static_cast<int64_t>(std::llround(clamped_sec * static_cast<double>(AV_TIME_BASE)));
+            const double abs_target_sec = clamped_sec + stream_start_sec;
+            const int64_t target_us = static_cast<int64_t>(std::llround(abs_target_sec * static_cast<double>(AV_TIME_BASE)));
             int sret = avformat_seek_file(fmt_ctx, -1, INT64_MIN, target_us, target_us, AVSEEK_FLAG_BACKWARD);
             if (sret < 0) {
                 av_seek_frame(fmt_ctx, -1, target_us, AVSEEK_FLAG_BACKWARD);
             }
         }
         avcodec_flush_buffers(codec_ctx);
-        init_swr(swr_ctx, codec_ctx, out_sr);
+        if (!init_swr(swr_ctx, codec_ctx, out_sr)) {
+            set_error("Failed to reinitialize SwrContext");
+            state_.store(DeckState::Failed, std::memory_order_release);
+            return false;
+        }
         flush_ring_and_reset_rt(clamped_sec * static_cast<double>(out_sr));
         discard_before_sec = clamped_sec;
+        return true;
     };
 
     if (spec.start_position_sec > 0.001f) {
-        perform_seek(static_cast<double>(spec.start_position_sec));
+        if (!perform_seek(static_cast<double>(spec.start_position_sec))) {
+            cleanup();
+            return;
+        }
     }
 
     std::vector<float> convert_buf(8192 * 2, 0.0f);
@@ -530,14 +550,20 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
             const double cur_sec = played_source_frames() / static_cast<double>(out_sr);
             out_sr = desired_sr;
             active_sample_rate_.store(out_sr, std::memory_order_release);
-            set_played_source_frames(cur_sec * static_cast<double>(out_sr));
-            init_swr(swr_ctx, codec_ctx, out_sr);
+            if (!perform_seek(cur_sec)) {
+                break;
+            }
+            demux_eof = false;
+            have_running_pts = false;
+            continue;
         }
 
         /* Handle pending seek */
         if (seek_pending_.exchange(false, std::memory_order_acq_rel)) {
             const float target = seek_target_sec_.load(std::memory_order_acquire);
-            perform_seek(static_cast<double>(target));
+            if (!perform_seek(static_cast<double>(target))) {
+                break;
+            }
             demux_eof = false;
             have_running_pts = false;
             continue;
@@ -624,7 +650,7 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
             const double frame_dur_sec = static_cast<double>(frame->nb_samples) / static_cast<double>(in_sr);
             double frame_pts_sec = running_pts_sec;
             if (frame->best_effort_timestamp != AV_NOPTS_VALUE) {
-                frame_pts_sec = static_cast<double>(frame->best_effort_timestamp) * av_q2d(audio_stream->time_base);
+                frame_pts_sec = static_cast<double>(frame->best_effort_timestamp) * av_q2d(audio_stream->time_base) - stream_start_sec;
                 running_pts_sec = frame_pts_sec + frame_dur_sec;
                 have_running_pts = true;
             } else {

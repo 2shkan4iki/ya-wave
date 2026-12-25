@@ -30,6 +30,7 @@ void RateProcessor::reset() noexcept {
     last_out_l_ = 0.0f;
     last_out_r_ = 0.0f;
     in_count_ = 0;
+    real_in_count_ = 0;
     varispeed_phase_ = 0.0;
     varispeed_primed_ = false;
     std::memset(ola_buf_.data(), 0, ola_buf_.size() * sizeof(float));
@@ -41,10 +42,13 @@ void RateProcessor::reset() noexcept {
 }
 
 int32_t RateProcessor::buffered_input_frames() const noexcept {
-    return in_count_;
+    return real_in_count_ + out_count_;
 }
 
 void RateProcessor::pull_from_ring(PcmRingBuffer& ring, int32_t desired_frames) noexcept {
+    if (in_count_ > real_in_count_) {
+        in_count_ = real_in_count_;
+    }
     if (desired_frames <= in_count_) return;
     const int32_t space = kInCapacity - in_count_;
     const int32_t to_pull = std::min(desired_frames - in_count_, space);
@@ -54,12 +58,14 @@ void RateProcessor::pull_from_ring(PcmRingBuffer& ring, int32_t desired_frames) 
         static_cast<size_t>(to_pull)
     );
     in_count_ += static_cast<int32_t>(got);
+    real_in_count_ = in_count_;
 }
 
 void RateProcessor::discard_input(int32_t frames) noexcept {
     if (frames <= 0) return;
     if (frames >= in_count_) {
         in_count_ = 0;
+        real_in_count_ = 0;
         return;
     }
     const int32_t rem = in_count_ - frames;
@@ -69,6 +75,7 @@ void RateProcessor::discard_input(int32_t frames) noexcept {
         static_cast<size_t>(rem) * 2 * sizeof(float)
     );
     in_count_ = rem;
+    real_in_count_ = std::max(0, real_in_count_ - frames);
 }
 
 float RateProcessor::catmull_rom(float y0, float y1, float y2, float y3, float t) noexcept {
@@ -173,7 +180,10 @@ RateRenderResult RateProcessor::render_bypass(
 ) noexcept {
     int32_t produced = 0;
 
-    /* Drain any leftover frames in in_buf_ first (e.g., after switching from Varispeed/WSOLA). */
+    /* Drain any leftover real frames in in_buf_ first (e.g., after switching from Varispeed/WSOLA). */
+    if (in_count_ > real_in_count_) {
+        in_count_ = real_in_count_;
+    }
     if (in_count_ > 0) {
         const int32_t from_in = std::min(max_frames, in_count_);
         std::memcpy(
@@ -205,11 +215,16 @@ RateRenderResult RateProcessor::render_varispeed(
 ) noexcept {
     /* We need 4 points [idx-1, idx, idx+1, idx+2] around varispeed_phase_. */
     if (!varispeed_primed_) {
+        /* Drop any trailing WSOLA zero-padding before priming varispeed. */
+        if (in_count_ > real_in_count_) {
+            in_count_ = real_in_count_;
+        }
         /* Prepend 1 zero frame as y[-1] history so index 1 is the first real sample. */
         if (in_count_ == 0) {
             in_buf_[0] = 0.0f;
             in_buf_[1] = 0.0f;
             in_count_ = 1;
+            real_in_count_ = 1;
             varispeed_phase_ = 1.0;
         } else {
             /* Already have samples in in_buf_; keep phase at 1.0 if enough, else 0.0 */
@@ -245,6 +260,7 @@ RateRenderResult RateProcessor::render_varispeed(
                 /* EOF: stop once phase reaches end of real audio. */
                 if (idx >= in_count_) {
                     in_count_ = 0;
+                    real_in_count_ = 0;
                     break;
                 }
             }
@@ -373,11 +389,14 @@ bool RateProcessor::synthesize_wsola_hop(double rate, bool source_eof) noexcept 
 
     if (!wsola_primed_) {
         /* Prime first half-window into ola_buf_ (first Hs frames of input). */
+        if (real_in_count_ == 0) {
+            return false;
+        }
         if (in_count_ < kWsolaWindow) {
-            if (!source_eof || in_count_ == 0) {
+            if (!source_eof) {
                 return false;
             }
-            /* EOF with very short clip: pad zeros up to kWsolaWindow */
+            /* EOF with very short clip: pad zeros up to kWsolaWindow without inflating real_in_count_ */
             std::memset(
                 in_buf_.data() + static_cast<size_t>(in_count_) * 2,
                 0,
@@ -396,6 +415,11 @@ bool RateProcessor::synthesize_wsola_hop(double rate, bool source_eof) noexcept 
     }
 
     const int32_t nominal_pos = static_cast<int32_t>(std::llround(wsola_nominal_pos_));
+    if (source_eof && nominal_pos >= real_in_count_) {
+        /* All real unpadded input has been synthesized; stop cleanly at EOF. */
+        return false;
+    }
+
     const int32_t ref_pos = wsola_prev_actual_pos_ + kWsolaHopS;
     const int32_t required_in = std::max(nominal_pos + kWsolaSearchRadius, ref_pos) + kWsolaWindow;
 
@@ -403,10 +427,7 @@ bool RateProcessor::synthesize_wsola_hop(double rate, bool source_eof) noexcept 
         if (!source_eof) {
             return false;
         }
-        /* At EOF: if nominal_pos is already past remaining audio, stop synthesizing. */
-        if (nominal_pos >= in_count_) {
-            return false;
-        }
+        /* Pad zeros for final analysis window without inflating real_in_count_. */
         const int32_t pad_to = std::min(required_in, kInCapacity);
         if (pad_to > in_count_) {
             std::memset(

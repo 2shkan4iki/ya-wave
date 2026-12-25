@@ -42,7 +42,7 @@ public:
 
     int read(uint8_t* dst, int size) override;
     int64_t seek(int64_t offset, int whence) override;
-    int64_t size() const override { return total_length_; }
+    int64_t size() const override { return total_length_.load(std::memory_order_acquire); }
     bool is_seekable() const override { return seekable_; }
     bool is_cancelled() const override { return cancelled_.load(std::memory_order_acquire); }
     void cancel() override;
@@ -81,6 +81,7 @@ private:
     bool is_page_pinned_locked(int64_t page_index) const noexcept;
 
     void prefetch_loop();
+    void notify_prefetch();
     int read_non_seekable(uint8_t* dst, int size);
 
     yw_http_callbacks_t http_cb_{};
@@ -88,8 +89,9 @@ private:
     std::string user_agent_;
     bool expect_flac_{false};
 
-    int64_t total_length_{-1};
+    std::atomic<int64_t> total_length_{-1};
     bool seekable_{false};
+    bool accept_ranges_{false};
     size_t max_pages_{kNormalMaxPages};
 
     /* Cursor in bytes (read/seek are called from FFmpeg's single decode thread) */
@@ -111,6 +113,7 @@ private:
     std::mutex prefetch_mutex_;
     std::condition_variable prefetch_cv_;
     bool prefetch_stop_{false};
+    std::atomic<uint64_t> prefetch_reset_seq_{0};
 
     /* Cancellation & retry sleep */
     std::atomic<bool> cancelled_{false};

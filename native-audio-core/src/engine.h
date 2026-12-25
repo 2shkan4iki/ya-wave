@@ -112,7 +112,7 @@ public:
     void set_bass_tap_enabled(bool enabled);
 
     /* Polling */
-    void get_snapshot(yw_engine_snapshot_t* out_snapshot) const;
+    void get_snapshot(yw_engine_snapshot_t* out_snapshot);
     int64_t exact_position_ms() const noexcept;
     int32_t drain_bass_samples(yw_bass_sample_t* out_samples, int32_t max_count) noexcept;
 
@@ -125,6 +125,7 @@ private:
     ) noexcept;
 
     void wait_rt_idle() noexcept;
+    void reap_finished_retiring_slot_locked();
     int allocate_free_slot_locked();
     void retire_or_close_slot_locked(int slot, float fade_ms);
     void publish_master_params_locked();
@@ -157,6 +158,8 @@ private:
     std::atomic<float> active_effective_rate_{1.0f};
     std::atomic<float> output_latency_ms_atomic_{0.0f};
     std::atomic<bool> playing_requested_atomic_{false};
+    std::atomic<bool> reset_master_dsp_pending_{false};
+    std::atomic<bool> bass_ring_clear_pending_{false};
 
     /* Lock-free parameter delivery to RT thread */
     TripleBuffer<MasterParams> master_params_tb_;
@@ -176,6 +179,7 @@ private:
     std::vector<float> scratch_outgoing_;
     std::vector<float> scratch_retiring_;
     std::vector<float> mix_buf_;
+    std::vector<float> transport_env_scratch_;
 };
 
 }  // namespace yw

@@ -35,22 +35,36 @@ void PagedHttpStream::close() {
     seq_buf_.clear();
     seq_offset_ = 0;
     seq_eof_ = false;
-    total_length_ = -1;
+    total_length_.store(-1, std::memory_order_release);
     seekable_ = false;
+    accept_ranges_ = false;
     cursor_.store(0, std::memory_order_relaxed);
 }
 
+void PagedHttpStream::notify_prefetch() {
+    {
+        std::lock_guard<std::mutex> lock(prefetch_mutex_);
+    }
+    prefetch_cv_.notify_one();
+}
+
 void PagedHttpStream::cancel() {
-    cancelled_.store(true, std::memory_order_release);
+    cancelled_.store(true, std::memory_order_seq_cst);
+    {
+        std::lock_guard<std::mutex> lock(cancel_mutex_);
+    }
     cancel_cv_.notify_all();
+    {
+        std::lock_guard<std::mutex> lock(prefetch_mutex_);
+    }
     prefetch_cv_.notify_all();
 
     if (http_cb_.cancel_request) {
-        const uint64_t main_tok = main_token_id_.load(std::memory_order_acquire);
+        const uint64_t main_tok = main_token_id_.load(std::memory_order_seq_cst);
         if (main_tok != 0) {
             http_cb_.cancel_request(http_cb_.user_data, main_tok);
         }
-        const uint64_t pref_tok = prefetch_token_id_.load(std::memory_order_acquire);
+        const uint64_t pref_tok = prefetch_token_id_.load(std::memory_order_seq_cst);
         if (pref_tok != 0) {
             http_cb_.cancel_request(http_cb_.user_data, pref_tok);
         }
@@ -105,17 +119,20 @@ bool PagedHttpStream::open(const std::string& url, const std::string& user_agent
         return false;
     }
 
-    total_length_ = resp.total_length;
-    if (total_length_ > kLargeFileThreshold) {
+    int64_t total_len = resp.total_length;
+    total_length_.store(total_len, std::memory_order_release);
+    accept_ranges_ = resp.accept_ranges;
+    if (total_len > kLargeFileThreshold) {
         max_pages_ = kLargeMaxPages;
     }
 
     const int64_t got = std::clamp(resp.bytes_read, int64_t{0}, kInitialFetchSize);
 
-    if (resp.http_status == 206 || (resp.accept_ranges && total_length_ > 0)) {
+    if (resp.http_status == 206 || (resp.accept_ranges && total_len > 0)) {
         seekable_ = true;
-        if (total_length_ < 0 && got < kInitialFetchSize) {
-            total_length_ = got;
+        if (total_len < 0 && got < kInitialFetchSize) {
+            total_len = got;
+            total_length_.store(total_len, std::memory_order_release);
         }
         {
             std::lock_guard<std::mutex> lock(cache_mutex_);
@@ -129,7 +146,7 @@ bool PagedHttpStream::open(const std::string& url, const std::string& user_agent
     seekable_ = false;
     seq_buf_.assign(init_buf.data(), init_buf.data() + got);
     seq_offset_ = 0;
-    seq_eof_ = (total_length_ >= 0 && got >= total_length_) || (got < kInitialFetchSize);
+    seq_eof_ = (total_len >= 0 && got >= total_len) || (got < kInitialFetchSize);
     return true;
 }
 
@@ -143,13 +160,15 @@ yw_http_response_t PagedHttpStream::fetch_range_with_retry(
     static constexpr int kBackoffMs[kMaxTransientRetries] = {50, 150, 450};
 
     for (int attempt = 0; attempt <= kMaxTransientRetries; ++attempt) {
-        if (cancelled_.load(std::memory_order_acquire)) {
+        const uint64_t token = next_token_id_.fetch_add(1, std::memory_order_relaxed);
+        /* Publish token BEFORE checking cancelled_ (seq_cst Dekker pair with cancel()) */
+        active_token_slot.store(token, std::memory_order_seq_cst);
+        if (cancelled_.load(std::memory_order_seq_cst)) {
+            active_token_slot.store(0, std::memory_order_seq_cst);
             resp.error_code = YW_HTTP_CANCELLED;
             return resp;
         }
 
-        const uint64_t token = next_token_id_.fetch_add(1, std::memory_order_relaxed);
-        active_token_slot.store(token, std::memory_order_release);
         http_requests_.fetch_add(1, std::memory_order_relaxed);
 
         resp = http_cb_.read_range(
@@ -162,7 +181,7 @@ yw_http_response_t PagedHttpStream::fetch_range_with_retry(
             dst
         );
 
-        active_token_slot.store(0, std::memory_order_release);
+        active_token_slot.store(0, std::memory_order_seq_cst);
 
         if (cancelled_.load(std::memory_order_acquire) || resp.error_code == YW_HTTP_CANCELLED) {
             resp.error_code = YW_HTTP_CANCELLED;
@@ -193,13 +212,14 @@ bool PagedHttpStream::fetch_and_store_pages(
     if (start_page < 0 || page_count <= 0) return false;
 
     const int64_t offset = start_page * kPageSize;
-    if (total_length_ >= 0 && offset >= total_length_) {
+    const int64_t total_len = total_length_.load(std::memory_order_acquire);
+    if (total_len >= 0 && offset >= total_len) {
         return true;
     }
 
     int64_t length = page_count * kPageSize;
-    if (total_length_ >= 0) {
-        length = std::min(length, total_length_ - offset);
+    if (total_len >= 0) {
+        length = std::min(length, total_len - offset);
     }
     if (length <= 0) return true;
 
@@ -208,16 +228,21 @@ bool PagedHttpStream::fetch_and_store_pages(
     if (cancelled_.load(std::memory_order_acquire) || resp.error_code == YW_HTTP_CANCELLED) {
         return false;
     }
-    if (resp.error_code != YW_HTTP_OK || (resp.http_status != 200 && resp.http_status != 206)) {
+    /* At offset > 0, REQUIRE 206 Partial Content; never write a 200 OK (byte-0) response at offset! */
+    const bool status_ok = (offset == 0)
+                               ? (resp.http_status == 200 || resp.http_status == 206)
+                               : (resp.http_status == 206);
+    if (resp.error_code != YW_HTTP_OK || !status_ok) {
         std::lock_guard<std::mutex> lock(cache_mutex_);
-        error_msg_ = "HTTP range fetch failed (status=" + std::to_string(resp.http_status) +
+        error_msg_ = "HTTP range fetch failed (offset=" + std::to_string(offset) +
+                     ", status=" + std::to_string(resp.http_status) +
                      ", err=" + std::to_string(resp.error_code) + ")";
         return false;
     }
 
     const int64_t got = std::clamp(resp.bytes_read, int64_t{0}, length);
-    if (resp.total_length > 0 && total_length_ < 0) {
-        total_length_ = resp.total_length;
+    if (resp.total_length > 0 && total_length_.load(std::memory_order_acquire) < 0) {
+        total_length_.store(resp.total_length, std::memory_order_release);
     }
 
     std::lock_guard<std::mutex> lock(cache_mutex_);
@@ -287,6 +312,8 @@ void PagedHttpStream::evict_if_needed_locked() {
 }
 
 void PagedHttpStream::prefetch_loop() {
+    int consecutive_errors = 0;
+
     while (true) {
         {
             std::unique_lock<std::mutex> lock(prefetch_mutex_);
@@ -305,8 +332,9 @@ void PagedHttpStream::prefetch_loop() {
         if (!seekable_) continue;
 
         const int64_t cur_page = cursor_.load(std::memory_order_acquire) / kPageSize;
-        const int64_t total_pages = (total_length_ >= 0)
-                                        ? ((total_length_ + kPageSize - 1) / kPageSize)
+        const int64_t total_len = total_length_.load(std::memory_order_acquire);
+        const int64_t total_pages = (total_len >= 0)
+                                        ? ((total_len + kPageSize - 1) / kPageSize)
                                         : (cur_page + kPrefetchAheadPages + 1);
         const int64_t max_target = std::min(cur_page + kPrefetchAheadPages, total_pages - 1);
 
@@ -323,22 +351,42 @@ void PagedHttpStream::prefetch_loop() {
 
         if (missing_page < 0) {
             /* Everything up to +512 KB is already cached; wait for cursor change */
+            const uint64_t seen_seq = prefetch_reset_seq_.load(std::memory_order_acquire);
             std::unique_lock<std::mutex> lock(prefetch_mutex_);
-            prefetch_cv_.wait(lock, [this, cur_page]() {
+            prefetch_cv_.wait(lock, [this, cur_page, seen_seq]() {
                 return prefetch_stop_ ||
                        cancelled_.load(std::memory_order_acquire) ||
-                       (cursor_.load(std::memory_order_acquire) / kPageSize) != cur_page;
+                       (cursor_.load(std::memory_order_acquire) / kPageSize) != cur_page ||
+                       prefetch_reset_seq_.load(std::memory_order_acquire) != seen_seq;
             });
+            consecutive_errors = 0;
             continue;
         }
 
         const int64_t aligned_start = missing_page & ~(kCoalescedFetchPages - 1);
         int64_t pages_to_fetch = kCoalescedFetchPages;
-        if (total_length_ >= 0) {
+        if (total_len >= 0) {
             pages_to_fetch = std::min(pages_to_fetch, total_pages - aligned_start);
         }
         if (pages_to_fetch > 0) {
-            (void)fetch_and_store_pages(aligned_start, pages_to_fetch, prefetch_token_id_);
+            const bool ok = fetch_and_store_pages(aligned_start, pages_to_fetch, prefetch_token_id_);
+            if (ok) {
+                consecutive_errors = 0;
+            } else if (!cancelled_.load(std::memory_order_acquire)) {
+                ++consecutive_errors;
+                if (consecutive_errors >= 2) {
+                    /* Stop hammering the server; pause until cursor advances or seek() resets. */
+                    const uint64_t seen_seq = prefetch_reset_seq_.load(std::memory_order_acquire);
+                    std::unique_lock<std::mutex> lock(prefetch_mutex_);
+                    prefetch_cv_.wait(lock, [this, cur_page, seen_seq]() {
+                        return prefetch_stop_ ||
+                               cancelled_.load(std::memory_order_acquire) ||
+                               (cursor_.load(std::memory_order_acquire) / kPageSize) != cur_page ||
+                               prefetch_reset_seq_.load(std::memory_order_acquire) != seen_seq;
+                    });
+                    consecutive_errors = 0;
+                }
+            }
         }
     }
 }
@@ -348,7 +396,8 @@ int PagedHttpStream::read_non_seekable(uint8_t* dst, int size) {
         return AVERROR_EXIT;
     }
     if (seq_offset_ >= seq_buf_.size()) {
-        if (seq_eof_) {
+        if (seq_eof_ || !accept_ranges_) {
+            seq_eof_ = true;
             return AVERROR_EOF;
         }
         std::vector<uint8_t> chunk(static_cast<size_t>(kInitialFetchSize));
@@ -361,6 +410,10 @@ int PagedHttpStream::read_non_seekable(uint8_t* dst, int size) {
         );
         if (cancelled_.load(std::memory_order_acquire) || resp.error_code == YW_HTTP_CANCELLED) {
             return AVERROR_EXIT;
+        }
+        if (cur > 0 && resp.http_status != 206) {
+            seq_eof_ = true;
+            return AVERROR(EIO);
         }
         if (resp.error_code != YW_HTTP_OK || resp.bytes_read <= 0) {
             seq_eof_ = true;
@@ -395,7 +448,8 @@ int PagedHttpStream::read(uint8_t* dst, int size) {
     }
 
     const int64_t cur = cursor_.load(std::memory_order_relaxed);
-    if (total_length_ >= 0 && cur >= total_length_) {
+    const int64_t total_len = total_length_.load(std::memory_order_acquire);
+    if (total_len >= 0 && cur >= total_len) {
         return AVERROR_EOF;
     }
 
@@ -415,7 +469,7 @@ int PagedHttpStream::read(uint8_t* dst, int size) {
                 std::memcpy(dst, page_data.data() + page_off, to_copy);
                 cursor_.store(cur + static_cast<int64_t>(to_copy), std::memory_order_release);
                 cache_hits_.fetch_add(1, std::memory_order_relaxed);
-                prefetch_cv_.notify_one();
+                notify_prefetch();
                 return static_cast<int>(to_copy);
             }
             return AVERROR_EOF;
@@ -426,8 +480,8 @@ int PagedHttpStream::read(uint8_t* dst, int size) {
     cache_misses_.fetch_add(1, std::memory_order_relaxed);
     const int64_t aligned_start = page_idx & ~(kCoalescedFetchPages - 1);
     int64_t pages_to_fetch = kCoalescedFetchPages;
-    if (total_length_ >= 0) {
-        const int64_t total_pages = (total_length_ + kPageSize - 1) / kPageSize;
+    if (total_len >= 0) {
+        const int64_t total_pages = (total_len + kPageSize - 1) / kPageSize;
         pages_to_fetch = std::min(pages_to_fetch, total_pages - aligned_start);
     }
 
@@ -452,7 +506,7 @@ int PagedHttpStream::read(uint8_t* dst, int size) {
     const size_t to_copy = std::min(static_cast<size_t>(size), avail);
     std::memcpy(dst, page_data.data() + page_off, to_copy);
     cursor_.store(cur + static_cast<int64_t>(to_copy), std::memory_order_release);
-    prefetch_cv_.notify_one();
+    notify_prefetch();
     return static_cast<int>(to_copy);
 }
 
@@ -463,8 +517,9 @@ int64_t PagedHttpStream::seek(int64_t offset, int whence) {
     if (!seekable_) {
         return AVERROR(ENOSYS);
     }
+    const int64_t total_len = total_length_.load(std::memory_order_acquire);
     if (whence == AVSEEK_SIZE) {
-        return total_length_ >= 0 ? total_length_ : AVERROR(ENOSYS);
+        return total_len >= 0 ? total_len : AVERROR(ENOSYS);
     }
 
     const int base_whence = whence & ~AVSEEK_FORCE;
@@ -474,8 +529,8 @@ int64_t PagedHttpStream::seek(int64_t offset, int whence) {
     } else if (base_whence == SEEK_CUR) {
         target += offset;
     } else if (base_whence == SEEK_END) {
-        if (total_length_ < 0) return AVERROR(ENOSYS);
-        target = total_length_ + offset;
+        if (total_len < 0) return AVERROR(ENOSYS);
+        target = total_len + offset;
     } else {
         return AVERROR(EINVAL);
     }
@@ -484,7 +539,8 @@ int64_t PagedHttpStream::seek(int64_t offset, int whence) {
         return AVERROR(EINVAL);
     }
     cursor_.store(target, std::memory_order_release);
-    prefetch_cv_.notify_one();
+    prefetch_reset_seq_.fetch_add(1, std::memory_order_release);
+    notify_prefetch();
     return target;
 }
 
