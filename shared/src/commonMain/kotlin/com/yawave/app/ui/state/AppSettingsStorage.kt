@@ -188,7 +188,7 @@ data class PersistedSettings(
         bypass451CustomUrl = bypass451CustomUrl.trim(),
         lang = lang.trim().ifEmpty { "ru" },
         downloadSpeedLimitKbps = downloadSpeedLimitKbps.coerceAtLeast(0),
-        maxParallelDownloads = maxParallelDownloads.coerceIn(0, 9),
+        maxParallelDownloads = (if (maxParallelDownloads <= 0) 2 else maxParallelDownloads).coerceIn(1, 4),
         lastPositionSec = if (lastPositionSec.isFinite() && lastPositionSec >= 0f) lastPositionSec else 0f,
         lastPlayedAtMs = lastPlayedAtMs.coerceAtLeast(0L),
         lastQueueIndex = lastQueueIndex.coerceAtLeast(0),

@@ -2,6 +2,7 @@ package com.yawave.app.ui.state
 
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.JsonParsers
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.YnisonApi
 import com.yawave.app.network.model.AccountInfo
@@ -59,7 +60,7 @@ class UiAndPlaybackFixesTest {
                 )
             }
         })
-        return YaMusicApi(HttpClient(engine))
+        return YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
     }
 
     @Test

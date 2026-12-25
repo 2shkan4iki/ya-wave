@@ -976,4 +976,32 @@ object EnStrings : AppStrings {
     override val offlineRoomIncompatibleRemoteTooOld: String = "The app on the other device is outdated and not supported."
     override val offlineRoomIncompatibleMissingCore: String = "Devices share no compatible core Offline Room features."
     override val offlineRoomGuestActionsUnsupportedToast: String = "Guest requests are unavailable in this room's compatibility mode"
+
+    override val protectionRateLimitTitle: String = "Too many requests"
+    override fun protectionRateLimitSubtitle(seconds: Long): String =
+        "Paused to protect account · retry in ${seconds}s"
+    override val protectionCaptchaTitle: String = "Yandex requested verification"
+    override val protectionCaptchaSubtitle: String =
+        "Complete the check in Yandex Music, then tap Retry. Your session is kept."
+    override val protectionRestrictedTitle: String = "API access temporarily restricted"
+    override val protectionRestrictedSubtitle: String =
+        "Requests are paused to protect your account. You are still signed in."
+    override val protectionWaveShadowbanTitle: String = "My Vibe temporarily restricted"
+    override val protectionWaveShadowbanSubtitle: String =
+        "Yandex returned promo-only tracks. Online Vibe is paused."
+    override val protectionOpenYandex: String = "Open Yandex Music"
+    override val protectionRetry: String = "Retry"
+    override val protectionSwitchOfflineMode: String = "Offline mode"
+    override val protectionSwitchOfflineWave: String = "Offline Vibe"
+    override val adSubstitutedError: String = "Track is currently unavailable without Yandex Plus"
+    override val settingsFreeAccountSafeModeTitle: String = "Safe mode without Yandex Plus"
+    override val settingsFreeAccountSafeModeDesc: String =
+        "Lossless (FLAC), Yandex lyrics, and remote preloading are paused to protect your account. Local features, LRCLIB, manual downloads, and opt-in auto-downloads run in safe single-stream pacing."
+    override val settingsNetworkProxySharedIpWarning: String =
+        "The built-in proxy uses a shared IP, which may trigger captcha or 429 more often on free accounts. Use direct connection (unless HTTP 451 occurs) or your own proxy."
+    override val qualityLosslessRequiresPlus: String =
+        "Lossless (FLAC) requires Yandex Plus. Keeping Optimal quality."
+    override val qualityLosslessRequiresPlusHint: String = "Requires Yandex Plus"
+    override val autoDownloadsFreeAccountWarning: String =
+        "Without Yandex Plus, automatic background downloads increase captcha/limit risk — safe single-stream pacing is active"
 }

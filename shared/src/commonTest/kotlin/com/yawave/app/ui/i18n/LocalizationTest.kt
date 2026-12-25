@@ -62,6 +62,33 @@ class LocalizationTest {
             cyrillic.containsMatchIn(EnStrings.guestPlaybackControlledByHost),
             "English guestPlaybackControlledByHost contains Cyrillic: ${EnStrings.guestPlaybackControlledByHost}",
         )
+
+        val protectionPairs = listOf(
+            RuStrings.protectionRateLimitTitle to EnStrings.protectionRateLimitTitle,
+            RuStrings.protectionRateLimitSubtitle(30) to EnStrings.protectionRateLimitSubtitle(30),
+            RuStrings.protectionCaptchaTitle to EnStrings.protectionCaptchaTitle,
+            RuStrings.protectionCaptchaSubtitle to EnStrings.protectionCaptchaSubtitle,
+            RuStrings.protectionRestrictedTitle to EnStrings.protectionRestrictedTitle,
+            RuStrings.protectionRestrictedSubtitle to EnStrings.protectionRestrictedSubtitle,
+            RuStrings.protectionWaveShadowbanTitle to EnStrings.protectionWaveShadowbanTitle,
+            RuStrings.protectionWaveShadowbanSubtitle to EnStrings.protectionWaveShadowbanSubtitle,
+            RuStrings.protectionOpenYandex to EnStrings.protectionOpenYandex,
+            RuStrings.protectionRetry to EnStrings.protectionRetry,
+            RuStrings.protectionSwitchOfflineMode to EnStrings.protectionSwitchOfflineMode,
+            RuStrings.protectionSwitchOfflineWave to EnStrings.protectionSwitchOfflineWave,
+            RuStrings.adSubstitutedError to EnStrings.adSubstitutedError,
+            RuStrings.settingsFreeAccountSafeModeTitle to EnStrings.settingsFreeAccountSafeModeTitle,
+            RuStrings.settingsFreeAccountSafeModeDesc to EnStrings.settingsFreeAccountSafeModeDesc,
+            RuStrings.settingsNetworkProxySharedIpWarning to EnStrings.settingsNetworkProxySharedIpWarning,
+            RuStrings.qualityLosslessRequiresPlus to EnStrings.qualityLosslessRequiresPlus,
+            RuStrings.qualityLosslessRequiresPlusHint to EnStrings.qualityLosslessRequiresPlusHint,
+            RuStrings.autoDownloadsFreeAccountWarning to EnStrings.autoDownloadsFreeAccountWarning,
+        )
+        for ((ru, en) in protectionPairs) {
+            assertTrue(ru.isNotBlank())
+            assertTrue(en.isNotBlank())
+            assertFalse(cyrillic.containsMatchIn(en), "English protection string contains Cyrillic: $en")
+        }
     }
 
     @Test

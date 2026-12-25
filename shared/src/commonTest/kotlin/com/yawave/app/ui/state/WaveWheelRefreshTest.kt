@@ -1,5 +1,6 @@
 package com.yawave.app.ui.state
 
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.WAVE
@@ -51,7 +52,7 @@ class WaveWheelRefreshTest {
                 )
             }
         }
-        return YaMusicApi(HttpClient(engine))
+        return YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
     }
 
     private fun wheelJson(vararg items: Pair<String, List<String>>): String {

@@ -17,6 +17,7 @@ import com.yawave.app.audio.resolveEffectiveNormalizationGainDb
 import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.auth.openBrowserUrl
 import com.yawave.app.getPlatform
+import com.yawave.app.network.ApiProtectionException
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.LandingParser
@@ -33,6 +34,10 @@ import com.yawave.app.network.OfflinePendingTrack
 import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
+import com.yawave.app.network.ProtectionBlockScope
+import com.yawave.app.network.ProtectionEventKind
+import com.yawave.app.network.RequestClass
+import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.YnisonApi
 import com.yawave.app.network.YnisonPlaying
@@ -68,6 +73,7 @@ import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.VibeRoom
 import com.yawave.app.network.model.WAVE
 import com.yawave.app.network.model.pic
+import com.yawave.app.network.model.resolveSubscriptionTier
 import com.yawave.app.network.offlineIoDispatcher
 import com.yawave.app.network.pin
 import com.yawave.app.network.pins
@@ -151,6 +157,7 @@ import kotlinx.serialization.json.JsonElement
 
 const val TRAILER_PREVIEW_LIMIT_MS = 30_000L
 private const val PRELOAD_TTL_MS = 12L * 60L * 1000L
+private const val ACCOUNT_STATUS_REFRESH_INTERVAL_MS = 6L * 3_600_000L
 private const val MAX_TRACK_PROFILES = 16
 private const val MIX_VISUAL_LEAD_IN_SEC = 3.5f
 
@@ -195,6 +202,8 @@ class AppStore(
     private val isScreenLockedProvider: (() -> Boolean)? = null,
     initialIsNewYearSeason: Boolean = isNewYearSeasonNow(),
     internal val sloplessClient: io.ktor.client.HttpClient? = null,
+    initialStatusVerified: Boolean = initialAccount != null,
+    private val onAccountStatusRefreshed: ((AccountStatusResult) -> Unit)? = null,
 ) {
     internal val scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     private val isTestScope: Boolean =
@@ -214,6 +223,19 @@ class AppStore(
 
     private val initialSettings: PersistedSettings =
         settingsStorage?.load()?.normalized() ?: PersistedSettings()
+    private val initialTier: SubscriptionTier =
+        initialAccount.resolveSubscriptionTier(initialStatusVerified)
+    private val initialUiAudioQuality: Int =
+        if (initialTier == SubscriptionTier.Free && initialSettings.audioQuality == 0) {
+            1
+        } else {
+            initialSettings.audioQuality
+        }
+    private var lastAccountStatusRefreshMs: Long =
+        if (initialStatusVerified) currentEpochMillis() else 0L
+    private var accountStatusRefreshJob: Job? = null
+    private var protectionObserverJob: Job? = null
+    private var protectionBannerClearJob: Job? = null
 
     private val initialRestoredQueue: List<Track> = initialSettings.lastQueue
         .mapNotNull { it.toTrack() }
@@ -288,7 +310,7 @@ class AppStore(
             autoOfflineMode = false,
             offlinePromptDismissed = false,
             networkAvailable = initialNetworkAvailable,
-            audioQuality = initialSettings.audioQuality,
+            audioQuality = initialUiAudioQuality,
             eq = initialSettings.eq,
             sidebarCollapsed = initialSettings.sidebarCollapsed,
             showOnboarding = OnboardingLaunchConfig.forceShowOnboarding ||
@@ -302,7 +324,8 @@ class AppStore(
             accountName = initialAccount?.account?.displayName?.takeIf { it.isNotBlank() }
                 ?: initialAccount?.account?.login.orEmpty(),
             accountLogin = initialAccount?.account?.login.orEmpty(),
-            hasPlus = initialAccount?.plus?.hasPlus == true,
+            hasPlus = initialTier == SubscriptionTier.Plus,
+            subscriptionTier = initialTier,
             player = PlayerUiState(
                 queue = initialRestoredQueue,
                 index = if (initialRestoredQueue.isNotEmpty()) initialRestoredIndex else 0,
@@ -345,6 +368,7 @@ class AppStore(
                 !released &&
                     !_state.value.offlineMode &&
                     _state.value.networkAvailable &&
+                    !api.protectionGuard.isBlocked(RequestClass.BackgroundAuto) &&
                     _state.value.downloadingTrackIds.isEmpty() &&
                     _state.value.queuedDownloadTrackIds.isEmpty()
             },
@@ -483,7 +507,8 @@ class AppStore(
 
     init {
         api.offlineMode = _state.value.offlineMode
-        api.quality = initialSettings.audioQuality
+        api.setSubscriptionTier(initialTier)
+        api.quality = if (!initialTier.isConfirmedPlus && initialUiAudioQuality == 0) 1 else initialUiAudioQuality
         api.setLang(initialSettings.lang)
         api.addToEnd = initialSettings.addToEnd
         api.allowExplicit = initialSettings.allowExplicit
@@ -505,8 +530,64 @@ class AppStore(
         if (initialSettings.uncensoredTracks && !_state.value.offlineMode) {
             preloadFckCensorCatalog()
         }
-        if (initialAccount != null) {
-            api.setHasPlus(initialAccount.plus?.hasPlus == true)
+        val initialUid = _state.value.uid
+        if (initialUid.isNotBlank()) {
+            api.protectionGuard.onCooldownChanged = { untilEpochMs, kind ->
+                if (!released && _state.value.uid == initialUid) {
+                    scope.launch {
+                        runCatching {
+                            offlineWaveStorage.update(initialUid) { snap ->
+                                snap.copy(
+                                    apiCooldownUntilMs = untilEpochMs,
+                                    apiCooldownKind = if (untilEpochMs > 0L && kind != ProtectionEventKind.None) kind.name else "",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            scope.launch {
+                val snap = runCatching { offlineWaveStorage.load(initialUid) }.getOrNull() ?: return@launch
+                val kind = ProtectionEventKind.entries.firstOrNull { it.name == snap.apiCooldownKind }
+                    ?: ProtectionEventKind.None
+                if (snap.apiCooldownUntilMs > 0L && kind != ProtectionEventKind.None) {
+                    api.protectionGuard.restorePersistedCooldown(snap.apiCooldownUntilMs, kind)
+                }
+            }
+        }
+        protectionObserverJob = scope.launch {
+            api.protectionGuard.state.collect { guardState ->
+                protectionBannerClearJob?.cancel()
+                protectionBannerClearJob = null
+                val now = currentEpochMillis()
+                val isActive = guardState.activeEvent != ProtectionEventKind.None &&
+                    guardState.blockedUntilEpochMs > now
+                if (isActive) {
+                    val banner = AccountProtectionBannerState(
+                        kind = guardState.activeEvent,
+                        blockedUntilEpochMs = guardState.blockedUntilEpochMs,
+                        captchaUrl = guardState.captchaUrl,
+                        detailMessage = guardState.detailMessage,
+                    )
+                    _state.update { it.copy(protectionBanner = banner) }
+                    if (guardState.blockScope == ProtectionBlockScope.GlobalApi) {
+                        offlineReserve?.pause()
+                        if (preloadedNext?.isLocal == false || preloadNextJob?.isActive == true) {
+                            clearPreloadedNext()
+                        }
+                    }
+                    val waitMs = (guardState.blockedUntilEpochMs - now).coerceAtLeast(1L)
+                    protectionBannerClearJob = scope.launch {
+                        delay(waitMs)
+                        val latest = api.protectionGuard.state.value
+                        if (latest.blockedUntilEpochMs <= currentEpochMillis()) {
+                            _state.update { it.copy(protectionBanner = null) }
+                        }
+                    }
+                } else if (_state.value.protectionBanner != null) {
+                    _state.update { it.copy(protectionBanner = null) }
+                }
+            }
         }
         scope.launch {
             _state
@@ -628,9 +709,115 @@ class AppStore(
         }
     }
 
+    fun updateAccountStatus(accountStatus: AccountStatusResult, verified: Boolean = true) {
+        if (released) return
+        val tier = accountStatus.resolveSubscriptionTier(verified)
+        val newDisplayName = accountStatus.account?.displayName?.takeIf { it.isNotBlank() }
+        val newLogin = accountStatus.account?.login?.takeIf { it.isNotBlank() }
+        val resolvedName = newDisplayName ?: newLogin
+        _state.update { st ->
+            val clampedQuality = if (tier == SubscriptionTier.Free && st.audioQuality == 0) 1 else st.audioQuality
+            st.copy(
+                subscriptionTier = tier,
+                hasPlus = tier == SubscriptionTier.Plus,
+                audioQuality = clampedQuality,
+                accountName = resolvedName ?: st.accountName,
+                accountLogin = newLogin ?: st.accountLogin,
+            )
+        }
+        api.setSubscriptionTier(tier)
+        val curQuality = _state.value.audioQuality
+        api.quality = if (!tier.isConfirmedPlus && curQuality == 0) 1 else curQuality
+        if (tier != SubscriptionTier.Plus) {
+            if (preloadedNext?.isLocal == false || preloadNextJob?.isActive == true) {
+                clearPreloadedNext()
+            }
+            com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
+        } else {
+            val st = _state.value
+            if (!st.offlineMode && st.networkAvailable && !api.protectionGuard.isBlocked(RequestClass.BackgroundAuto)) {
+                offlineReserve?.resume()
+            }
+            com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
+        }
+    }
+
+    fun refreshAccountStatusIfStale(force: Boolean = false) {
+        if (released) return
+        val st = _state.value
+        if (st.uid.isBlank() || st.offlineMode || !st.networkAvailable || api.protectionGuard.isBlocked(RequestClass.Interactive)) {
+            return
+        }
+        val token = api.token
+        if (token.isBlank()) return
+        val now = currentEpochMillis()
+        if (!force && now - lastAccountStatusRefreshMs < ACCOUNT_STATUS_REFRESH_INTERVAL_MS) return
+        if (accountStatusRefreshJob?.isActive == true) return
+        accountStatusRefreshJob = scope.launch {
+            api.getAccountStatus(token).onSuccess { status ->
+                if (released) return@onSuccess
+                lastAccountStatusRefreshMs = currentEpochMillis()
+                updateAccountStatus(status, verified = true)
+                onAccountStatusRefreshed?.invoke(status)
+            }
+        }
+    }
+
+    fun retryAfterProtectionCooldown() {
+        api.protectionGuard.clearCooldownManually()
+        protectionBannerClearJob?.cancel()
+        protectionBannerClearJob = null
+        _state.update { it.copy(protectionBanner = null) }
+        if (!_state.value.offlineMode && _state.value.networkAvailable) {
+            resumePendingOfflineDownloads()
+        }
+    }
+
+    fun openCaptchaVerification() {
+        val url = _state.value.protectionBanner?.captchaUrl
+            ?.takeIf { it.isNotBlank() }
+            ?: "https://music.yandex.ru"
+        runCatching { urlOpener(url) }
+    }
+
+    internal fun localizedProtectionMessage(err: ApiProtectionException): String {
+        val now = currentEpochMillis()
+        return when (err) {
+            is ApiProtectionException.RateLimited -> {
+                val secs = (((err.retryAtEpochMs ?: (now + err.retryAfterMs)) - now).coerceAtLeast(0L) + 999L) / 1_000L
+                strings.protectionRateLimitSubtitle(secs.coerceAtLeast(1L))
+            }
+            is ApiProtectionException.CaptchaRequired -> strings.protectionCaptchaSubtitle
+            is ApiProtectionException.AccessRestricted -> strings.protectionRestrictedSubtitle
+            is ApiProtectionException.WaveShadowbanned -> strings.protectionWaveShadowbanSubtitle
+            is ApiProtectionException.AdSubstituted -> strings.adSubstitutedError
+            is ApiProtectionException.SubscriptionRequired -> err.message ?: strings.protectionRestrictedSubtitle
+            is ApiProtectionException.CooldownActive -> {
+                val secs = (((err.retryAtEpochMs ?: now) - now).coerceAtLeast(0L) + 999L) / 1_000L
+                when (err.kind) {
+                    ProtectionEventKind.RateLimited -> strings.protectionRateLimitSubtitle(secs.coerceAtLeast(1L))
+                    ProtectionEventKind.CaptchaRequired -> strings.protectionCaptchaSubtitle
+                    ProtectionEventKind.AccessRestricted -> strings.protectionRestrictedSubtitle
+                    ProtectionEventKind.WaveShadowbanned -> strings.protectionWaveShadowbanSubtitle
+                    ProtectionEventKind.None -> err.message ?: strings.protectionRestrictedSubtitle
+                }
+            }
+            is ApiProtectionException.Unauthorized,
+            is ApiProtectionException.UnavailableForLegalReasons,
+            -> err.message ?: strings.protectionRestrictedSubtitle
+        }
+    }
+
     fun release() {
         val wasReleased = released
         released = true
+        api.protectionGuard.onCooldownChanged = null
+        protectionObserverJob?.cancel()
+        protectionObserverJob = null
+        protectionBannerClearJob?.cancel()
+        protectionBannerClearJob = null
+        accountStatusRefreshJob?.cancel()
+        accountStatusRefreshJob = null
         offlineReserve?.close()
         waveGeneration++
         wavePlayJob?.cancel()
@@ -974,7 +1161,7 @@ class AppStore(
             } else {
                 val token = api.token
                 if (token.isNotBlank()) {
-                    YnisonApi(api.client).playing(token, api.deviceId()).getOrNull()
+                    YnisonApi(api.client, protectionGuard = api.protectionGuard).playing(token, api.deviceId()).getOrNull()
                 } else {
                     null
                 }
@@ -1713,10 +1900,12 @@ class AppStore(
     }
 
     private fun onConnectivityRestored() {
+        if (api.protectionGuard.isBlocked(RequestClass.Catalog)) return
         waveController.markWheelDirty()
         bootstrap()
         waveController.reconnect()
         pagesController.refreshCurrentRouteAfterReconnect()
+        refreshAccountStatusIfStale()
         if (_state.value.sloplessEnabled) {
             checkCurrentTrackSlopless()
             if (observedSloplessTracks.isNotEmpty()) {
@@ -3629,7 +3818,12 @@ class AppStore(
                             offlineMode = targetOffline,
                             resolvedAtMs = currentEpochMillis(),
                         )
-                    } else if (targetOffline || !curSt.networkAvailable) {
+                    } else if (
+                        targetOffline ||
+                        !curSt.networkAvailable ||
+                        curSt.subscriptionTier != SubscriptionTier.Plus ||
+                        api.protectionGuard.isBlocked(RequestClass.BackgroundAuto)
+                    ) {
                         null
                     } else {
                         val uncensoredUrls = if (targetUncensored) {
@@ -4626,7 +4820,7 @@ class AppStore(
             }.onFailure { err ->
                 if (gen != playbackGeneration) return@onFailure
                 if (!_state.value.player.isPlaying) return@onFailure
-                if (waveController.playbackUnavailable(track)) return@onFailure
+                if (waveController.playbackUnavailable(track, err)) return@onFailure
                 val stOnFailure = _state.value
                 val isOfflineContext = stOnFailure.offlineMode ||
                     !stOnFailure.networkAvailable ||
@@ -4693,7 +4887,11 @@ class AppStore(
                     )
                     return@onFailure
                 }
-                if (audioPlayer != null) {
+                if (err is ApiProtectionException) {
+                    audioPlayer?.stop()
+                    _state.update { it.copy(player = it.player.copy(isPlaying = false)) }
+                    showToast(localizedProtectionMessage(err))
+                } else if (audioPlayer != null) {
                     audioPlayer.stop()
                     _state.update { it.copy(player = it.player.copy(isPlaying = false)) }
                     showToast(err.message ?: strings.audioLoadFailed)
@@ -5615,6 +5813,9 @@ class AppStore(
         when (audio.status) {
             PlaybackStatus.Playing, PlaybackStatus.Paused -> {
                 val isAudioPlaying = audio.status == PlaybackStatus.Playing
+                if (isAudioPlaying) {
+                    waveController.onOfflineWaveTrackPlaying()
+                }
                 if (isAudioPlaying && preloadedTriggeredForGen != gen) {
                     preloadedTriggeredForGen = gen
                     scheduleNextTrackPreload()
@@ -6588,7 +6789,8 @@ class AppStore(
     )
 
     private fun isAutoDownloadEnabled(st: AppUiState = _state.value): Boolean =
-        st.autoDownloadListened || st.offlineWaveSettings.autoLikesEnabled
+        !api.protectionGuard.isBlocked(RequestClass.BackgroundAuto) &&
+            (st.autoDownloadListened || st.offlineWaveSettings.autoLikesEnabled)
 
     private fun likedAutoDownloadOwner(st: AppUiState = _state.value): OfflineTrackOwner =
         if (st.offlineWaveSettings.autoLikesEnabled && !st.autoDownloadListened) {
@@ -6619,7 +6821,12 @@ class AppStore(
 
     private fun autoDownloadFinishedTrack() {
         val st = _state.value
-        if (!st.autoDownloadListened || st.offlineMode || !st.networkAvailable || st.player.trailerMode) return
+        if (api.protectionGuard.isBlocked(RequestClass.BackgroundAuto) ||
+            !st.autoDownloadListened ||
+            st.offlineMode ||
+            !st.networkAvailable ||
+            st.player.trailerMode
+        ) return
         val track = st.player.currentTrack ?: return
         enqueueTrackDownload(track, automatic = true)
     }
@@ -6631,10 +6838,8 @@ class AppStore(
     private val artistDownloadPrepareJobs = LinkedHashMap<String, Job>()
     private val retryableFailedRequests = LinkedHashMap<String, OfflineDownloadRequest>()
     private val downloadSpeedLimiter = DownloadSpeedLimiter()
-    private fun maxConcurrentDownloads(): Int {
-        val configured = _state.value.maxParallelDownloads
-        return if (configured <= 0) Int.MAX_VALUE else configured
-    }
+    private fun maxConcurrentDownloads(): Int =
+        api.protectionGuard.maxConcurrentDownloads(_state.value.maxParallelDownloads)
 
     internal fun onAudioQualityChangedForDownloads() {
         pumpOfflineDownloads()
@@ -6730,7 +6935,7 @@ class AppStore(
     }
 
     fun setMaxParallelDownloads(limit: Int) {
-        val clamped = limit.coerceIn(0, 9)
+        val clamped = (if (limit <= 0) 2 else limit).coerceIn(1, 4)
         _state.update { it.copy(maxParallelDownloads = clamped) }
         persistSettingsNow()
         pumpOfflineDownloads()
@@ -7048,10 +7253,14 @@ class AppStore(
                 val allAlbumIds = (studioAlbumIds + albumIds + listOfNotNull(releaseAlbumId) + compilationAlbumIds).distinct()
 
                 val albumResults = withContext(ioDispatcher) {
-                    allAlbumIds.chunked(4).flatMap { chunk ->
-                        coroutineScope {
+                    val collected = mutableListOf<Pair<OfflineAlbumMeta, List<Track>>>()
+                    val chunkSize = api.requestConcurrencyLimit().coerceAtLeast(1)
+                    for (chunk in allAlbumIds.chunked(chunkSize)) {
+                        if (api.protectionGuard.isBlocked(RequestClass.Catalog)) break
+                        val chunkResults = coroutineScope {
                             chunk.map { albumId ->
                                 async {
+                                    if (api.protectionGuard.isBlocked(RequestClass.Catalog)) return@async null
                                     val res = api.album(albumId).getOrNull() ?: return@async null
                                     val (alb, albTracks) = res
                                     val rawCover = alb.cover?.takeIf { it.isNotBlank() }
@@ -7076,7 +7285,9 @@ class AppStore(
                                 }
                             }.mapNotNull { it.await() }
                         }
+                        collected += chunkResults
                     }
+                    collected
                 }
                 ensureActive()
 
@@ -7336,6 +7547,7 @@ class AppStore(
     private fun createDownloadJob(request: OfflineDownloadRequest): Job = scope.launch(start = CoroutineStart.LAZY) {
         val track = request.track
         var wasCancelled = false
+        var stopPumping = false
         val selfJob = coroutineContext[Job]
         try {
             val res = downloadSingleTrackInternal(request)
@@ -7352,7 +7564,33 @@ class AppStore(
                     wasCancelled = true
                     throw err
                 }
-                if (_state.value.offlineMode || !_state.value.networkAvailable) {
+                if (err is ApiProtectionException) {
+                    when (err) {
+                        is ApiProtectionException.RateLimited,
+                        is ApiProtectionException.CaptchaRequired,
+                        is ApiProtectionException.AccessRestricted,
+                        is ApiProtectionException.CooldownActive,
+                        -> {
+                            retryableFailedRequests[track.id] = request
+                            stopPumping = true
+                            if (!request.automatic) {
+                                showToast(localizedProtectionMessage(err))
+                            }
+                        }
+                        is ApiProtectionException.AdSubstituted -> {
+                            offlineBatchFailed++
+                            if (!request.automatic) {
+                                showToast(strings.adSubstitutedError)
+                            }
+                        }
+                        else -> {
+                            offlineBatchFailed++
+                            if (!request.automatic && offlineBatchTotal == 1) {
+                                showToast(localizedProtectionMessage(err))
+                            }
+                        }
+                    }
+                } else if (_state.value.offlineMode || !_state.value.networkAvailable) {
                     retryableFailedRequests[track.id] = request
                 } else {
                     offlineBatchFailed++
@@ -7387,7 +7625,10 @@ class AppStore(
                     downloadProgressByTrackId = updatedProgress,
                 )
             }
-            if (!wasCancelled && !released) {
+            if (stopPumping && retryableFailedRequests.isNotEmpty() && !released) {
+                persistPendingDownloadQueue()
+            }
+            if (!wasCancelled && !stopPumping && !released) {
                 pumpOfflineDownloads()
             }
         }

@@ -1,5 +1,6 @@
 package com.yawave.app.ui.state
 
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.OfflineAlbumMeta
 import com.yawave.app.network.OfflineCollectionsStore
 import com.yawave.app.network.OfflineDownloadBridge
@@ -8,6 +9,7 @@ import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.PlusInfo
 import com.yawave.app.network.model.Track
 import com.yawave.app.offline.InMemoryOfflineWaveStore
 import com.yawave.app.offline.reactions.InMemoryOfflineReactionStorage
@@ -44,8 +46,9 @@ class OfflineDownloadQueueTest {
                 respond("unavailable", HttpStatusCode.ServiceUnavailable)
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
-        val store = AppStore(api, backgroundScope)
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
+        val plusAccount = AccountStatusResult(account = AccountInfo(uid = 999L), plus = PlusInfo(hasPlus = true))
+        val store = AppStore(api, backgroundScope, initialAccount = plusAccount)
         store.setQuality(1)
         var restarted: AppStore? = null
         try {
@@ -76,7 +79,7 @@ class OfflineDownloadQueueTest {
             runCurrent()
             assertEquals(promoted, OfflineCollectionsStore.load().pendingTracks.associate { it.id to it.automatic })
 
-            val restored = AppStore(api, backgroundScope)
+            val restored = AppStore(api, backgroundScope, initialAccount = plusAccount)
             restarted = restored
             restored._state.value = restored.state.value.copy(uid = "queue-test", autoDownloadListened = true)
             restored.resumePendingOfflineDownloads()
@@ -99,7 +102,7 @@ class OfflineDownloadQueueTest {
     }
 
     @Test
-    fun parallelDownloadsLimitControlsConcurrencyAndZeroIsUnlimited() = runTest {
+    fun parallelDownloadsLimitControlsConcurrencyAndNormalizesZeroAndFreeTier() = runTest {
         val originalCollections = OfflineCollectionsStore.load()
         val tracks = List(5) {
             Track(id = "parallel-concurrency-${UUID.randomUUID()}", title = "Track $it", artists = "Artist")
@@ -112,8 +115,9 @@ class OfflineDownloadQueueTest {
                 respond("unavailable", HttpStatusCode.ServiceUnavailable)
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
-        val store = AppStore(api, backgroundScope)
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
+        val plusAccount = AccountStatusResult(account = AccountInfo(uid = 777L), plus = PlusInfo(hasPlus = true))
+        val store = AppStore(api, backgroundScope, initialAccount = plusAccount)
         try {
             store.setMaxParallelDownloads(1)
             assertEquals(1, store.state.value.maxParallelDownloads)
@@ -129,10 +133,25 @@ class OfflineDownloadQueueTest {
             assertEquals(tracks.take(3).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
             assertEquals(tracks.drop(3).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
 
+            // Zero normalizes to 2 (never Int.MAX_VALUE).
             store.setMaxParallelDownloads(0)
+            assertEquals(2, store.state.value.maxParallelDownloads)
             runCurrent()
-            assertEquals(tracks.mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
-            assertEquals(emptySet(), store.state.value.queuedDownloadTrackIds)
+            // Already-running 3rd job stays active until completion, but no 4th/5th job starts.
+            assertEquals(tracks.take(3).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
+            assertEquals(tracks.drop(3).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
+
+            store.cancelAllOfflineDownloads()
+            runCurrent()
+
+            // Downgrading to Free caps effective concurrency to 1 even if maxParallelDownloads is 4.
+            store.updateAccountStatus(AccountStatusResult(account = AccountInfo(uid = 777L), plus = PlusInfo(hasPlus = false)), verified = true)
+            store.setMaxParallelDownloads(4)
+            assertEquals(4, store.state.value.maxParallelDownloads)
+            store.downloadTracks(tracks)
+            runCurrent()
+            assertEquals(tracks.take(1).mapTo(HashSet()) { it.id }, store.state.value.downloadingTrackIds)
+            assertEquals(tracks.drop(1).mapTo(HashSet()) { it.id }, store.state.value.queuedDownloadTrackIds)
 
             store.cancelAllOfflineDownloads()
             runCurrent()
@@ -192,7 +211,7 @@ class OfflineDownloadQueueTest {
                 }
             }
         }
-        val api = YaMusicApi(HttpClient(engine)).apply { quality = 0 }
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {})).apply { quality = 0 }
         val firstStore = AppStore(
             api = api,
             scope = backgroundScope,
@@ -309,7 +328,7 @@ class OfflineDownloadQueueTest {
                 }
             }
         }
-        val api = YaMusicApi(HttpClient(engine)).apply { quality = 1 }
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {})).apply { quality = 1 }
         val store = AppStore(
             api = api,
             scope = backgroundScope,
@@ -349,7 +368,7 @@ class OfflineDownloadQueueTest {
                     }
                 }
             }
-            val manualApi = YaMusicApi(HttpClient(engine2)).apply { quality = 1 }
+            val manualApi = YaMusicApi(HttpClient(engine2), protectionGuard = ApiProtectionGuard(sleepMs = {})).apply { quality = 1 }
             val manualStore = AppStore(
                 api = manualApi,
                 scope = backgroundScope,

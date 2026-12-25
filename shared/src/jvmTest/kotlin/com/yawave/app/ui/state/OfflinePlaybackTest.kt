@@ -3,6 +3,7 @@ package com.yawave.app.ui.state
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.FckCensorService
 import com.yawave.app.network.LocalAudioReplacements
 import com.yawave.app.network.OfflineMusicStore
@@ -71,7 +72,7 @@ class OfflinePlaybackTest {
                 respond("unavailable", HttpStatusCode.ServiceUnavailable)
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val player = RecordingPlayer()
         val store = AppStore(api, backgroundScope, audioPlayer = player)
         try {
@@ -111,7 +112,7 @@ class OfflinePlaybackTest {
                 respond("unavailable", HttpStatusCode.ServiceUnavailable)
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val player = RecordingPlayer()
         val store = AppStore(api, backgroundScope, audioPlayer = player)
         try {
@@ -163,7 +164,7 @@ class OfflinePlaybackTest {
                 }
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val player = RecordingPlayer()
         val store = AppStore(api, backgroundScope, audioPlayer = player)
         try {
@@ -226,7 +227,7 @@ class OfflinePlaybackTest {
                 respond("unavailable", HttpStatusCode.ServiceUnavailable)
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val store = AppStore(api, backgroundScope)
         try {
             OfflineMusicStore.saveTrack(
@@ -264,7 +265,7 @@ class OfflinePlaybackTest {
                 respond("{}", HttpStatusCode.ServiceUnavailable)
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val player = RecordingPlayer()
         val store = AppStore(
             api = api,
@@ -353,7 +354,7 @@ class OfflinePlaybackTest {
                 }
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val player = RecordingPlayer()
         val store = AppStore(
             api = api,

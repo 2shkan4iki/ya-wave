@@ -823,6 +823,27 @@ interface AppStrings {
     val offlineRoomIncompatibleRemoteTooOld: String
     val offlineRoomIncompatibleMissingCore: String
     val offlineRoomGuestActionsUnsupportedToast: String
+
+    // Account protection & non-Plus safe mode
+    val protectionRateLimitTitle: String
+    fun protectionRateLimitSubtitle(seconds: Long): String
+    val protectionCaptchaTitle: String
+    val protectionCaptchaSubtitle: String
+    val protectionRestrictedTitle: String
+    val protectionRestrictedSubtitle: String
+    val protectionWaveShadowbanTitle: String
+    val protectionWaveShadowbanSubtitle: String
+    val protectionOpenYandex: String
+    val protectionRetry: String
+    val protectionSwitchOfflineMode: String
+    val protectionSwitchOfflineWave: String
+    val adSubstitutedError: String
+    val settingsFreeAccountSafeModeTitle: String
+    val settingsFreeAccountSafeModeDesc: String
+    val settingsNetworkProxySharedIpWarning: String
+    val qualityLosslessRequiresPlus: String
+    val qualityLosslessRequiresPlusHint: String
+    val autoDownloadsFreeAccountWarning: String
 }
 
 fun stringsForLang(lang: String): AppStrings =

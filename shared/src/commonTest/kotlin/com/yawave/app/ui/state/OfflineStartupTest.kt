@@ -4,6 +4,7 @@ import com.yawave.app.auth.AuthController
 import com.yawave.app.auth.AuthSession
 import com.yawave.app.auth.AuthUiState
 import com.yawave.app.auth.TokenStorage
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
@@ -51,7 +52,7 @@ class OfflineStartupTest {
                 respond("""{"result":{"account":{"uid":42}}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val tokens = MemoryTokens()
         val controller = AuthController(api, tokens, "test", backgroundScope)
         runCurrent()
@@ -70,7 +71,7 @@ class OfflineStartupTest {
             dispatcher = StandardTestDispatcher(testScheduler)
             addHandler { respond("unavailable", HttpStatusCode.ServiceUnavailable) }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val tokens = MemoryTokens()
         val controller = AuthController(api, tokens, "test", backgroundScope)
         advanceTimeBy(2_000L)
@@ -90,7 +91,7 @@ class OfflineStartupTest {
                 respond("""{"result":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val store = AppStore(api = api, scope = backgroundScope, initialNetworkAvailable = false)
 
         // Startup without network does not auto-enable offline mode; it prompts instead.
@@ -150,7 +151,7 @@ class OfflineStartupTest {
                 respond("""{"result":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val store = AppStore(api = api, scope = backgroundScope, initialNetworkAvailable = false)
         val downloaded = ChartTrack(Track(id = "downloaded", title = "Downloaded"), position = 1, progress = "")
         val onlineOnly = ChartTrack(Track(id = "online-only", title = "Online only"), position = 2, progress = "")
@@ -177,7 +178,7 @@ class OfflineStartupTest {
                 respond("""{"result":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val store = AppStore(api = api, scope = backgroundScope, initialNetworkAvailable = true)
         val track = Track(id = "t1", title = "Playing Track")
         store._state.value = store._state.value.copy(
@@ -247,7 +248,7 @@ class OfflineStartupTest {
                 }
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val offlineTrack = Track(id = "offline-1", title = "Offline Track")
         val account = AccountStatusResult(account = AccountInfo(uid = 42L, login = "user"))
         val store = AppStore(
@@ -316,7 +317,7 @@ class OfflineStartupTest {
                 respond("""{"result":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val onlineTrack = Track(id = "online-1", title = "Online Track")
         val offlineTrack = Track(id = "offline-1", title = "Offline Track")
         val store = AppStore(

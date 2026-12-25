@@ -39,14 +39,23 @@ internal class SettingsController(
     fun setAutoDownloadListened(enabled: Boolean) {
         store._state.update { it.copy(autoDownloadListened = enabled) }
         store.persistSettingsNow()
+        if (enabled && !store._state.value.hasPlus) {
+            showToast(store.strings.autoDownloadsFreeAccountWarning)
+        }
     }
 
     fun setAutoWaveDownloads(enabled: Boolean) {
         store.offlineReserve?.updateSettings { it.copy(autoWaveEnabled = enabled) }
+        if (enabled && !store._state.value.hasPlus) {
+            showToast(store.strings.autoDownloadsFreeAccountWarning)
+        }
     }
 
     fun setAutoLikedDownloads(enabled: Boolean) {
         store.offlineReserve?.updateSettings { it.copy(autoLikesEnabled = enabled) }
+        if (enabled && !store._state.value.hasPlus) {
+            showToast(store.strings.autoDownloadsFreeAccountWarning)
+        }
     }
 
     fun setOfflineReserveQuota(bytes: Long) {
@@ -857,12 +866,14 @@ internal class SettingsController(
     }
 
     fun setQuality(quality: Int) {
-        val q = quality.coerceIn(0, 2)
+        val requested = quality.coerceIn(0, 2)
+        val blockedLossless = requested == 0 && !store._state.value.hasPlus
+        val q = if (blockedLossless) 1 else requested
         val changed = store.api.quality != q
         store.api.quality = q
         store._state.update { it.copy(audioQuality = q) }
         store.persistSettingsNow()
-        showToast(store.strings.qualityToast(q))
+        showToast(if (blockedLossless) store.strings.qualityLosslessRequiresPlus else store.strings.qualityToast(q))
         if (changed) {
             store.clearPreloadedNext()
             store.onAudioQualityChangedForDownloads()

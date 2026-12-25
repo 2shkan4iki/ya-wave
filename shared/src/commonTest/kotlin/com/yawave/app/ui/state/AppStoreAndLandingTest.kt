@@ -3,7 +3,11 @@ package com.yawave.app.ui.state
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.LandingParser
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.model.AccountInfo
+import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.PlusInfo
 import com.yawave.app.network.likedClips
 import com.yawave.app.network.model.Banner
 import com.yawave.app.network.model.BlockDef
@@ -64,7 +68,7 @@ class AppStoreAndLandingTest {
                 )
             }
         }
-        return YaMusicApi(HttpClient(engine))
+        return YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
     }
 
     private fun sampleTrack(id: String, durationMs: Long = 180_000L): Track =
@@ -135,7 +139,8 @@ class AppStoreAndLandingTest {
     @Test
     fun setQualityUpdatesReactiveUiStateAndApi() = runTest {
         val api = mockApi()
-        val store = AppStore(api = api, scope = backgroundScope)
+        val plusAccount = AccountStatusResult(account = AccountInfo(uid = 1L), plus = PlusInfo(hasPlus = true))
+        val store = AppStore(api = api, scope = backgroundScope, initialAccount = plusAccount)
 
         store.setQuality(2)
         assertEquals(2, store.state.value.audioQuality)

@@ -20,6 +20,7 @@ import com.yawave.app.audio.DjTransitionStyle
 import com.yawave.app.audio.DjV2Mode
 import com.yawave.app.audio.DjVolumeCurve
 import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
 import io.ktor.client.HttpClient
@@ -185,7 +186,7 @@ class DjSettingsPersistenceTest {
                 )
             }
         }
-        return YaMusicApi(HttpClient(engine))
+        return YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
     }
 
     @Test

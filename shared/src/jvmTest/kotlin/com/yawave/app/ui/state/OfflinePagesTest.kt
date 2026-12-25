@@ -1,5 +1,6 @@
 package com.yawave.app.ui.state
 
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.OfflineAlbumMeta
 import com.yawave.app.network.OfflineArtistMeta
 import com.yawave.app.network.OfflineArtistSummary
@@ -93,7 +94,7 @@ class OfflinePagesTest {
                 respond("unavailable", HttpStatusCode.ServiceUnavailable)
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val store = AppStore(api, backgroundScope)
         val previousCollections = OfflineCollectionsStore.load()
 
@@ -410,7 +411,7 @@ class OfflinePagesTest {
                 }
             }
         }
-        val api = YaMusicApi(HttpClient(engine)).apply { quality = 0 }
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {})).apply { quality = 0 }
         val store = AppStore(
             api = api,
             scope = backgroundScope,
@@ -509,7 +510,7 @@ class OfflinePagesTest {
                 respond("""{"tracks":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val store = AppStore(
             api = api,
             scope = backgroundScope,
@@ -572,7 +573,7 @@ class OfflinePagesTest {
                 }
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val store = AppStore(
             api = api,
             scope = backgroundScope,

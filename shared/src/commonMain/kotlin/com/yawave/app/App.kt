@@ -353,11 +353,14 @@ private object AndroidProcessRuntime {
         accountStatus: AccountStatusResult,
         reloadNonce: Int,
         onReloadApp: () -> Unit,
+        statusVerified: Boolean = true,
+        onAccountStatusRefreshed: ((AccountStatusResult) -> Unit)? = null,
     ): AppStore {
         onReloadCallback = onReloadApp
         val key = accountStatus.account?.uid to reloadNonce
         val existing = currentStore
         if (existing != null && currentStoreKey == key) {
+            existing.updateAccountStatus(accountStatus, verified = statusVerified)
             return existing
         }
         mediaBridgeJob?.cancel()
@@ -375,6 +378,8 @@ private object AndroidProcessRuntime {
             initialScreenLocked = screenLockMonitor.isCurrentlyScreenLocked(),
             isScreenLockedProvider = { screenLockMonitor.isCurrentlyScreenLocked() },
             onReloadApp = { onReloadCallback?.invoke() },
+            initialStatusVerified = statusVerified,
+            onAccountStatusRefreshed = onAccountStatusRefreshed,
         )
         currentStore = store
         currentStoreKey = key
@@ -1001,6 +1006,7 @@ fun App(
                                         Lifecycle.Event.ON_RESUME -> {
                                             appStore.refreshSeasonalTheme()
                                             appStore.refreshOfflineDownloads()
+                                            appStore.refreshAccountStatusIfStale()
                                             com.yawave.app.offline.refreshOfflineReserveBackgroundWork()
                                             appStore.syncRoomController.setAppForeground(true)
                                         }
@@ -1315,7 +1321,12 @@ private fun AppStoreLifecycle(
                     accountStatus = state.accountStatus,
                     reloadNonce = reloadNonce,
                     onReloadApp = onReloadApp,
+                    statusVerified = state.statusVerified,
+                    onAccountStatusRefreshed = { authController.updateCachedAccountStatus(it) },
                 )
+            }
+            LaunchedEffect(appStore, state.accountStatus, state.statusVerified) {
+                appStore.updateAccountStatus(state.accountStatus, verified = state.statusVerified)
             }
             DisposableEffect(appStore) {
                 onActiveStoreSet(appStore)
@@ -1344,6 +1355,8 @@ private fun AppStoreLifecycle(
                         initialScreenLocked = screenLockMonitor?.isCurrentlyScreenLocked() ?: false,
                         isScreenLockedProvider = { screenLockMonitor?.isCurrentlyScreenLocked() ?: false },
                         onReloadApp = onReloadApp,
+                        initialStatusVerified = state.statusVerified,
+                        onAccountStatusRefreshed = { authController.updateCachedAccountStatus(it) },
                     )
                 }
                 if (!isActive) {
@@ -1362,6 +1375,9 @@ private fun AppStoreLifecycle(
                     onStoreChanged(null)
                     store.release()
                 }
+            }
+            LaunchedEffect(desktopStore, state.accountStatus, state.statusVerified) {
+                desktopStore?.updateAccountStatus(state.accountStatus, verified = state.statusVerified)
             }
             LaunchedEffect(desktopStore, connectivityMonitor) {
                 val store = desktopStore ?: return@LaunchedEffect

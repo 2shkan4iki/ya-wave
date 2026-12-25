@@ -465,18 +465,18 @@ class LinksOfflineAndWavePreviewTest {
 
     @Test
     fun persistedSettingsRoundTripsAndClampsMaxParallelDownloads() {
-        val encoded = PersistedSettings.encode(PersistedSettings(maxParallelDownloads = 5))
+        val encoded = PersistedSettings.encode(PersistedSettings(maxParallelDownloads = 3))
         val decoded = PersistedSettings.decodeOrDefault(encoded)
-        assertEquals(5, decoded.maxParallelDownloads)
+        assertEquals(3, decoded.maxParallelDownloads)
 
-        val unlimited = PersistedSettings.decodeOrDefault("""{"maxParallelDownloads":0}""")
-        assertEquals(0, unlimited.maxParallelDownloads)
+        val migratedZero = PersistedSettings.decodeOrDefault("""{"maxParallelDownloads":0}""")
+        assertEquals(2, migratedZero.maxParallelDownloads)
 
         val negative = PersistedSettings.decodeOrDefault("""{"maxParallelDownloads":-4}""")
-        assertEquals(0, negative.maxParallelDownloads)
+        assertEquals(2, negative.maxParallelDownloads)
 
         val tooHigh = PersistedSettings.decodeOrDefault("""{"maxParallelDownloads":42}""")
-        assertEquals(9, tooHigh.maxParallelDownloads)
+        assertEquals(4, tooHigh.maxParallelDownloads)
     }
 
     @Test

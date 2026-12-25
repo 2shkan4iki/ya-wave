@@ -6,6 +6,7 @@ import com.yawave.app.audio.DjEngineVersion
 import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.audio.DjV2Mode
 import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
@@ -164,7 +165,7 @@ class OfflineRoomStoreIntegrationTest {
                 )
             }
         }
-        return YaMusicApi(HttpClient(engine))
+        return YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
     }
 
     private suspend fun TestScope.awaitUntil(
@@ -1718,7 +1719,7 @@ class OfflineRoomStoreIntegrationTest {
                     )
                 }
             }
-            return YaMusicApi(HttpClient(engine))
+            return YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         }
 
         val hostStorage = FakeSettingsStorage(PersistedSettings(offlineRoomEnabled = true))

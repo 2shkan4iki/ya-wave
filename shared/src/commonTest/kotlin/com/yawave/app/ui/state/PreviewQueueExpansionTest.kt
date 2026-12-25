@@ -1,5 +1,6 @@
 package com.yawave.app.ui.state
 
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
 import io.ktor.client.HttpClient
@@ -107,7 +108,7 @@ class PreviewQueueExpansionTest {
                 )
             }
         }
-        return YaMusicApi(HttpClient(engine))
+        return YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
     }
 
     @Test

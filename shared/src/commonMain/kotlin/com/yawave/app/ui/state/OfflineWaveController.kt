@@ -14,7 +14,8 @@ import kotlinx.coroutines.withContext
 /** The local source never changes the API's global network policy. */
 internal class OfflineWaveController(private val store: AppStore) {
     private companion object {
-        const val MAX_FAILED_FILES = 128
+        const val MAX_FAILED_FILES = 4096
+        const val MAX_CONSECUTIVE_FAILURES = 10
     }
 
     private data class FailedFileMarker(val path: String?, val savedAtMs: Long?)
@@ -45,6 +46,11 @@ internal class OfflineWaveController(private val store: AppStore) {
         store._state.value.uid == uid && store.waveGeneration == generation
     private val failedFiles = LinkedHashMap<String, FailedFileMarker>()
     private var pendingAdvancePauseGeneration = 0L
+    private var consecutiveFailureCount = 0
+
+    fun resetConsecutiveFailures() {
+        consecutiveFailureCount = 0
+    }
 
     private fun recordFailedFile(trackId: String, marker: FailedFileMarker) {
         failedFiles.remove(trackId)
@@ -167,6 +173,9 @@ internal class OfflineWaveController(private val store: AppStore) {
         }
         store.wavePlayJob?.cancel()
         store.waveMoreJob?.cancel()
+        if (!keepCurrent) {
+            consecutiveFailureCount = 0
+        }
         val generation = ++store.waveGeneration
         val uid = store._state.value.uid
         val pauseGeneration = store.playbackPauseGeneration
@@ -280,6 +289,20 @@ internal class OfflineWaveController(private val store: AppStore) {
         val savedAtMs = state.downloadedTrackMetas.firstOrNull { it.id == trackId }?.savedAtMs
         val localPath = OfflineMusicStore.localFilePath(trackId, state.uid)
         recordFailedFile(trackId, FailedFileMarker(path = localPath, savedAtMs = savedAtMs))
+        consecutiveFailureCount++
+        if (consecutiveFailureCount >= MAX_CONSECUTIVE_FAILURES) {
+            consecutiveFailureCount = 0
+            store.pendingWaveAdvance = false
+            store._state.update {
+                it.copy(
+                    wave = it.wave.copy(loading = false, error = store.strings.offlineWaveEmpty),
+                    player = it.player.copy(isPlaying = false),
+                )
+            }
+            store.showToast(store.strings.offlineWaveEmpty)
+            store.stopUnavailablePlayback()
+            return
+        }
         replaceTailAndAdvance()
     }
 }

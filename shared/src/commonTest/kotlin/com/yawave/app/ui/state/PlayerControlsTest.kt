@@ -15,7 +15,11 @@ import com.yawave.app.createMediaPlaybackControlHandler
 import com.yawave.app.network.JsonParsers
 import com.yawave.app.network.OfflinePendingTrack
 import com.yawave.app.network.OfflineTrackMeta
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.YaMusicApi
+import com.yawave.app.network.model.AccountInfo
+import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.PlusInfo
 import com.yawave.app.network.model.Track
 import kotlinx.serialization.json.Json
 import io.ktor.client.HttpClient
@@ -156,7 +160,7 @@ class PlayerControlsTest {
                 )
             }
         }
-        return YaMusicApi(HttpClient(engine))
+        return YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
     }
 
     private fun sampleTrack(id: String, durationMs: Long = 100_000L): Track =
@@ -260,7 +264,7 @@ class PlayerControlsTest {
                 respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val store = AppStore(api = api, scope = backgroundScope)
         try {
             val original = listOf(sampleTrack("61"))
@@ -674,9 +678,10 @@ class PlayerControlsTest {
                 )
             }
         }
-        val api = YaMusicApi(HttpClient(engine))
+        val api = YaMusicApi(HttpClient(engine), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val fake = FakeAudioPlayer().apply { simulateFakeFlacCodec = "aac" }
-        val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
+        val plusAccount = AccountStatusResult(account = AccountInfo(uid = 1L), plus = PlusInfo(hasPlus = true))
+        val store = AppStore(api = api, scope = backgroundScope, initialAccount = plusAccount, audioPlayer = fake)
         store.setQuality(0)
 
         store.playQueue(listOf(sampleTrack("77")), 0)

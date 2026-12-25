@@ -2,8 +2,11 @@ package com.yawave.app.ui.state
 
 import com.yawave.app.audio.PlaybackStatus
 import com.yawave.app.auth.currentEpochMillis
+import com.yawave.app.network.ApiProtectionException
 import com.yawave.app.network.JsonParsers
 import com.yawave.app.network.OfflineMusicStore
+import com.yawave.app.network.RequestClass
+import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.WaveHelpers
 import com.yawave.app.network.model.Batch
 import com.yawave.app.network.model.Track
@@ -100,7 +103,11 @@ internal class WaveController(
             downloads = { OfflineMusicStore.loadIndex(uid) },
             canFetch = {
                 val state = store._state.value
-                state.uid == uid && state.networkAvailable && !state.offlineMode
+                state.uid == uid &&
+                    state.networkAvailable &&
+                    !state.offlineMode &&
+                    state.subscriptionTier == SubscriptionTier.Plus &&
+                    !store.api.protectionGuard.isBlocked(RequestClass.BackgroundAuto)
             },
             executionDispatcher = store.offlineWaveDispatcher,
         ).also { programSyncUid = uid; programSync = it }
@@ -477,6 +484,13 @@ internal class WaveController(
                 }
             }.onFailure { err ->
                 if (reqGen != store.waveGeneration || requestUid != store._state.value.uid) return@onFailure
+                if (err is ApiProtectionException) {
+                    val msg = store.localizedProtectionMessage(err)
+                    store.pendingWaveAdvance = false
+                    store._state.update { it.copy(wave = it.wave.copy(loading = false, error = msg)) }
+                    store.showToast(msg)
+                    return@onFailure
+                }
                 if (store._state.value.uid.isBlank()) {
                     store._state.update { it.copy(wave = it.wave.copy(loading = false, error = store.strings.authRequired)) }
                     store.showToast(store.strings.authRequired)
@@ -605,6 +619,19 @@ internal class WaveController(
                 }
             }.onFailure { err ->
                 if (reqGen != store.waveGeneration || requestUid != store._state.value.uid) return@onFailure
+                if (err is ApiProtectionException) {
+                    val msg = store.localizedProtectionMessage(err)
+                    val shouldStop = store.pendingWaveAdvance
+                    store.pendingWaveAdvance = false
+                    store._state.update {
+                        it.copy(
+                            wave = it.wave.copy(loading = false, error = msg),
+                            player = if (shouldStop) it.player.copy(isPlaying = false) else it.player,
+                        )
+                    }
+                    store.showToast(msg)
+                    return@onFailure
+                }
                 if (station == WAVE && store._state.value.uid.isNotBlank()) {
                     offline.start(station, keepCurrent = true, advance = store.pendingWaveAdvance)
                     return@onFailure
@@ -634,7 +661,8 @@ internal class WaveController(
         return false
     }
 
-    fun playbackUnavailable(track: Track?): Boolean {
+    fun playbackUnavailable(track: Track?, cause: Throwable? = null): Boolean {
+        if (cause is ApiProtectionException) return false
         val state = store._state.value
         if (!state.player.isPlaying || !state.player.isWaveQueue || store.activeWaveStation != WAVE || state.uid.isBlank() || track == null) return false
         if (state.wave.playbackMode == WavePlaybackMode.Offline) {
@@ -681,10 +709,13 @@ internal class WaveController(
         return true
     }
 
+    fun onOfflineWaveTrackPlaying() = offline.resetConsecutiveFailures()
+
     /** Publish a fresh tail only after a usable online batch arrives. */
     fun reconnect() {
         val state = store._state.value
         if (state.offlineMode || !state.player.isWaveQueue || state.wave.playbackMode != WavePlaybackMode.Offline) return
+        if (store.api.protectionGuard.isBlocked(RequestClass.Wave)) return
         store.wavePlayJob?.cancel()
         val generation = store.waveGeneration
         val requestUid = state.uid

@@ -1,5 +1,6 @@
 package com.yawave.app.ui.state
 
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
 import io.ktor.client.HttpClient
@@ -38,7 +39,7 @@ class WaveHistoryTest {
                 }
                 respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
             }
-        }))
+        }), protectionGuard = ApiProtectionGuard(sleepMs = {}))
     }
 
     private fun AppStore.seedWave(queue: List<Track>, index: Int, order: List<Int> = emptyList()) {

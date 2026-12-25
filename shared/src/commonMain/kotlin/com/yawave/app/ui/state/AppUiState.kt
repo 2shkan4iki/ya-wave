@@ -11,6 +11,8 @@ import com.yawave.app.network.OfflineArtistMeta
 import com.yawave.app.network.OfflineArtistSummary
 import com.yawave.app.network.OfflinePlaylistMeta
 import com.yawave.app.network.OfflineTrackMeta
+import com.yawave.app.network.ProtectionEventKind
+import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.model.Album
 import com.yawave.app.network.model.Artist
 import com.yawave.app.network.model.ArtistFull
@@ -47,6 +49,14 @@ enum class ThemeMode { System, Light, Dark }
 enum class SloplessMode { Balanced, Paranoid, TrackOnly }
 
 enum class Bypass451Mode { BuiltIn, Custom }
+
+@Immutable
+data class AccountProtectionBannerState(
+    val kind: ProtectionEventKind,
+    val blockedUntilEpochMs: Long,
+    val captchaUrl: String? = null,
+    val detailMessage: String? = null,
+)
 
 @Immutable
 data class PlayerUiState(
@@ -354,6 +364,8 @@ data class AppUiState(
     val avatarUrl: String? = null,
     val likesCover: String? = null,
     val hasPlus: Boolean = false,
+    val subscriptionTier: SubscriptionTier = SubscriptionTier.Unknown,
+    val protectionBanner: AccountProtectionBannerState? = null,
     val pins: List<Pin> = emptyList(),
     val likedTrackIds: Set<String> = emptySet(),
     val dislikedTrackIds: Set<String> = emptySet(),

@@ -3,12 +3,14 @@ package com.yawave.app.ui.state
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.PlusInfo
 import com.yawave.app.network.model.Track
 import com.yawave.app.offline.InMemoryOfflineWaveStore
 import com.yawave.app.offline.reactions.InMemoryOfflineReactionStorage
@@ -70,11 +72,11 @@ class TinyMlWavePlaybackTest {
                 }
                 respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
-        }))
+        }), protectionGuard = ApiProtectionGuard(sleepMs = {}))
         val player = Player()
         val storage = InMemoryOfflineWaveStore()
         val store = AppStore(
-            api, backgroundScope, AccountStatusResult(AccountInfo(uid = UID.toLong())), player,
+            api, backgroundScope, AccountStatusResult(AccountInfo(uid = UID.toLong()), PlusInfo(hasPlus = true)), player,
             offlineWaveStorage = storage, offlineReactionStorage = InMemoryOfflineReactionStorage(),
             offlineWaveCandidates = { downloaded }, offlineWaveDispatcher = dispatcher,
         )
@@ -164,10 +166,10 @@ class TinyMlWavePlaybackTest {
                     }
                     respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
                 }
-            }))
+            }), protectionGuard = ApiProtectionGuard(sleepMs = {}))
             val storage = InMemoryOfflineWaveStore()
             val store = AppStore(
-                api, backgroundScope, AccountStatusResult(AccountInfo(uid = UID.toLong())), Player(),
+                api, backgroundScope, AccountStatusResult(AccountInfo(uid = UID.toLong()), PlusInfo(hasPlus = true)), Player(),
                 offlineWaveStorage = storage, offlineReactionStorage = InMemoryOfflineReactionStorage(),
                 offlineWaveDispatcher = dispatcher,
             )
@@ -217,10 +219,10 @@ class TinyMlWavePlaybackTest {
                     }
                     respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
                 }
-            }))
+            }), protectionGuard = ApiProtectionGuard(sleepMs = {}))
             val storage = InMemoryOfflineWaveStore()
             val store = AppStore(
-                api, backgroundScope, AccountStatusResult(AccountInfo(uid = UID.toLong())), Player(),
+                api, backgroundScope, AccountStatusResult(AccountInfo(uid = UID.toLong()), PlusInfo(hasPlus = true)), Player(),
                 offlineWaveStorage = storage, offlineReactionStorage = InMemoryOfflineReactionStorage(),
                 offlineWaveDispatcher = captureDispatcher,
             )
