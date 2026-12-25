@@ -148,7 +148,7 @@ internal class PagesController(
         searchLandingBeforeOffline = null
         chartBeforeOffline = null
         when (val route = store._state.value.route) {
-            AppRoute.Wave -> Unit // AppStore.bootstrap refreshes the wheel and wave settings.
+            AppRoute.Wave -> store.refreshWaveAfterReconnect()
             AppRoute.Search -> {
                 loadSearchLanding()
                 store._state.value.search.query.takeIf { it.isNotBlank() }?.let(::updateSearchQuery)

@@ -901,7 +901,7 @@ class AppStore(
             }
             refreshUserPlaylists()
         }
-        loadWave()
+        waveController.loadWave(silent = _state.value.wave.wheel.isNotEmpty(), force = true)
         _state.value.player.currentTrack?.let { loadTrackMetadata(it) }
         restoreLastPlayedFromServer()
     }
@@ -1439,7 +1439,7 @@ class AppStore(
             )
         }
         when (route) {
-            AppRoute.Wave -> if (_state.value.wave.wheel.isEmpty()) loadWave()
+            AppRoute.Wave -> waveController.onWaveRouteEntered()
             AppRoute.Search -> if (_state.value.search.landing == null) loadSearchLanding()
             AppRoute.Trends -> loadLanding("main")
             AppRoute.Concerts -> loadLanding("concerts")
@@ -1647,6 +1647,7 @@ class AppStore(
     }
 
     private fun onConnectivityRestored() {
+        waveController.markWheelDirty()
         bootstrap()
         waveController.reconnect()
         pagesController.refreshCurrentRouteAfterReconnect()
@@ -1919,6 +1920,7 @@ class AppStore(
     // ---------- Wave (delegated to WaveController) ----------
 
     fun loadWave() = waveController.loadWave()
+    internal fun refreshWaveAfterReconnect() = waveController.refreshAfterReconnect()
     fun selectWheelItem(index: Int) {
         if (guardGuestPlaybackControl()) return
         waveController.selectWheelItem(index)
@@ -2210,6 +2212,9 @@ class AppStore(
         startTrackPlayback(current)
         syncHostQueueToRoom()
         loadTrackMetadata(current)
+        if (!isWave && !trailerMode) {
+            waveController.onNonWaveQueueStarted(sourceTarget = sourceTarget, trackId = current.id)
+        }
     }
 
     fun playNextInQueue(track: Track) {

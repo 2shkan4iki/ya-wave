@@ -1,12 +1,15 @@
 package com.yawave.app.ui.state
 
 import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.auth.currentEpochMillis
+import com.yawave.app.network.JsonParsers
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.WaveHelpers
 import com.yawave.app.network.model.Batch
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.WAVE
 import com.yawave.app.network.model.WaveSession
+import com.yawave.app.network.model.WheelItem
 import com.yawave.app.network.offlineRecommenderSource
 import com.yawave.app.network.tracks
 import com.yawave.app.network.waveSession
@@ -16,11 +19,14 @@ import com.yawave.app.network.wheel
 import com.yawave.app.offline.OfflineWaveProgramSync
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val WAVE_HISTORY_LIMIT = 64
+private const val WHEEL_REFRESH_DEBOUNCE_MS = 200L
+private const val WHEEL_SAME_CONTEXT_COOLDOWN_MS = 15_000L
 
 private data class RetainedWaveHistory(
     val queue: List<Track>,
@@ -75,6 +81,10 @@ internal class WaveController(
     private var programSync: OfflineWaveProgramSync? = null
     private var batchCaptureJob: Job? = null
     private var savedOnlineWave: SavedOnlineWaveState? = null
+    private var wheelJob: Job? = null
+    private var wheelDirty: Boolean = false
+    private var lastWheelContextKey: String? = null
+    private var lastWheelRefreshMs: Long = 0L
 
     internal fun clearSavedOnlineWave() {
         savedOnlineWave = null
@@ -110,43 +120,237 @@ internal class WaveController(
         }
     }
 
-    fun loadWave() {
-        if (store._state.value.offlineMode || !store._state.value.networkAvailable) {
-            store.refreshOfflineDownloads()
-            store._state.update { it.copy(wave = it.wave.copy(loading = false, settingsLoading = false, error = null)) }
+    internal fun resolveEffectiveWheelSeeds(
+        state: AppUiState = store._state.value,
+        stationOverride: String? = null,
+    ): List<String> {
+        val isWave = stationOverride != null || state.player.isWaveQueue
+        if (!isWave) return emptyList()
+        val station = stationOverride?.takeIf { it.isNotBlank() }
+            ?: store.activeWaveStation.ifBlank { state.wave.activeStation }
+        if (station.isBlank()) return emptyList()
+        val baseSeeds = station.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val settingSeeds = if (station == WAVE) {
+            state.wave.selectedSettings
+                .asSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("activity:") }
+                .sorted()
+                .toList()
+        } else {
+            emptyList()
+        }
+        return (baseSeeds + settingSeeds).distinct()
+    }
+
+    private fun resolveWheelContextKey(state: AppUiState, seeds: List<String>): String {
+        val currentTrack = state.player.currentTrack
+        return when {
+            seeds.isNotEmpty() -> "wave:${seeds.joinToString(",")}"
+            state.player.isWaveQueue -> "wave:default"
+            state.player.sourceTarget.isNotBlank() -> "queue:${state.player.sourceTarget}"
+            currentTrack != null -> "track:${currentTrack.id}"
+            else -> "default"
+        }
+    }
+
+    private fun findMatchingWheelIndex(items: List<WheelItem>, station: String): Int? {
+        if (station.isBlank() || items.isEmpty()) return null
+        val normalizedTarget = JsonParsers.waveKey(
+            station.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+        )
+        return items.indexOfFirst { item ->
+            station in item.seeds ||
+                item.station() == station ||
+                item.seeds.joinToString(",") == station ||
+                (normalizedTarget.isNotEmpty() && JsonParsers.waveKey(item.seeds) == normalizedTarget)
+        }.takeIf { it >= 0 }
+    }
+
+    fun markWheelDirty(contextKey: String? = null) {
+        if (contextKey == null || contextKey != lastWheelContextKey) {
+            wheelDirty = true
+        }
+    }
+
+    fun onWaveRouteEntered() {
+        val state = store._state.value
+        if (state.wave.wheel.isEmpty() || wheelDirty) {
+            loadWave(
+                silent = state.wave.wheel.isNotEmpty(),
+                force = wheelDirty,
+            )
+        } else if (state.wave.settingGroups.isEmpty()) {
+            loadWaveSettings()
+        }
+    }
+
+    fun refreshAfterReconnect() {
+        wheelDirty = true
+        if (wheelJob?.isActive != true) {
+            loadWave(
+                silent = store._state.value.wave.wheel.isNotEmpty(),
+                force = true,
+            )
+        }
+    }
+
+    fun onNonWaveQueueStarted(sourceTarget: String, trackId: String) {
+        val contextKey = if (sourceTarget.isNotBlank()) "queue:$sourceTarget" else "track:$trackId"
+        onPlaybackContextChanged(seeds = emptyList(), contextKey = contextKey)
+    }
+
+    private fun onPlaybackContextChanged(seeds: List<String>, contextKey: String) {
+        markWheelDirty(contextKey)
+        val state = store._state.value
+        if (state.offlineMode || !state.networkAvailable) {
+            wheelDirty = true
             return
         }
-        store._state.update { it.copy(wave = it.wave.copy(loading = true, error = null)) }
-        store.scope.launch {
-            store.api.wheel().onSuccess { items ->
+        val now = currentEpochMillis()
+        if (!wheelDirty &&
+            state.wave.wheel.isNotEmpty() &&
+            contextKey == lastWheelContextKey &&
+            (now - lastWheelRefreshMs) < WHEEL_SAME_CONTEXT_COOLDOWN_MS
+        ) {
+            return
+        }
+        loadWaveInternal(
+            silent = true,
+            seedsOverride = seeds,
+            contextKeyOverride = contextKey,
+            force = false,
+            debounceMs = WHEEL_REFRESH_DEBOUNCE_MS,
+        )
+    }
+
+    fun loadWave(
+        silent: Boolean = false,
+        seeds: List<String>? = null,
+        force: Boolean = false,
+    ) {
+        loadWaveInternal(
+            silent = silent,
+            seedsOverride = seeds,
+            contextKeyOverride = null,
+            force = force,
+            debounceMs = 0L,
+        )
+    }
+
+    private fun loadWaveInternal(
+        silent: Boolean,
+        seedsOverride: List<String>?,
+        contextKeyOverride: String?,
+        force: Boolean,
+        debounceMs: Long,
+    ) {
+        val currentState = store._state.value
+        val effectiveSeeds = seedsOverride ?: resolveEffectiveWheelSeeds(currentState)
+        val contextKey = contextKeyOverride ?: resolveWheelContextKey(currentState, effectiveSeeds)
+
+        if (currentState.offlineMode || !currentState.networkAvailable) {
+            wheelDirty = true
+            if (!silent) {
+                store.refreshOfflineDownloads()
+                store._state.update { it.copy(wave = it.wave.copy(loading = false, settingsLoading = false, error = null)) }
+            }
+            return
+        }
+
+        val now = currentEpochMillis()
+        if (silent &&
+            !force &&
+            !wheelDirty &&
+            currentState.wave.wheel.isNotEmpty() &&
+            contextKey == lastWheelContextKey &&
+            (now - lastWheelRefreshMs) < WHEEL_SAME_CONTEXT_COOLDOWN_MS
+        ) {
+            if (currentState.wave.settingGroups.isEmpty()) {
+                loadWaveSettings()
+            }
+            return
+        }
+
+        if (!silent) {
+            store._state.update { it.copy(wave = it.wave.copy(loading = true, error = null)) }
+        }
+
+        wheelJob?.cancel()
+        val requestUid = currentState.uid
+        wheelJob = store.scope.launch {
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
+            val latestState = store._state.value
+            if (latestState.uid != requestUid) return@launch
+            if (latestState.offlineMode || !latestState.networkAvailable) {
+                wheelDirty = true
+                if (!silent) {
+                    store._state.update { it.copy(wave = it.wave.copy(loading = false, error = null)) }
+                }
+                return@launch
+            }
+
+            store.api.wheel(effectiveSeeds).onSuccess { items ->
+                if (store._state.value.uid != requestUid) return@onSuccess
+                wheelDirty = false
+                lastWheelContextKey = contextKey
+                lastWheelRefreshMs = currentEpochMillis()
                 store._state.update { st ->
-                    val station = store.activeWaveStation.ifBlank { st.wave.activeStation }
+                    val effectiveItems = if (items.isEmpty() && st.wave.wheel.isNotEmpty()) {
+                        st.wave.wheel
+                    } else {
+                        items
+                    }
+                    val station = store.activeWaveStation.ifBlank {
+                        if (st.player.isWaveQueue) st.wave.activeStation else ""
+                    }
                     val matchedIdx = if (station.isNotBlank()) {
-                        items.indexOfFirst { item ->
-                            station in item.seeds || item.station() == station || item.seeds.joinToString(",") == station
-                        }.takeIf { it >= 0 }
+                        findMatchingWheelIndex(effectiveItems, station)
                     } else {
                         null
                     }
-                    val matchedName = matchedIdx?.let { items.getOrNull(it)?.name }?.takeIf { it.isNotBlank() }
-                    st.copy(
-                        wave = st.wave.copy(
-                            wheel = items,
-                            selectedWheelIndex = matchedIdx ?: st.wave.selectedWheelIndex,
-                            loading = false,
-                        ),
-                        player = if (st.player.isWaveQueue && matchedName != null && (st.player.sourceTitle.isBlank() || st.player.sourceTitle == store.strings.myWave)) {
-                            st.player.copy(sourceTitle = matchedName)
-                        } else {
-                            st.player
-                        },
-                    )
+                    val nextSelectedIndex = when {
+                        matchedIdx != null -> matchedIdx
+                        effectiveItems.isEmpty() -> 0
+                        else -> st.wave.selectedWheelIndex.coerceIn(effectiveItems.indices)
+                    }
+                    val matchedName = matchedIdx?.let { effectiveItems.getOrNull(it)?.name }?.takeIf { it.isNotBlank() }
+                    val wheelChanged = effectiveItems != st.wave.wheel
+                    val indexChanged = nextSelectedIndex != st.wave.selectedWheelIndex
+                    val nextWave = if (wheelChanged || indexChanged || (!silent && st.wave.loading)) {
+                        st.wave.copy(
+                            wheel = effectiveItems,
+                            selectedWheelIndex = nextSelectedIndex,
+                            loading = if (silent) st.wave.loading else false,
+                        )
+                    } else {
+                        st.wave
+                    }
+                    val nextPlayer = if (st.player.isWaveQueue &&
+                        matchedName != null &&
+                        (st.player.sourceTitle.isBlank() || st.player.sourceTitle == store.strings.myWave)
+                    ) {
+                        st.player.copy(sourceTitle = matchedName)
+                    } else {
+                        st.player
+                    }
+                    if (nextWave === st.wave && nextPlayer === st.player) {
+                        st
+                    } else {
+                        st.copy(wave = nextWave, player = nextPlayer)
+                    }
                 }
             }.onFailure { err ->
-                store._state.update { it.copy(wave = it.wave.copy(loading = false, error = err.message)) }
+                if (store._state.value.uid != requestUid) return@onFailure
+                wheelDirty = true
+                if (!silent) {
+                    store._state.update { it.copy(wave = it.wave.copy(loading = false, error = err.message)) }
+                }
             }
         }
-        if (store._state.value.wave.settingGroups.isEmpty()) {
+        if (currentState.wave.settingGroups.isEmpty()) {
             loadWaveSettings()
         }
     }
@@ -251,6 +455,11 @@ internal class WaveController(
                         isWave = true,
                     )
                     maybeFetchMoreWaveTracks()
+                    val wheelSeeds = resolveEffectiveWheelSeeds(store._state.value, stationOverride = stationKey)
+                    onPlaybackContextChanged(
+                        seeds = wheelSeeds,
+                        contextKey = "wave:${wheelSeeds.joinToString(",")}",
+                    )
                 } else {
                     store._state.update { it.copy(wave = it.wave.copy(loading = false, error = store.strings.waveStartFailed)) }
                     store.showToast(store.strings.waveStartFailed)
@@ -519,6 +728,11 @@ internal class WaveController(
             store.scheduleNextTrackAnalysisIfNeeded()
             store.syncHostQueueToRoom()
             store.persistSettingsDebounced()
+            val wheelSeeds = resolveEffectiveWheelSeeds(store._state.value, stationOverride = targetStation)
+            onPlaybackContextChanged(
+                seeds = wheelSeeds,
+                contextKey = "wave:${wheelSeeds.joinToString(",")}",
+            )
             if (shouldAdvance) store.selectQueueIndex(store._state.value.player.index + 1)
         }
     }
@@ -626,6 +840,7 @@ internal class WaveController(
                     }
                     st.copy(wave = st.wave.copy(selectedSettings = next))
                 }
+                onWaveSettingsChanged()
                 return
             }
         }
@@ -634,10 +849,23 @@ internal class WaveController(
             if (seed in next) next.remove(seed) else if (seed.isNotEmpty()) next.add(seed)
             st.copy(wave = st.wave.copy(selectedSettings = next))
         }
+        onWaveSettingsChanged()
     }
 
     fun clearWaveSettings() {
         store._state.update { it.copy(wave = it.wave.copy(selectedSettings = emptySet())) }
+        onWaveSettingsChanged()
+    }
+
+    private fun onWaveSettingsChanged() {
+        val st = store._state.value
+        val activeStation = store.activeWaveStation.ifBlank { st.wave.activeStation }
+        val wheelSeeds = resolveEffectiveWheelSeeds(st, stationOverride = activeStation.ifBlank { WAVE })
+        val contextKey = "wave:${wheelSeeds.joinToString(",")}"
+        markWheelDirty(contextKey)
+        if (st.player.isWaveQueue && activeStation == WAVE) {
+            onPlaybackContextChanged(seeds = wheelSeeds, contextKey = contextKey)
+        }
     }
 
     // ---------- Player ----------
