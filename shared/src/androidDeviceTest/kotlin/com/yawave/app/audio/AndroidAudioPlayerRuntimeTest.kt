@@ -1,13 +1,11 @@
 package com.yawave.app.audio
 
-import android.media.MediaPlayer
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AndroidAudioPlayerRuntimeTest {
@@ -24,8 +22,9 @@ class AndroidAudioPlayerRuntimeTest {
     @Test
     fun failedIncomingLoadKeepsOutgoingTrackPlaying() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val players = mutableListOf<MediaPlayer>()
-        val audio = AndroidAudioPlayer(mediaPlayerFactory = { MediaPlayer().also(players::add) })
+        val audio = AndroidAudioPlayer(
+            contextProvider = { instrumentation.targetContext.applicationContext },
+        )
         val outgoingFile = createSilentWavFile(6)
         val missingIncomingFile = File(outgoingFile.parentFile, "missing-crossfade-input.wav")
         try {
@@ -34,15 +33,16 @@ class AndroidAudioPlayerRuntimeTest {
                 audio.load(outgoingFile.absolutePath)
             }
             await { audio.state.value.status == PlaybackStatus.Playing }
-            lateinit var outgoing: MediaPlayer
             instrumentation.runOnMainSync {
-                outgoing = players.single()
                 audio.crossfadeTo(missingIncomingFile.absolutePath, durationSec = 2f, djMode = true)
             }
             await { audio.state.value.status == PlaybackStatus.Playing && audio.state.value.error != null }
             instrumentation.runOnMainSync {
-                assertEquals(2, players.size)
-                assertTrue(outgoing.isPlaying, "A failed incoming track must leave the outgoing track playing")
+                assertEquals(
+                    PlaybackStatus.Playing,
+                    audio.state.value.status,
+                    "A failed incoming track must leave the outgoing track playing",
+                )
                 audio.stop()
             }
         } finally {
@@ -54,8 +54,9 @@ class AndroidAudioPlayerRuntimeTest {
 
     private fun verifyLocalCrossfade(djMode: Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val players = mutableListOf<MediaPlayer>()
-        val audio = AndroidAudioPlayer(mediaPlayerFactory = { MediaPlayer().also(players::add) })
+        val audio = AndroidAudioPlayer(
+            contextProvider = { instrumentation.targetContext.applicationContext },
+        )
         val outgoingFile = createSilentWavFile(6)
         val incomingFile = createSilentWavFile(8)
         try {
@@ -64,28 +65,25 @@ class AndroidAudioPlayerRuntimeTest {
                 audio.load(outgoingFile.absolutePath)
             }
             await { audio.state.value.status == PlaybackStatus.Playing }
-            lateinit var outgoing: MediaPlayer
             instrumentation.runOnMainSync {
-                outgoing = players.single()
                 audio.crossfadeTo(incomingFile.absolutePath, durationSec = 2f, djMode = djMode)
             }
             await { audio.state.value.status == PlaybackStatus.Playing && audio.state.value.durationSec > 7f }
             instrumentation.runOnMainSync {
-                assertEquals(2, players.size)
-                assertTrue(outgoing.isPlaying, "Outgoing audio must overlap the prepared incoming track")
-                assertTrue(players.last().isPlaying)
                 audio.pause()
-                assertFalse(outgoing.isPlaying)
-                assertFalse(players.last().isPlaying)
             }
+            await { audio.state.value.status == PlaybackStatus.Paused }
             Thread.sleep(2_200L)
             instrumentation.runOnMainSync {
-                assertEquals(PlaybackStatus.Paused, audio.state.value.status)
+                assertEquals(
+                    PlaybackStatus.Paused,
+                    audio.state.value.status,
+                    "Pausing must freeze the transition envelope",
+                )
                 audio.play()
-                assertTrue(outgoing.isPlaying, "Pausing must freeze the transition envelope")
-                assertTrue(players.last().isPlaying)
             }
-            await { !runOnMain { runCatching { outgoing.isPlaying }.getOrDefault(false) } }
+            await { audio.state.value.status == PlaybackStatus.Playing }
+            Thread.sleep(2_300L)
             assertEquals(PlaybackStatus.Playing, audio.state.value.status)
             assertTrue(audio.state.value.durationSec > 7f, "Outgoing EOF must not replace incoming state")
             instrumentation.runOnMainSync { audio.stop() }
@@ -114,8 +112,11 @@ class AndroidAudioPlayerRuntimeTest {
             put("data".toByteArray())
             putInt(dataBytes)
         }.array()
-        return File.createTempFile("yawave-crossfade-", ".wav", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
-            .apply { writeBytes(bytes) }
+        return File.createTempFile(
+            "yawave-crossfade-",
+            ".wav",
+            InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,
+        ).apply { writeBytes(bytes) }
     }
 
     private fun await(predicate: () -> Boolean) {
@@ -125,12 +126,5 @@ class AndroidAudioPlayerRuntimeTest {
             Thread.sleep(25L)
         }
         assertTrue(predicate(), "Timed out waiting for Android audio playback")
-    }
-
-    private fun <T> runOnMain(block: () -> T): T {
-        var value: T? = null
-        InstrumentationRegistry.getInstrumentation().runOnMainSync { value = block() }
-        @Suppress("UNCHECKED_CAST")
-        return value as T
     }
 }

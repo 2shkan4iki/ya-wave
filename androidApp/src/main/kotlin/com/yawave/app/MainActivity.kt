@@ -15,7 +15,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
-import com.yawave.app.audio.AndroidAudioVisualizerPermission
 import com.yawave.app.audio.BassMeterBus
 import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.network.OfflineDownloadBridge
@@ -35,9 +34,6 @@ import com.yawave.app.widget.WidgetCommandBus
 class MainActivity : AppCompatActivity() {
 
     private var hasStoppedOnce: Boolean = false
-
-    private val requestAudioVisualizerPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
     private val requestLocalNetworkPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -113,13 +109,6 @@ class MainActivity : AppCompatActivity() {
                 SyncForegroundService.stop(appCtx)
             },
         )
-        AndroidAudioVisualizerPermission.registerRequester {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-            ) {
-                requestAudioVisualizerPermission.launch(Manifest.permission.RECORD_AUDIO)
-            }
-        }
         val localNetRequester: () -> Unit = {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
                 checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
@@ -225,7 +214,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         notificationPermissionRequester = null
-        AndroidAudioVisualizerPermission.registerRequester(null)
         val cancelPending = !isChangingConfigurations
         localNetworkRequesterHandle?.let {
             AndroidSyncPermissions.unregisterLocalNetworkRequester(it, cancelPending = cancelPending)

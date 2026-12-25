@@ -101,6 +101,7 @@ kotlin {
     }
     sourceSets {
         androidMain.dependencies {
+            implementation(project(":native-audio"))
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.appcompat)
             implementation(libs.androidx.work.runtime)

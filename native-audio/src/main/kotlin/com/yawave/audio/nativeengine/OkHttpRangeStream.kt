@@ -1,0 +1,196 @@
+package com.yawave.audio.nativeengine
+
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import okhttp3.Call
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+/**
+ * Pooled OkHttp HTTP-Range client invoked from `native-audio-core`'s `PagedHttpStream`
+ * over JNI (`jni_bridge.cpp`). Supports immediate per-request cancellation by token ID.
+ */
+object OkHttpRangeStream {
+    const val HTTP_OK = 0
+    const val HTTP_CANCELLED = 1
+    const val HTTP_TRANSIENT_IO = 2
+    const val HTTP_FATAL_HTTP = 3
+
+    class RangeResult(
+        @JvmField val httpStatus: Int,
+        @JvmField val totalLength: Long,
+        @JvmField val bytesRead: Long,
+        @JvmField val acceptRanges: Boolean,
+        @JvmField val errorCode: Int,
+        @JvmField val data: ByteArray?,
+    )
+
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    private val activeCalls = ConcurrentHashMap<Long, Call>()
+
+    @JvmStatic
+    fun cancelRequest(cancelTokenId: Long) {
+        activeCalls.remove(cancelTokenId)?.cancel()
+    }
+
+    @JvmStatic
+    fun readRange(
+        cancelTokenId: Long,
+        url: String,
+        userAgent: String,
+        offset: Long,
+        length: Long,
+    ): RangeResult {
+        if (offset < 0L || length <= 0L || url.isBlank()) {
+            return RangeResult(
+                httpStatus = 0,
+                totalLength = -1L,
+                bytesRead = 0L,
+                acceptRanges = false,
+                errorCode = HTTP_FATAL_HTTP,
+                data = null,
+            )
+        }
+
+        val endByte = offset + length - 1L
+        val requestBuilder = try {
+            Request.Builder()
+                .url(url)
+                .header("Range", "bytes=$offset-$endByte")
+        } catch (_: IllegalArgumentException) {
+            return RangeResult(
+                httpStatus = 0,
+                totalLength = -1L,
+                bytesRead = 0L,
+                acceptRanges = false,
+                errorCode = HTTP_FATAL_HTTP,
+                data = null,
+            )
+        }
+
+        if (userAgent.isNotEmpty()) {
+            requestBuilder.header("User-Agent", userAgent)
+        }
+
+        val call = client.newCall(requestBuilder.build())
+        activeCalls[cancelTokenId] = call
+        try {
+            call.execute().use { response ->
+                val status = response.code
+                val acceptRangesHeader = response.header("Accept-Ranges")
+                val acceptRanges = status == 206 ||
+                    acceptRangesHeader?.contains("bytes", ignoreCase = true) == true
+                val contentRangeTotal = parseContentRangeTotal(response.header("Content-Range"))
+                val contentLength = response.header("Content-Length")?.trim()?.toLongOrNull() ?: -1L
+                val totalLength = when (status) {
+                    206, 416 -> contentRangeTotal
+                    200 -> if (contentLength >= 0L) contentLength else -1L
+                    else -> -1L
+                }
+
+                when (status) {
+                    200, 206 -> {
+                        val body = response.body ?: return RangeResult(
+                            httpStatus = status,
+                            totalLength = totalLength,
+                            bytesRead = 0L,
+                            acceptRanges = acceptRanges,
+                            errorCode = HTTP_OK,
+                            data = null,
+                        )
+                        val targetSize = length.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                        val buffer = ByteArray(targetSize)
+                        var totalRead = 0
+                        body.byteStream().use { input ->
+                            while (totalRead < targetSize) {
+                                val read = input.read(buffer, totalRead, targetSize - totalRead)
+                                if (read < 0) break
+                                if (read > 0) totalRead += read
+                            }
+                        }
+                        return RangeResult(
+                            httpStatus = status,
+                            totalLength = totalLength,
+                            bytesRead = totalRead.toLong(),
+                            acceptRanges = acceptRanges,
+                            errorCode = HTTP_OK,
+                            data = buffer,
+                        )
+                    }
+
+                    403, 404, 410, 416 -> {
+                        return RangeResult(
+                            httpStatus = status,
+                            totalLength = totalLength,
+                            bytesRead = 0L,
+                            acceptRanges = acceptRanges,
+                            errorCode = HTTP_FATAL_HTTP,
+                            data = null,
+                        )
+                    }
+
+                    408, 429 -> {
+                        return RangeResult(
+                            httpStatus = status,
+                            totalLength = totalLength,
+                            bytesRead = 0L,
+                            acceptRanges = acceptRanges,
+                            errorCode = HTTP_TRANSIENT_IO,
+                            data = null,
+                        )
+                    }
+
+                    in 400..499 -> {
+                        return RangeResult(
+                            httpStatus = status,
+                            totalLength = totalLength,
+                            bytesRead = 0L,
+                            acceptRanges = acceptRanges,
+                            errorCode = HTTP_FATAL_HTTP,
+                            data = null,
+                        )
+                    }
+
+                    else -> {
+                        return RangeResult(
+                            httpStatus = status,
+                            totalLength = totalLength,
+                            bytesRead = 0L,
+                            acceptRanges = acceptRanges,
+                            errorCode = HTTP_TRANSIENT_IO,
+                            data = null,
+                        )
+                    }
+                }
+            }
+        } catch (_: IOException) {
+            val code = if (call.isCanceled()) HTTP_CANCELLED else HTTP_TRANSIENT_IO
+            return RangeResult(
+                httpStatus = 0,
+                totalLength = -1L,
+                bytesRead = 0L,
+                acceptRanges = false,
+                errorCode = code,
+                data = null,
+            )
+        } finally {
+            activeCalls.remove(cancelTokenId, call)
+        }
+    }
+
+    private fun parseContentRangeTotal(header: String?): Long {
+        if (header.isNullOrBlank()) return -1L
+        val slashIndex = header.lastIndexOf('/')
+        if (slashIndex < 0 || slashIndex + 1 >= header.length) return -1L
+        val totalPart = header.substring(slashIndex + 1).trim()
+        if (totalPart == "*" || totalPart.isEmpty()) return -1L
+        return totalPart.toLongOrNull() ?: -1L
+    }
+}
