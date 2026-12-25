@@ -4,7 +4,6 @@ import androidx.compose.ui.graphics.Color
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.wave.VibePalette
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -65,23 +64,35 @@ class BeatAuraCanvasTest {
     }
 
     @Test
-    fun waveContourRadiusIsPeriodicAndBounded() {
-        val baseRadius = 100f
-        val r0 = waveContourRadius(baseRadius, 0f, timeSec = 2.5f, beat = 0.5f, phaseOffset = 0.4f, direction = 1f)
-        val r2Pi = waveContourRadius(
-            baseRadius,
-            (2.0 * PI).toFloat(),
-            timeSec = 2.5f,
-            beat = 0.5f,
-            phaseOffset = 0.4f,
-            direction = 1f,
-        )
-        assertTrue(abs(r0 - r2Pi) < 1e-3f, "Contour must close smoothly at 2*PI: $r0 vs $r2Pi")
+    fun auraSideExpandsWithBeatAndClampsOutOfRangeValues() {
+        val quietLandscape = computeAuraSide(width = 1280f, height = 800f, beat = 0f)
+        val punchLandscape = computeAuraSide(width = 1280f, height = 800f, beat = 1f)
+        assertTrue(abs(punchLandscape - quietLandscape * 1.22f) < 1e-3f)
 
-        for (i in 0 until 72) {
-            val angle = (2.0 * PI * i / 72.0).toFloat()
-            val r = waveContourRadius(baseRadius, angle, timeSec = 4.2f, beat = 1f, phaseOffset = 1.8f, direction = -1f)
-            assertTrue(r in 75f..125f, "Contour radius must stay organically bounded, got $r")
-        }
+        val quietPortrait = computeAuraSide(width = 390f, height = 844f, beat = 0f)
+        val punchPortrait = computeAuraSide(width = 390f, height = 844f, beat = 1f)
+        assertTrue(punchPortrait > quietPortrait * 1.20f)
+
+        assertEquals(quietLandscape, computeAuraSide(1280f, 800f, beat = -0.5f))
+        assertEquals(punchLandscape, computeAuraSide(1280f, 800f, beat = 2.0f))
+    }
+
+    @Test
+    fun auraPhaseAccumulatorFreezesWhenPausedAndAcceleratesOnBeat() {
+        val quietAcc = AuraPhaseAccumulator()
+        val beatAcc = AuraPhaseAccumulator()
+
+        assertEquals(1.0f, quietAcc.advance(timeSec = 1.0f, beat = 0f))
+        assertEquals(1.0f, beatAcc.advance(timeSec = 1.0f, beat = 0f))
+
+        // Frozen timeSec (paused): zero phase drift
+        assertEquals(1.0f, quietAcc.advance(timeSec = 1.0f, beat = 0.9f))
+
+        // Advancing timeSec: strong beat accelerates plasma phase by 1.85x
+        val pQuiet = quietAcc.advance(timeSec = 1.1f, beat = 0f)
+        val pBeat = beatAcc.advance(timeSec = 1.1f, beat = 1f)
+        assertTrue(abs((pQuiet - 1.0f) - 0.1f) < 1e-4f, "Expected 1.0x advance, got ${pQuiet - 1.0f}")
+        assertTrue(abs((pBeat - 1.0f) - 0.185f) < 1e-4f, "Expected 1.85x advance, got ${pBeat - 1.0f}")
+        assertTrue(pBeat > pQuiet)
     }
 }
