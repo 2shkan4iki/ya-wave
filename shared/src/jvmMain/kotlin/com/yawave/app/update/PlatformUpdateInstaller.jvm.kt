@@ -5,7 +5,10 @@ import io.ktor.client.HttpClient
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import kotlin.system.exitProcess
 import kotlinx.coroutines.CancellationException
@@ -37,15 +40,23 @@ actual object PlatformUpdateInstaller {
         info: UpdateInfo,
         onProgress: (Float?) -> Unit,
     ): UpdateInstallResult = withContext(Dispatchers.IO) {
-        val asset = info.asset ?: run {
+        val asset = info.asset
+        val safeName = asset?.let { sanitizeUpdateAssetName(it.name) }
+        if (asset == null || safeName == null || !isValidSha256Hex(asset.sha256) || !isTrustedUpdateAssetUrl(asset.url)) {
             openBrowserUrl(info.releaseUrl)
             return@withContext UpdateInstallResult.OpenedReleasePage
         }
 
-        val targetDir = resolveDownloadDir(asset.name)
+        val targetDir = resolveDownloadDir(safeName)
         targetDir.mkdirs()
-        val tempFile = File(targetDir, "${asset.name}.part")
-        val finalFile = File(targetDir, asset.name)
+        val normalizedDir = targetDir.toPath().toAbsolutePath().normalize()
+        val tempFile = File(targetDir, "$safeName.part")
+        val finalFile = File(targetDir, safeName)
+        val normalizedTemp = tempFile.toPath().toAbsolutePath().normalize()
+        val normalizedFinal = finalFile.toPath().toAbsolutePath().normalize()
+        if (!normalizedTemp.startsWith(normalizedDir) || !normalizedFinal.startsWith(normalizedDir)) {
+            return@withContext UpdateInstallResult.Failed("Invalid update asset path")
+        }
 
         try {
             FileOutputStream(tempFile).use { out ->
@@ -56,12 +67,10 @@ actual object PlatformUpdateInstaller {
                     onProgress = onProgress,
                 )
             }
-            if (asset.sha256.isNotBlank()) {
-                val actualHash = sha256Hex(tempFile)
-                if (!actualHash.equals(asset.sha256, ignoreCase = true)) {
-                    tempFile.delete()
-                    return@withContext UpdateInstallResult.Failed("SHA-256 mismatch")
-                }
+            val actualHash = sha256Hex(tempFile)
+            if (!actualHash.equals(asset.sha256, ignoreCase = true)) {
+                tempFile.delete()
+                return@withContext UpdateInstallResult.Failed("SHA-256 mismatch")
             }
             Files.move(tempFile.toPath(), finalFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
         } catch (e: CancellationException) {
@@ -93,7 +102,7 @@ actual object PlatformUpdateInstaller {
             exitProcess(0)
         }
         isLinux && finalFile.name.endsWith(".AppImage", ignoreCase = true) -> {
-            finalFile.setExecutable(true, false)
+            finalFile.setExecutable(true, true)
             val currentAppImage = System.getenv("APPIMAGE")?.takeIf { it.isNotBlank() }?.let(::File)
             if (currentAppImage != null && currentAppImage.exists()) {
                 Files.move(
@@ -127,12 +136,39 @@ actual object PlatformUpdateInstaller {
         if (isLinux && assetName.endsWith(".AppImage", ignoreCase = true) && currentAppImage?.parentFile?.canWrite() == true) {
             return currentAppImage.parentFile
         }
-        val home = System.getProperty("user.home")
+        val home = System.getProperty("user.home")?.takeIf { it.isNotBlank() }
         val downloads = home?.let { File(it, "Downloads") }
         if (downloads != null && downloads.exists() && downloads.canWrite()) {
             return downloads
         }
-        return File(System.getProperty("java.io.tmpdir"), "yawave-updates")
+        val xdgCache = System.getenv("XDG_CACHE_HOME")?.takeIf { it.isNotBlank() }
+        val cacheDir: Path? = when {
+            xdgCache != null -> Paths.get(xdgCache, "yawave", "updates")
+            home != null -> Paths.get(home, ".cache", "yawave", "updates")
+            else -> null
+        }
+        if (cacheDir != null) {
+            val created = runCatching {
+                val isPosix = cacheDir.fileSystem.supportedFileAttributeViews().contains("posix")
+                if (isPosix) {
+                    val perms = PosixFilePermissions.fromString("rwx------")
+                    Files.createDirectories(cacheDir, PosixFilePermissions.asFileAttribute(perms))
+                    runCatching { Files.setPosixFilePermissions(cacheDir, perms) }
+                } else {
+                    Files.createDirectories(cacheDir)
+                }
+                cacheDir.toFile()
+            }.getOrNull()
+            if (created != null && created.isDirectory && created.canWrite()) {
+                return created
+            }
+        }
+        return runCatching {
+            val perms = PosixFilePermissions.fromString("rwx------")
+            Files.createTempDirectory("yawave-updates-", PosixFilePermissions.asFileAttribute(perms)).toFile()
+        }.getOrElse {
+            Files.createTempDirectory("yawave-updates-").toFile()
+        }
     }
 
     private fun sha256Hex(file: File): String {

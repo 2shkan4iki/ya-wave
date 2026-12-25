@@ -10,6 +10,8 @@ import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
+import io.ktor.http.URLProtocol
+import io.ktor.http.Url
 import io.ktor.http.contentLength
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readAvailable
@@ -27,6 +29,37 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 internal const val UPDATE_IO_BUFFER_SIZE: Int = 64 * 1024
+
+private val UPDATE_ASSET_NAME_REGEX = Regex("^[A-Za-z0-9._-]+$")
+private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
+private val TRUSTED_UPDATE_HOSTS = setOf(
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "api.github.com",
+    "raw.githubusercontent.com",
+)
+
+internal fun sanitizeUpdateAssetName(rawName: String): String? {
+    if (rawName.isEmpty() || rawName.length > 200) return null
+    if (rawName == "." || rawName == ".." || rawName.startsWith('.')) return null
+    if (rawName.contains('/') || rawName.contains('\\')) return null
+    if (!UPDATE_ASSET_NAME_REGEX.matches(rawName)) return null
+    return rawName
+}
+
+internal fun isTrustedUpdateAssetUrl(rawUrl: String): Boolean {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return false
+    val url = runCatching { Url(trimmed) }.getOrNull() ?: return false
+    return url.protocol == URLProtocol.HTTPS &&
+        url.host.isNotEmpty() &&
+        url.user == null &&
+        url.password == null &&
+        url.host.lowercase() in TRUSTED_UPDATE_HOSTS
+}
+
+internal fun isValidSha256Hex(raw: String): Boolean = SHA256_HEX_REGEX.matches(raw)
 
 internal fun updateUserAgent(): String = "YaWave/${AppBuildInfo.VERSION_NAME}"
 
@@ -187,6 +220,7 @@ internal suspend fun downloadUpdateAssetStream(
     writeChunk: (buffer: ByteArray, count: Int) -> Unit,
     onProgress: (Float?) -> Unit,
 ) {
+    require(isTrustedUpdateAssetUrl(asset.url)) { "Untrusted update asset URL" }
     client.prepareGet(asset.url) {
         header(HttpHeaders.UserAgent, updateUserAgent())
     }.execute { response ->
