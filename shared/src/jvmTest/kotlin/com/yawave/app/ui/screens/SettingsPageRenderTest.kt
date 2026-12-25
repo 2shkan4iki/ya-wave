@@ -1226,6 +1226,137 @@ class SettingsPageRenderTest {
         api.close()
     }
 
+    @Test
+    fun settingsHierarchyMovesPlaybackAndSystemItemsOutOfRoot() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+        val ruStrings = com.yawave.app.ui.i18n.stringsForLang("ru")
+
+        // 1. Root SettingsPage contains System and does not duplicate moved items
+        val rootScene = ImageComposeScene(width = 1024, height = 1400, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    SettingsPage(
+                        state = AppUiState(route = AppRoute.Settings, lang = "ru"),
+                        store = store,
+                        narrow = false,
+                        onLogout = {},
+                    )
+                }
+            }
+        }
+        try {
+            rootScene.render()
+            val rootTexts = collectSemanticsTexts(rootScene)
+            assertTrue(ruStrings.settingsGeneralPlayback in rootTexts)
+            assertTrue(ruStrings.settingsAppearance in rootTexts)
+            assertTrue(ruStrings.settingsSidebarSections in rootTexts)
+            assertTrue(ruStrings.settingsSystem in rootTexts)
+            assertTrue(ruStrings.settingsAddToEnd in rootTexts)
+            assertTrue(ruStrings.settingsOfflineRoom in rootTexts)
+            assertFalse(ruStrings.settingsDjMix in rootTexts, "DJ Mix should live inside General & playback")
+            assertFalse(ruStrings.settingsSlopless in rootTexts, "Slopless should live inside General & playback")
+            assertFalse(ruStrings.settingsCensorship in rootTexts, "Censorship should live inside General & playback")
+            assertFalse(ruStrings.settingsInterfaceLanguage in rootTexts, "Language should live inside System")
+            assertFalse(ruStrings.settingsNetwork in rootTexts, "Network should live inside System")
+            assertFalse(ruStrings.settingsAutostart in rootTexts, "Autostart should live inside System")
+            assertFalse(ruStrings.settingsRunInBackground in rootTexts, "Run in background should live inside System")
+        } finally {
+            rootScene.close()
+        }
+
+        // 2. GeneralPlayback contains DJ Mix, Pro DJ Studio, Slopless, and Censorship
+        val generalScene = ImageComposeScene(width = 1024, height = 1200, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    SettingsDetailPage(
+                        section = SettingsSection.GeneralPlayback,
+                        state = AppUiState(route = AppRoute.SettingsDetail(SettingsSection.GeneralPlayback), lang = "ru"),
+                        store = store,
+                        narrow = false,
+                    )
+                }
+            }
+        }
+        try {
+            generalScene.render()
+            val generalTexts = collectSemanticsTexts(generalScene)
+            assertTrue(ruStrings.settingsDjMix in generalTexts)
+            assertTrue(ruStrings.settingsDjOpenStudio in generalTexts)
+            assertTrue(ruStrings.settingsSlopless in generalTexts)
+            assertTrue(ruStrings.settingsCensorship in generalTexts)
+        } finally {
+            generalScene.close()
+        }
+
+        // 3. System contains Autostart, Run in background, Network, and expandable Language list
+        val systemScene = ImageComposeScene(width = 1024, height = 1200, density = Density(1f)) {
+            val uiState by store.state.collectAsState()
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    SettingsDetailPage(
+                        section = SettingsSection.System,
+                        state = uiState.copy(route = AppRoute.SettingsDetail(SettingsSection.System)),
+                        store = store,
+                        narrow = false,
+                    )
+                }
+            }
+        }
+        try {
+            systemScene.render()
+            val initialTexts = collectSemanticsTexts(systemScene)
+            assertTrue(ruStrings.settingsAutostart in initialTexts)
+            assertTrue(ruStrings.settingsRunInBackground in initialTexts)
+            assertTrue(ruStrings.settingsNetwork in initialTexts)
+            assertTrue(ruStrings.settingsInterfaceLanguage in initialTexts)
+            assertTrue("Русский" in initialTexts)
+            assertFalse("English" in initialTexts, "Language list should start collapsed")
+
+            // Click language row to expand vertical language list
+            val langNode = findSemanticsNodeByText(systemScene, ruStrings.settingsInterfaceLanguage)
+            assertTrue(langNode != null, "Expected language row semantics node")
+            val langCenter = langNode.boundsInRoot.center
+            systemScene.sendPointerEvent(PointerEventType.Press, langCenter)
+            systemScene.sendPointerEvent(PointerEventType.Release, langCenter)
+            systemScene.render(nanoTime = 300_000_000L)
+
+            val expandedTexts = collectSemanticsTexts(systemScene)
+            assertTrue("Русский" in expandedTexts)
+            assertTrue("English" in expandedTexts, "Language list should show English after expanding")
+        } finally {
+            systemScene.close()
+        }
+
+        store.release()
+        scope.cancel()
+        api.close()
+    }
+
+    private fun findSemanticsNodeByText(scene: ImageComposeScene, target: String): SemanticsNode? {
+        fun descendants(node: SemanticsNode): Sequence<SemanticsNode> = sequence {
+            yield(node)
+            node.children.forEach { yieldAll(descendants(it)) }
+        }
+        return scene.semanticsOwners
+            .asSequence()
+            .flatMap { descendants(it.unmergedRootSemanticsNode) }
+            .firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } == target
+            }
+    }
+
     private fun collectSemanticsTexts(scene: ImageComposeScene): List<String> {
         fun descendants(node: SemanticsNode): Sequence<SemanticsNode> = sequence {
             yield(node)

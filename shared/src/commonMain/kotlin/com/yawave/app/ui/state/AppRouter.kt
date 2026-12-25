@@ -9,6 +9,7 @@ enum class SettingsSection {
     Slopless,
     Censorship,
     SidebarSections,
+    System,
     Network,
     OfflineRoom,
 }

@@ -258,6 +258,7 @@ interface AppStrings {
     val settingsAppearance: String
     val settingsSlopless: String
     val settingsCensorship: String
+    val settingsSystem: String
     val settingsDjMix: String
     val settingsDjMixDesc: String
     val settingsDjStatusOff: String

@@ -92,6 +92,7 @@ private fun defaultMobileRouteTitle(
         SettingsSection.Slopless -> strings.settingsSlopless
         SettingsSection.Censorship -> strings.settingsCensorship
         SettingsSection.SidebarSections -> strings.settingsNavigationBar
+        SettingsSection.System -> strings.settingsSystem
         SettingsSection.Network -> strings.settingsNetwork
         SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
     }

@@ -279,6 +279,7 @@ object EnStrings : AppStrings {
     override val settingsAppearance: String = "Appearance"
     override val settingsSlopless: String = "Slopless"
     override val settingsCensorship: String = "Censorship"
+    override val settingsSystem: String = "System"
     override val settingsDjMix: String = "DJ track mixing"
     override val settingsDjMixDesc: String = "Smooth beat-matched transitions with tempo adjustment and bass swap"
     override val settingsDjStatusOff: String = "Off"

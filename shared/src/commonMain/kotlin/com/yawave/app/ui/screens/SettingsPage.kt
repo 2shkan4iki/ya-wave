@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -145,24 +146,8 @@ fun SettingsPage(
         )
 
         SettingItemRow(
-            title = strings.settingsDjMix,
-            description = formatDjSettingsStatus(state, strings),
-            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.DjMix)) },
-        )
-
-        SettingItemRow(
             title = strings.settingsAppearance,
             onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Appearance)) },
-        )
-
-        SettingItemRow(
-            title = strings.settingsSlopless,
-            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Slopless)) },
-        )
-
-        SettingItemRow(
-            title = strings.settingsCensorship,
-            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Censorship)) },
         )
 
         SettingItemRow(
@@ -170,11 +155,9 @@ fun SettingsPage(
             onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.SidebarSections)) },
         )
 
-        SettingChipRow(
-            title = strings.settingsInterfaceLanguage,
-            options = listOf("Русский", "English"),
-            selectedIndex = if (state.lang == "en") 1 else 0,
-            onSelect = { idx -> store.requestLangChange(if (idx == 1) "en" else "ru") },
+        SettingItemRow(
+            title = strings.settingsSystem,
+            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.System)) },
         )
 
         SettingItemRow(
@@ -190,11 +173,6 @@ fun SettingsPage(
                 onClick = { store.openModal(ActiveModal.Shortcuts) },
             )
         }
-
-        SettingItemRow(
-            title = strings.settingsNetwork,
-            onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Network)) },
-        )
 
         val isMobilePlatform = remember { getPlatform().isMobile }
         val effectiveOfflineTransport = effectiveOfflineRoomTransport(
@@ -215,23 +193,6 @@ fun SettingsPage(
             description = offlineRoomSummary,
             onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.OfflineRoom)) },
         )
-
-        if (remember { shouldShowDesktopSettings() }) {
-            SettingItemRow(
-                title = strings.settingsAutostart,
-                description = strings.settingsAutostartDesc,
-                toggle = true,
-                checked = state.autostart,
-                onClick = { store.setAutostart(!state.autostart) },
-            )
-            SettingItemRow(
-                title = strings.settingsRunInBackground,
-                description = strings.settingsRunInBackgroundDesc,
-                toggle = true,
-                checked = state.runInBackground,
-                onClick = { store.setRunInBackground(!state.runInBackground) },
-            )
-        }
 
         SettingItemRow(
             title = strings.logout,
@@ -263,6 +224,7 @@ fun SettingsDetailPage(
         SettingsSection.Slopless -> strings.settingsSlopless
         SettingsSection.Censorship -> strings.settingsCensorship
         SettingsSection.SidebarSections -> if (narrow) strings.settingsNavigationBar else strings.settingsSidebarSections
+        SettingsSection.System -> strings.settingsSystem
         SettingsSection.Network -> strings.settingsNetwork
         SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
     }
@@ -284,6 +246,7 @@ fun SettingsDetailPage(
             SettingsSection.Slopless -> SloplessSettingsContent(state, store)
             SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
             SettingsSection.SidebarSections -> SidebarSectionsSettingsContent(state, store)
+            SettingsSection.System -> SystemSettingsContent(state, store)
             SettingsSection.Network -> NetworkSettingsContent(state, store)
             SettingsSection.OfflineRoom -> OfflineRoomSettingsContent(state, store)
         }
@@ -348,6 +311,79 @@ internal fun GeneralPlaybackSettingsContent(
         checked = state.normalizeVolume,
         onClick = { store.setNormalizeVolume(!state.normalizeVolume) },
     )
+
+    SettingItemRow(
+        title = strings.settingsSlopless,
+        onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Slopless)) },
+    )
+
+    SettingItemRow(
+        title = strings.settingsCensorship,
+        onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Censorship)) },
+    )
+}
+
+@Composable
+internal fun SystemSettingsContent(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+    var languageExpanded by remember { mutableStateOf(false) }
+    val languageOptions = remember {
+        listOf(
+            RadioOption(value = "ru", title = "Русский", description = ""),
+            RadioOption(value = "en", title = "English", description = ""),
+        )
+    }
+    val selectedLang = if (state.lang == "en") "en" else "ru"
+    val currentLangLabel = languageOptions.firstOrNull { it.value == selectedLang }?.title ?: "Русский"
+
+    if (remember { shouldShowDesktopSettings() }) {
+        SettingItemRow(
+            title = strings.settingsAutostart,
+            description = strings.settingsAutostartDesc,
+            toggle = true,
+            checked = state.autostart,
+            onClick = { store.setAutostart(!state.autostart) },
+        )
+        SettingItemRow(
+            title = strings.settingsRunInBackground,
+            description = strings.settingsRunInBackgroundDesc,
+            toggle = true,
+            checked = state.runInBackground,
+            onClick = { store.setRunInBackground(!state.runInBackground) },
+        )
+    }
+
+    SettingItemRow(
+        title = strings.settingsNetwork,
+        onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Network)) },
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SettingItemRow(
+            title = strings.settingsInterfaceLanguage,
+            description = currentLangLabel,
+            expanded = languageExpanded,
+            onClick = { languageExpanded = !languageExpanded },
+        )
+        AnimatedVisibility(
+            visible = languageExpanded,
+            enter = expandVertically(tween(220)) + fadeIn(tween(220)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
+        ) {
+            SettingRadioGroup(
+                title = "",
+                options = languageOptions,
+                selected = selectedLang,
+                onSelect = { code ->
+                    store.requestLangChange(code)
+                    languageExpanded = false
+                },
+            )
+        }
+    }
 }
 
 @Composable
@@ -1383,6 +1419,7 @@ internal fun SettingItemRow(
     checked: Boolean = false,
     enabled: Boolean = true,
     leadingIcon: YaIconId? = null,
+    expanded: Boolean? = null,
     onClick: () -> Unit,
 ) {
     val colors = YaWaveTheme.colors
@@ -1451,6 +1488,17 @@ internal fun SettingItemRow(
             YaSwitch(
                 checked = checked,
                 onCheckedChange = { if (enabled) onClick() },
+            )
+        } else if (expanded != null) {
+            val chevronRotation by animateFloatAsState(
+                targetValue = if (expanded) 180f else 0f,
+                animationSpec = tween(200),
+            )
+            YaIcon(
+                icon = YaIconId.ArrowDown,
+                size = 24.dp,
+                tint = if (enabled && hovered) colors.controlsColorPrimaryTextEnabledVariant else colors.controlsColorPrimaryTextEnabled,
+                modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
             )
         } else {
             YaIcon(
@@ -1859,13 +1907,15 @@ private fun <T> SettingRadioGroup(
     val colors = YaWaveTheme.colors
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(
-            text = title,
-            color = colors.controlsColorPrimaryTextEnabled,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+        if (title.isNotEmpty()) {
+            Text(
+                text = title,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
 
         options.forEach { option ->
             val isSelected = option.value == selected

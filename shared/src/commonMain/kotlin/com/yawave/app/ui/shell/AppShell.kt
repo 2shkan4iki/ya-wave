@@ -307,7 +307,7 @@ fun AppShell(
     val waveBaseBg = when {
         state.isNewYearThemeActive -> if (isDark) WinterPalette.DarkBaseBg else WinterPalette.LightBaseBg
         isDark -> Color.Black
-        else -> colors.backgroundColorPrimaryEnabledBasic
+        else -> Color(0xFFF5F5F5)
     }
     val artistCoverLoader: suspend (String) -> String? = remember(store) {
         { artistId ->
@@ -325,10 +325,12 @@ fun AppShell(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (state.isNewYearThemeActive) {
-                        Modifier.background(WinterPalette.backdropBrush(isDark, isWave))
+                    if (isWave) {
+                        Modifier.background(waveBaseBg)
+                    } else if (state.isNewYearThemeActive) {
+                        Modifier.background(WinterPalette.backdropBrush(isDark, isWave = false))
                     } else {
-                        Modifier.background(if (isWave) waveBaseBg else colors.backgroundColorPrimaryEnabledBasic)
+                        Modifier.background(colors.backgroundColorPrimaryEnabledBasic)
                     },
                 )
                 .focusRequester(rootFocusRequester)
@@ -472,9 +474,13 @@ fun AppShell(
             val safePadding = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
             val showBottomBar = !state.route.isSettingsDestination()
             val showMiniPlayer = showBottomBar && state.route !is AppRoute.Wave
+            val prevShowBottomBar = prevRoute != null && !prevRoute.isSettingsDestination()
+            val prevShowMiniPlayer = prevShowBottomBar && prevRoute !is AppRoute.Wave
             val topOverlayPadding = MOBILE_TOP_BAR_HEIGHT + safePadding.calculateTopPadding() + windowTop
             val bottomOverlayPadding = (if (showBottomBar) 60.dp else 0.dp) +
                 (if (showMiniPlayer) 68.dp else 0.dp) + safePadding.calculateBottomPadding()
+            val prevBottomOverlayPadding = (if (prevShowBottomBar) 60.dp else 0.dp) +
+                (if (prevShowMiniPlayer) 68.dp else 0.dp) + safePadding.calculateBottomPadding()
             val canHandleMobileBack = state.activeModal != null ||
                 state.trailerSheet.open ||
                 state.player.fullscreenOpen ||
@@ -528,7 +534,10 @@ fun AppShell(
                             {
                                 val prevIsWave = prevRoute is AppRoute.Wave
                                 val prevRouteState = remember(prevRoute, state) { state.stateForRoute(prevRoute) }
-                                CompositionLocalProvider(LocalMobileTopBarController provides prevTopBarController) {
+                                CompositionLocalProvider(
+                                    LocalMobileTopBarController provides prevTopBarController,
+                                    LocalMobileBottomOverlayPadding provides prevBottomOverlayPadding,
+                                ) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -569,6 +578,41 @@ fun AppShell(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        underlayOverlay = if (!showBottomBar && prevShowBottomBar && prevRoute != null && prevTopBarController != null) {
+                            {
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth(),
+                                ) {
+                                    if (prevShowMiniPlayer) {
+                                        MiniPlayer(
+                                            player = state.player,
+                                            isLiked = state.player.currentTrack?.id in state.likedTrackIds,
+                                            onTogglePlay = {},
+                                            onToggleLike = {},
+                                            onOpenFullscreen = {},
+                                            onPrev = {},
+                                            onNext = {},
+                                            onSeek = {},
+                                            transitionStartFraction = transitionStartFraction,
+                                            activeMixVisual = state.activeMixVisual,
+                                            mixTransitionAnimation = state.mixTransitionAnimation,
+                                        )
+                                    }
+                                    MobileNavbar(
+                                        currentRoute = prevRoute,
+                                        hideNavTrends = state.hideNavTrends,
+                                        hideNavConcerts = state.hideNavConcerts,
+                                        hideNavNonMusic = state.hideNavNonMusic,
+                                        lightIconsOnTransparent = prevTopBarController.lightIconsOnTransparent,
+                                        onSelectRoute = {},
+                                    )
                                 }
                             }
                         } else {
@@ -686,9 +730,10 @@ fun AppShell(
                             { store.openImageViewer(url, state.accountName.ifEmpty { state.accountLogin }, round = true) }
                         },
                         onLogout = onLogout,
+                        subtleOnWave = isWave,
                         modifier = Modifier
                             .padding(start = 8.dp)
-                            .then(if (isWave && !state.isNewYearThemeActive) Modifier.background(waveBaseBg) else Modifier),
+                            .then(if (isWave) Modifier.background(waveBaseBg) else Modifier),
                     )
                 }
                 renderNavbar()
@@ -711,7 +756,7 @@ fun AppShell(
                             .fillMaxWidth()
                             .then(
                                 if (isWave) {
-                                    if (state.isNewYearThemeActive) Modifier else Modifier.background(waveBaseBg)
+                                    Modifier.background(waveBaseBg)
                                 } else {
                                     Modifier.padding(top = 8.dp, start = 12.dp, end = 12.dp)
                                 },
@@ -722,7 +767,7 @@ fun AppShell(
                                 .fillMaxSize()
                                 .then(
                                     if (isWave) {
-                                        if (state.isNewYearThemeActive) Modifier else Modifier.background(waveBaseBg)
+                                        Modifier.background(waveBaseBg)
                                     } else {
                                         Modifier
                                             .clip(frameShape)

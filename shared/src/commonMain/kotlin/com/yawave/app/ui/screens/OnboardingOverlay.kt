@@ -104,6 +104,7 @@ fun OnboardingOverlay(
         SettingsSection.Censorship -> strings.settingsCensorship
         SettingsSection.Network -> strings.settingsNetwork
         SettingsSection.SidebarSections -> strings.settingsSidebarSections
+        SettingsSection.System -> strings.settingsSystem
         SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
     }
 
@@ -338,6 +339,7 @@ fun OnboardingOverlay(
                         SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
                         SettingsSection.Network -> NetworkSettingsContent(state, store)
                         SettingsSection.SidebarSections -> GeneralPlaybackSettingsContent(state, store)
+                        SettingsSection.System -> SystemSettingsContent(state, store)
                         SettingsSection.OfflineRoom -> OfflineRoomSettingsContent(state, store)
                     }
                 }

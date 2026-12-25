@@ -279,6 +279,7 @@ object RuStrings : AppStrings {
     override val settingsAppearance: String = "Оформление"
     override val settingsSlopless: String = "Slopless"
     override val settingsCensorship: String = "Цензура"
+    override val settingsSystem: String = "Система"
     override val settingsDjMix: String = "DJ-сведение треков"
     override val settingsDjMixDesc: String = "Плавное сведение с подстройкой темпа, совмещением битов и обменом басами"
     override val settingsDjStatusOff: String = "Выключено"

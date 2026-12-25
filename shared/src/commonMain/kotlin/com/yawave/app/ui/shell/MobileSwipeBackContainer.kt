@@ -79,6 +79,7 @@ fun MobileSwipeBackContainer(
     modifier: Modifier = Modifier,
     routeKey: Any = Unit,
     previousContent: (@Composable BoxScope.() -> Unit)? = null,
+    underlayOverlay: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val density = LocalDensity.current
@@ -239,6 +240,9 @@ fun MobileSwipeBackContainer(
                             .fillMaxSize()
                             .background(Color.Black.copy(alpha = 0.28f * (1f - progress))),
                     )
+                }
+                if (underlayOverlay != null) {
+                    underlayOverlay()
                 }
             }
         }
