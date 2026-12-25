@@ -16,9 +16,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidatePlacement
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
@@ -42,26 +49,95 @@ actual fun Modifier.progressiveBottomBlur(
 private fun Modifier.progressiveBottomBlurApi33(
     startYFraction: Float,
     maxRadiusPx: Float,
-): Modifier = composed {
-    val shader = remember {
-        runCatching { RuntimeShader(PROGRESSIVE_BOTTOM_BLUR_SHADER) }.getOrNull()
+): Modifier = this then ProgressiveBottomBlurApi33Element(
+    startYFraction = startYFraction,
+    maxRadiusPx = maxRadiusPx,
+)
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private data class ProgressiveBottomBlurApi33Element(
+    val startYFraction: Float,
+    val maxRadiusPx: Float,
+) : ModifierNodeElement<ProgressiveBottomBlurApi33Node>() {
+    override fun create(): ProgressiveBottomBlurApi33Node =
+        ProgressiveBottomBlurApi33Node(startYFraction, maxRadiusPx)
+
+    override fun update(node: ProgressiveBottomBlurApi33Node) {
+        node.updateParams(startYFraction, maxRadiusPx)
     }
-    if (shader == null) {
-        this
-    } else {
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "progressiveBottomBlurApi33"
+        properties["startYFraction"] = startYFraction
+        properties["maxRadiusPx"] = maxRadiusPx
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private class ProgressiveBottomBlurApi33Node(
+    private var startYFraction: Float,
+    private var maxRadiusPx: Float,
+) : Modifier.Node(), LayoutModifierNode {
+    private val shader: RuntimeShader? =
+        runCatching { RuntimeShader(PROGRESSIVE_BOTTOM_BLUR_SHADER) }.getOrNull()
+    private var cachedWidth: Float = -1f
+    private var cachedHeight: Float = -1f
+    private var cachedStart: Float = -1f
+    private var cachedRadius: Float = -1f
+    private var cachedEffect: androidx.compose.ui.graphics.RenderEffect? = null
+
+    fun updateParams(startYFraction: Float, maxRadiusPx: Float) {
+        if (this.startYFraction != startYFraction || this.maxRadiusPx != maxRadiusPx) {
+            this.startYFraction = startYFraction
+            this.maxRadiusPx = maxRadiusPx
+            invalidatePlacement()
+        }
+    }
+
+    private fun resolveEffect(width: Float, height: Float): androidx.compose.ui.graphics.RenderEffect? {
+        val runtimeShader = shader ?: return null
         val clampedStart = startYFraction.coerceIn(0f, 0.999f)
         val safeRadius = maxRadiusPx.coerceAtLeast(0f)
-        this.graphicsLayer {
-            clip = true
-            if (size.width > 0f && size.height > 0f && safeRadius > 0f) {
-                shader.setFloatUniform("resolution", size.width, size.height)
-                shader.setFloatUniform("startYFraction", clampedStart)
-                shader.setFloatUniform("maxRadius", safeRadius)
-                renderEffect = RenderEffect
-                    .createRuntimeShaderEffect(shader, "content")
-                    .asComposeRenderEffect()
-            } else {
-                renderEffect = null
+        if (width <= 0f || height <= 0f || safeRadius <= 0f) {
+            cachedWidth = width
+            cachedHeight = height
+            cachedStart = clampedStart
+            cachedRadius = safeRadius
+            cachedEffect = null
+            return null
+        }
+        if (
+            cachedEffect != null &&
+            cachedWidth == width &&
+            cachedHeight == height &&
+            cachedStart == clampedStart &&
+            cachedRadius == safeRadius
+        ) {
+            return cachedEffect
+        }
+        runtimeShader.setFloatUniform("resolution", width, height)
+        runtimeShader.setFloatUniform("startYFraction", clampedStart)
+        runtimeShader.setFloatUniform("maxRadius", safeRadius)
+        val effect = RenderEffect
+            .createRuntimeShaderEffect(runtimeShader, "content")
+            .asComposeRenderEffect()
+        cachedWidth = width
+        cachedHeight = height
+        cachedStart = clampedStart
+        cachedRadius = safeRadius
+        cachedEffect = effect
+        return effect
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                clip = true
+                renderEffect = resolveEffect(size.width, size.height)
             }
         }
     }

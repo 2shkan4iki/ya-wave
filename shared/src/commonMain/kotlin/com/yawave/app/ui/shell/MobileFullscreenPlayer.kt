@@ -87,6 +87,9 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.ArtistFull
@@ -272,9 +275,10 @@ internal fun shouldDismissFullscreenPlayerDrag(
 internal fun MobileFullscreenPlayerView(
     player: PlayerUiState,
     bgColor: Color,
-    coverScale: Float,
-    displayProgress: Float,
-    displayPositionSec: Float,
+    coverScaleProvider: () -> Float,
+    displayProgressProvider: () -> Float,
+    displayPositionSecProvider: () -> Float,
+    positionSecProvider: () -> Float,
     likedTrackIds: Set<String>,
     dislikedTrackIds: Set<String>,
     likedArtistIds: Set<String>,
@@ -323,11 +327,25 @@ internal fun MobileFullscreenPlayerView(
     var trackMenuOpen by remember(track?.id) { mutableStateOf(false) }
     var sleepTimerSheetOpen by remember { mutableStateOf(false) }
     val lyricsMode = resolveMobileLyricsDisplayMode(player.sidePanel, lyricsFullscreen)
-    val trackRemainingSec = computeTrackRemainingSec(
-        durationSec = player.durationSec,
-        positionSec = player.positionSec,
-        trackDurationMs = track?.durationMs,
-    )
+    val currentPositionProvider by rememberUpdatedState(positionSecProvider)
+    val trackRemainingSec by remember(
+        player.durationSec,
+        track?.durationMs,
+        player.sleepTimerEndOfTrack,
+        sleepTimerSheetOpen,
+    ) {
+        derivedStateOf {
+            if (player.sleepTimerEndOfTrack || sleepTimerSheetOpen) {
+                computeTrackRemainingSec(
+                    durationSec = player.durationSec,
+                    positionSec = currentPositionProvider(),
+                    trackDurationMs = track?.durationMs,
+                )
+            } else {
+                0
+            }
+        }
+    }
     val trackMenuCallbacks = LocalTrackMenuCallbacks.current
     val isTrackDownloading = track != null && track.id in (trackMenuCallbacks?.downloadingTrackIds ?: emptySet())
     val isTrackDownloaded = track != null && track.id in (trackMenuCallbacks?.downloadedTrackIds ?: emptySet())
@@ -548,6 +566,7 @@ internal fun MobileFullscreenPlayerView(
                                 lyricsLoading = player.lyricsLoading,
                                 trackId = track?.id,
                                 positionSec = player.positionSec,
+                                positionSecProvider = positionSecProvider,
                                 durationSec = player.durationSec,
                                 isPlaying = player.isPlaying,
                                 bgColor = bgColor,
@@ -632,7 +651,11 @@ internal fun MobileFullscreenPlayerView(
                                                 .widthIn(max = 360.dp)
                                                 .fillMaxWidth()
                                                 .aspectRatio(1f)
-                                                .scale(if (showInlineLyrics) 1f else coverScale)
+                                                .graphicsLayer {
+                                                    val s = if (showInlineLyrics) 1f else coverScaleProvider()
+                                                    scaleX = s
+                                                    scaleY = s
+                                                }
                                                 .clip(RoundedCornerShape(18.dp))
                                                 .background(
                                                     if (showInlineLyrics && hasHeroBackdrop) {
@@ -660,6 +683,7 @@ internal fun MobileFullscreenPlayerView(
                                                         lyricsLoading = player.lyricsLoading,
                                                         trackId = track?.id,
                                                         positionSec = player.positionSec,
+                                                        positionSecProvider = positionSecProvider,
                                                         durationSec = player.durationSec,
                                                         isPlaying = player.isPlaying,
                                                         bgColor = bgColor,
@@ -696,9 +720,20 @@ internal fun MobileFullscreenPlayerView(
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     val coverUrl = resolveCoverUrl(track?.cover, 800)
-                                                    if (coverUrl != null) {
+                                                    val platformContext = LocalPlatformContext.current
+                                                    val coverDecodePx = (360f * density.density).roundToInt().coerceIn(200, 800)
+                                                    val coverRequest = remember(platformContext, coverUrl, coverDecodePx) {
+                                                        coverUrl?.let { targetUrl ->
+                                                            ImageRequest.Builder(platformContext)
+                                                                .data(targetUrl)
+                                                                .size(coverDecodePx, coverDecodePx)
+                                                                .precision(Precision.INEXACT)
+                                                                .build()
+                                                        }
+                                                    }
+                                                    if (coverRequest != null) {
                                                         AsyncImage(
-                                                            model = coverUrl,
+                                                            model = coverRequest,
                                                             contentDescription = track?.title,
                                                             contentScale = ContentScale.Crop,
                                                             modifier = Modifier.fillMaxSize(),
@@ -837,8 +872,8 @@ internal fun MobileFullscreenPlayerView(
 
                             // 3. Seek bar with timestamps
                             FullscreenSeekBar(
-                                progress = displayProgress,
-                                positionSec = displayPositionSec,
+                                progressProvider = displayProgressProvider,
+                                positionSecProvider = displayPositionSecProvider,
                                 durationSec = player.durationSec,
                                 accentColor = Color.White,
                                 onDragProgress = onDragProgress,
@@ -1399,9 +1434,20 @@ private fun OverlappingArtistAvatars(
                 contentAlignment = Alignment.Center,
             ) {
                 val resolved = resolveCoverUrl(coverUrl, 120)
-                if (resolved != null) {
+                val platformContext = LocalPlatformContext.current
+                val avatarDecodePx = (40f * LocalDensity.current.density).roundToInt().coerceIn(48, 200)
+                val avatarRequest = remember(platformContext, resolved, avatarDecodePx) {
+                    resolved?.let { targetUrl ->
+                        ImageRequest.Builder(platformContext)
+                            .data(targetUrl)
+                            .size(avatarDecodePx, avatarDecodePx)
+                            .precision(Precision.INEXACT)
+                            .build()
+                    }
+                }
+                if (avatarRequest != null) {
                     AsyncImage(
-                        model = resolved,
+                        model = avatarRequest,
                         contentDescription = artist.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -1522,6 +1568,17 @@ private fun MobilePlayerArtistCard(
     val typo = YaWaveTheme.typography
     val shape = RoundedCornerShape(22.dp)
     val coverUrl = resolveCoverUrl(full?.cover ?: artist.cover, 600)
+    val platformContext = LocalPlatformContext.current
+    val cardDecodePx = (330f * LocalDensity.current.density).roundToInt().coerceIn(200, 600)
+    val cardRequest = remember(platformContext, coverUrl, cardDecodePx) {
+        coverUrl?.let { targetUrl ->
+            ImageRequest.Builder(platformContext)
+                .data(targetUrl)
+                .size(cardDecodePx, cardDecodePx)
+                .precision(Precision.INEXACT)
+                .build()
+        }
+    }
 
     Box(
         modifier = modifier
@@ -1531,9 +1588,9 @@ private fun MobilePlayerArtistCard(
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onOpenArtist),
     ) {
-        if (coverUrl != null) {
+        if (cardRequest != null) {
             AsyncImage(
-                model = coverUrl,
+                model = cardRequest,
                 contentDescription = artist.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

@@ -605,6 +605,8 @@ fun AppShell(
                                             transitionStartFraction = transitionStartFraction,
                                             activeMixVisual = state.activeMixVisual,
                                             mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
+                                            positionSecFlow = store.playbackPositionSec,
+                                            isAnimationActive = false,
                                         )
                                     }
                                     MobileNavbar(
@@ -681,6 +683,8 @@ fun AppShell(
                                 transitionStartFraction = transitionStartFraction,
                                 activeMixVisual = state.activeMixVisual,
                                 mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
+                                positionSecFlow = store.playbackPositionSec,
+                                isAnimationActive = !state.player.fullscreenOpen,
                             )
                         }
                         MobileNavbar(
@@ -880,6 +884,8 @@ fun AppShell(
                             transitionStartFraction = transitionStartFraction,
                             activeMixVisual = state.activeMixVisual,
                             mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
+                            positionSecFlow = store.playbackPositionSec,
+                            isAnimationActive = !state.player.fullscreenOpen,
                             modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                         )
                     }
@@ -972,6 +978,7 @@ fun AppShell(
                 onGetCachedArtistBrief = store::cachedArtistBrief,
                 onFetchArtistBrief = store::fetchArtistBrief,
                 transitionStartFraction = transitionStartFraction,
+                positionSecFlow = store.playbackPositionSec,
             )
         }
 

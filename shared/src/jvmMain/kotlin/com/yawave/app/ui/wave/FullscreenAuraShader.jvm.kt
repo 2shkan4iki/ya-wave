@@ -14,6 +14,7 @@ internal class SkiaFullscreenAuraGpuShader(
     effect: RuntimeEffect,
 ) : FullscreenAuraGpuShader {
     private val builder = RuntimeShaderBuilder(effect)
+    private val paint = Paint()
 
     internal fun buildSkiaShader(
         centerX: Float,
@@ -60,7 +61,7 @@ internal class SkiaFullscreenAuraGpuShader(
             colorMid = colorMid,
             colorBot = colorBot,
         )
-        val paint = Paint().apply { shader = skiaShader }
+        paint.shader = skiaShader
         try {
             scope.drawIntoCanvas { canvas ->
                 canvas.skiaCanvas.drawRect(
@@ -69,7 +70,7 @@ internal class SkiaFullscreenAuraGpuShader(
                 )
             }
         } finally {
-            paint.close()
+            paint.shader = null
             skiaShader.close()
         }
     }

@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.yawave.app.audio.BassMeterBus
@@ -207,16 +208,17 @@ fun MixTransitionOverlay(
             isWinter = isWinter,
         )
     }
-    val outColor by animateColorAsState(
+    val outColorState = animateColorAsState(
         targetValue = targetOutColor,
         animationSpec = tween(durationMillis = 320),
         label = "mixVisualOutColor",
     )
-    val inColor by animateColorAsState(
+    val inColorState = animateColorAsState(
         targetValue = targetInColor,
         animationSpec = tween(durationMillis = 320),
         label = "mixVisualInColor",
     )
+    val brushCache = remember { MixOverlayBrushCache() }
 
     val currentActiveMix by rememberUpdatedState(activeMix)
     val progressState = remember(activeMix.id) {
@@ -261,14 +263,14 @@ fun MixTransitionOverlay(
         val env = mixVisualEnvelope(p)
         if (env <= 0.001f) return@Canvas
 
+        val outColor = outColorState.value
+        val inColor = inColorState.value
+        brushCache.ensure(outColor, inColor)
+
         val mix = currentActiveMix
         val mixPeak = sin(p * PI.toFloat()).coerceIn(0f, 1f)
         val outWeight = (1f - p).coerceIn(0f, 1f)
         val inWeight = p.coerceIn(0f, 1f)
-        val blendColor = lerp(outColor, inColor, inWeight)
-        val midBloomColor = lerp(outColor, inColor, 0.5f)
-        val fusionColor = lerp(midBloomColor, Color.White, 0.35f)
-        val hotCoreColor = lerp(midBloomColor, Color.White, 0.72f)
         val beat = easeBeat(bassState.floatValue)
         val fusion = mixFusionIntensity(p, mix.isDjMix, mix.djStyle)
         val wavePos = mixWavefrontPosition(p)
@@ -285,12 +287,7 @@ fun MixTransitionOverlay(
                     wavePos = wavePos,
                     outWeight = outWeight,
                     inWeight = inWeight,
-                    outColor = outColor,
-                    inColor = inColor,
-                    blendColor = blendColor,
-                    midBloomColor = midBloomColor,
-                    fusionColor = fusionColor,
-                    hotCoreColor = hotCoreColor,
+                    brushes = brushCache,
                     beat = beat,
                     isDjMix = mix.isDjMix,
                     djStyle = mix.djStyle,
@@ -309,16 +306,186 @@ fun MixTransitionOverlay(
                     wavePos = wavePos,
                     outWeight = outWeight,
                     inWeight = inWeight,
-                    outColor = outColor,
-                    inColor = inColor,
-                    blendColor = blendColor,
-                    midBloomColor = midBloomColor,
+                    brushes = brushCache,
                     beat = beat,
                     isDjMix = mix.isDjMix,
                     djStyle = mix.djStyle,
                 )
             }
         }
+    }
+}
+
+private class MixOverlayBrushCache {
+    private var cachedOut: Color = Color.Unspecified
+    private var cachedIn: Color = Color.Unspecified
+
+    lateinit var inLeftWash: Brush
+        private set
+    lateinit var outRightWash: Brush
+        private set
+    lateinit var barSeamBand: Brush
+        private set
+    lateinit var barPulse: Brush
+        private set
+    lateinit var barInAura: Brush
+        private set
+    lateinit var barOutAura: Brush
+        private set
+    lateinit var barSeamGlow: Brush
+        private set
+    lateinit var barComet: Brush
+        private set
+    lateinit var fsInCloud: Brush
+        private set
+    lateinit var fsOutCloud: Brush
+        private set
+    lateinit var fsBlendCloud: Brush
+        private set
+    lateinit var fsSeamBand: Brush
+        private set
+
+    fun ensure(outColor: Color, inColor: Color) {
+        if (cachedOut == outColor && cachedIn == inColor) return
+        cachedOut = outColor
+        cachedIn = inColor
+        val midBloom = lerp(outColor, inColor, 0.5f)
+        val fusionColor = lerp(midBloom, Color.White, 0.35f)
+        val hotCoreColor = lerp(midBloom, Color.White, 0.72f)
+
+        inLeftWash = Brush.horizontalGradient(
+            0.00f to inColor.copy(alpha = 0.55f),
+            0.70f to inColor,
+            1.00f to Color.Transparent,
+            startX = 0f,
+            endX = 1f,
+        )
+        outRightWash = Brush.horizontalGradient(
+            0.00f to Color.Transparent,
+            0.30f to outColor,
+            1.00f to outColor.copy(alpha = 0.55f),
+            startX = 0f,
+            endX = 1f,
+        )
+        barSeamBand = Brush.horizontalGradient(
+            0.00f to Color.Transparent,
+            0.50f to fusionColor,
+            1.00f to Color.Transparent,
+            startX = 0f,
+            endX = 1f,
+        )
+        barPulse = Brush.horizontalGradient(
+            0.00f to Color.Transparent,
+            0.18f to inColor.copy(alpha = 0.65f),
+            0.50f to hotCoreColor,
+            0.82f to outColor.copy(alpha = 0.65f),
+            1.00f to Color.Transparent,
+            startX = 0f,
+            endX = 1f,
+        )
+        barInAura = Brush.radialGradient(
+            0.00f to inColor,
+            0.48f to midBloom.copy(alpha = 0.36f),
+            0.88f to Color.Transparent,
+            center = Offset.Zero,
+            radius = 1f,
+        )
+        barOutAura = Brush.radialGradient(
+            0.00f to outColor,
+            0.48f to midBloom.copy(alpha = 0.34f),
+            0.88f to Color.Transparent,
+            center = Offset.Zero,
+            radius = 1f,
+        )
+        barSeamGlow = Brush.radialGradient(
+            0.00f to fusionColor,
+            0.38f to midBloom.copy(alpha = 0.48f),
+            0.84f to Color.Transparent,
+            center = Offset.Zero,
+            radius = 1f,
+        )
+        barComet = Brush.radialGradient(
+            0.00f to hotCoreColor,
+            0.30f to fusionColor.copy(alpha = 0.58f),
+            0.70f to midBloom.copy(alpha = 0.18f),
+            1.00f to Color.Transparent,
+            center = Offset.Zero,
+            radius = 1f,
+        )
+        fsInCloud = Brush.radialGradient(
+            0.00f to inColor,
+            0.36f to midBloom.copy(alpha = 0.52f),
+            0.70f to inColor.copy(alpha = 0.14f),
+            1.00f to Color.Transparent,
+            center = Offset.Zero,
+            radius = 1f,
+        )
+        fsOutCloud = Brush.radialGradient(
+            0.00f to outColor,
+            0.36f to midBloom.copy(alpha = 0.52f),
+            0.70f to outColor.copy(alpha = 0.14f),
+            1.00f to Color.Transparent,
+            center = Offset.Zero,
+            radius = 1f,
+        )
+        fsBlendCloud = Brush.radialGradient(
+            0.00f to midBloom,
+            0.36f to midBloom.copy(alpha = 0.52f),
+            0.70f to midBloom.copy(alpha = 0.14f),
+            1.00f to Color.Transparent,
+            center = Offset.Zero,
+            radius = 1f,
+        )
+        fsSeamBand = Brush.horizontalGradient(
+            0.00f to Color.Transparent,
+            0.50f to midBloom,
+            1.00f to Color.Transparent,
+            startX = 0f,
+            endX = 1f,
+        )
+    }
+}
+
+private fun DrawScope.drawUnitRadial(
+    brush: Brush,
+    centerX: Float,
+    centerY: Float,
+    radius: Float,
+    alpha: Float,
+) {
+    if (radius <= 0.5f || alpha <= 0.001f) return
+    withTransform({
+        translate(centerX, centerY)
+        scale(radius, radius, pivot = Offset.Zero)
+    }) {
+        drawCircle(
+            brush = brush,
+            radius = 1f,
+            center = Offset.Zero,
+            alpha = alpha.coerceIn(0f, 1f),
+        )
+    }
+}
+
+private fun DrawScope.drawUnitHorizontalRect(
+    brush: Brush,
+    left: Float,
+    top: Float,
+    width: Float,
+    height: Float,
+    alpha: Float,
+) {
+    if (width <= 0.5f || height <= 0.5f || alpha <= 0.001f) return
+    withTransform({
+        translate(left, top)
+        scale(width, height, pivot = Offset.Zero)
+    }) {
+        drawRect(
+            brush = brush,
+            topLeft = Offset.Zero,
+            size = Size(1f, 1f),
+            alpha = alpha.coerceIn(0f, 1f),
+        )
     }
 }
 
@@ -332,12 +499,7 @@ private fun DrawScope.drawBarMixOverlay(
     wavePos: Float,
     outWeight: Float,
     inWeight: Float,
-    outColor: Color,
-    inColor: Color,
-    blendColor: Color,
-    midBloomColor: Color,
-    fusionColor: Color,
-    hotCoreColor: Color,
+    brushes: MixOverlayBrushCache,
     beat: Float,
     isDjMix: Boolean,
     djStyle: DjTransitionStyle?,
@@ -356,86 +518,63 @@ private fun DrawScope.drawBarMixOverlay(
 
     val seamFrac = (0.06f + 0.88f * wavePos).coerceIn(0.06f, 0.94f)
     val seamX = w * seamFrac
-    val leftStop = (seamFrac - 0.20f).coerceIn(0.01f, seamFrac)
-    val rightStop = (seamFrac + 0.20f).coerceIn(seamFrac, 0.99f)
 
-    // 1. Sweeping dual-color liquid wash
+    // 1. Sweeping dual-color liquid wash (cached unit horizontal gradients)
     val baseWash = env * (if (isDarkSurface) 0.22f else 0.13f)
-    drawRect(
-        brush = Brush.horizontalGradient(
-            0.00f to inColor.copy(alpha = (baseWash * (0.28f + 0.72f * inWeight)).coerceIn(0f, 1f)),
-            leftStop to inColor.copy(alpha = (baseWash * (0.58f + 0.42f * mixPeak)).coerceIn(0f, 1f)),
-            seamFrac to fusionColor.copy(alpha = (baseWash * (0.68f + 0.62f * fusion) * impactBoost).coerceIn(0f, 1f)),
-            rightStop to outColor.copy(alpha = (baseWash * (0.52f + 0.48f * outWeight)).coerceIn(0f, 1f)),
-            1.00f to outColor.copy(alpha = (baseWash * (0.22f + 0.78f * outWeight)).coerceIn(0f, 1f)),
-        ),
+    val leftWashWidth = (seamX + w * 0.20f).coerceAtMost(w)
+    drawUnitHorizontalRect(
+        brush = brushes.inLeftWash,
+        left = 0f,
+        top = 0f,
+        width = leftWashWidth,
+        height = h,
+        alpha = (baseWash * (0.45f + 0.55f * inWeight)).coerceIn(0f, 1f),
+    )
+    val rightWashLeft = (seamX - w * 0.20f).coerceAtLeast(0f)
+    drawUnitHorizontalRect(
+        brush = brushes.outRightWash,
+        left = rightWashLeft,
+        top = 0f,
+        width = (w - rightWashLeft).coerceAtLeast(0f),
+        height = h,
+        alpha = (baseWash * (0.42f + 0.58f * outWeight)).coerceIn(0f, 1f),
+    )
+    drawUnitHorizontalRect(
+        brush = brushes.barSeamBand,
+        left = seamX - w * 0.22f,
+        top = 0f,
+        width = w * 0.44f,
+        height = h,
+        alpha = (baseWash * (0.50f + 0.50f * fusion) * impactBoost).coerceIn(0f, 1f),
     )
 
     // 2. Soft trailing incoming & receding outgoing ambient blooms
-    val inAuraCenter = Offset(
-        x = (seamX - w * 0.14f).coerceIn(-w * 0.1f, w * 0.95f),
-        y = h * (0.54f + 0.12f * mixPeak),
-    )
+    val inAuraX = (seamX - w * 0.14f).coerceIn(-w * 0.1f, w * 0.95f)
+    val inAuraY = h * (0.54f + 0.12f * mixPeak)
     val inAuraRadius = (max(w * 0.28f, h * 1.65f) * (0.88f + 0.28f * p) * breath).coerceAtLeast(1f)
     val inAuraAlpha = (env * (0.28f * inWeight + 0.12f * mixPeak) * surfaceScale).coerceIn(0f, 1f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.00f to inColor.copy(alpha = inAuraAlpha),
-            0.48f to midBloomColor.copy(alpha = inAuraAlpha * 0.36f),
-            0.88f to Color.Transparent,
-            center = inAuraCenter,
-            radius = inAuraRadius,
-        ),
-        radius = inAuraRadius,
-        center = inAuraCenter,
-    )
+    drawUnitRadial(brushes.barInAura, inAuraX, inAuraY, inAuraRadius, inAuraAlpha)
 
-    val outAuraCenter = Offset(
-        x = (seamX + w * 0.15f).coerceIn(w * 0.05f, w * 1.1f),
-        y = h * (0.46f - 0.12f * mixPeak),
-    )
+    val outAuraX = (seamX + w * 0.15f).coerceIn(w * 0.05f, w * 1.1f)
+    val outAuraY = h * (0.46f - 0.12f * mixPeak)
     val outAuraRadius = (max(w * 0.26f, h * 1.55f) * (1.06f - 0.26f * p) * breath).coerceAtLeast(1f)
     val outAuraAlpha = (env * (0.26f * outWeight + 0.10f * mixPeak) * surfaceScale).coerceIn(0f, 1f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.00f to outColor.copy(alpha = outAuraAlpha),
-            0.48f to blendColor.copy(alpha = outAuraAlpha * 0.34f),
-            0.88f to Color.Transparent,
-            center = outAuraCenter,
-            radius = outAuraRadius,
-        ),
-        radius = outAuraRadius,
-        center = outAuraCenter,
-    )
+    drawUnitRadial(brushes.barOutAura, outAuraX, outAuraY, outAuraRadius, outAuraAlpha)
 
     // 3. Feathered incandescent convergence seam
-    val seamCenter = Offset(x = seamX, y = h * 0.50f)
     val seamRadius = (max(w * 0.14f, h * 1.35f) * (0.90f + 0.30f * fusion) * breath).coerceAtLeast(1f)
     val seamAlpha = (env * (0.18f + 0.26f * fusion) * surfaceScale * impactBoost).coerceIn(0f, 0.56f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.00f to fusionColor.copy(alpha = seamAlpha),
-            0.38f to midBloomColor.copy(alpha = seamAlpha * 0.48f),
-            0.84f to Color.Transparent,
-            center = seamCenter,
-            radius = seamRadius,
-        ),
-        radius = seamRadius,
-        center = seamCenter,
-    )
+    drawUnitRadial(brushes.barSeamGlow, seamX, h * 0.50f, seamRadius, seamAlpha)
 
     val seamBandW = max(w * 0.06f, 28.dp.toPx()) * (0.90f + 0.35f * fusion)
     val seamBandAlpha = (env * (0.12f + 0.18f * fusion) * surfaceScale).coerceIn(0f, 0.38f)
-    drawRect(
-        brush = Brush.horizontalGradient(
-            0.00f to Color.Transparent,
-            0.50f to fusionColor.copy(alpha = seamBandAlpha),
-            1.00f to Color.Transparent,
-            startX = seamX - seamBandW,
-            endX = seamX + seamBandW,
-        ),
-        topLeft = Offset(seamX - seamBandW, 0f),
-        size = Size(seamBandW * 2f, h),
+    drawUnitHorizontalRect(
+        brush = brushes.barSeamBand,
+        left = seamX - seamBandW,
+        top = 0f,
+        width = seamBandW * 2f,
+        height = h,
+        alpha = seamBandAlpha,
     )
 
     // 4. Subtle midpoint horizontal glow pulse (p in 0.40..0.78)
@@ -449,18 +588,13 @@ private fun DrawScope.drawBarMixOverlay(
         val pulseStart = (seamX - halfSpan).coerceAtLeast(0f)
         val pulseEnd = (seamX + halfSpan).coerceAtMost(w)
         if (pulseEnd - pulseStart > 2f && pulseAlpha > 0.005f) {
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    0.00f to Color.Transparent,
-                    0.18f to inColor.copy(alpha = pulseAlpha * 0.65f),
-                    0.50f to hotCoreColor.copy(alpha = pulseAlpha),
-                    0.82f to outColor.copy(alpha = pulseAlpha * 0.65f),
-                    1.00f to Color.Transparent,
-                    startX = pulseStart,
-                    endX = pulseEnd,
-                ),
-                topLeft = Offset(pulseStart, 0f),
-                size = Size(pulseEnd - pulseStart, h),
+            drawUnitHorizontalRect(
+                brush = brushes.barPulse,
+                left = pulseStart,
+                top = 0f,
+                width = pulseEnd - pulseStart,
+                height = h,
+                alpha = pulseAlpha,
             )
         }
     }
@@ -468,39 +602,39 @@ private fun DrawScope.drawBarMixOverlay(
     // 5. Sleek luminous top plasma rail + travelling comet glint
     val railH = 2.5.dp.toPx()
     val railAlpha = (env * (0.48f + 0.38f * fusion + 0.12f * beat) * surfaceScale).coerceIn(0f, 1f)
-    val railL = (seamFrac - 0.26f).coerceIn(0.01f, seamFrac)
-    val railR = (seamFrac + 0.26f).coerceIn(seamFrac, 0.99f)
-    drawRect(
-        brush = Brush.horizontalGradient(
-            0.00f to inColor.copy(alpha = railAlpha * 0.26f),
-            railL to inColor.copy(alpha = railAlpha * 0.82f),
-            seamFrac to hotCoreColor.copy(alpha = railAlpha),
-            railR to outColor.copy(alpha = railAlpha * 0.78f),
-            1.00f to outColor.copy(alpha = railAlpha * 0.22f),
-        ),
-        topLeft = Offset.Zero,
-        size = Size(w, railH),
+    drawUnitHorizontalRect(
+        brush = brushes.inLeftWash,
+        left = 0f,
+        top = 0f,
+        width = (seamX + w * 0.26f).coerceAtMost(w),
+        height = railH,
+        alpha = (railAlpha * 0.82f).coerceIn(0f, 1f),
+    )
+    val railRightStart = (seamX - w * 0.26f).coerceAtLeast(0f)
+    drawUnitHorizontalRect(
+        brush = brushes.outRightWash,
+        left = railRightStart,
+        top = 0f,
+        width = (w - railRightStart).coerceAtLeast(0f),
+        height = railH,
+        alpha = (railAlpha * 0.78f).coerceIn(0f, 1f),
+    )
+    drawUnitHorizontalRect(
+        brush = brushes.barPulse,
+        left = seamX - w * 0.26f,
+        top = 0f,
+        width = w * 0.52f,
+        height = railH,
+        alpha = railAlpha,
     )
 
-    val cometCenter = Offset(seamX, railH * 0.5f)
     val cometGlowR = (if (isMini) 14f else 22f).dp.toPx() * (0.90f + 0.32f * fusion + 0.18f * beat)
     val cometAlpha = (env * (0.55f + 0.40f * fusion) * surfaceScale).coerceIn(0f, 0.95f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.00f to hotCoreColor.copy(alpha = cometAlpha),
-            0.30f to fusionColor.copy(alpha = cometAlpha * 0.58f),
-            0.70f to blendColor.copy(alpha = cometAlpha * 0.18f),
-            1.00f to Color.Transparent,
-            center = cometCenter,
-            radius = cometGlowR.coerceAtLeast(1f),
-        ),
-        radius = cometGlowR.coerceAtLeast(1f),
-        center = cometCenter,
-    )
+    drawUnitRadial(brushes.barComet, seamX, railH * 0.5f, cometGlowR.coerceAtLeast(1f), cometAlpha)
     drawCircle(
         color = Color.White.copy(alpha = (cometAlpha * 0.90f).coerceIn(0f, 1f)),
         radius = (if (isMini) 1.8f else 2.4f).dp.toPx(),
-        center = cometCenter,
+        center = Offset(seamX, railH * 0.5f),
     )
 }
 
@@ -514,10 +648,7 @@ private fun DrawScope.drawFullscreenMixOverlay(
     wavePos: Float,
     outWeight: Float,
     inWeight: Float,
-    outColor: Color,
-    inColor: Color,
-    blendColor: Color,
-    midBloomColor: Color,
+    brushes: MixOverlayBrushCache,
     beat: Float,
     isDjMix: Boolean,
     djStyle: DjTransitionStyle?,
@@ -541,78 +672,65 @@ private fun DrawScope.drawFullscreenMixOverlay(
         else -> if (isDjMix) 1.0f else 0.94f
     }
 
-    // Layer 1: Ultra-wide, whisper-soft chromatic sweep (purely chromatic, no curtain seam)
+    // Layer 1: Ultra-wide, whisper-soft chromatic sweep (cached unit horizontal gradients)
     val seamFrac = (0.08f + 0.84f * wavePos).coerceIn(0.08f, 0.92f)
-    val leftStop = (seamFrac - 0.38f).coerceIn(0.01f, seamFrac)
-    val rightStop = (seamFrac + 0.38f).coerceIn(seamFrac, 0.99f)
+    val seamX = w * seamFrac
     val baseWash = fsEnv * 0.14f
-    val seamMidColor = lerp(midBloomColor, blendColor, 0.35f)
-    drawRect(
-        brush = Brush.horizontalGradient(
-            0.00f to inColor.copy(alpha = (baseWash * (0.30f + 0.70f * inWeight)).coerceIn(0f, 0.18f)),
-            leftStop to inColor.copy(alpha = (baseWash * (0.55f + 0.45f * mixPeak)).coerceIn(0f, 0.18f)),
-            seamFrac to seamMidColor.copy(alpha = (baseWash * (0.72f + 0.38f * fusion) * centerGain).coerceIn(0f, 0.18f)),
-            rightStop to outColor.copy(alpha = (baseWash * (0.55f + 0.45f * outWeight)).coerceIn(0f, 0.18f)),
-            1.00f to outColor.copy(alpha = (baseWash * (0.30f + 0.70f * outWeight)).coerceIn(0f, 0.18f)),
-        ),
+    drawUnitHorizontalRect(
+        brush = brushes.inLeftWash,
+        left = 0f,
+        top = 0f,
+        width = (seamX + w * 0.38f).coerceAtMost(w),
+        height = h,
+        alpha = (baseWash * (0.45f + 0.55f * inWeight)).coerceIn(0f, 0.18f),
+    )
+    val rightLeft = (seamX - w * 0.38f).coerceAtLeast(0f)
+    drawUnitHorizontalRect(
+        brush = brushes.outRightWash,
+        left = rightLeft,
+        top = 0f,
+        width = (w - rightLeft).coerceAtLeast(0f),
+        height = h,
+        alpha = (baseWash * (0.45f + 0.55f * outWeight)).coerceIn(0f, 0.18f),
+    )
+    drawUnitHorizontalRect(
+        brush = brushes.fsSeamBand,
+        left = seamX - w * 0.38f,
+        top = 0f,
+        width = w * 0.76f,
+        height = h,
+        alpha = (baseWash * (0.55f + 0.35f * fusion) * centerGain).coerceIn(0f, 0.18f),
     )
 
     // Layer 2: Two huge, deeply feathered, overlapping chromatic clouds
-    val inCenter = Offset(
-        x = w * (0.12f + 0.38f * wavePos),
-        y = h * (0.54f - 0.04f * mixPeak),
-    )
     val inRadius = (max(w, h) * 0.78f * (0.94f + 0.14f * p) * cloudSpread * breath).coerceAtLeast(1f)
     val inAlpha = (fsEnv * (0.20f * inWeight + 0.08f * mixPeak)).coerceIn(0f, 0.24f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.00f to inColor.copy(alpha = inAlpha),
-            0.36f to midBloomColor.copy(alpha = inAlpha * 0.52f),
-            0.70f to inColor.copy(alpha = inAlpha * 0.14f),
-            1.00f to Color.Transparent,
-            center = inCenter,
-            radius = inRadius,
-        ),
+    drawUnitRadial(
+        brush = brushes.fsInCloud,
+        centerX = w * (0.12f + 0.38f * wavePos),
+        centerY = h * (0.54f - 0.04f * mixPeak),
         radius = inRadius,
-        center = inCenter,
+        alpha = inAlpha,
     )
 
-    val outCenter = Offset(
-        x = w * (0.50f + 0.38f * wavePos),
-        y = h * (0.46f + 0.04f * mixPeak),
-    )
     val outRadius = (max(w, h) * 0.76f * (1.06f - 0.14f * p) * cloudSpread * breath).coerceAtLeast(1f)
     val outAlpha = (fsEnv * (0.19f * outWeight + 0.07f * mixPeak)).coerceIn(0f, 0.23f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.00f to outColor.copy(alpha = outAlpha),
-            0.36f to blendColor.copy(alpha = outAlpha * 0.52f),
-            0.70f to outColor.copy(alpha = outAlpha * 0.14f),
-            1.00f to Color.Transparent,
-            center = outCenter,
-            radius = outRadius,
-        ),
+    drawUnitRadial(
+        brush = brushes.fsOutCloud,
+        centerX = w * (0.50f + 0.38f * wavePos),
+        centerY = h * (0.46f + 0.04f * mixPeak),
         radius = outRadius,
-        center = outCenter,
+        alpha = outAlpha,
     )
 
     // Layer 3: Subtle central chromatic blend glow (zero white haze)
-    val blendCenter = Offset(
-        x = w * (0.36f + 0.28f * wavePos),
-        y = h * 0.48f,
-    )
     val blendRadius = (max(w, h) * 0.60f * (0.95f + 0.15f * fusion) * breath).coerceAtLeast(1f)
     val blendAlpha = (fsEnv * (0.06f + 0.12f * fusion) * centerGain).coerceIn(0f, 0.18f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.00f to midBloomColor.copy(alpha = blendAlpha),
-            0.36f to blendColor.copy(alpha = blendAlpha * 0.52f),
-            0.70f to midBloomColor.copy(alpha = blendAlpha * 0.14f),
-            1.00f to Color.Transparent,
-            center = blendCenter,
-            radius = blendRadius,
-        ),
+    drawUnitRadial(
+        brush = brushes.fsBlendCloud,
+        centerX = w * (0.36f + 0.28f * wavePos),
+        centerY = h * 0.48f,
         radius = blendRadius,
-        center = blendCenter,
+        alpha = blendAlpha,
     )
 }

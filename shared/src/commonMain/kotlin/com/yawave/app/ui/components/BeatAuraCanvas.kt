@@ -5,16 +5,16 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import com.yawave.app.audio.BassMeterBus
 import com.yawave.app.audio.BeatEnvelopeSmoother
@@ -33,15 +33,15 @@ import kotlin.math.sin
 /**
  * Polls [BassMeterBus.currentTargetEnergy] at display refresh rate while [active] and [isPlaying]
  * are true, smoothing it through [BeatEnvelopeSmoother] (1:1 port of `YMPlayerBeatPulseDriver.tick:`).
- * Never uses a synthetic fixed-period timer; decays cleanly to 0 when no fresh audio tap is active.
+ * Returns a [State] so callers can defer reads to draw/graphicsLayer scopes without recomposing.
  */
 @Composable
-fun rememberBeatLevel(
+fun rememberBeatLevelState(
     active: Boolean,
     isPlaying: Boolean,
     sharpnessPercent: Int,
-): Float {
-    var level by remember { mutableFloatStateOf(0f) }
+): State<Float> {
+    val levelState = remember { mutableFloatStateOf(0f) }
     val smoother = remember { BeatEnvelopeSmoother() }
 
     LaunchedEffect(sharpnessPercent) {
@@ -51,7 +51,7 @@ fun rememberBeatLevel(
     LaunchedEffect(active, isPlaying) {
         if (!active || !isPlaying) {
             smoother.reset()
-            level = 0f
+            levelState.floatValue = 0f
             return@LaunchedEffect
         }
         var lastNanos = 0L
@@ -64,33 +64,51 @@ fun rememberBeatLevel(
                 }
                 lastNanos = frameNanos
                 val rawTarget = BassMeterBus.currentTargetEnergy()
-                level = smoother.step(rawTarget, dtSec, BassMeterBus.sharpness)
+                levelState.floatValue = smoother.step(rawTarget, dtSec, BassMeterBus.sharpness)
             }
         }
     }
 
-    return level
+    return levelState
+}
+
+/**
+ * Polls [BassMeterBus.currentTargetEnergy] at display refresh rate while [active] and [isPlaying]
+ * are true, smoothing it through [BeatEnvelopeSmoother] (1:1 port of `YMPlayerBeatPulseDriver.tick:`).
+ */
+@Composable
+fun rememberBeatLevel(
+    active: Boolean,
+    isPlaying: Boolean,
+    sharpnessPercent: Int,
+): Float = rememberBeatLevelState(active, isPlaying, sharpnessPercent).value
+
+/**
+ * Continuous time in seconds driven by display frames for smooth aura motion.
+ * Returns a [State] so callers can defer reads to draw/graphicsLayer scopes without recomposing.
+ */
+@Composable
+fun rememberAuraClockState(active: Boolean): State<Float> {
+    val timeSecState = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        val baseTimeSec = timeSecState.floatValue
+        var startNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (startNanos == 0L) startNanos = frameNanos
+                timeSecState.floatValue = baseTimeSec + ((frameNanos - startNanos) / 1_000_000_000.0).toFloat()
+            }
+        }
+    }
+    return timeSecState
 }
 
 /**
  * Continuous time in seconds driven by display frames for smooth aura motion.
  */
 @Composable
-fun rememberAuraClock(active: Boolean): Float {
-    var timeSec by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(active) {
-        if (!active) return@LaunchedEffect
-        val baseTimeSec = timeSec
-        var startNanos = 0L
-        while (true) {
-            withFrameNanos { frameNanos ->
-                if (startNanos == 0L) startNanos = frameNanos
-                timeSec = baseTimeSec + ((frameNanos - startNanos) / 1_000_000_000.0).toFloat()
-            }
-        }
-    }
-    return timeSec
-}
+fun rememberAuraClock(active: Boolean): Float = rememberAuraClockState(active).value
 
 /**
  * Computes cover scale pulse using FckYMusic's Hermite smoothstep formula:
@@ -218,6 +236,78 @@ internal class AuraPhaseAccumulator {
     }
 }
 
+private class FallbackAuraBrushCache {
+    private var cachedTop: Color = Color.Unspecified
+    private var cachedMid: Color = Color.Unspecified
+    private var cachedBot: Color = Color.Unspecified
+
+    lateinit var lobe1: Brush
+        private set
+    lateinit var lobe2: Brush
+        private set
+    lateinit var lobe3: Brush
+        private set
+    lateinit var core: Brush
+        private set
+
+    fun ensure(top: Color, middle: Color, bottom: Color) {
+        if (cachedTop == top && cachedMid == middle && cachedBot == bottom) return
+        cachedTop = top
+        cachedMid = middle
+        cachedBot = bottom
+        val coreTint = lerp(top, middle, 0.5f)
+        lobe1 = Brush.radialGradient(
+            0.00f to lerp(top, middle, 0.25f).copy(alpha = 0.85f),
+            0.40f to middle.copy(alpha = 0.45f),
+            0.78f to Color.Transparent,
+            center = Offset.Zero,
+            radius = 1f,
+        )
+        lobe2 = Brush.radialGradient(
+            0.00f to lerp(bottom, top, 0.25f).copy(alpha = 0.85f),
+            0.44f to top.copy(alpha = 0.38f),
+            0.82f to Color.Transparent,
+            center = Offset.Zero,
+            radius = 1f,
+        )
+        lobe3 = Brush.radialGradient(
+            0.00f to lerp(middle, bottom, 0.25f).copy(alpha = 0.82f),
+            0.46f to bottom.copy(alpha = 0.36f),
+            0.84f to Color.Transparent,
+            center = Offset.Zero,
+            radius = 1f,
+        )
+        core = Brush.radialGradient(
+            0.00f to coreTint.copy(alpha = 0.85f),
+            0.46f to top.copy(alpha = 0.38f),
+            0.84f to Color.Transparent,
+            center = Offset.Zero,
+            radius = 1f,
+        )
+    }
+}
+
+private fun DrawScope.drawUnitRadialLobe(
+    brush: Brush,
+    centerX: Float,
+    centerY: Float,
+    radius: Float,
+    alpha: Float,
+) {
+    if (radius <= 0.5f || alpha <= 0.001f) return
+    withTransform({
+        translate(centerX, centerY)
+        scale(radius, radius, pivot = Offset.Zero)
+    }) {
+        drawCircle(
+            brush = brush,
+            radius = 1f,
+            center = Offset.Zero,
+            alpha = alpha.coerceIn(0f, 1f),
+        )
+    }
+}
+
 private fun DrawScope.drawVolumetricFallbackAura(
     cx: Float,
     cy: Float,
@@ -226,82 +316,58 @@ private fun DrawScope.drawVolumetricFallbackAura(
     phase: Float,
     beat: Float,
     alphaScale: Float,
-    palette: WaveAuraPalette,
+    brushes: FallbackAuraBrushCache,
+    top: Color,
+    middle: Color,
+    bottom: Color,
 ) {
+    brushes.ensure(top, middle, bottom)
     val base = min(width, height) * 0.98f
-
-    val topGlow = lerp(palette.top, palette.middle, 0.25f + 0.25f * sin(0.45f * phase))
-    val midGlow = lerp(palette.middle, palette.bottom, 0.25f + 0.25f * sin(0.36f * phase + 2.1f))
-    val bottomGlow = lerp(palette.bottom, palette.top, 0.25f + 0.25f * cos(0.38f * phase + 1.4f))
 
     // Cloud 1: Outer velvet nebula lobe (top <-> mid) with buoyant Lissajous float
     val dx1 = base * (0.16f + 0.06f * beat) * cos(0.32f * phase) + base * 0.06f * sin(0.57f * phase)
     val dy1 = base * (0.14f + 0.05f * beat) * sin(0.27f * phase) + base * 0.05f * cos(0.49f * phase)
-    val lobe1Center = Offset(cx + dx1, cy + dy1)
     val lobe1Radius = base * 0.64f * (1f + 0.045f * sin(0.48f * phase) + beat * 0.18f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.00f to topGlow.copy(alpha = ((0.42f + 0.18f * beat) * alphaScale).coerceIn(0f, 1f)),
-            0.40f to palette.middle.copy(alpha = ((0.22f + 0.10f * beat) * alphaScale).coerceIn(0f, 1f)),
-            0.78f to Color.Transparent,
-            center = lobe1Center,
-            radius = lobe1Radius,
-        ),
+    drawUnitRadialLobe(
+        brush = brushes.lobe1,
+        centerX = cx + dx1,
+        centerY = cy + dy1,
         radius = lobe1Radius,
-        center = lobe1Center,
+        alpha = (0.50f + 0.21f * beat) * alphaScale,
     )
 
     // Cloud 2: Counter-drifting atmospheric nebula lobe (bottom <-> top)
     val dx2 = -base * (0.17f + 0.06f * beat) * cos(0.29f * phase + 1.05f) - base * 0.05f * sin(0.51f * phase)
     val dy2 = -base * (0.15f + 0.05f * beat) * sin(0.34f * phase + 0.70f) + base * 0.05f * cos(0.43f * phase)
-    val lobe2Center = Offset(cx + dx2, cy + dy2)
     val lobe2Radius = base * 0.60f * (1f + 0.050f * cos(0.42f * phase) + beat * 0.18f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.00f to bottomGlow.copy(alpha = ((0.40f + 0.18f * beat) * alphaScale).coerceIn(0f, 1f)),
-            0.44f to palette.top.copy(alpha = ((0.18f + 0.08f * beat) * alphaScale).coerceIn(0f, 1f)),
-            0.82f to Color.Transparent,
-            center = lobe2Center,
-            radius = lobe2Radius,
-        ),
+    drawUnitRadialLobe(
+        brush = brushes.lobe2,
+        centerX = cx + dx2,
+        centerY = cy + dy2,
         radius = lobe2Radius,
-        center = lobe2Center,
+        alpha = (0.47f + 0.21f * beat) * alphaScale,
     )
 
     // Cloud 3: Inner luminous veil lobe (mid <-> bottom)
     val dx3 = base * (0.11f + 0.045f * beat) * sin(0.41f * phase + 0.5f)
     val dy3 = -base * (0.11f + 0.045f * beat) * cos(0.37f * phase + 1.8f)
-    val lobe3Center = Offset(cx + dx3, cy + dy3)
     val lobe3Radius = base * 0.50f * (1f + 0.04f * sin(0.55f * phase) + beat * 0.16f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.00f to midGlow.copy(alpha = ((0.36f + 0.20f * beat) * alphaScale).coerceIn(0f, 1f)),
-            0.46f to palette.bottom.copy(alpha = ((0.16f + 0.09f * beat) * alphaScale).coerceIn(0f, 1f)),
-            0.84f to Color.Transparent,
-            center = lobe3Center,
-            radius = lobe3Radius,
-        ),
+    drawUnitRadialLobe(
+        brush = brushes.lobe3,
+        centerX = cx + dx3,
+        centerY = cy + dy3,
         radius = lobe3Radius,
-        center = lobe3Center,
+        alpha = (0.44f + 0.24f * beat) * alphaScale,
     )
 
     // Saturated cover-tinted beat-pulsing radiant core (no white washout)
-    val coreTint = lerp(palette.top, palette.middle, 0.5f)
-    val coreDrift = Offset(
-        cx + base * 0.06f * sin(0.35f * phase),
-        cy + base * 0.05f * cos(0.31f * phase),
-    )
     val coreRadius = base * (0.42f + 0.035f * sin(0.65f * phase + 0.8f) + 0.14f * beat)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.00f to coreTint.copy(alpha = ((0.34f + 0.26f * beat) * alphaScale).coerceIn(0f, 1f)),
-            0.46f to palette.top.copy(alpha = ((0.16f + 0.10f * beat) * alphaScale).coerceIn(0f, 1f)),
-            0.84f to Color.Transparent,
-            center = coreDrift,
-            radius = coreRadius,
-        ),
+    drawUnitRadialLobe(
+        brush = brushes.core,
+        centerX = cx + base * 0.06f * sin(0.35f * phase),
+        centerY = cy + base * 0.05f * cos(0.31f * phase),
         radius = coreRadius,
-        center = coreDrift,
+        alpha = (0.40f + 0.30f * beat) * alphaScale,
     )
 }
 
@@ -309,12 +375,15 @@ private fun DrawScope.drawVolumetricFallbackAura(
  * Volumetric Wave-style beat-reactive aura rendered with a native GPU RuntimeShader
  * ([createFullscreenAuraGpuShader]) and a soft multi-cloud radial-gradient fallback on
  * older Android API levels (API 26–32).
+ *
+ * Reads [bassLevelProvider] and [timeSecProvider] strictly inside the draw scope to avoid
+ * per-frame recomposition.
  */
 @Composable
 fun BeatAuraCanvas(
     baseColor: RgbColor?,
-    bassLevel: Float,
-    timeSec: Float,
+    bassLevelProvider: () -> Float,
+    timeSecProvider: () -> Float,
     centerXFraction: Float = 0.5f,
     centerYFraction: Float = 0.46f,
     modifier: Modifier = Modifier,
@@ -330,23 +399,24 @@ fun BeatAuraCanvas(
             coverColors = coverColors,
         )
     }
-    val animTop by animateColorAsState(
+    val animTopState = animateColorAsState(
         targetValue = targetPalette.top,
         animationSpec = tween(durationMillis = 650),
         label = "auraColorTop",
     )
-    val animMid by animateColorAsState(
+    val animMidState = animateColorAsState(
         targetValue = targetPalette.middle,
         animationSpec = tween(durationMillis = 650),
         label = "auraColorMid",
     )
-    val animBot by animateColorAsState(
+    val animBotState = animateColorAsState(
         targetValue = targetPalette.bottom,
         animationSpec = tween(durationMillis = 650),
         label = "auraColorBot",
     )
     val gpuShader = remember { createFullscreenAuraGpuShader() }
     val phaseAccumulator = remember { AuraPhaseAccumulator() }
+    val fallbackBrushCache = remember { FallbackAuraBrushCache() }
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -354,8 +424,11 @@ fun BeatAuraCanvas(
         val alphaScale = intensity.coerceIn(0f, 1f)
         if (w <= 1f || h <= 1f || alphaScale <= 0.001f) return@Canvas
 
-        val e = easeBeat(bassLevel)
-        val phase = phaseAccumulator.advance(timeSec, e)
+        val animTop = animTopState.value
+        val animMid = animMidState.value
+        val animBot = animBotState.value
+        val e = easeBeat(bassLevelProvider())
+        val phase = phaseAccumulator.advance(timeSecProvider(), e)
         val cx = w * centerXFraction
         val cy = h * centerYFraction
 
@@ -385,7 +458,37 @@ fun BeatAuraCanvas(
             phase = phase,
             beat = e,
             alphaScale = alphaScale,
-            palette = WaveAuraPalette(top = animTop, middle = animMid, bottom = animBot),
+            brushes = fallbackBrushCache,
+            top = animTop,
+            middle = animMid,
+            bottom = animBot,
         )
     }
+}
+
+@Composable
+fun BeatAuraCanvas(
+    baseColor: RgbColor?,
+    bassLevel: Float,
+    timeSec: Float,
+    centerXFraction: Float = 0.5f,
+    centerYFraction: Float = 0.46f,
+    modifier: Modifier = Modifier,
+    intensity: Float = 1f,
+    isWinter: Boolean = false,
+    fallbackColor: Color? = null,
+    coverColors: CoverAuraColors? = null,
+) {
+    BeatAuraCanvas(
+        baseColor = baseColor,
+        bassLevelProvider = { bassLevel },
+        timeSecProvider = { timeSec },
+        centerXFraction = centerXFraction,
+        centerYFraction = centerYFraction,
+        modifier = modifier,
+        intensity = intensity,
+        isWinter = isWinter,
+        fallbackColor = fallbackColor,
+        coverColors = coverColors,
+    )
 }

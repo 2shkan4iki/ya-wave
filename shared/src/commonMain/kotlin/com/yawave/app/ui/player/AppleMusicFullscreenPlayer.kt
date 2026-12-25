@@ -34,8 +34,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -308,34 +310,43 @@ private fun SquareArtworkBackdrop(
     videoContent: (@Composable () -> Unit)?,
 ) {
     val isWinter = YaWaveTheme.isNewYearTheme
-    val infiniteTransition = rememberInfiniteTransition(label = "squareBgDrift")
-    val driftScale by infiniteTransition.animateFloat(
-        initialValue = 1.14f,
-        targetValue = 1.24f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14_000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "bgDriftScale",
-    )
-    val driftX by infiniteTransition.animateFloat(
-        initialValue = -18f,
-        targetValue = 18f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 17_000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "bgDriftX",
-    )
-    val driftY by infiniteTransition.animateFloat(
-        initialValue = -14f,
-        targetValue = 14f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 11_000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "bgDriftY",
-    )
+    val driftScaleState: State<Float>
+    val driftXState: State<Float>
+    val driftYState: State<Float>
+    if (isPlaying) {
+        val infiniteTransition = rememberInfiniteTransition(label = "squareBgDrift")
+        driftScaleState = infiniteTransition.animateFloat(
+            initialValue = 1.14f,
+            targetValue = 1.24f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 14_000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "bgDriftScale",
+        )
+        driftXState = infiniteTransition.animateFloat(
+            initialValue = -18f,
+            targetValue = 18f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 17_000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "bgDriftX",
+        )
+        driftYState = infiniteTransition.animateFloat(
+            initialValue = -14f,
+            targetValue = 14f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 11_000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "bgDriftY",
+        )
+    } else {
+        driftScaleState = remember { mutableFloatStateOf(1.14f) }
+        driftXState = remember { mutableFloatStateOf(0f) }
+        driftYState = remember { mutableFloatStateOf(0f) }
+    }
 
     val artworkScale by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.90f,
@@ -348,10 +359,11 @@ private fun SquareArtworkBackdrop(
         val driftModifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                scaleX = driftScale
-                scaleY = driftScale
-                translationX = driftX
-                translationY = driftY
+                val s = driftScaleState.value
+                scaleX = s
+                scaleY = s
+                translationX = driftXState.value
+                translationY = driftYState.value
             }
 
         if (needsCpuBlurFallback()) {
@@ -389,8 +401,7 @@ private fun SquareArtworkBackdrop(
                                 )
                             },
                         ),
-                    )
-                    .blur(64.dp),
+                    ),
             )
         }
 

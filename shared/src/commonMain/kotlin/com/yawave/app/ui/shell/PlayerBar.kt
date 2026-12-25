@@ -51,6 +51,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,10 +60,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -115,6 +119,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 internal const val SMOOTH_PROGRESS_SEEK_SNAP_THRESHOLD_SEC = 0.5f
@@ -175,6 +180,124 @@ internal fun advanceSmoothPlaybackProgress(
 }
 
 /**
+ * Collects [positionSecFlow] into a [MutableFloatState] inside a [LaunchedEffect] without
+ * reading it in the caller's composition scope, preventing high-frequency root recompositions.
+ */
+@Composable
+internal fun rememberPlaybackPositionProvider(
+    fallbackPositionSec: Float,
+    positionSecFlow: StateFlow<Float>?,
+): () -> Float {
+    val latestFallback = rememberUpdatedState(fallbackPositionSec)
+    val flowPositionState = remember(positionSecFlow) {
+        mutableFloatStateOf(positionSecFlow?.value ?: fallbackPositionSec)
+    }
+    LaunchedEffect(positionSecFlow) {
+        if (positionSecFlow != null) {
+            positionSecFlow.collect { pos ->
+                flowPositionState.floatValue = pos
+            }
+        }
+    }
+    return remember(positionSecFlow) {
+        if (positionSecFlow != null) {
+            { flowPositionState.floatValue }
+        } else {
+            { latestFallback.value }
+        }
+    }
+}
+
+/**
+ * Interpolates playback progress smoothly at display frame rate between throttled state ticks.
+ * Returns a [State] so callers can defer reads to draw/offset/derivedStateOf scopes without
+ * recomposing parent composables at 60-120 Hz.
+ */
+@Composable
+internal fun rememberSmoothPlaybackProgressState(
+    trackId: String?,
+    positionSecProvider: () -> Float,
+    durationSec: Float,
+    isPlaying: Boolean,
+    isDragging: Boolean,
+): State<Float> {
+    val currentPositionProvider by rememberUpdatedState(positionSecProvider)
+    val progressState = remember {
+        mutableFloatStateOf(computeTargetPlaybackProgress(positionSecProvider(), durationSec))
+    }
+    val tracker = remember {
+        SmoothPlaybackProgressTracker(
+            trackId = trackId,
+            wasDragging = isDragging,
+            lastFrameNanos = 0L,
+        )
+    }
+
+    LaunchedEffect(trackId, durationSec, isPlaying, isDragging) {
+        val effectTrackChanged = tracker.trackId != trackId
+        val effectJustFinishedDragging = tracker.wasDragging && !isDragging
+        tracker.trackId = trackId
+        tracker.wasDragging = isDragging
+
+        val initialPos = currentPositionProvider()
+        val initialTarget = computeTargetPlaybackProgress(initialPos, durationSec)
+        val shouldSnap = shouldSnapSmoothPlaybackProgress(
+            trackChanged = effectTrackChanged,
+            isPlaying = isPlaying,
+            isDragging = isDragging,
+            justFinishedDragging = effectJustFinishedDragging,
+            positionSec = initialPos,
+            displayedProgress = progressState.floatValue,
+            durationSec = durationSec,
+        )
+        if (shouldSnap) {
+            progressState.floatValue = initialTarget
+            tracker.lastFrameNanos = 0L
+        }
+
+        if (!isPlaying || isDragging || !durationSec.isFinite() || durationSec <= 0f) {
+            progressState.floatValue = initialTarget
+            tracker.lastFrameNanos = 0L
+            snapshotFlow { currentPositionProvider() }.collect { pos ->
+                progressState.floatValue = computeTargetPlaybackProgress(pos, durationSec)
+            }
+            return@LaunchedEffect
+        }
+
+        while (true) {
+            withFrameNanos { frameNanos ->
+                val latestPos = currentPositionProvider()
+                val prevNanos = tracker.lastFrameNanos
+                tracker.lastFrameNanos = frameNanos
+                if (
+                    shouldSnapSmoothPlaybackProgress(
+                        trackChanged = false,
+                        isPlaying = true,
+                        isDragging = false,
+                        justFinishedDragging = false,
+                        positionSec = latestPos,
+                        displayedProgress = progressState.floatValue,
+                        durationSec = durationSec,
+                    )
+                ) {
+                    progressState.floatValue = computeTargetPlaybackProgress(latestPos, durationSec)
+                } else if (prevNanos != 0L) {
+                    val dtSec = ((frameNanos - prevNanos) / 1_000_000_000.0).toFloat()
+                    progressState.floatValue = advanceSmoothPlaybackProgress(
+                        displayedProgress = progressState.floatValue,
+                        positionSec = latestPos,
+                        durationSec = durationSec,
+                        dtSec = dtSec,
+                    )
+                }
+            }
+        }
+    }
+
+    return progressState
+}
+
+/**
  * Interpolates playback progress smoothly at display frame rate between throttled state ticks.
  */
 @Composable
@@ -184,73 +307,41 @@ internal fun rememberSmoothPlaybackProgress(
     durationSec: Float,
     isPlaying: Boolean,
     isDragging: Boolean,
-): Float {
-    val targetProgress = computeTargetPlaybackProgress(positionSec, durationSec)
-    val progressState = remember { mutableFloatStateOf(targetProgress) }
-    val tracker = remember {
-        SmoothPlaybackProgressTracker(
-            trackId = trackId,
-            wasDragging = isDragging,
-            lastFrameNanos = 0L,
-        )
-    }
+): Float = rememberSmoothPlaybackProgressState(
+    trackId = trackId,
+    positionSecProvider = { positionSec },
+    durationSec = durationSec,
+    isPlaying = isPlaying,
+    isDragging = isDragging,
+).value
 
-    val trackChanged = tracker.trackId != trackId
-    val justFinishedDragging = tracker.wasDragging && !isDragging
-    val snapNow = shouldSnapSmoothPlaybackProgress(
-        trackChanged = trackChanged,
-        isPlaying = isPlaying,
-        isDragging = isDragging,
-        justFinishedDragging = justFinishedDragging,
-        positionSec = positionSec,
-        displayedProgress = progressState.floatValue,
-        durationSec = durationSec,
-    )
-
-    LaunchedEffect(trackId, positionSec, durationSec, isPlaying, isDragging) {
-        val effectTrackChanged = tracker.trackId != trackId
-        val effectJustFinishedDragging = tracker.wasDragging && !isDragging
-        tracker.trackId = trackId
-        tracker.wasDragging = isDragging
-
-        val shouldSnap = shouldSnapSmoothPlaybackProgress(
-            trackChanged = effectTrackChanged,
-            isPlaying = isPlaying,
-            isDragging = isDragging,
-            justFinishedDragging = effectJustFinishedDragging,
-            positionSec = positionSec,
-            displayedProgress = progressState.floatValue,
-            durationSec = durationSec,
-        )
-        if (shouldSnap) {
-            progressState.floatValue = targetProgress
-            tracker.lastFrameNanos = 0L
-        }
-
-        if (!isPlaying || isDragging || !durationSec.isFinite() || durationSec <= 0f) {
-            progressState.floatValue = targetProgress
-            tracker.lastFrameNanos = 0L
-            return@LaunchedEffect
-        }
-
-        while (true) {
-            withFrameNanos { frameNanos ->
-                val prevNanos = tracker.lastFrameNanos
-                tracker.lastFrameNanos = frameNanos
-                if (prevNanos != 0L) {
-                    val dtSec = ((frameNanos - prevNanos) / 1_000_000_000.0).toFloat()
-                    progressState.floatValue = advanceSmoothPlaybackProgress(
-                        displayedProgress = progressState.floatValue,
-                        positionSec = positionSec,
-                        durationSec = durationSec,
-                        dtSec = dtSec,
-                    )
-                }
+@Composable
+private fun PlaybackTimeLabel(
+    progressProvider: () -> Float,
+    durationSec: Float,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    fontWeight: FontWeight,
+    overflow: TextOverflow = TextOverflow.Clip,
+) {
+    val currentProgressProvider by rememberUpdatedState(progressProvider)
+    val displayedSec by remember(durationSec) {
+        derivedStateOf {
+            if (durationSec.isFinite() && durationSec > 0f) {
+                (currentProgressProvider().coerceIn(0f, 1f) * durationSec).toInt().coerceAtLeast(0)
+            } else {
+                0
             }
         }
     }
-
-    return if (snapNow) targetProgress else progressState.floatValue
+    Text(
+        text = "${Fmt.mmss(displayedSec.toFloat())} / ${Fmt.mmss(durationSec)}",
+        color = color,
+        fontSize = fontSize,
+        fontWeight = fontWeight,
+        maxLines = 1,
+        overflow = overflow,
+    )
 }
 
 @Composable
@@ -282,6 +373,8 @@ fun DesktopPlayerBar(
     transitionStartFraction: Float? = null,
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
+    positionSecFlow: StateFlow<Float>? = null,
+    isAnimationActive: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -326,22 +419,16 @@ fun DesktopPlayerBar(
     var dragProgress by remember(track?.id) { mutableStateOf<Float?>(null) }
     var hoverProgress by remember(track?.id) { mutableStateOf<Float?>(null) }
     var seekTooltipWidthPx by remember { mutableStateOf(0) }
-    val smoothProgress = rememberSmoothPlaybackProgress(
+    val positionSecProvider = rememberPlaybackPositionProvider(player.positionSec, positionSecFlow)
+    val smoothProgressState = rememberSmoothPlaybackProgressState(
         trackId = track?.id,
-        positionSec = player.positionSec,
+        positionSecProvider = positionSecProvider,
         durationSec = player.durationSec,
-        isPlaying = player.isPlaying,
+        isPlaying = player.isPlaying && isAnimationActive,
         isDragging = dragProgress != null,
     )
-    val displayProgress = dragProgress ?: smoothProgress
-    val tooltipProgress = dragProgress ?: hoverProgress ?: smoothProgress
-    val tooltipPositionSec = if (dragProgress != null || hoverProgress != null) {
-        tooltipProgress * player.durationSec
-    } else if (player.durationSec > 0f) {
-        smoothProgress * player.durationSec
-    } else {
-        player.positionSec
-    }
+    val displayProgressProvider: () -> Float = { dragProgress ?: smoothProgressState.value }
+    val tooltipProgressProvider: () -> Float = { dragProgress ?: hoverProgress ?: smoothProgressState.value }
     val density = LocalDensity.current
 
     val isDark = YaWaveTheme.isDark
@@ -450,19 +537,26 @@ fun DesktopPlayerBar(
                 .border(1.dp, colors.outlineColorPrimaryDisabled, barShape),
         ) {
         // Subtle full-height progress wash across bar (official Yandex Music PlayerBar)
-        if (track != null && displayProgress > 0f) {
-            Box(
+        if (track != null) {
+            Spacer(
                 modifier = Modifier
-                    .fillMaxWidth(displayProgress)
-                    .fillMaxHeight()
-                    .background(Color.White.copy(alpha = 0.05f)),
+                    .fillMaxSize()
+                    .drawBehind {
+                        val progress = displayProgressProvider().coerceIn(0f, 1f)
+                        if (progress > 0f) {
+                            drawRect(
+                                color = Color.White.copy(alpha = 0.05f),
+                                size = Size(size.width * progress, size.height),
+                            )
+                        }
+                    },
             )
         }
 
         MixTransitionOverlay(
             activeMix = activeMixVisual,
             enabled = mixTransitionAnimation,
-            isPlaying = player.isPlaying,
+            isPlaying = player.isPlaying && isAnimationActive,
             surface = MixVisualSurface.Bar,
             modifier = Modifier.fillMaxSize(),
         )
@@ -892,14 +986,19 @@ fun DesktopPlayerBar(
                     .background(if (railVisible) Color.White.copy(alpha = 0.14f) else Color.Transparent),
             ) {
                 if (railVisible) {
-                    Box(
+                    val railFillColor = if (railActive) thumbColor else Color.White.copy(alpha = 0.24f)
+                    Spacer(
                         modifier = Modifier
-                            .fillMaxWidth(displayProgress)
-                            .fillMaxHeight()
-                            .background(
-                                if (railActive) thumbColor
-                                else Color.White.copy(alpha = 0.24f),
-                            ),
+                            .fillMaxSize()
+                            .drawBehind {
+                                val progress = displayProgressProvider().coerceIn(0f, 1f)
+                                if (progress > 0f) {
+                                    drawRect(
+                                        color = railFillColor,
+                                        size = Size(size.width * progress, size.height),
+                                    )
+                                }
+                            },
                     )
                 }
                 if (transitionStartFraction != null) {
@@ -1011,11 +1110,14 @@ fun DesktopPlayerBar(
             if (track != null && railActive && barWidthPx > 0f) {
                 val thumbSizeDp = 12.dp
                 val thumbHalfPx = with(density) { (thumbSizeDp / 2).toPx() }
-                val thumbX = (barWidthPx * displayProgress - thumbHalfPx)
-                    .coerceIn(0f, (barWidthPx - thumbHalfPx * 2f).coerceAtLeast(0f))
+                val thumbOffsetY = with(density) { (-1).dp.roundToPx() }
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(thumbX.roundToInt(), with(density) { (-1).dp.roundToPx() }) }
+                        .offset {
+                            val thumbX = (barWidthPx * displayProgressProvider().coerceIn(0f, 1f) - thumbHalfPx)
+                                .coerceIn(0f, (barWidthPx - thumbHalfPx * 2f).coerceAtLeast(0f))
+                            IntOffset(thumbX.roundToInt(), thumbOffsetY)
+                        }
                         .size(thumbSizeDp)
                         .clip(CircleShape)
                         .background(thumbColor),
@@ -1026,15 +1128,18 @@ fun DesktopPlayerBar(
         // Unconstrained time tooltip pill above the progress bar so text is never clipped to the 14dp seek strip
         if (track != null && railActive && barWidthPx > 0f) {
             val pillWidthPx = if (seekTooltipWidthPx > 0) seekTooltipWidthPx.toFloat() else with(density) { 96.dp.toPx() }
-            val tooltipX = (barWidthPx * tooltipProgress - pillWidthPx / 2f)
-                .coerceIn(8f, (barWidthPx - pillWidthPx - 8f).coerceAtLeast(8f))
+            val tooltipOffsetY = with(density) { (-34).dp.roundToPx() }
             val tooltipShape = RoundedCornerShape(10.dp)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .zIndex(3f)
                     .wrapContentSize(unbounded = true)
-                    .offset { IntOffset(tooltipX.roundToInt(), with(density) { (-34).dp.roundToPx() }) }
+                    .offset {
+                        val tooltipX = (barWidthPx * tooltipProgressProvider().coerceIn(0f, 1f) - pillWidthPx / 2f)
+                            .coerceIn(8f, (barWidthPx - pillWidthPx - 8f).coerceAtLeast(8f))
+                        IntOffset(tooltipX.roundToInt(), tooltipOffsetY)
+                    }
                     .onSizeChanged { seekTooltipWidthPx = it.width }
                     .clip(tooltipShape)
                     .background(if (isNewYearTheme) Color(0xF0091829) else Color(0xEB0A0A0A))
@@ -1047,12 +1152,12 @@ fun DesktopPlayerBar(
                     )
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
-                Text(
-                    text = "${Fmt.mmss(tooltipPositionSec)} / ${Fmt.mmss(player.durationSec)}",
+                PlaybackTimeLabel(
+                    progressProvider = tooltipProgressProvider,
+                    durationSec = player.durationSec,
                     color = Color.White,
                     fontSize = typo.fontSizeLabelXs,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
                 )
             }
         }
@@ -1120,6 +1225,8 @@ fun MiniPlayer(
     transitionStartFraction: Float? = null,
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
+    positionSecFlow: StateFlow<Float>? = null,
+    isAnimationActive: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -1167,15 +1274,17 @@ fun MiniPlayer(
     val velThresholdPx = with(density) { TRACK_SWIPE_MIN_VELOCITY_DP_PER_SEC.dp.toPx() }
     val maxVisualPx = with(density) { 56.dp.toPx() }
 
-    val smoothProgress = rememberSmoothPlaybackProgress(
+    val positionSecProvider = rememberPlaybackPositionProvider(player.positionSec, positionSecFlow)
+    val smoothProgressState = rememberSmoothPlaybackProgressState(
         trackId = track?.id,
-        positionSec = player.positionSec,
+        positionSecProvider = positionSecProvider,
         durationSec = player.durationSec,
-        isPlaying = player.isPlaying,
+        isPlaying = player.isPlaying && isAnimationActive,
         isDragging = scrubActive,
     )
-    val shownProgress = (if (scrubActive) scrubProgress else null)?.coerceIn(0f, 1f)
-        ?: smoothProgress
+    val shownProgressProvider: () -> Float = {
+        (if (scrubActive) scrubProgress else null)?.coerceIn(0f, 1f) ?: smoothProgressState.value
+    }
     val topBarHeight by animateDpAsState(
         targetValue = if (scrubActive) 4.dp else 2.dp,
         animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
@@ -1332,17 +1441,25 @@ fun MiniPlayer(
                 },
         ) {
             if (scrubActive) {
-                Box(
+                val scrubWashColor = colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.24f)
+                Spacer(
                     modifier = Modifier
-                        .fillMaxWidth(shownProgress)
-                        .fillMaxHeight()
-                        .background(colors.controlsColorPrimaryDefaultEnabled.copy(alpha = 0.24f)),
+                        .fillMaxSize()
+                        .drawBehind {
+                            val progress = shownProgressProvider().coerceIn(0f, 1f)
+                            if (progress > 0f) {
+                                drawRect(
+                                    color = scrubWashColor,
+                                    size = Size(size.width * progress, size.height),
+                                )
+                            }
+                        },
                 )
             }
             MixTransitionOverlay(
                 activeMix = activeMixVisual,
                 enabled = mixTransitionAnimation,
-                isPlaying = player.isPlaying,
+                isPlaying = player.isPlaying && isAnimationActive,
                 surface = MixVisualSurface.MiniBar,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -1353,11 +1470,19 @@ fun MiniPlayer(
                         .height(topBarHeight)
                         .background(colors.sliderColorPrimaryProgress),
                 ) {
-                    Box(
+                    val progressBarColor = colors.controlsColorPrimaryDefaultEnabled
+                    Spacer(
                         modifier = Modifier
-                            .fillMaxWidth(shownProgress)
-                            .fillMaxHeight()
-                            .background(colors.controlsColorPrimaryDefaultEnabled),
+                            .fillMaxSize()
+                            .drawBehind {
+                                val progress = shownProgressProvider().coerceIn(0f, 1f)
+                                if (progress > 0f) {
+                                    drawRect(
+                                        color = progressBarColor,
+                                        size = Size(size.width * progress, size.height),
+                                    )
+                                }
+                            },
                     )
                     if (track != null && transitionStartFraction != null) {
                         val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
@@ -1389,12 +1514,12 @@ fun MiniPlayer(
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             if (scrubActive && player.durationSec > 0f) {
-                                Text(
-                                    text = "${Fmt.mmss(shownProgress * player.durationSec)} / ${Fmt.mmss(player.durationSec)}",
+                                PlaybackTimeLabel(
+                                    progressProvider = shownProgressProvider,
+                                    durationSec = player.durationSec,
                                     color = colors.controlsColorPrimaryTextEnabledVariant,
                                     fontSize = typo.fontSizeLabelM,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(

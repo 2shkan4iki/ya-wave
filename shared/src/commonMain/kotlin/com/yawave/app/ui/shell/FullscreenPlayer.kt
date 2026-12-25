@@ -60,7 +60,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -74,6 +76,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -127,8 +131,8 @@ import com.yawave.app.ui.components.isTrackHiddenBySlopless
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.computeBeatCoverScale
-import com.yawave.app.ui.components.rememberAuraClock
-import com.yawave.app.ui.components.rememberBeatLevel
+import com.yawave.app.ui.components.rememberAuraClockState
+import com.yawave.app.ui.components.rememberBeatLevelState
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
@@ -162,6 +166,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
 private data class ProcessedArtwork(
@@ -304,6 +309,7 @@ fun FullscreenPlayer(
     transitionStartFraction: Float? = null,
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
+    positionSecFlow: StateFlow<Float>? = null,
     modifier: Modifier = Modifier,
 ) {
     val track = player.currentTrack
@@ -436,34 +442,40 @@ fun FullscreenPlayer(
         label = "fullscreenBgColor",
     )
 
-    val beatLevel = rememberBeatLevel(
+    val beatLevelState = rememberBeatLevelState(
         active = beatPulse || coverShake,
         isPlaying = player.isPlaying,
         sharpnessPercent = pulseSharpness,
     )
-    val auraTime = rememberAuraClock(active = beatPulse && player.isPlaying)
-    val coverScale = computeBeatCoverScale(
-        enabled = beatPulse && coverShake,
-        isPlaying = player.isPlaying,
-        bassLevel = beatLevel,
-        sharpnessPercent = pulseSharpness,
-    )
+    val auraTimeState = rememberAuraClockState(active = beatPulse && player.isPlaying)
+    val coverScaleProvider: () -> Float = {
+        computeBeatCoverScale(
+            enabled = beatPulse && coverShake,
+            isPlaying = player.isPlaying,
+            bassLevel = beatLevelState.value,
+            sharpnessPercent = pulseSharpness,
+        )
+    }
 
     var dragProgress by remember(track?.id) { mutableStateOf<Float?>(null) }
-    val smoothProgress = rememberSmoothPlaybackProgress(
+    val positionSecProvider = rememberPlaybackPositionProvider(player.positionSec, positionSecFlow)
+    val smoothProgressState = rememberSmoothPlaybackProgressState(
         trackId = track?.id,
-        positionSec = player.positionSec,
+        positionSecProvider = positionSecProvider,
         durationSec = player.durationSec,
         isPlaying = player.isPlaying,
         isDragging = dragProgress != null,
     )
-    val displayProgress = dragProgress ?: smoothProgress
-    val displayPositionSec = if (dragProgress != null) {
-        dragProgress!! * player.durationSec
-    } else if (player.durationSec > 0f) {
-        smoothProgress * player.durationSec
-    } else {
-        player.positionSec
+    val displayProgressProvider: () -> Float = { dragProgress ?: smoothProgressState.value }
+    val displayPositionSecProvider: () -> Float = {
+        val drag = dragProgress
+        if (drag != null) {
+            drag * player.durationSec
+        } else if (player.durationSec > 0f) {
+            smoothProgressState.value * player.durationSec
+        } else {
+            positionSecProvider()
+        }
     }
 
     var lyricsUpperVisible by remember { mutableStateOf(false) }
@@ -527,8 +539,8 @@ fun FullscreenPlayer(
             if (beatPulse && auraAlpha > 0.005f) {
                 BeatAuraCanvas(
                     baseColor = track?.color,
-                    bassLevel = beatLevel,
-                    timeSec = auraTime,
+                    bassLevelProvider = { beatLevelState.value },
+                    timeSecProvider = { auraTimeState.value },
                     centerXFraction = 0.5f,
                     centerYFraction = 0.50f,
                     intensity = 0.86f * auraAlpha,
@@ -555,8 +567,9 @@ fun FullscreenPlayer(
                         .fillMaxSize()
                         .graphicsLayer {
                             if (beatPulse && coverShake) {
-                                scaleX = coverScale
-                                scaleY = coverScale
+                                val s = coverScaleProvider()
+                                scaleX = s
+                                scaleY = s
                             }
                         }
                         .progressiveBottomBlur(startYFraction = 0.55f, maxRadiusPx = 80f)
@@ -631,41 +644,51 @@ fun FullscreenPlayer(
             }
         } else {
             if (blurredBg && heroCoverUrl != null) {
-                val infiniteTransition = rememberInfiniteTransition(label = "desktopBackdropDrift")
-                val driftScale by infiniteTransition.animateFloat(
-                    initialValue = 1.12f,
-                    targetValue = 1.22f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 16_000, easing = FastOutSlowInEasing),
-                        repeatMode = AnimRepeatMode.Reverse,
-                    ),
-                    label = "desktopDriftScale",
-                )
-                val driftX by infiniteTransition.animateFloat(
-                    initialValue = -20f,
-                    targetValue = 20f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 19_000, easing = FastOutSlowInEasing),
-                        repeatMode = AnimRepeatMode.Reverse,
-                    ),
-                    label = "desktopDriftX",
-                )
-                val driftY by infiniteTransition.animateFloat(
-                    initialValue = -14f,
-                    targetValue = 14f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 13_000, easing = FastOutSlowInEasing),
-                        repeatMode = AnimRepeatMode.Reverse,
-                    ),
-                    label = "desktopDriftY",
-                )
+                val driftScaleState: State<Float>
+                val driftXState: State<Float>
+                val driftYState: State<Float>
+                if (player.isPlaying) {
+                    val infiniteTransition = rememberInfiniteTransition(label = "desktopBackdropDrift")
+                    driftScaleState = infiniteTransition.animateFloat(
+                        initialValue = 1.12f,
+                        targetValue = 1.22f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 16_000, easing = FastOutSlowInEasing),
+                            repeatMode = AnimRepeatMode.Reverse,
+                        ),
+                        label = "desktopDriftScale",
+                    )
+                    driftXState = infiniteTransition.animateFloat(
+                        initialValue = -20f,
+                        targetValue = 20f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 19_000, easing = FastOutSlowInEasing),
+                            repeatMode = AnimRepeatMode.Reverse,
+                        ),
+                        label = "desktopDriftX",
+                    )
+                    driftYState = infiniteTransition.animateFloat(
+                        initialValue = -14f,
+                        targetValue = 14f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 13_000, easing = FastOutSlowInEasing),
+                            repeatMode = AnimRepeatMode.Reverse,
+                        ),
+                        label = "desktopDriftY",
+                    )
+                } else {
+                    driftScaleState = remember { mutableFloatStateOf(1.12f) }
+                    driftXState = remember { mutableFloatStateOf(0f) }
+                    driftYState = remember { mutableFloatStateOf(0f) }
+                }
                 val driftModifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = driftScale
-                        scaleY = driftScale
-                        translationX = driftX
-                        translationY = driftY
+                        val s = driftScaleState.value
+                        scaleX = s
+                        scaleY = s
+                        translationX = driftXState.value
+                        translationY = driftYState.value
                     }
                 val useCpuBlur = needsCpuBlurFallback()
                 val baseAlpha = if (useCpuBlur) 0.58f else 0.62f
@@ -696,8 +719,7 @@ fun FullscreenPlayer(
                                     alpha = prevAlpha,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .blur(72.dp)
-                                        .progressiveBottomBlur(startYFraction = 0.30f, maxRadiusPx = 96f),
+                                        .blur(72.dp),
                                 )
                             }
                         }
@@ -723,8 +745,7 @@ fun FullscreenPlayer(
                                 alpha = baseAlpha * fade,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .blur(72.dp)
-                                    .progressiveBottomBlur(startYFraction = 0.30f, maxRadiusPx = 96f),
+                                    .blur(72.dp),
                             )
                         } else {
                             Image(
@@ -734,8 +755,7 @@ fun FullscreenPlayer(
                                 alpha = baseAlpha,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .blur(72.dp)
-                                    .progressiveBottomBlur(startYFraction = 0.30f, maxRadiusPx = 96f),
+                                    .blur(72.dp),
                             )
                         }
                     }
@@ -752,26 +772,35 @@ fun FullscreenPlayer(
                             ),
                         ),
                 )
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    if (size.width > 1f && size.height > 1f) {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    bgColor.copy(alpha = 0.55f),
-                                ),
-                                center = center,
-                                radius = size.maxDimension * 0.65f,
-                            ),
-                        )
-                    }
-                }
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val vignetteBrush = if (size.width > 1f && size.height > 1f) {
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        bgColor.copy(alpha = 0.55f),
+                                    ),
+                                    center = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.5f),
+                                    radius = size.maxDimension * 0.65f,
+                                )
+                            } else {
+                                null
+                            }
+                            onDrawBehind {
+                                if (vignetteBrush != null) {
+                                    drawRect(brush = vignetteBrush)
+                                }
+                            }
+                        },
+                )
             }
             if (beatPulse) {
                 BeatAuraCanvas(
                     baseColor = track?.color,
-                    bassLevel = beatLevel,
-                    timeSec = auraTime,
+                    bassLevelProvider = { beatLevelState.value },
+                    timeSecProvider = { auraTimeState.value },
                     centerXFraction = 0.5f,
                     centerYFraction = 0.46f,
                     intensity = if (blurredBg && heroCoverUrl != null) 0.58f else 0.86f,
@@ -810,9 +839,10 @@ fun FullscreenPlayer(
                 MobileFullscreenPlayerView(
                     player = player,
                     bgColor = bgColor,
-                    coverScale = coverScale,
-                    displayProgress = displayProgress,
-                    displayPositionSec = displayPositionSec,
+                    coverScaleProvider = coverScaleProvider,
+                    displayProgressProvider = displayProgressProvider,
+                    displayPositionSecProvider = displayPositionSecProvider,
+                    positionSecProvider = positionSecProvider,
                     likedTrackIds = likedTrackIds,
                     dislikedTrackIds = dislikedTrackIds,
                     likedArtistIds = likedArtistIds,
@@ -861,9 +891,10 @@ fun FullscreenPlayer(
                     maxHeight = containerMaxHeight,
                     player = player,
                     bgColor = if (blurredBg) Color.Transparent else bgColor,
-                    coverScale = coverScale,
-                    displayProgress = displayProgress,
-                    displayPositionSec = displayPositionSec,
+                    coverScaleProvider = coverScaleProvider,
+                    displayProgressProvider = displayProgressProvider,
+                    displayPositionSecProvider = displayPositionSecProvider,
+                    positionSecProvider = positionSecProvider,
                     likedTrackIds = likedTrackIds,
                     lyricsUpperVisible = lyricsUpperVisible,
                     transitionStartFraction = transitionStartFraction,
@@ -897,9 +928,10 @@ private fun DesktopFullscreenContent(
     maxHeight: Dp,
     player: PlayerUiState,
     bgColor: Color,
-    coverScale: Float = 1f,
-    displayProgress: Float,
-    displayPositionSec: Float,
+    coverScaleProvider: () -> Float = { 1f },
+    displayProgressProvider: () -> Float,
+    displayPositionSecProvider: () -> Float,
+    positionSecProvider: () -> Float,
     likedTrackIds: Set<String>,
     lyricsUpperVisible: Boolean,
     transitionStartFraction: Float? = null,
@@ -938,9 +970,9 @@ private fun DesktopFullscreenContent(
             track = track,
             player = player,
             posterSize = posterSize,
-            coverScale = coverScale,
-            displayProgress = displayProgress,
-            displayPositionSec = displayPositionSec,
+            coverScaleProvider = coverScaleProvider,
+            displayProgressProvider = displayProgressProvider,
+            displayPositionSecProvider = displayPositionSecProvider,
             isLiked = track != null && track.id in likedTrackIds,
             transitionStartFraction = transitionStartFraction,
             onDragProgress = onDragProgress,
@@ -1016,6 +1048,7 @@ private fun DesktopFullscreenContent(
                             lyricsLoading = player.lyricsLoading,
                             trackId = track?.id,
                             positionSec = player.positionSec,
+                            positionSecProvider = positionSecProvider,
                             durationSec = player.durationSec,
                             isPlaying = player.isPlaying,
                             bgColor = bgColor,
@@ -1049,9 +1082,9 @@ private fun DesktopPoster(
     track: Track?,
     player: PlayerUiState,
     posterSize: Dp,
-    coverScale: Float = 1f,
-    displayProgress: Float,
-    displayPositionSec: Float,
+    coverScaleProvider: () -> Float = { 1f },
+    displayProgressProvider: () -> Float,
+    displayPositionSecProvider: () -> Float,
     isLiked: Boolean,
     transitionStartFraction: Float? = null,
     onDragProgress: (Float) -> Unit,
@@ -1093,8 +1126,9 @@ private fun DesktopPoster(
             modifier = Modifier
                 .size(posterSize)
                 .graphicsLayer {
-                    scaleX = coverScale
-                    scaleY = coverScale
+                    val s = coverScaleProvider()
+                    scaleX = s
+                    scaleY = s
                 }
                 .shadow(
                     elevation = 24.dp,
@@ -1365,8 +1399,8 @@ private fun DesktopPoster(
 
         // Sleek progress bar with hover timestamps
         FullscreenSeekBar(
-            progress = displayProgress,
-            positionSec = displayPositionSec,
+            progressProvider = displayProgressProvider,
+            positionSecProvider = displayPositionSecProvider,
             durationSec = player.durationSec,
             accentColor = colors.controlsColorPrimaryDefaultEnabled,
             onDragProgress = onDragProgress,
@@ -1380,8 +1414,8 @@ private fun DesktopPoster(
 
 @Composable
 internal fun FullscreenSeekBar(
-    progress: Float,
-    positionSec: Float,
+    progressProvider: () -> Float,
+    positionSecProvider: () -> Float,
     durationSec: Float,
     accentColor: Color,
     onDragProgress: (Float) -> Unit,
@@ -1399,9 +1433,8 @@ internal fun FullscreenSeekBar(
     val currentOnDragProgress by rememberUpdatedState(onDragProgress)
     val currentOnCommitSeek by rememberUpdatedState(onCommitSeek)
     val active = hovered || dragging
-    val clampedProgress = progress.coerceIn(0f, 1f)
 
-    val fillColor by animateColorAsState(
+    val fillColorState = animateColorAsState(
         targetValue = if (active) accentColor else Color.White.copy(alpha = 0.85f),
         animationSpec = tween(durationMillis = 140),
     )
@@ -1466,12 +1499,18 @@ internal fun FullscreenSeekBar(
                         )
                     }
                 }
-                Box(
+                Spacer(
                     modifier = Modifier
-                        .fillMaxWidth(clampedProgress)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(fillColor),
+                        .fillMaxSize()
+                        .drawBehind {
+                            val clamped = progressProvider().coerceIn(0f, 1f)
+                            if (clamped > 0f) {
+                                drawRect(
+                                    color = fillColorState.value,
+                                    size = Size(size.width * clamped, size.height),
+                                )
+                            }
+                        },
                 )
             }
             if (transitionStartFraction != null && barWidthPx > 1f) {
@@ -1512,14 +1551,16 @@ internal fun FullscreenSeekBar(
             if (active && barWidthPx > 1f) {
                 val thumbDp = 10.dp
                 val thumbHalfPx = with(density) { (thumbDp / 2).toPx() }
-                val thumbX = (barWidthPx * clampedProgress - thumbHalfPx)
-                    .coerceIn(0f, (barWidthPx - thumbHalfPx * 2f).coerceAtLeast(0f))
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(thumbX.roundToInt(), 0) }
+                        .offset {
+                            val thumbX = (barWidthPx * progressProvider().coerceIn(0f, 1f) - thumbHalfPx)
+                                .coerceIn(0f, (barWidthPx - thumbHalfPx * 2f).coerceAtLeast(0f))
+                            IntOffset(thumbX.roundToInt(), 0)
+                        }
                         .size(thumbDp)
                         .clip(CircleShape)
-                        .background(fillColor),
+                        .background(fillColorState.value),
                 )
             }
         }
@@ -1530,11 +1571,10 @@ internal fun FullscreenSeekBar(
                 .alpha(timesAlpha),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = Fmt.mmss(positionSec),
+            SeekBarPositionText(
+                positionSecProvider = positionSecProvider,
                 color = Color.White.copy(alpha = 0.65f),
                 fontSize = typo.fontSizeLabelXs,
-                fontWeight = FontWeight.Medium,
             )
             Text(
                 text = Fmt.mmss(durationSec),
@@ -1544,6 +1584,24 @@ internal fun FullscreenSeekBar(
             )
         }
     }
+}
+
+@Composable
+private fun SeekBarPositionText(
+    positionSecProvider: () -> Float,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+) {
+    val currentPositionProvider by rememberUpdatedState(positionSecProvider)
+    val displayedSec by remember {
+        derivedStateOf { currentPositionProvider().toInt().coerceAtLeast(0) }
+    }
+    Text(
+        text = Fmt.mmss(displayedSec.toFloat()),
+        color = color,
+        fontSize = fontSize,
+        fontWeight = FontWeight.Medium,
+    )
 }
 
 @Composable
@@ -1766,6 +1824,7 @@ internal fun SyncedLyricsPanel(
     onSeekSec: (Float) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    positionSecProvider: (() -> Float)? = null,
 ) {
     val strings = LocalStrings.current
     val typo = YaWaveTheme.typography
@@ -1797,8 +1856,11 @@ internal fun SyncedLyricsPanel(
         }
     }
 
-    val syncState = remember(synced, positionSec) {
-        computeLyricsSyncState(synced, positionSec)
+    val currentPositionProvider by rememberUpdatedState(positionSecProvider ?: { positionSec })
+    val syncState by remember(synced) {
+        derivedStateOf {
+            computeLyricsSyncState(synced, currentPositionProvider())
+        }
     }
 
     BoxWithConstraints(
@@ -2055,38 +2117,44 @@ private fun LyricsCreditsFooter(
 
 @Composable
 private fun LyricsDotsLoader(paused: Boolean) {
-    val infinite = rememberInfiniteTransition()
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 2f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = AnimRepeatMode.Restart,
-        ),
-    )
+    val phaseState: State<Float> = if (paused) {
+        remember { mutableFloatStateOf(0.5f) }
+    } else {
+        val infinite = rememberInfiniteTransition(label = "lyricsDotsLoader")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 2f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = LinearEasing),
+                repeatMode = AnimRepeatMode.Restart,
+            ),
+            label = "lyricsDotsPhase",
+        )
+    }
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         repeat(4) { i ->
-            val t = if (paused) 0.5f else {
-                val shifted = (phase - i * 0.25f + 2f) % 2f
-                if (shifted < 1f) shifted else 2f - shifted
-            }
-            val dotAlpha = 0.15f + 0.45f * t
-            val dotScale = 1f + 0.28f * (1f - abs(2f * t - 1f))
-            val dotOffsetY = ((0.5f - t) * 8f).dp
             Box(
                 modifier = Modifier
-                    .offset(y = dotOffsetY)
                     .size(16.dp)
                     .graphicsLayer {
+                        val t = if (paused) {
+                            0.5f
+                        } else {
+                            val shifted = (phaseState.value - i * 0.25f + 2f) % 2f
+                            if (shifted < 1f) shifted else 2f - shifted
+                        }
+                        val dotScale = 1f + 0.28f * (1f - abs(2f * t - 1f))
+                        translationY = (0.5f - t) * 8.dp.toPx()
                         scaleX = dotScale
                         scaleY = dotScale
+                        alpha = 0.15f + 0.45f * t
                     }
                     .clip(CircleShape)
-                    .background(Color(0xFFE6E6E6).copy(alpha = dotAlpha)),
+                    .background(Color(0xFFE6E6E6)),
             )
         }
     }
@@ -2402,8 +2470,8 @@ private fun MobileFullscreenContent(
         Spacer(Modifier.height(12.dp))
 
         FullscreenSeekBar(
-            progress = displayProgress,
-            positionSec = displayPositionSec,
+            progressProvider = { displayProgress },
+            positionSecProvider = { displayPositionSec },
             durationSec = player.durationSec,
             accentColor = Color.White,
             onDragProgress = onDragProgress,
