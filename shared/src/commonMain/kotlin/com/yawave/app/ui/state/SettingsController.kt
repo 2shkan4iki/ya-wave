@@ -641,6 +641,7 @@ internal class SettingsController(
     }
 
     fun clearCache() {
+        runCatching { com.yawave.app.ui.shell.clearPlatformMediaCaches() }
         store._state.update {
             it.copy(
                 landings = emptyMap(),

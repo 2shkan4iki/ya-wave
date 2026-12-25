@@ -18,6 +18,8 @@ import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
 import kotlinx.coroutines.flow.StateFlow
 
+internal actual fun clearPlatformMediaCaches(): Int = 0
+
 @Composable
 internal actual fun PlatformMediaControlsEffect(
     metadata: PlatformMediaMetadata?,

@@ -297,6 +297,12 @@ private object NowPlayingCoverDiskCache {
 
 internal fun clearNowPlayingCoverCache(): Int = NowPlayingCoverDiskCache.clear()
 
+internal actual fun clearPlatformMediaCaches(): Int {
+    val animatedRemoved = runCatching { IosAnimatedArtworkBridge.handler?.clearCache() ?: 0 }.getOrDefault(0)
+    val coversRemoved = runCatching { clearNowPlayingCoverCache() }.getOrDefault(0)
+    return animatedRemoved + coversRemoved
+}
+
 @OptIn(ExperimentalForeignApi::class)
 private class IosNowPlayingController {
     private val syncTracker = NowPlayingSyncTracker()

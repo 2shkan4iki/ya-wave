@@ -35,6 +35,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal actual fun clearPlatformMediaCaches(): Int = 0
+
 /**
  * Maps raw AWT KeyEvent media key codes that Compose Desktop may not bind directly to `Key.Media*`.
  */

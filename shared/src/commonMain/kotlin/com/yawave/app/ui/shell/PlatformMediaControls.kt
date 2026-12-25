@@ -284,3 +284,8 @@ internal expect fun PlatformMediaControlsEffect(
     stateFlow: StateFlow<AppUiState>? = null,
     api: YaMusicApi? = null,
 )
+
+/**
+ * Clears platform-specific media/artwork disk caches (e.g., iOS lock-screen animated artwork and cover caches).
+ */
+internal expect fun clearPlatformMediaCaches(): Int
