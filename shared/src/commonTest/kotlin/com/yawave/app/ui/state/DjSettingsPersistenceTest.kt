@@ -5,8 +5,10 @@ import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.audio.BassMeterBus
 import com.yawave.app.audio.BpmTracker
 import com.yawave.app.audio.DjAutoIntensity
+import com.yawave.app.audio.DjAutoScope
 import com.yawave.app.audio.DjColorFilterType
 import com.yawave.app.audio.DjEngineVersion
+import com.yawave.app.audio.DjInPhraseTarget
 import com.yawave.app.audio.DjLimiterMode
 import com.yawave.app.audio.DjMixInMode
 import com.yawave.app.audio.DjMixOutMode
@@ -485,14 +487,15 @@ class DjSettingsPersistenceTest {
             assertEquals(DjEngineVersion.V2, autoCall.djSettings.engineVersion)
             assertTrue((autoCall.outgoingBpm ?: 0f) > 0f)
 
-            // Manual skip to short track (durationMs = 20_000L -> cueIn capped only by (20 - 4 - 5) = 11 -> 6f stays 6f)
+            // Manual skip starts cleanly from 0f with manualSkipDurationSec (never pre-planned cue-in)
             store.nextTrack()
             runCurrent()
             assertEquals(2, player.crossfades.size)
             val skipCall = player.crossfades[1]
             assertTrue(skipCall.djMode)
             assertEquals(4f, skipCall.durationSec)
-            assertEquals(6f, skipCall.seekToSec)
+            assertEquals(0f, skipCall.seekToSec)
+            assertEquals(4f, skipCall.djSettings?.durationSec)
         } finally {
             DjTelemetryBus.resetTrack()
             store.release()
@@ -777,5 +780,172 @@ class DjSettingsPersistenceTest {
         val decoded = PersistedSettings.decodeOrDefault("""{"crossfade":true,"djMix":true}""")
         assertTrue(decoded.djMix)
         assertFalse(decoded.crossfade)
+    }
+
+    @Test
+    fun manualSkipInV2AutoIgnoresPrePlannedPatternAndRestartsMixVisual() = runTest {
+        val api = mockApi(StandardTestDispatcher(testScheduler))
+        val v2AutoSettings = DjMixSettings(
+            engineVersion = DjEngineVersion.V2,
+            v2Mode = DjV2Mode.Auto,
+            autoIntensity = DjAutoIntensity.Balanced,
+            autoScope = DjAutoScope.CustomWindow,
+            autoMixOutMinPct = 0.60f,
+            autoMixOutMaxPct = 0.85f,
+            autoMixInMinPct = 0.25f,
+            autoMixInMaxPct = 0.45f,
+            autoAllowMidTrackOut = true,
+            autoAllowMidTrackIn = true,
+            mixOnManualSkip = true,
+            manualSkipDurationSec = 3.5f,
+        )
+        val storage = FakeSettingsStorage(
+            PersistedSettings(
+                djMix = true,
+                djSettings = v2AutoSettings,
+            ),
+        )
+        val player = RecordingAudioPlayer()
+        val store = AppStore(
+            api = api,
+            scope = backgroundScope,
+            audioPlayer = player,
+            settingsStorage = storage,
+        )
+        try {
+            val tracks = listOf(
+                Track(id = "1", title = "One", artists = "A", durationMs = 200_000L),
+                Track(id = "2", title = "Two", artists = "B", durationMs = 200_000L),
+                Track(id = "3", title = "Three", artists = "C", durationMs = 200_000L),
+            )
+            store.playQueue(tracks, 0)
+            runCurrent()
+
+            val plan = store.state.value.activeDjPlan
+            assertNotNull(plan)
+            assertTrue(plan.mixOutSec >= 100f, "Expected planned mixOutSec >= 100s, got ${plan.mixOutSec}")
+            assertTrue(plan.mixInSec >= 40f, "Expected planned mixInSec >= 40s, got ${plan.mixInSec}")
+            assertTrue(plan.durationSec > 3.5f, "Expected planned durationSec > 3.5s, got ${plan.durationSec}")
+
+            // Manual skip at early position (20s) ignores pre-planned pattern
+            player.emitPosition(positionSec = 20f, durationSec = 200f)
+            runCurrent()
+            store.nextTrack()
+            runCurrent()
+
+            assertEquals(1, player.crossfades.size)
+            val earlySkip = player.crossfades[0]
+            assertTrue(earlySkip.djMode)
+            assertEquals(0f, earlySkip.seekToSec)
+            assertEquals(3.5f, earlySkip.durationSec)
+            assertEquals(3.5f, earlySkip.djSettings?.durationSec)
+            val earlyVisual = store.state.value.activeMixVisual
+            assertNotNull(earlyVisual)
+            assertFalse(earlyVisual.isLeadIn)
+            assertEquals(3500L, earlyVisual.durationMs)
+            assertEquals(earlySkip.djSettings?.transitionStyle, earlyVisual.djStyle)
+
+            // Even when a lead-in visual is active right before the planned mix-out, manual skip restarts visual cleanly
+            val plan2 = store.state.value.activeDjPlan
+            assertNotNull(plan2)
+            player.emitPosition(positionSec = plan2.mixOutSec - 1.5f, durationSec = 200f)
+            runCurrent()
+            val leadInVisual = store.state.value.activeMixVisual
+            assertNotNull(leadInVisual)
+            assertTrue(leadInVisual.isLeadIn)
+
+            store.nextTrack()
+            runCurrent()
+            assertEquals(2, player.crossfades.size)
+            val skipOverLeadIn = player.crossfades[1]
+            assertEquals(0f, skipOverLeadIn.seekToSec)
+            assertEquals(3.5f, skipOverLeadIn.durationSec)
+            assertEquals(3.5f, skipOverLeadIn.djSettings?.durationSec)
+            val restartedVisual = store.state.value.activeMixVisual
+            assertNotNull(restartedVisual)
+            assertTrue(restartedVisual.id != leadInVisual.id)
+            assertFalse(restartedVisual.isLeadIn)
+            assertEquals(3500L, restartedVisual.durationMs)
+        } finally {
+            DjTelemetryBus.resetTrack()
+            store.release()
+            api.close()
+        }
+    }
+
+    @Test
+    fun manualSkipInV2ManualModesAlwaysStartsAtZeroWithSkipDuration() = runTest {
+        val modes = listOf(
+            DjMixSettings.forPreset(DjPreset.Club, DjEngineVersion.V2).copy(
+                v2Mode = DjV2Mode.Manual,
+                mixInMode = DjMixInMode.Percent,
+                mixInPercent = 0.40f,
+                durationSec = 12f,
+                mixOnManualSkip = true,
+                manualSkipDurationSec = 4f,
+            ),
+            DjMixSettings.forPreset(DjPreset.Club, DjEngineVersion.V2).copy(
+                v2Mode = DjV2Mode.Manual,
+                mixInMode = DjMixInMode.Timestamp,
+                mixInTimestampSec = 55f,
+                durationSec = 12f,
+                mixOnManualSkip = true,
+                manualSkipDurationSec = 4f,
+            ),
+            DjMixSettings.forPreset(DjPreset.Club, DjEngineVersion.V2).copy(
+                v2Mode = DjV2Mode.Manual,
+                mixInMode = DjMixInMode.SmartPhrase,
+                mixInPhraseTarget = DjInPhraseTarget.PeakHook,
+                durationSec = 12f,
+                mixOnManualSkip = true,
+                manualSkipDurationSec = 4f,
+            ),
+        )
+        for (settings in modes) {
+            val api = mockApi(StandardTestDispatcher(testScheduler))
+            val storage = FakeSettingsStorage(PersistedSettings(djMix = true, djSettings = settings))
+            val player = RecordingAudioPlayer()
+            val store = AppStore(
+                api = api,
+                scope = backgroundScope,
+                audioPlayer = player,
+                settingsStorage = storage,
+            )
+            try {
+                val tracks = listOf(
+                    Track(id = "1", title = "One", artists = "A", durationMs = 200_000L),
+                    Track(id = "2", title = "Two", artists = "B", durationMs = 200_000L),
+                )
+                store.playQueue(tracks, 0)
+                runCurrent()
+                player.emitPosition(positionSec = 25f, durationSec = 200f)
+                runCurrent()
+
+                store.nextTrack()
+                runCurrent()
+                assertEquals(1, player.crossfades.size)
+                val skipCall = player.crossfades[0]
+                assertTrue(skipCall.djMode)
+                assertEquals(0f, skipCall.seekToSec, "Expected 0f cue-in for ${settings.mixInMode}")
+                assertEquals(4f, skipCall.durationSec, "Expected 4f duration for ${settings.mixInMode}")
+                assertEquals(4f, skipCall.djSettings?.durationSec)
+
+                // prevTrack at <= 3s also uses manual skip DJ transition starting at 0f
+                player.emitPosition(positionSec = 1f, durationSec = 200f)
+                runCurrent()
+                store.prevTrack()
+                runCurrent()
+                assertEquals(2, player.crossfades.size)
+                val prevSkipCall = player.crossfades[1]
+                assertTrue(prevSkipCall.djMode)
+                assertEquals(0f, prevSkipCall.seekToSec)
+                assertEquals(4f, prevSkipCall.durationSec)
+                assertEquals(4f, prevSkipCall.djSettings?.durationSec)
+            } finally {
+                DjTelemetryBus.resetTrack()
+                store.release()
+                api.close()
+            }
+        }
     }
 }
