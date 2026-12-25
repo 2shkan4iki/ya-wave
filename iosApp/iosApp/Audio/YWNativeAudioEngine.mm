@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -78,6 +79,24 @@
 
 namespace {
 
+int64_t parseNonNegativeInt64(NSString *headerValue) {
+    if (headerValue.length == 0) {
+        return -1;
+    }
+    NSString *trimmed = [headerValue
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    const char *cstr = trimmed.UTF8String;
+    if (!cstr || cstr[0] == '\0') {
+        return -1;
+    }
+    char *endPtr = nullptr;
+    long long parsed = std::strtoll(cstr, &endPtr, 10);
+    if (endPtr == cstr || parsed < 0) {
+        return -1;
+    }
+    return static_cast<int64_t>(parsed);
+}
+
 int64_t parseContentRangeTotalLength(NSString *headerValue) {
     if (headerValue.length == 0) {
         return -1;
@@ -91,28 +110,244 @@ int64_t parseContentRangeTotalLength(NSString *headerValue) {
     if (totalPart.length == 0 || [totalPart isEqualToString:@"*"]) {
         return -1;
     }
-    const char *cstr = totalPart.UTF8String;
-    if (!cstr || cstr[0] == '\0') {
-        return -1;
-    }
-    char *endPtr = nullptr;
-    long long parsed = std::strtoll(cstr, &endPtr, 10);
-    if (endPtr == cstr || parsed < 0) {
-        return -1;
-    }
-    return static_cast<int64_t>(parsed);
+    return parseNonNegativeInt64(totalPart);
 }
 
-struct YWHttpRequestState {
+struct YWRangeRequestState {
     std::mutex mutex;
-    bool finished = false;
+    std::condition_variable cv;
+    std::vector<uint8_t> buffer;
+    int64_t requestOffset = 0;
+    int64_t maxLen = 0;
+    bool done = false;
+    bool reachedLimit = false;
     bool cancelled = false;
     yw_http_response_t response{};
-    uint8_t *dstBuf = nullptr;
-    int64_t maxLen = 0;
-    dispatch_semaphore_t sem = nullptr;
     __strong NSURLSessionDataTask *task = nil;
 };
+
+} // namespace
+
+@interface YWRangeSessionDelegate : NSObject <NSURLSessionDataDelegate>
+- (void)registerState:(std::shared_ptr<YWRangeRequestState>)state
+    forTaskIdentifier:(NSUInteger)taskIdentifier;
+- (void)unregisterTaskIdentifier:(NSUInteger)taskIdentifier;
+- (void)clearAll;
+@end
+
+@implementation YWRangeSessionDelegate {
+    std::mutex _mapMutex;
+    std::unordered_map<NSUInteger, std::shared_ptr<YWRangeRequestState>> _statesByTaskId;
+}
+
+- (void)registerState:(std::shared_ptr<YWRangeRequestState>)state
+    forTaskIdentifier:(NSUInteger)taskIdentifier {
+    std::lock_guard<std::mutex> lock(_mapMutex);
+    _statesByTaskId[taskIdentifier] = std::move(state);
+}
+
+- (void)unregisterTaskIdentifier:(NSUInteger)taskIdentifier {
+    std::lock_guard<std::mutex> lock(_mapMutex);
+    _statesByTaskId.erase(taskIdentifier);
+}
+
+- (void)clearAll {
+    std::lock_guard<std::mutex> lock(_mapMutex);
+    _statesByTaskId.clear();
+}
+
+- (std::shared_ptr<YWRangeRequestState>)stateForTaskIdentifier:(NSUInteger)taskIdentifier
+                                                        remove:(BOOL)remove {
+    std::lock_guard<std::mutex> lock(_mapMutex);
+    auto it = _statesByTaskId.find(taskIdentifier);
+    if (it == _statesByTaskId.end()) {
+        return nullptr;
+    }
+    auto state = it->second;
+    if (remove) {
+        _statesByTaskId.erase(it);
+    }
+    return state;
+}
+
+- (void)URLSession:(NSURLSession *)session
+          dataTask:(NSURLSessionDataTask *)dataTask
+didReceiveResponse:(NSURLResponse *)response
+ completionHandler:(void (^)(NSURLSessionResponseDisposition disposition))completionHandler {
+    (void)session;
+    auto state = [self stateForTaskIdentifier:dataTask.taskIdentifier remove:NO];
+    if (!state) {
+        completionHandler(NSURLSessionResponseCancel);
+        return;
+    }
+
+    NSURLSessionResponseDisposition disposition = NSURLSessionResponseCancel;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->cancelled || state->done) {
+            disposition = NSURLSessionResponseCancel;
+        } else if (![response isKindOfClass:[NSHTTPURLResponse class]]) {
+            state->response.http_status = 0;
+            state->response.total_length = -1;
+            state->response.bytes_read = 0;
+            state->response.accept_ranges = false;
+            state->response.error_code = YW_HTTP_TRANSIENT_IO;
+            state->done = true;
+            state->cv.notify_all();
+            disposition = NSURLSessionResponseCancel;
+        } else {
+            NSHTTPURLResponse *httpResp = (NSHTTPURLResponse *)response;
+            const NSInteger statusCode = httpResp.statusCode;
+
+            NSString *contentRange = [httpResp valueForHTTPHeaderField:@"Content-Range"];
+            const int64_t totalLenFromRange = parseContentRangeTotalLength(contentRange);
+            NSString *contentLengthHdr = [httpResp valueForHTTPHeaderField:@"Content-Length"];
+            int64_t expectedLen = parseNonNegativeInt64(contentLengthHdr);
+            if (expectedLen < 0 && httpResp.expectedContentLength >= 0) {
+                expectedLen = static_cast<int64_t>(httpResp.expectedContentLength);
+            }
+
+            NSString *acceptRangesHdr = [httpResp valueForHTTPHeaderField:@"Accept-Ranges"];
+            const bool headerAcceptsBytes =
+                acceptRangesHdr != nil &&
+                [acceptRangesHdr rangeOfString:@"bytes"
+                                       options:NSCaseInsensitiveSearch].location != NSNotFound;
+
+            state->response.http_status = static_cast<int32_t>(statusCode);
+            state->response.bytes_read = 0;
+
+            if (statusCode == 200 && state->requestOffset > 0) {
+                state->response.total_length = (totalLenFromRange >= 0) ? totalLenFromRange : expectedLen;
+                state->response.accept_ranges = false;
+                state->response.error_code = YW_HTTP_FATAL_HTTP;
+                state->done = true;
+                state->cv.notify_all();
+                disposition = NSURLSessionResponseCancel;
+            } else if (statusCode == 416) {
+                state->response.total_length = totalLenFromRange;
+                state->response.accept_ranges = true;
+                state->response.error_code = YW_HTTP_OK;
+                state->done = true;
+                state->cv.notify_all();
+                disposition = NSURLSessionResponseCancel;
+            } else if (statusCode >= 400) {
+                state->response.total_length = -1;
+                state->response.accept_ranges = false;
+                state->response.error_code =
+                    (statusCode == 408 || statusCode == 429 || statusCode >= 500)
+                        ? YW_HTTP_TRANSIENT_IO
+                        : YW_HTTP_FATAL_HTTP;
+                state->done = true;
+                state->cv.notify_all();
+                disposition = NSURLSessionResponseCancel;
+            } else if (statusCode == 206 || (statusCode == 200 && state->requestOffset == 0)) {
+                if (statusCode == 206) {
+                    state->response.accept_ranges = true;
+                    state->response.total_length = totalLenFromRange;
+                } else {
+                    state->response.accept_ranges = headerAcceptsBytes;
+                    state->response.total_length =
+                        (totalLenFromRange >= 0) ? totalLenFromRange : expectedLen;
+                }
+                state->response.error_code = YW_HTTP_OK;
+                const int64_t reserveLen =
+                    (expectedLen > 0) ? std::min<int64_t>(state->maxLen, expectedLen) : state->maxLen;
+                if (reserveLen > 0) {
+                    state->buffer.reserve(static_cast<size_t>(reserveLen));
+                }
+                disposition = NSURLSessionResponseAllow;
+            } else {
+                state->response.total_length = -1;
+                state->response.accept_ranges = false;
+                state->response.error_code = YW_HTTP_TRANSIENT_IO;
+                state->done = true;
+                state->cv.notify_all();
+                disposition = NSURLSessionResponseCancel;
+            }
+        }
+    }
+
+    completionHandler(disposition);
+}
+
+- (void)URLSession:(NSURLSession *)session
+          dataTask:(NSURLSessionDataTask *)dataTask
+    didReceiveData:(NSData *)data {
+    (void)session;
+    if (data.length == 0) {
+        return;
+    }
+    auto state = [self stateForTaskIdentifier:dataTask.taskIdentifier remove:NO];
+    if (!state) {
+        return;
+    }
+
+    BOOL shouldCancelTask = NO;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->done || state->cancelled || state->reachedLimit) {
+            return;
+        }
+        const int64_t currentSize = static_cast<int64_t>(state->buffer.size());
+        const int64_t remaining = state->maxLen - currentSize;
+        if (remaining > 0) {
+            const int64_t toCopy = std::min<int64_t>(static_cast<int64_t>(data.length), remaining);
+            const uint8_t *bytes = static_cast<const uint8_t *>(data.bytes);
+            if (bytes && toCopy > 0) {
+                state->buffer.insert(state->buffer.end(), bytes, bytes + toCopy);
+            }
+        }
+        if (static_cast<int64_t>(state->buffer.size()) >= state->maxLen) {
+            state->reachedLimit = true;
+            state->response.bytes_read = static_cast<int64_t>(state->buffer.size());
+            state->response.error_code = YW_HTTP_OK;
+            state->done = true;
+            shouldCancelTask = YES;
+            state->cv.notify_all();
+        }
+    }
+
+    if (shouldCancelTask) {
+        [dataTask cancel];
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session
+              task:(NSURLSessionTask *)task
+didCompleteWithError:(nullable NSError *)error {
+    (void)session;
+    auto state = [self stateForTaskIdentifier:task.taskIdentifier remove:YES];
+    if (!state) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(state->mutex);
+    state->task = nil;
+    if (!state->done) {
+        if (state->reachedLimit) {
+            state->response.bytes_read = static_cast<int64_t>(state->buffer.size());
+            state->response.error_code = YW_HTTP_OK;
+        } else if (state->cancelled ||
+                   (error != nil &&
+                    [error.domain isEqualToString:NSURLErrorDomain] &&
+                    error.code == NSURLErrorCancelled)) {
+            state->response.bytes_read = 0;
+            state->response.error_code = YW_HTTP_CANCELLED;
+        } else if (error != nil) {
+            state->response.bytes_read = 0;
+            state->response.error_code = YW_HTTP_TRANSIENT_IO;
+        } else {
+            state->response.bytes_read = static_cast<int64_t>(state->buffer.size());
+            state->response.error_code = YW_HTTP_OK;
+        }
+        state->done = true;
+    }
+    state->cv.notify_all();
+}
+
+@end
+
+namespace {
 
 class YWHttpBridgeContext {
 public:
@@ -125,15 +360,39 @@ public:
             config.timeoutIntervalForResource = 60.0;
             config.URLCache = nil;
             config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
-            session_ = [NSURLSession sessionWithConfiguration:config];
+
+            delegate_ = [[YWRangeSessionDelegate alloc] init];
+            delegateQueue_ = [[NSOperationQueue alloc] init];
+            delegateQueue_.name = @"com.yawave.audio.http.range";
+            delegateQueue_.maxConcurrentOperationCount = 4;
+
+            session_ = [NSURLSession sessionWithConfiguration:config
+                                                     delegate:delegate_
+                                                delegateQueue:delegateQueue_];
         }
     }
 
     ~YWHttpBridgeContext() {
+        invalidateAndCancel();
+    }
+
+    void invalidateAndCancel() {
         cancelAll();
-        if (session_) {
-            [session_ invalidateAndCancel];
+        NSURLSession *sessionToInvalidate = nil;
+        YWRangeSessionDelegate *delegateToClear = nil;
+        {
+            std::lock_guard<std::mutex> lock(tasksMutex_);
+            sessionToInvalidate = session_;
             session_ = nil;
+            delegateToClear = delegate_;
+            delegate_ = nil;
+            delegateQueue_ = nil;
+        }
+        if (sessionToInvalidate) {
+            [sessionToInvalidate invalidateAndCancel];
+        }
+        if (delegateToClear) {
+            [delegateToClear clearAll];
         }
     }
 
@@ -183,120 +442,29 @@ public:
                 }
             }
 
-            auto state = std::make_shared<YWHttpRequestState>();
+            auto state = std::make_shared<YWRangeRequestState>();
             state->response = resp;
-            state->dstBuf = dstBuf;
+            state->requestOffset = offset;
             state->maxLen = length;
-            state->sem = dispatch_semaphore_create(0);
 
             NSURLSession *activeSession = nil;
+            YWRangeSessionDelegate *activeDelegate = nil;
             {
                 std::lock_guard<std::mutex> lock(tasksMutex_);
-                if (shuttingDown_) {
+                if (shuttingDown_ || !session_ || !delegate_) {
                     resp.error_code = YW_HTTP_CANCELLED;
                     return resp;
                 }
                 activeSession = session_;
+                activeDelegate = delegate_;
                 if (cancelTokenId != 0) {
                     activeRequests_[cancelTokenId] = state;
                 }
             }
 
-            if (!activeSession) {
-                if (cancelTokenId != 0) {
-                    std::lock_guard<std::mutex> lock(tasksMutex_);
-                    activeRequests_.erase(cancelTokenId);
-                }
-                resp.error_code = YW_HTTP_CANCELLED;
-                return resp;
-            }
-
-            NSURLSessionDataTask *task = [activeSession
-                dataTaskWithRequest:request
-                  completionHandler:^(NSData * _Nullable data,
-                                      NSURLResponse * _Nullable response,
-                                      NSError * _Nullable error) {
-                      std::lock_guard<std::mutex> lock(state->mutex);
-                      if (state->finished || state->cancelled || state->dstBuf == nullptr) {
-                          return;
-                      }
-
-                      yw_http_response_t r{};
-                      r.http_status = 0;
-                      r.total_length = -1;
-                      r.bytes_read = 0;
-                      r.accept_ranges = false;
-                      r.error_code = YW_HTTP_TRANSIENT_IO;
-
-                      if (error != nil) {
-                          if ([error.domain isEqualToString:NSURLErrorDomain] &&
-                              error.code == NSURLErrorCancelled) {
-                              r.error_code = YW_HTTP_CANCELLED;
-                          } else {
-                              r.error_code = YW_HTTP_TRANSIENT_IO;
-                          }
-                      } else if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
-                          NSHTTPURLResponse *httpResp = (NSHTTPURLResponse *)response;
-                          r.http_status = static_cast<int32_t>(httpResp.statusCode);
-
-                          NSString *contentRange = [httpResp valueForHTTPHeaderField:@"Content-Range"];
-                          int64_t totalLen = parseContentRangeTotalLength(contentRange);
-
-                          NSString *acceptRangesHdr = [httpResp valueForHTTPHeaderField:@"Accept-Ranges"];
-                          bool headerAcceptsBytes =
-                              acceptRangesHdr != nil &&
-                              [acceptRangesHdr rangeOfString:@"bytes"
-                                                     options:NSCaseInsensitiveSearch].location != NSNotFound;
-
-                          if (r.http_status == 206) {
-                              r.accept_ranges = true;
-                              r.total_length = totalLen;
-                              r.error_code = YW_HTTP_OK;
-                              if (data.length > 0) {
-                                  const int64_t toCopy = std::min<int64_t>(
-                                      static_cast<int64_t>(data.length),
-                                      state->maxLen
-                                  );
-                                  std::memcpy(state->dstBuf, data.bytes, static_cast<size_t>(toCopy));
-                                  r.bytes_read = toCopy;
-                              }
-                          } else if (r.http_status == 200) {
-                              r.accept_ranges = headerAcceptsBytes;
-                              if (totalLen >= 0) {
-                                  r.total_length = totalLen;
-                              } else if (httpResp.expectedContentLength >= 0) {
-                                  r.total_length = static_cast<int64_t>(httpResp.expectedContentLength);
-                              }
-                              r.error_code = YW_HTTP_OK;
-                              if (data.length > 0) {
-                                  const int64_t toCopy = std::min<int64_t>(
-                                      static_cast<int64_t>(data.length),
-                                      state->maxLen
-                                  );
-                                  std::memcpy(state->dstBuf, data.bytes, static_cast<size_t>(toCopy));
-                                  r.bytes_read = toCopy;
-                              }
-                          } else if (r.http_status == 416) {
-                              r.accept_ranges = true;
-                              r.total_length = totalLen;
-                              r.bytes_read = 0;
-                              r.error_code = YW_HTTP_OK;
-                          } else if (r.http_status == 408 || r.http_status == 429 ||
-                                     (r.http_status >= 500 && r.http_status <= 599)) {
-                              r.error_code = YW_HTTP_TRANSIENT_IO;
-                          } else if (r.http_status >= 400 && r.http_status <= 499) {
-                              r.error_code = YW_HTTP_FATAL_HTTP;
-                          } else {
-                              r.error_code = YW_HTTP_TRANSIENT_IO;
-                          }
-                      } else {
-                          r.error_code = YW_HTTP_TRANSIENT_IO;
-                      }
-
-                      state->response = r;
-                      state->finished = true;
-                      dispatch_semaphore_signal(state->sem);
-                  }];
+            NSURLSessionDataTask *task = [activeSession dataTaskWithRequest:request];
+            const NSUInteger taskId = task.taskIdentifier;
+            [activeDelegate registerState:state forTaskIdentifier:taskId];
 
             bool cancelledBeforeResume = false;
             {
@@ -309,11 +477,17 @@ public:
             }
 
             if (cancelledBeforeResume) {
+                [activeDelegate unregisterTaskIdentifier:taskId];
                 [task cancel];
             } else {
                 [task resume];
-                dispatch_semaphore_wait(state->sem, DISPATCH_TIME_FOREVER);
+                std::unique_lock<std::mutex> lock(state->mutex);
+                state->cv.wait(lock, [&state]() {
+                    return state->done || state->cancelled;
+                });
             }
+
+            [activeDelegate unregisterTaskIdentifier:taskId];
 
             if (cancelTokenId != 0) {
                 std::lock_guard<std::mutex> lock(tasksMutex_);
@@ -325,9 +499,8 @@ public:
 
             {
                 std::lock_guard<std::mutex> lock(state->mutex);
-                state->dstBuf = nullptr;
                 state->task = nil;
-                if (state->cancelled) {
+                if (state->cancelled && !state->reachedLimit) {
                     resp.http_status = 0;
                     resp.total_length = -1;
                     resp.bytes_read = 0;
@@ -335,6 +508,16 @@ public:
                     resp.error_code = YW_HTTP_CANCELLED;
                 } else {
                     resp = state->response;
+                    if (resp.error_code == YW_HTTP_OK && !state->buffer.empty()) {
+                        const int64_t toCopy = std::min<int64_t>(
+                            static_cast<int64_t>(state->buffer.size()),
+                            length
+                        );
+                        std::memcpy(dstBuf, state->buffer.data(), static_cast<size_t>(toCopy));
+                        resp.bytes_read = toCopy;
+                    } else {
+                        resp.bytes_read = 0;
+                    }
                 }
             }
         }
@@ -346,7 +529,7 @@ public:
         if (cancelTokenId == 0) {
             return;
         }
-        std::shared_ptr<YWHttpRequestState> state;
+        std::shared_ptr<YWRangeRequestState> state;
         {
             std::lock_guard<std::mutex> lock(tasksMutex_);
             auto it = activeRequests_.find(cancelTokenId);
@@ -361,7 +544,7 @@ public:
     }
 
     void cancelAll() {
-        std::vector<std::shared_ptr<YWHttpRequestState>> pending;
+        std::vector<std::shared_ptr<YWRangeRequestState>> pending;
         {
             std::lock_guard<std::mutex> lock(tasksMutex_);
             shuttingDown_ = true;
@@ -382,33 +565,28 @@ public:
     }
 
 private:
-    static void cancelState(const std::shared_ptr<YWHttpRequestState> &state) {
+    static void cancelState(const std::shared_ptr<YWRangeRequestState> &state) {
         NSURLSessionDataTask *taskToCancel = nil;
-        dispatch_semaphore_t semToSignal = nullptr;
         {
             std::lock_guard<std::mutex> lock(state->mutex);
             if (!state->cancelled) {
                 state->cancelled = true;
-                state->dstBuf = nullptr;
                 taskToCancel = state->task;
                 state->task = nil;
-                if (!state->finished) {
-                    semToSignal = state->sem;
-                }
+                state->cv.notify_all();
             }
         }
         if (taskToCancel) {
             [taskToCancel cancel];
         }
-        if (semToSignal) {
-            dispatch_semaphore_signal(semToSignal);
-        }
     }
 
     __strong NSURLSession *session_ = nil;
+    __strong YWRangeSessionDelegate *delegate_ = nil;
+    __strong NSOperationQueue *delegateQueue_ = nil;
     std::mutex tasksMutex_;
     bool shuttingDown_ = false;
-    std::unordered_map<uint64_t, std::shared_ptr<YWHttpRequestState>> activeRequests_;
+    std::unordered_map<uint64_t, std::shared_ptr<YWRangeRequestState>> activeRequests_;
 };
 
 yw_http_response_t ywIosHttpReadRange(
@@ -476,6 +654,7 @@ NSString *nsStringFromFixedCString(const char *buf, size_t maxLen) {
     yw_engine_t *_engine;
     AVAudioEngine *_audioEngine;
     AVAudioSourceNode *_sourceNode;
+    id<NSObject> _engineConfigObserver;
     double _configuredSampleRate;
     BOOL _desiredRunning;
 }
@@ -487,6 +666,7 @@ NSString *nsStringFromFixedCString(const char *buf, size_t maxLen) {
         _engine = nullptr;
         _audioEngine = nil;
         _sourceNode = nil;
+        _engineConfigObserver = nil;
         _configuredSampleRate = 0.0;
         _desiredRunning = NO;
         std::lock_guard<std::mutex> lock(_lifecycleMutex);
@@ -522,6 +702,10 @@ NSString *nsStringFromFixedCString(const char *buf, size_t maxLen) {
 }
 
 - (void)stopAndDetachAudioEngineLocked {
+    if (_engineConfigObserver) {
+        [[NSNotificationCenter defaultCenter] removeObserver:_engineConfigObserver];
+        _engineConfigObserver = nil;
+    }
     if (_audioEngine) {
         if (_audioEngine.isRunning) {
             [_audioEngine stop];
@@ -653,21 +837,36 @@ NSString *nsStringFromFixedCString(const char *buf, size_t maxLen) {
     [audioEngine connect:sourceNode to:audioEngine.mainMixerNode format:format];
     [audioEngine prepare];
 
+    __weak YWNativeAudioEngine *weakSelf = self;
+    _engineConfigObserver = [[NSNotificationCenter defaultCenter]
+        addObserverForName:AVAudioEngineConfigurationChangeNotification
+                    object:audioEngine
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(__unused NSNotification * _Nonnull note) {
+                    YWNativeAudioEngine *strongSelf = weakSelf;
+                    if (strongSelf) {
+                        [strongSelf handleRouteOrSampleRateChange];
+                    }
+                }];
+
     _audioEngine = audioEngine;
     _sourceNode = sourceNode;
     _configuredSampleRate = sampleRate;
 }
 
-- (void)startAudioGraphLocked {
+- (BOOL)startAudioGraphLocked {
     if (!_audioEngine) {
-        return;
+        return NO;
     }
-    if (!_audioEngine.isRunning) {
-        NSError *error = nil;
-        if (![_audioEngine startAndReturnError:&error]) {
-            NSLog(@"[YWNativeAudioEngine] AVAudioEngine start failed: %@", error.localizedDescription);
-        }
+    if (_audioEngine.isRunning) {
+        return YES;
     }
+    NSError *error = nil;
+    if (![_audioEngine startAndReturnError:&error]) {
+        NSLog(@"[YWNativeAudioEngine] AVAudioEngine start failed: %@", error.localizedDescription);
+        return NO;
+    }
+    return YES;
 }
 
 #pragma mark - Track Loading, Crossfade & Sync Dual-Deck
@@ -1065,6 +1264,11 @@ retireFadeOutMs:(float)retireFadeOutMs {
         if (_desiredRunning) {
             [self startAudioGraphLocked];
         }
+    } else if (_desiredRunning && (_audioEngine == nil || !_audioEngine.isRunning)) {
+        if (_audioEngine == nil || ![self startAudioGraphLocked]) {
+            [self buildAudioGraphLockedWithSampleRate:sr];
+            [self startAudioGraphLocked];
+        }
     }
 }
 
@@ -1097,6 +1301,10 @@ retireFadeOutMs:(float)retireFadeOutMs {
     if (_engine) {
         yw_engine_destroy(_engine);
         _engine = nullptr;
+    }
+    if (_httpContext) {
+        _httpContext->invalidateAndCancel();
+        _httpContext.reset();
     }
 }
 

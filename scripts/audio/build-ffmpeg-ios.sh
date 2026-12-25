@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build reproducible LGPL audio-only FFmpeg 7.1.1 XCFramework for iOS.
+# Build reproducible LGPL audio-only FFmpeg 7.1.1 static libraries / XCFramework for iOS.
 
 set -euo pipefail
 
@@ -15,8 +15,9 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 source "${SCRIPT_DIR}/build-ffmpeg-common.sh"
 
 OUT_DIR="${YAWAVE_FFMPEG_IOS_OUT:-${REPO_ROOT}/third_party/ffmpeg/ios}"
-WORK_DIR="${YAWAVE_FFMPEG_WORK_DIR:-${REPO_ROOT}/third_party/ffmpeg/.work}"
 DEVICE_ONLY="${YAWAVE_IOS_DEVICE_ONLY:-0}"
+REQUESTED_SDK=""
+CREATE_XCFRAMEWORK=1
 CLEAN=0
 MIN_IOS_VERSION="16.0"
 
@@ -25,19 +26,35 @@ usage() {
 Usage: $(basename "$0") [options]
 
 Options:
-  --device-only   Build only iphoneos arm64 slice (fast path for unsigned IPA CI builds)
-  --clean         Remove previous iOS build outputs before building
-  -h, --help      Show this help message
+  --sdk <sdk>        Build/restore only a single SDK slice (iphoneos or iphonesimulator)
+  --no-xcframework   Skip assembling FFmpeg.xcframework (only populate <sdk>-arm64 slices)
+  --device-only      Build only iphoneos arm64 slice (fast path for unsigned IPA CI builds)
+  --clean            Remove previous iOS build outputs (and matching cache slices) before building
+  -h, --help         Show this help message
 
 Environment variables:
   YAWAVE_FFMPEG_IOS_OUT    Output directory (default: <repo>/third_party/ffmpeg/ios)
-  YAWAVE_FFMPEG_WORK_DIR   Download/build scratch dir (default: <repo>/third_party/ffmpeg/.work)
+  YAWAVE_FFMPEG_IOS_CACHE  Persistent macOS cache root (default: ~/Library/Caches/YaWave/ffmpeg)
+  YAWAVE_FFMPEG_WORK_DIR   Download/build scratch dir (default: <cache>/v<ver>-<hash>/.work)
   YAWAVE_IOS_DEVICE_ONLY   Set to 1 to build only iphoneos arm64
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --sdk)
+            if [[ $# -lt 2 ]]; then
+                echo "Error: --sdk requires an argument (iphoneos or iphonesimulator)." >&2
+                usage >&2
+                exit 1
+            fi
+            REQUESTED_SDK="$2"
+            shift 2
+            ;;
+        --no-xcframework)
+            CREATE_XCFRAMEWORK=0
+            shift
+            ;;
         --device-only)
             DEVICE_ONLY=1
             shift
@@ -58,7 +75,18 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if [[ "${DEVICE_ONLY}" == "1" ]]; then
+if [[ -n "${REQUESTED_SDK}" ]]; then
+    case "${REQUESTED_SDK}" in
+        iphoneos|iphonesimulator)
+            SDK_LIST=("${REQUESTED_SDK}")
+            SLICES_DESC="${REQUESTED_SDK}-arm64"
+            ;;
+        *)
+            echo "Error: unsupported --sdk '${REQUESTED_SDK}' (expected iphoneos or iphonesimulator)." >&2
+            exit 1
+            ;;
+    esac
+elif [[ "${DEVICE_ONLY}" == "1" ]]; then
     SDK_LIST=(iphoneos)
     SLICES_DESC="iphoneos-arm64"
 else
@@ -66,10 +94,13 @@ else
     SLICES_DESC="iphoneos-arm64 iphonesimulator-arm64"
 fi
 
+COMMON_SHA256="$(yawave_sha256_file "${SCRIPT_DIR}/build-ffmpeg-common.sh")"
+CACHE_DIR="${YAWAVE_FFMPEG_IOS_CACHE:-${HOME}/Library/Caches/YaWave/ffmpeg}/v${FFMPEG_VERSION}-${COMMON_SHA256:0:12}"
+WORK_DIR="${YAWAVE_FFMPEG_WORK_DIR:-${CACHE_DIR}/.work}"
+
 XCFRAMEWORK_PATH="${OUT_DIR}/FFmpeg.xcframework"
 LICENSE_OUT="${OUT_DIR}/COPYING.LGPLv2.1"
 MARKER_FILE="${OUT_DIR}/.ffmpeg-version"
-COMMON_SHA256="$(yawave_sha256_file "${SCRIPT_DIR}/build-ffmpeg-common.sh")"
 EXPECTED_MARKER="$(cat <<EOF
 version=${FFMPEG_VERSION}
 sha256=${FFMPEG_SHA256}
@@ -79,41 +110,91 @@ common_sha256=${COMMON_SHA256}
 EOF
 )"
 
+slice_expected_marker() {
+    local sdk="$1"
+    cat <<EOF
+version=${FFMPEG_VERSION}
+sha256=${FFMPEG_SHA256}
+sdk=${sdk}
+arch=arm64
+min_ios=${MIN_IOS_VERSION}
+common_sha256=${COMMON_SHA256}
+EOF
+}
+
+slice_is_valid() {
+    local dir="$1"
+    local expected="$2"
+    [[ -f "${dir}/lib/libffmpeg_yawave.a" ]] \
+        && [[ -f "${dir}/include/libavcodec/avcodec.h" ]] \
+        && [[ -f "${dir}/.ffmpeg-slice-version" ]] \
+        && [[ "$(cat "${dir}/.ffmpeg-slice-version")" == "${expected}" ]]
+}
+
 print_size() {
-    echo ""
-    echo "Final FFmpeg XCFramework size:"
-    du -sh "${XCFRAMEWORK_PATH}" | sed 's/^/  /'
+    if [[ -d "${XCFRAMEWORK_PATH}" ]]; then
+        echo ""
+        echo "Final FFmpeg XCFramework size:"
+        du -sh "${XCFRAMEWORK_PATH}" | sed 's/^/  /'
+    fi
 }
 
 if [[ "${CLEAN}" -eq 1 ]]; then
     echo "Cleaning previous iOS FFmpeg outputs in ${OUT_DIR}"
     rm -rf "${OUT_DIR}" "${WORK_DIR}/build/ios-"* "${WORK_DIR}/install/ios-"*
+    for sdk in "${SDK_LIST[@]}"; do
+        rm -rf "${CACHE_DIR}/${sdk}-arm64"
+    done
 fi
-
-if [[ "${CLEAN}" -eq 0 && -f "${MARKER_FILE}" && -d "${XCFRAMEWORK_PATH}" && -f "${LICENSE_OUT}" ]]; then
-    if [[ "$(cat "${MARKER_FILE}")" == "${EXPECTED_MARKER}" ]]; then
-        echo "FFmpeg ${FFMPEG_VERSION} for iOS (${SLICES_DESC}) is already up to date."
-        print_size
-        exit 0
-    fi
-fi
-
-for req_cmd in xcrun libtool xcodebuild; do
-    if ! command -v "${req_cmd}" >/dev/null 2>&1; then
-        echo "Error: required macOS tool not found in PATH: ${req_cmd}" >&2
-        exit 1
-    fi
-done
-
-yawave_fetch_ffmpeg_source "${WORK_DIR}"
-SRC_DIR="${WORK_DIR}/src/ffmpeg-${FFMPEG_VERSION}"
-JOBS="$(yawave_cpu_count)"
 
 mkdir -p "${OUT_DIR}"
 
-XCFRAMEWORK_ARGS=()
+SOURCE_FETCHED=0
+ANY_SLICE_UPDATED=0
+SRC_DIR="${WORK_DIR}/src/ffmpeg-${FFMPEG_VERSION}"
+JOBS=""
 
 for sdk in "${SDK_LIST[@]}"; do
+    slice_name="${sdk}-arm64"
+    slice_out="${OUT_DIR}/${slice_name}"
+    slice_cache="${CACHE_DIR}/${slice_name}"
+    expected_slice_marker="$(slice_expected_marker "${sdk}")"
+
+    # Fast path 1: repo output slice already up to date.
+    if [[ "${CLEAN}" -eq 0 ]] && slice_is_valid "${slice_out}" "${expected_slice_marker}"; then
+        echo "FFmpeg ${FFMPEG_VERSION} for iOS (${slice_name}) is already up to date."
+        if [[ ! -f "${LICENSE_OUT}" && -f "${slice_out}/COPYING.LGPLv2.1" ]]; then
+            cp "${slice_out}/COPYING.LGPLv2.1" "${LICENSE_OUT}"
+        fi
+        continue
+    fi
+
+    # Fast path 2: restore prebuilt slice from persistent macOS cache (survives rsync --delete).
+    if [[ "${CLEAN}" -eq 0 ]] && slice_is_valid "${slice_cache}" "${expected_slice_marker}"; then
+        echo "Restoring cached FFmpeg ${FFMPEG_VERSION} for iOS (${slice_name}) from ${slice_cache}"
+        rm -rf "${slice_out}"
+        cp -R "${slice_cache}" "${slice_out}"
+        if [[ -f "${slice_out}/COPYING.LGPLv2.1" ]]; then
+            cp "${slice_out}/COPYING.LGPLv2.1" "${LICENSE_OUT}"
+        fi
+        ANY_SLICE_UPDATED=1
+        continue
+    fi
+
+    # Cache miss: compile slice and populate persistent cache.
+    for req_cmd in xcrun libtool; do
+        if ! command -v "${req_cmd}" >/dev/null 2>&1; then
+            echo "Error: required macOS tool not found in PATH: ${req_cmd}" >&2
+            exit 1
+        fi
+    done
+
+    if [[ "${SOURCE_FETCHED}" -eq 0 ]]; then
+        yawave_fetch_ffmpeg_source "${WORK_DIR}"
+        JOBS="$(yawave_cpu_count)"
+        SOURCE_FETCHED=1
+    fi
+
     case "${sdk}" in
         iphoneos)
             min_flag="-mios-version-min=${MIN_IOS_VERSION}"
@@ -129,8 +210,8 @@ for sdk in "${SDK_LIST[@]}"; do
 
     cc="$(xcrun --sdk "${sdk}" --find clang)"
     sdk_path="$(xcrun --sdk "${sdk}" --show-sdk-path)"
-    build_dir="${WORK_DIR}/build/ios-${sdk}-arm64"
-    prefix="${WORK_DIR}/install/ios-${sdk}-arm64"
+    build_dir="${WORK_DIR}/build/ios-${slice_name}"
+    prefix="${WORK_DIR}/install/ios-${slice_name}"
     merged_lib="${prefix}/lib/libffmpeg_yawave.a"
 
     echo ""
@@ -149,7 +230,7 @@ for sdk in "${SDK_LIST[@]}"; do
             --as="${cc}" \
             --sysroot="${sdk_path}" \
             --enable-neon \
-            "${YAWAVE_FFMPEG_COMMON_FLAGS[@]}" \
+            ${YAWAVE_FFMPEG_COMMON_FLAGS[@]+"${YAWAVE_FFMPEG_COMMON_FLAGS[@]}"} \
             --extra-cflags="-arch arm64 ${min_flag} -fPIC -O2" \
             --extra-ldflags="-arch arm64 ${min_flag}"
         make -j"${JOBS}"
@@ -163,15 +244,50 @@ for sdk in "${SDK_LIST[@]}"; do
         "${prefix}/lib/libswresample.a" \
         "${prefix}/lib/libavutil.a"
 
-    XCFRAMEWORK_ARGS+=(-library "${merged_lib}" -headers "${prefix}/include")
+    cache_tmp="${slice_cache}.tmp.$$"
+    mkdir -p "${CACHE_DIR}"
+    rm -rf "${cache_tmp}" "${slice_cache}"
+    mkdir -p "${cache_tmp}/lib"
+    cp -R "${prefix}/include" "${cache_tmp}/include"
+    cp "${merged_lib}" "${cache_tmp}/lib/libffmpeg_yawave.a"
+    cp "${SRC_DIR}/COPYING.LGPLv2.1" "${cache_tmp}/COPYING.LGPLv2.1"
+    printf '%s\n' "${expected_slice_marker}" > "${cache_tmp}/.ffmpeg-slice-version"
+    mv "${cache_tmp}" "${slice_cache}"
+
+    rm -rf "${slice_out}"
+    cp -R "${slice_cache}" "${slice_out}"
+    cp "${slice_out}/COPYING.LGPLv2.1" "${LICENSE_OUT}"
+    ANY_SLICE_UPDATED=1
+done
+
+if [[ "${CREATE_XCFRAMEWORK}" -eq 0 ]]; then
+    exit 0
+fi
+
+if [[ "${CLEAN}" -eq 0 && "${ANY_SLICE_UPDATED}" -eq 0 && -f "${MARKER_FILE}" && -d "${XCFRAMEWORK_PATH}" && -f "${LICENSE_OUT}" ]]; then
+    if [[ "$(cat "${MARKER_FILE}")" == "${EXPECTED_MARKER}" ]]; then
+        echo "FFmpeg ${FFMPEG_VERSION} XCFramework (${SLICES_DESC}) is already up to date."
+        print_size
+        exit 0
+    fi
+fi
+
+if ! command -v xcodebuild >/dev/null 2>&1; then
+    echo "Error: required macOS tool not found in PATH: xcodebuild" >&2
+    exit 1
+fi
+
+XCFRAMEWORK_ARGS=()
+for sdk in "${SDK_LIST[@]}"; do
+    slice_out="${OUT_DIR}/${sdk}-arm64"
+    XCFRAMEWORK_ARGS+=(-library "${slice_out}/lib/libffmpeg_yawave.a" -headers "${slice_out}/include")
 done
 
 echo ""
 echo "==> Creating ${XCFRAMEWORK_PATH}"
 rm -rf "${XCFRAMEWORK_PATH}"
-xcodebuild -create-xcframework "${XCFRAMEWORK_ARGS[@]}" -output "${XCFRAMEWORK_PATH}"
+xcodebuild -create-xcframework ${XCFRAMEWORK_ARGS[@]+"${XCFRAMEWORK_ARGS[@]}"} -output "${XCFRAMEWORK_PATH}"
 
-cp "${SRC_DIR}/COPYING.LGPLv2.1" "${LICENSE_OUT}"
 printf '%s\n' "${EXPECTED_MARKER}" > "${MARKER_FILE}"
 
 print_size

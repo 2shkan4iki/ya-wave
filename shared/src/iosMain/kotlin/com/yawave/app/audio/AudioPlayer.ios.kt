@@ -30,6 +30,7 @@ import platform.Foundation.NSError
 import platform.Foundation.NSLog
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
+import platform.Foundation.NSOperationQueue
 import platform.darwin.NSObjectProtocol
 
 actual fun createAudioPlayer(): AudioPlayer = IosAudioPlayer()
@@ -182,7 +183,7 @@ private class IosAudioLifecycleHook(
         interruptionObserver = center.addObserverForName(
             name = AVAudioSessionInterruptionNotification,
             `object` = session,
-            queue = null,
+            queue = NSOperationQueue.mainQueue,
         ) { notification ->
             val userInfo = notification?.userInfo ?: return@addObserverForName
             val typeValue = userInfo[AVAudioSessionInterruptionTypeKey].toULongOrNull()
@@ -215,7 +216,7 @@ private class IosAudioLifecycleHook(
         routeChangeObserver = center.addObserverForName(
             name = AVAudioSessionRouteChangeNotification,
             `object` = session,
-            queue = null,
+            queue = NSOperationQueue.mainQueue,
         ) { notification ->
             val userInfo = notification?.userInfo
             val reason = userInfo?.get(AVAudioSessionRouteChangeReasonKey).toULongOrNull()
@@ -229,7 +230,7 @@ private class IosAudioLifecycleHook(
         mediaResetObserver = center.addObserverForName(
             name = AVAudioSessionMediaServicesWereResetNotification,
             `object` = session,
-            queue = null,
+            queue = NSOperationQueue.mainQueue,
         ) { _ ->
             audioSessionActive = false
             audioSessionConfigured = false

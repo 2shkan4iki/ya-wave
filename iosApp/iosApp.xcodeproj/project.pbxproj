@@ -7,12 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		C3D4E5F60718293A4B5C6D7E /* FFmpeg.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B5C6D /* FFmpeg.xcframework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		A7EF791655572CD65F4156B5 /* ya-wave.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ya-wave.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		B2C3D4E5F60718293A4B5C6D /* FFmpeg.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = FFmpeg.xcframework; path = "../third_party/ffmpeg/ios/FFmpeg.xcframework"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -52,7 +50,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				C3D4E5F60718293A4B5C6D7E /* FFmpeg.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -65,17 +62,8 @@
 				102738FD3F535C31628E2C72 /* Configuration */,
 				C5CAA64A47C49014889246C5 /* iosApp */,
 				A1B2C3D4E5F60718293A4B5C /* native-audio-core */,
-				E5F60718293A4B5C6D7E8F90 /* Frameworks */,
 				C8D03BAC6AD2D12A125372CC /* Products */,
 			);
-			sourceTree = "<group>";
-		};
-		E5F60718293A4B5C6D7E8F90 /* Frameworks */ = {
-			isa = PBXGroup;
-			children = (
-				B2C3D4E5F60718293A4B5C6D /* FFmpeg.xcframework */,
-			);
-			name = Frameworks;
 			sourceTree = "<group>";
 		};
 		C8D03BAC6AD2D12A125372CC /* Products */ = {
@@ -94,7 +82,7 @@
 			buildConfigurationList = A21926EE1CA5C572AB14382D /* Build configuration list for PBXNativeTarget "iosApp" */;
 			buildPhases = (
 				BD621BB2C95903188F822131 /* Compile Kotlin Framework */,
-				D4E5F60718293A4B5C6D7E8F /* Verify FFmpeg XCFramework */,
+				D4E5F60718293A4B5C6D7E8F /* Build FFmpeg for iOS */,
 				EA79F8CE557E31BEED0C4C44 /* Sources */,
 				43A2FB013852F94BBD986522 /* Frameworks */,
 				2170A90C1B00FB686AEF0CA3 /* Resources */,
@@ -178,7 +166,7 @@
 			shellPath = /bin/sh;
 			shellScript = "if [ \"YES\" = \"$OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED\" ]; then\n  echo \"Skipping Gradle build task invocation due to OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED environment variable set to \\\"YES\\\"\"\n  exit 0\nfi\ncd \"$SRCROOT/..\"\n./gradlew :shared:embedAndSignAppleFrameworkForXcode\n";
 		};
-		D4E5F60718293A4B5C6D7E8F /* Verify FFmpeg XCFramework */ = {
+		D4E5F60718293A4B5C6D7E8F /* Build FFmpeg for iOS */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -188,14 +176,14 @@
 			);
 			inputPaths = (
 			);
-			name = "Verify FFmpeg XCFramework";
+			name = "Build FFmpeg for iOS";
 			outputFileListPaths = (
 			);
 			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "if [ ! -d \"$SRCROOT/../third_party/ffmpeg/ios/FFmpeg.xcframework\" ]; then\n  echo \"error: Missing FFmpeg.xcframework at $SRCROOT/../third_party/ffmpeg/ios/FFmpeg.xcframework. Run ./scripts/audio/build-ffmpeg-ios.sh from the repository root first.\" >&2\n  exit 1\nfi\n";
+			shellPath = /bin/bash;
+			shellScript = "set -euo pipefail\nexport PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"\nSDK_NAME=\"${PLATFORM_NAME:-iphoneos}\"\n\"$SRCROOT/../scripts/audio/build-ffmpeg-ios.sh\" --sdk \"$SDK_NAME\" --no-xcframework\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -350,6 +338,7 @@
 				HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/../native-audio-core/include",
 					"$(SRCROOT)/../native-audio-core/src",
+					"$(SRCROOT)/../third_party/ffmpeg/ios/$(PLATFORM_NAME)-arm64/include",
 					"$(inherited)",
 				);
 				INFOPLIST_FILE = iosApp/Info.plist;
@@ -362,8 +351,13 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(SRCROOT)/../third_party/ffmpeg/ios/$(PLATFORM_NAME)-arm64/lib",
+					"$(inherited)",
+				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
+					"-lffmpeg_yawave",
 					"-lz",
 				);
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -390,6 +384,7 @@
 				HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/../native-audio-core/include",
 					"$(SRCROOT)/../native-audio-core/src",
+					"$(SRCROOT)/../third_party/ffmpeg/ios/$(PLATFORM_NAME)-arm64/include",
 					"$(inherited)",
 				);
 				INFOPLIST_FILE = iosApp/Info.plist;
@@ -402,8 +397,13 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(SRCROOT)/../third_party/ffmpeg/ios/$(PLATFORM_NAME)-arm64/lib",
+					"$(inherited)",
+				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
+					"-lffmpeg_yawave",
 					"-lz",
 				);
 				SWIFT_EMIT_LOC_STRINGS = YES;
