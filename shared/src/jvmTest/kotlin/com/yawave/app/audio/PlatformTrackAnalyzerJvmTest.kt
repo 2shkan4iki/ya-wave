@@ -18,8 +18,8 @@ import kotlinx.coroutines.runBlocking
 class PlatformTrackAnalyzerJvmTest {
 
     @Test
-    fun analyzesSynthetic120BpmWavViaFfmpeg() = runBlocking {
-        if (DesktopMediaTools().ffmpeg() == null) return@runBlocking
+    fun analyzesSynthetic120BpmWavViaNativeJni() = runBlocking {
+        if (!JvmNativeAudioJni.isAvailable()) return@runBlocking
 
         val wavFile = Files.createTempFile("yawave-dj-test-120bpm-", ".wav").toFile()
         try {
@@ -45,7 +45,7 @@ class PlatformTrackAnalyzerJvmTest {
 
     @Test
     fun returnsNullForTooShortWavOrMissingFile() = runBlocking {
-        if (DesktopMediaTools().ffmpeg() == null) return@runBlocking
+        if (!JvmNativeAudioJni.isAvailable()) return@runBlocking
 
         val shortWav = Files.createTempFile("yawave-dj-short-", ".wav").toFile()
         try {

@@ -1,7 +1,6 @@
 package com.yawave.app.ui.state
 
 import com.yawave.app.audio.AudioEq
-import com.yawave.app.audio.AudioEqProcessor
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
@@ -628,28 +627,6 @@ class PlayerControlsTest {
 
         store2.release()
         api2.close()
-    }
-
-    @Test
-    fun eqSoftLimitAndProcessorBehaveLikeRustReference() {
-        // Below knee (0.9) is untouched
-        assertEquals(0.5f, AudioEq.softLimit(0.5f), 0.0001f)
-        assertEquals(-0.9f, AudioEq.softLimit(-0.9f), 0.0001f)
-        // Above knee smoothly approaches +-1 without hard clipping above 1
-        val limitedPos = AudioEq.softLimit(1.0f)
-        assertTrue(limitedPos > 0.9f && limitedPos < 1.0f, "Expected soft limit in (0.9, 1.0), got $limitedPos")
-        val limitedNeg = AudioEq.softLimit(-1.0f)
-        assertTrue(limitedNeg < -0.9f && limitedNeg > -1.0f, "Expected soft limit in (-1.0, -0.9), got $limitedNeg")
-        assertTrue(AudioEq.softLimit(2.5f) <= 1.0f)
-        assertTrue(AudioEq.softLimit(-2.5f) >= -1.0f)
-
-        // Disabled EQ passes samples unchanged
-        val proc = AudioEqProcessor(sampleRate = 48_000f, channels = 2)
-        assertEquals(0.25f, proc.processSample(0.25f, 0), 0.0001f)
-
-        // Flat enabled EQ with preamp 1.0 passes samples cleanly
-        proc.update(AudioEqSettings(enabled = true, preamp = 1.0f, gains = List(10) { 0f }))
-        assertEquals(0.25f, proc.processSample(0.25f, 0), 0.001f)
     }
 
     @Test

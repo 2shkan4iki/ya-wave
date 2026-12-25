@@ -409,9 +409,6 @@ internal class SettingsController(
     }
 
     fun setPlayerBeatPulse(enabled: Boolean) {
-        if (enabled) {
-            com.yawave.app.audio.requestAudioVisualizerPermissionIfNeeded()
-        }
         store._state.update {
             it.copy(
                 playerBeatPulse = enabled,
@@ -458,9 +455,6 @@ internal class SettingsController(
     }
 
     fun setWaveAuraPulse(enabled: Boolean) {
-        if (enabled) {
-            com.yawave.app.audio.requestAudioVisualizerPermissionIfNeeded()
-        }
         store._state.update {
             if ((it.waveVideoClips || it.waveTrackCover) && enabled) {
                 it

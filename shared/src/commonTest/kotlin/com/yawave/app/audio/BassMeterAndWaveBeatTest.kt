@@ -22,7 +22,7 @@ class BassMeterAndWaveBeatTest {
         val sr = 44_100f
         val sharpness = 0.35f
         BassMeterBus.setSharpnessRaw(sharpness)
-        val meter = BassMeter(sampleRate = sr, channels = 1, blockSize = 1024)
+        val meter = BassMeter(sampleRate = sr, blockSize = 1024)
 
         // Independent reference implementation copied 1:1 from FckYMusic/ios-tweak YMCustomizationHooks.xm
         val alphaLow = (1.0 - exp(-2.0 * PI * 160.0 / sr.toDouble())).toFloat()
@@ -35,7 +35,7 @@ class BassMeterAndWaveBeatTest {
         var refVarLog = 0.09f
         var refPrevLog = 0f
 
-        fun refStep(buf: FloatArray): Float {
+        fun refFilterRms(buf: FloatArray): Pair<Float, Float> {
             var sumSqLow = 0.0
             var sumSqMid = 0.0
             for (x in buf) {
@@ -47,8 +47,11 @@ class BassMeterAndWaveBeatTest {
             }
             val rmsLow = sqrt((sumSqLow / buf.size.toDouble()).toFloat())
             val rmsMid = sqrt((sumSqMid / buf.size.toDouble()).toFloat())
+            return rmsLow to rmsMid
+        }
+
+        fun refStep(rmsLow: Float, rmsMid: Float, dt: Float): Float {
             val energy = 0.72f * rmsLow + 0.28f * rmsMid
-            val dt = (buf.size.toDouble() / sr.toDouble()).toFloat().coerceIn(0.004f, 0.08f)
             var target = 0f
             if (energy < 1.5e-4f) {
                 refSilentSec += dt
@@ -90,8 +93,10 @@ class BassMeterAndWaveBeatTest {
                 val t = (sampleIdx++).toDouble() / sr.toDouble()
                 (amp * sin(2.0 * PI * 80.0 * t)).toFloat()
             }
-            val expected = refStep(block)
-            val actual = meter.processFloatBuffer(block, sharpness = sharpness)
+            val dt = (block.size.toDouble() / sr.toDouble()).toFloat().coerceIn(0.004f, 0.08f)
+            val (rmsLow, rmsMid) = refFilterRms(block)
+            val expected = refStep(rmsLow, rmsMid, dt)
+            val actual = meter.processBandRms(rmsLow, rmsMid, dtSec = dt, sharpness = sharpness)
             assertTrue(abs(expected - actual) < 1e-5f, "Expected $expected, got $actual")
             if (actual > maxPeak) maxPeak = actual
         }
@@ -155,85 +160,13 @@ class BassMeterAndWaveBeatTest {
     }
 
     @Test
-    fun bassMeterPcm16LeMatchesFloatAndHandlesMalformedBounds() {
-        BassMeterBus.clearPcmTap()
-        val sr = 48_000f
-        BassMeterBus.setSharpnessRaw(0.35f)
-        val meterPcm = BassMeter(sampleRate = sr, channels = 2, blockSize = 1024)
-        val meterFloat = BassMeter(sampleRate = sr, channels = 2, blockSize = 1024)
-
-        val amplitudes = listOf(0.05f, 0.05f, 0.65f, 0.10f)
-        var sampleIdx = 0
-        for (amp in amplitudes) {
-            val ch0 = FloatArray(1024)
-            val ch1 = FloatArray(1024)
-            val pcm = ByteArray(1024 * 4)
-            for (i in 0 until 1024) {
-                val t = (sampleIdx++).toDouble() / sr.toDouble()
-                val s16 = (amp * sin(2.0 * PI * 90.0 * t) * 32767.0).toInt().coerceIn(-32768, 32767)
-                val flt = s16 / 32768f
-                ch0[i] = flt
-                ch1[i] = flt
-                val off = i * 4
-                val lo = (s16 and 0xFF).toByte()
-                val hi = ((s16 shr 8) and 0xFF).toByte()
-                pcm[off] = lo
-                pcm[off + 1] = hi
-                pcm[off + 2] = lo
-                pcm[off + 3] = hi
-            }
-            val expected = meterFloat.processFloatBuffer(ch0, ch1, sharpness = 0.35f)
-            meterPcm.processPcm16Le(pcm, pcm.size)
-            assertTrue(
-                abs(expected - meterPcm.lastTargetEnergy) < 1e-5f,
-                "PCM16 path should match float path (expected=$expected, actual=${meterPcm.lastTargetEnergy})",
-            )
-        }
-
-        // Defensive bounds: oversized length/frames and zero-channel meter must not throw
-        meterPcm.processPcm16Le(ByteArray(4), length = 999)
-        meterPcm.processPcm16Le(ByteArray(4), length = -5)
-        meterFloat.processFloatBuffer(FloatArray(4), FloatArray(2), frames = 100)
-        val zeroChMeter = BassMeter(sampleRate = sr, channels = 0, blockSize = 4)
-        zeroChMeter.processPcm16Le(ByteArray(8), length = 8)
-
-        // Sharpness percent mapping clamps into [0.15, 1.0]
-        BassMeterBus.setSharpnessPercent(-20)
-        assertEquals(0.15f, BassMeterBus.sharpness)
-        BassMeterBus.setSharpnessPercent(200)
-        assertEquals(1.0f, BassMeterBus.sharpness)
-    }
-
-    @Test
-    fun bassMeterInterleavedFloatAndBandRmsMatchPlanarAndRejectBadInputs() {
+    fun bassMeterBandRmsHandlesKickTransientBadInputsAndReset() {
         BassMeterBus.clearPcmTap()
         val sr = 48_000f
         BassMeterBus.setSharpnessRaw(0.45f)
-        val meterPlanar = BassMeter(sampleRate = sr, channels = 2, blockSize = 1024)
-        val meterInterleaved = BassMeter(sampleRate = sr, channels = 2, blockSize = 1024)
-
-        val amplitudes = listOf(0.05f, 0.05f, 0.70f, 0.08f)
-        var sampleIdx = 0
-        for (amp in amplitudes) {
-            val ch0 = FloatArray(1024)
-            val ch1 = FloatArray(1024)
-            val interleaved = FloatArray(1024 * 2)
-            for (i in 0 until 1024) {
-                val t = (sampleIdx++).toDouble() / sr.toDouble()
-                val l = (amp * sin(2.0 * PI * 80.0 * t)).toFloat()
-                val r = (amp * sin(2.0 * PI * 80.0 * t + 0.1)).toFloat()
-                ch0[i] = l
-                ch1[i] = r
-                interleaved[i * 2] = l
-                interleaved[i * 2 + 1] = r
-            }
-            val expected = meterPlanar.processFloatBuffer(ch0, ch1, sharpness = 0.45f)
-            val actual = meterInterleaved.processInterleavedFloat(interleaved, frames = 1024, channelCount = 2, sharpness = 0.45f)
-            assertTrue(abs(expected - actual) < 1e-5f, "Interleaved float must match planar (expected=$expected, actual=$actual)")
-        }
 
         // Band RMS path handles silence, kick transient, and non-finite inputs safely
-        val bandMeter = BassMeter(sampleRate = sr, channels = 1, blockSize = 1024)
+        val bandMeter = BassMeter(sampleRate = sr, blockSize = 1024)
         bandMeter.processBandRms(0.01f, 0.01f, dtSec = 0.0213f, sharpness = 0.45f)
         bandMeter.processBandRms(0.01f, 0.01f, dtSec = 0.0213f, sharpness = 0.45f)
         val kickTarget = bandMeter.processBandRms(0.55f, 0.12f, dtSec = 0.0213f, sharpness = 0.45f)
@@ -241,6 +174,12 @@ class BassMeterAndWaveBeatTest {
 
         val badTarget = bandMeter.processBandRms(Float.NaN, Float.NEGATIVE_INFINITY, dtSec = Float.NaN, sharpness = 0.45f)
         assertEquals(0f, badTarget)
+
+        // Sharpness percent mapping clamps into [0.15, 1.0]
+        BassMeterBus.setSharpnessPercent(-20)
+        assertEquals(0.15f, BassMeterBus.sharpness)
+        BassMeterBus.setSharpnessPercent(200)
+        assertEquals(1.0f, BassMeterBus.sharpness)
 
         // Reset clears live target energy immediately (no synthetic fallback)
         BassMeterBus.reset()

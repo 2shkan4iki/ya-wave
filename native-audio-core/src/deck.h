@@ -78,7 +78,6 @@ public:
     bool eof_reached() const noexcept { return eof_reached_.load(std::memory_order_acquire); }
     bool seek_in_flight() const noexcept { return seek_pending_.load(std::memory_order_acquire); }
     int64_t duration_ms() const noexcept { return duration_ms_.load(std::memory_order_acquire); }
-    int32_t decoded_sample_rate() const noexcept { return active_sample_rate_.load(std::memory_order_acquire); }
     float normalization_db() const noexcept { return normalization_db_.load(std::memory_order_acquire); }
     void copy_codec(char out[16]) const noexcept;
     void copy_error(char out[256]) const noexcept;

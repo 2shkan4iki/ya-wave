@@ -1,7 +1,6 @@
 package com.yawave.app.audio
 
 import kotlin.concurrent.Volatile
-import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
@@ -23,10 +22,6 @@ object BassMeterBus {
 
     @Volatile
     var targetEnergy: Float = 0f
-        private set
-
-    @Volatile
-    var bassLevel: Float = 0f
         private set
 
     @Volatile
@@ -85,11 +80,6 @@ object BassMeterBus {
         publishTargetEnergyNanos(target, (nowNanos - markAgeNanos).coerceAtLeast(0L))
     }
 
-    fun publishPcmLevel(level: Float) {
-        hasLivePcmTap = true
-        bassLevel = level.coerceIn(0f, 1f)
-    }
-
     fun isAudioFresh(): Boolean {
         val last = lastAudioNanos
         if (last < 0L) return false
@@ -102,14 +92,12 @@ object BassMeterBus {
     fun clearPcmTap() {
         hasLivePcmTap = false
         targetEnergy = 0f
-        bassLevel = 0f
         lastAudioNanos = -1L
         peakHoldNanos = -1L
     }
 
     fun reset() {
         targetEnergy = 0f
-        bassLevel = 0f
         lastAudioNanos = -1L
         peakHoldNanos = -1L
     }
@@ -175,18 +163,9 @@ class BeatEnvelopeSmoother {
  */
 class BassMeter(
     sampleRate: Float = 48_000f,
-    private val channels: Int = 2,
     private val blockSize: Int = DEFAULT_BLOCK_SIZE,
 ) {
     private val sr: Double = if (sampleRate < 8_000f) 44_100.0 else sampleRate.toDouble()
-    private val alphaLow: Float = (1.0 - exp(-2.0 * PI * 160.0 / sr)).toFloat()
-    private val alphaMid: Float = (1.0 - exp(-2.0 * PI * 1800.0 / sr)).toFloat()
-
-    private var lpLow = 0f
-    private var lpMid = 0f
-    private var sumSqLow = 0.0
-    private var sumSqMid = 0.0
-    private var frameCount = 0
 
     private var primed = false
     private var silentSec = 0f
@@ -194,7 +173,6 @@ class BassMeter(
     private var varLog = 0.09f
     private var prevLog = 0f
 
-    private val internalSmoother = BeatEnvelopeSmoother()
     private val bpmTracker = BpmTracker()
     private var elapsedMs = 0.0
 
@@ -202,11 +180,6 @@ class BassMeter(
         private set
 
     fun reset() {
-        lpLow = 0f
-        lpMid = 0f
-        sumSqLow = 0.0
-        sumSqMid = 0.0
-        frameCount = 0
         primed = false
         silentSec = 0f
         meanLog = 0f
@@ -214,123 +187,9 @@ class BassMeter(
         prevLog = 0f
         lastTargetEnergy = 0f
         elapsedMs = 0.0
-        internalSmoother.reset()
         bpmTracker.reset()
         BassMeterBus.reset()
         DjTelemetryBus.resetTrack()
-    }
-
-    /**
-     * Processes a full float PCM buffer directly in one analysis block, mirroring
-     * `YMProcessAudioPCMBufferForBeat(AVAudioPCMBuffer *buffer)`.
-     */
-    fun processFloatBuffer(
-        ch0: FloatArray,
-        ch1: FloatArray? = null,
-        frames: Int = ch0.size,
-        sharpness: Float = BassMeterBus.sharpness,
-        dtSecOverride: Float? = null,
-        publishToBus: Boolean = true,
-    ): Float {
-        val safeFrames = minOf(frames, ch0.size, ch1?.size ?: frames)
-        if (safeFrames <= 0) return lastTargetEnergy
-        var localLpLow = lpLow
-        var localLpMid = lpMid
-        var localSumSqLow = 0.0
-        var localSumSqMid = 0.0
-        for (i in 0 until safeFrames) {
-            val x = if (ch1 != null) 0.5f * (ch0[i] + ch1[i]) else ch0[i]
-            localLpLow += alphaLow * (x - localLpLow)
-            localLpMid += alphaMid * (x - localLpMid)
-            val mid = localLpMid - localLpLow
-            localSumSqLow += (localLpLow * localLpLow).toDouble()
-            localSumSqMid += (mid * mid).toDouble()
-        }
-        lpLow = localLpLow
-        lpMid = localLpMid
-        return finishBlock(
-            blockSumSqLow = localSumSqLow,
-            blockSumSqMid = localSumSqMid,
-            frames = safeFrames,
-            sharpness = sharpness,
-            dtSecOverride = dtSecOverride,
-            publishToBus = publishToBus,
-        )
-    }
-
-    /**
-     * Processes an interleaved float PCM buffer in one analysis block.
-     */
-    fun processInterleavedFloat(
-        samples: FloatArray,
-        frames: Int,
-        channelCount: Int = channels,
-        sharpness: Float = BassMeterBus.sharpness,
-    ): Float {
-        val safeChannels = channelCount.coerceAtLeast(1)
-        val maxFrames = samples.size / safeChannels
-        val safeFrames = minOf(frames, maxFrames)
-        if (safeFrames <= 0) return lastTargetEnergy
-        var localLpLow = lpLow
-        var localLpMid = lpMid
-        var localSumSqLow = 0.0
-        var localSumSqMid = 0.0
-        var idx = 0
-        for (f in 0 until safeFrames) {
-            val x = if (safeChannels >= 2) {
-                0.5f * (samples[idx] + samples[idx + 1])
-            } else {
-                samples[idx]
-            }
-            idx += safeChannels
-            localLpLow += alphaLow * (x - localLpLow)
-            localLpMid += alphaMid * (x - localLpMid)
-            val mid = localLpMid - localLpLow
-            localSumSqLow += (localLpLow * localLpLow).toDouble()
-            localSumSqMid += (mid * mid).toDouble()
-        }
-        lpLow = localLpLow
-        lpMid = localLpMid
-        return finishBlock(localSumSqLow, localSumSqMid, safeFrames, sharpness)
-    }
-
-    fun processPcm16Le(buf: ByteArray, length: Int) {
-        val safeChannels = channels.coerceAtLeast(1)
-        val safeLength = length.coerceIn(0, buf.size)
-        val bytesPerFrame = safeChannels * 2
-        val frames = safeLength / bytesPerFrame
-        var offset = 0
-        for (f in 0 until frames) {
-            var mono = 0f
-            for (c in 0 until safeChannels) {
-                val lo = buf[offset].toInt() and 0xFF
-                val hi = buf[offset + 1].toInt()
-                val s16 = (hi shl 8) or lo
-                mono += s16 / 32768f
-                offset += 2
-            }
-            mono /= safeChannels.toFloat()
-            processMonoSample(mono)
-        }
-    }
-
-    fun processMonoSample(mono: Float) {
-        lpLow += alphaLow * (mono - lpLow)
-        lpMid += alphaMid * (mono - lpMid)
-        val mid = lpMid - lpLow
-        sumSqLow += (lpLow * lpLow).toDouble()
-        sumSqMid += (mid * mid).toDouble()
-        frameCount++
-
-        if (frameCount >= blockSize) {
-            val sLow = sumSqLow
-            val sMid = sumSqMid
-            val count = frameCount
-            sumSqLow = 0.0
-            sumSqMid = 0.0
-            frameCount = 0
-            finishBlock(sLow, sMid, count, BassMeterBus.sharpness)
-        }
     }
 
     /**
@@ -399,30 +258,8 @@ class BassMeter(
         lastTargetEnergy = target
         if (publishToBus) {
             BassMeterBus.publishTargetEnergy(target)
-            val smoothed = internalSmoother.step(target, dt.toDouble(), sharpness)
-            BassMeterBus.publishPcmLevel(smoothed)
         }
         return target
-    }
-
-    private fun finishBlock(
-        blockSumSqLow: Double,
-        blockSumSqMid: Double,
-        frames: Int,
-        sharpness: Float,
-        dtSecOverride: Float? = null,
-        publishToBus: Boolean = true,
-    ): Float {
-        val rmsLow = sqrt((blockSumSqLow / frames.toDouble()).toFloat())
-        val rmsMid = sqrt((blockSumSqMid / frames.toDouble()).toFloat())
-        val dt = dtSecOverride ?: (frames.toDouble() / sr).toFloat()
-        return processBandRms(
-            rmsLow = rmsLow,
-            rmsMid = rmsMid,
-            dtSec = dt,
-            sharpness = sharpness,
-            publishToBus = publishToBus,
-        )
     }
 
     companion object {

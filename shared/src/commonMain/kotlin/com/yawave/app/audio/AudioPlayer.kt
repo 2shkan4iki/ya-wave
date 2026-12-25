@@ -370,15 +370,6 @@ internal fun hasRecognizedAudioExtension(url: String): Boolean {
     return ext in RECOGNIZED_AUDIO_EXTENSIONS
 }
 
-internal fun isGenericBinaryContentType(contentType: String?): Boolean {
-    val ct = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-    if (ct.isEmpty()) return true
-    return ct == "application/octet-stream" ||
-        ct == "binary/octet-stream" ||
-        ct == "text/plain" ||
-        !ct.startsWith("audio/")
-}
-
 internal fun detectAudioFormatFromMagic(bytes: ByteArray): DetectedAudioFormat? {
     if (bytes.size >= 4) {
         if (bytes[0] == 0x66.toByte() && bytes[1] == 0x4C.toByte() &&
