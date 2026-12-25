@@ -664,17 +664,22 @@ internal class SettingsController(
     fun clearStorageCategory(category: AppStorageCategory) {
         when (category) {
             AppStorageCategory.Audio -> {
-                store.clearOfflineDownloads()
+                val hadDownloads = store._state.value.downloadedTracks.isNotEmpty() ||
+                    store._state.value.offlineSizeBytes > 0L
+                if (hadDownloads) {
+                    store.clearOfflineDownloads()
+                }
                 store.scope.launch {
                     runCatching { clearPlatformAudioTempCaches() }
                     refreshStorageBreakdown()
                 }
-                showToast(store.strings.storageCategoryCleared)
+                if (!hadDownloads) {
+                    showToast(store.strings.storageCategoryCleared)
+                }
             }
             AppStorageCategory.Photos -> {
                 store.scope.launch {
                     runCatching { clearPlatformPhotoCaches() }
-                    runCatching { com.yawave.app.ui.shell.clearPlatformMediaCaches() }
                     refreshStorageBreakdown()
                 }
                 showToast(store.strings.storageCategoryCleared)
@@ -712,7 +717,6 @@ internal class SettingsController(
     }
 
     fun clearCache() {
-        runCatching { com.yawave.app.ui.shell.clearPlatformMediaCaches() }
         runCatching { com.yawave.app.network.SloplessService.clearCache() }
         store._state.update {
             it.copy(

@@ -104,6 +104,7 @@ class AppStorageStatsTest {
             val indexJson = writeSizedFile(File(configRoot, "offline/index.json"), 60)
             val collectionsJson = writeSizedFile(File(configRoot, "offline/offline_collections.json"), 40)
             val waveSnapshot = writeSizedFile(File(configRoot, "offline-wave/42.json"), 120)
+            val pendingReactions = writeSizedFile(File(configRoot, "offline-wave/reactions/pending.json"), 55)
             val configJson = writeSizedFile(File(configRoot, "config.json"), 80)
             val errorsLog = writeSizedFile(File(configRoot, "errors.log"), 90)
 
@@ -117,8 +118,8 @@ class AppStorageStatsTest {
             assertEquals(4, initial.audioFileCount)
             assertEquals(900L, initial.photoBytes)
             assertEquals(4, initial.photoFileCount)
-            assertEquals(390L, initial.textBytes)
-            assertEquals(5, initial.textFileCount)
+            assertEquals(445L, initial.textBytes)
+            assertEquals(6, initial.textFileCount)
             assertEquals(700L, initial.otherBytes)
             assertEquals(1, initial.otherFileCount)
 
@@ -135,7 +136,7 @@ class AppStorageStatsTest {
             assertEquals(1500L, afterAudioClear.audioBytes)
             assertEquals(2, afterAudioClear.audioFileCount)
             assertEquals(900L, afterAudioClear.photoBytes)
-            assertEquals(390L, afterAudioClear.textBytes)
+            assertEquals(445L, afterAudioClear.textBytes)
             assertEquals(700L, afterAudioClear.otherBytes)
 
             // Clear photo caches -> offline artwork preserved
@@ -150,21 +151,22 @@ class AppStorageStatsTest {
             assertEquals(400L, afterPhotoClear.photoBytes)
             assertEquals(1, afterPhotoClear.photoFileCount)
             assertEquals(1500L, afterPhotoClear.audioBytes)
-            assertEquals(390L, afterPhotoClear.textBytes)
+            assertEquals(445L, afterPhotoClear.textBytes)
             assertEquals(700L, afterPhotoClear.otherBytes)
 
-            // Clear text & log caches -> config.json and offline JSON indexes preserved
+            // Clear text & log caches -> config.json, offline JSON indexes, and pending reactions preserved
             val freedText = clearJvmTextAndLogCaches(configRoot)
             assertEquals(210L, freedText)
             assertTrue(configJson.isFile)
             assertTrue(indexJson.isFile)
             assertTrue(collectionsJson.isFile)
+            assertTrue(pendingReactions.isFile)
             assertFalse(waveSnapshot.exists())
             assertFalse(errorsLog.exists())
 
             val afterTextClear = scanJvmStorageDirectories(configRoot, cacheRoot, tmpRoot)
-            assertEquals(180L, afterTextClear.textBytes)
-            assertEquals(3, afterTextClear.textFileCount)
+            assertEquals(235L, afterTextClear.textBytes)
+            assertEquals(4, afterTextClear.textFileCount)
             assertEquals(1500L, afterTextClear.audioBytes)
             assertEquals(400L, afterTextClear.photoBytes)
             assertEquals(700L, afterTextClear.otherBytes)
@@ -182,7 +184,7 @@ class AppStorageStatsTest {
             assertEquals(0, finalScan.otherFileCount)
             assertEquals(1500L, finalScan.audioBytes)
             assertEquals(400L, finalScan.photoBytes)
-            assertEquals(180L, finalScan.textBytes)
+            assertEquals(235L, finalScan.textBytes)
         } finally {
             root.deleteRecursively()
         }

@@ -185,7 +185,10 @@ actual suspend fun clearPlatformTextAndLogCaches(): Long =
     withContext(Dispatchers.IO) {
         val ctx = PlatformAssetStorage.contextOrNull() ?: return@withContext 0L
         val configRoot = File(ctx.filesDir, "ya-wave")
-        clearDirectoryContents(File(configRoot, "offline-wave"))
+        clearDirectoryContents(
+            File(configRoot, "offline-wave"),
+            skipTopLevel = { it.name == "reactions" },
+        )
     }
 
 actual suspend fun clearPlatformOtherCaches(): Long =

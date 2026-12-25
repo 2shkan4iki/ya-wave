@@ -106,11 +106,15 @@ private fun deleteMatchingFiles(dir: File, predicate: (File) -> Boolean): Long =
     freed
 }.getOrDefault(0L)
 
-internal fun clearDirectoryContents(dir: File): Long = runCatching {
+internal fun clearDirectoryContents(
+    dir: File,
+    skipTopLevel: (File) -> Boolean = { false },
+): Long = runCatching {
     if (!dir.exists() || !dir.isDirectory || isSymbolicLinkSafe(dir)) return@runCatching 0L
     val children = dir.listFiles() ?: return@runCatching 0L
     var freed = 0L
     for (child in children) {
+        if (skipTopLevel(child)) continue
         if (isSymbolicLinkSafe(child)) {
             runCatching { child.delete() }
         } else if (child.isDirectory) {
@@ -170,7 +174,10 @@ internal fun clearJvmPhotoCaches(cacheRoot: File, tmpRoot: File): Long =
         clearDirectoryContents(File(tmpRoot, "coil3_disk_cache"))
 
 internal fun clearJvmTextAndLogCaches(configRoot: File): Long =
-    clearDirectoryContents(File(configRoot, "offline-wave")) +
+    clearDirectoryContents(
+        File(configRoot, "offline-wave"),
+        skipTopLevel = { it.name == "reactions" },
+    ) +
         deleteSingleFile(File(configRoot, "errors.log"))
 
 internal fun clearJvmOtherCaches(tmpRoot: File): Long =

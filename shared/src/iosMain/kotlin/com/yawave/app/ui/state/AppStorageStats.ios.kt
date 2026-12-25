@@ -4,6 +4,7 @@ package com.yawave.app.ui.state
 
 import com.yawave.app.ui.shell.clearPlatformMediaCaches
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSCachesDirectory
@@ -87,7 +88,10 @@ private fun measureMatchingFiles(dir: String, predicate: (String) -> Boolean): I
     total
 }.getOrDefault(IosStorageMeasure())
 
-private fun clearDirectoryContents(path: String): Long = runCatching {
+private fun clearDirectoryContents(
+    path: String,
+    skipTopLevel: (String) -> Boolean = { false },
+): Long = runCatching {
     val fm = NSFileManager.defaultManager
     val dirAttrs = fm.attributesOfItemAtPath(path, error = null) ?: return@runCatching 0L
     if ((dirAttrs[NSFileType] as? String) != NSFileTypeDirectory) return@runCatching 0L
@@ -96,6 +100,7 @@ private fun clearDirectoryContents(path: String): Long = runCatching {
         .orEmpty()
     var freed = 0L
     for (name in names) {
+        if (skipTopLevel(name)) continue
         val childPath = "$path/$name"
         val measure = when ((fm.attributesOfItemAtPath(childPath, error = null)?.get(NSFileType)) as? String) {
             NSFileTypeDirectory -> measureDirectory(childPath)
@@ -127,7 +132,7 @@ private fun clearMatchingFiles(dir: String, predicate: (String) -> Boolean): Lon
 }.getOrDefault(0L)
 
 actual suspend fun scanAppStorageBreakdown(accountUid: String): AppStorageBreakdown =
-    withContext(Dispatchers.Default) {
+    withContext(Dispatchers.IO) {
         val docs = iosSearchDir(NSDocumentDirectory)
         val caches = iosSearchDir(NSCachesDirectory)
         val appSupport = iosSearchDir(NSApplicationSupportDirectory)
@@ -178,7 +183,7 @@ actual suspend fun scanAppStorageBreakdown(accountUid: String): AppStorageBreakd
     }
 
 actual suspend fun clearPlatformAudioTempCaches(): Long =
-    withContext(Dispatchers.Default) {
+    withContext(Dispatchers.IO) {
         val caches = iosSearchDir(NSCachesDirectory)
         val tmp = iosTempDir()
         var freed = 0L
@@ -194,7 +199,7 @@ actual suspend fun clearPlatformAudioTempCaches(): Long =
     }
 
 actual suspend fun clearPlatformPhotoCaches(): Long =
-    withContext(Dispatchers.Default) {
+    withContext(Dispatchers.IO) {
         val caches = iosSearchDir(NSCachesDirectory)
         val tmp = iosTempDir()
         var freed = 0L
@@ -221,9 +226,12 @@ actual suspend fun clearPlatformPhotoCaches(): Long =
     }
 
 actual suspend fun clearPlatformTextAndLogCaches(): Long =
-    withContext(Dispatchers.Default) {
+    withContext(Dispatchers.IO) {
         val appSupport = iosSearchDir(NSApplicationSupportDirectory) ?: return@withContext 0L
-        clearDirectoryContents("$appSupport/ya-wave/offline-wave")
+        clearDirectoryContents(
+            "$appSupport/ya-wave/offline-wave",
+            skipTopLevel = { it == "reactions" },
+        )
     }
 
 actual suspend fun clearPlatformOtherCaches(): Long = 0L
