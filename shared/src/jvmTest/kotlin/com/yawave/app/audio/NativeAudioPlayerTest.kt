@@ -50,14 +50,6 @@ class NativeAudioPlayerTest {
         val startPositionSec: Float,
     )
 
-    private data class PrepareSyncCall(
-        val url: String,
-        val userAgent: String,
-        val expectFlac: Boolean,
-        val normalizationGainDb: Float,
-        val cueInSec: Float,
-    )
-
     private class FakeNativeAudioBackend : NativeAudioBackend {
         var currentSnapshot: NativeEngineSnapshot = NativeEngineSnapshot()
         var exactPosMsValue: Long = 0L
@@ -66,7 +58,6 @@ class NativeAudioPlayerTest {
         val loadCalls = mutableListOf<LoadCall>()
         val preloadCalls = mutableListOf<PreloadCall>()
         val prepareCrossfadeCalls = mutableListOf<PreloadCall>()
-        val prepareSyncCalls = mutableListOf<PrepareSyncCall>()
         val dspFrames = mutableMapOf<NativeDeckRole, DjDeckDspFrame?>()
         val dspFrameHistory = mutableListOf<Pair<NativeDeckRole, DjDeckDspFrame?>>()
         val callLog = mutableListOf<String>()
@@ -76,9 +67,6 @@ class NativeAudioPlayerTest {
         var clearPreloadCount = 0
         var commitCrossfadeCount = 0
         var finishCrossfadeCount = 0
-        var startSyncDeckBCount = 0
-        var completeSyncCount = 0
-        var cancelSyncCalls = mutableListOf<Pair<Boolean, Long>>()
         var playCount = 0
         var pauseCount = 0
         var stopCount = 0
@@ -97,8 +85,6 @@ class NativeAudioPlayerTest {
         var currentSnapshotPollCount = 0
 
         var commitCrossfadeSucceeds: Boolean = true
-        var startSyncDeckBSucceeds: Boolean = true
-        var completeSyncSucceeds: Boolean = true
 
         override fun load(
             url: String,
@@ -191,46 +177,6 @@ class NativeAudioPlayerTest {
             finishCrossfadeCount++
             callLog += "finishCrossfade"
             currentSnapshot = currentSnapshot.copy(outgoingActive = false)
-        }
-
-        override fun prepareSyncDeckB(
-            url: String,
-            userAgent: String,
-            expectFlac: Boolean,
-            normalizationGainDb: Float,
-            cueInSec: Float,
-        ) {
-            prepareSyncCalls += PrepareSyncCall(url, userAgent, expectFlac, normalizationGainDb, cueInSec)
-        }
-
-        override fun startSyncDeckB(): Boolean {
-            startSyncDeckBCount++
-            callLog += "startSyncDeckB"
-            if (startSyncDeckBSucceeds) {
-                currentSnapshot = currentSnapshot.copy(outgoingActive = true, hasAudibleOutput = true)
-            }
-            return startSyncDeckBSucceeds
-        }
-
-        override fun completeSyncTransition(newGenId: Long): Boolean {
-            completeSyncCount++
-            if (!completeSyncSucceeds) return false
-            currentSnapshot = currentSnapshot.copy(
-                activeGenId = newGenId,
-                outgoingActive = false,
-                status = PlaybackStatus.Playing,
-                hasAudibleOutput = true,
-                durationMs = 240_000L,
-            )
-            return true
-        }
-
-        override fun cancelSyncTransition(keepIncoming: Boolean, genId: Long) {
-            cancelSyncCalls += keepIncoming to genId
-            currentSnapshot = currentSnapshot.copy(
-                outgoingActive = false,
-                activeGenId = genId,
-            )
         }
 
         override fun play() {
@@ -374,22 +320,10 @@ class NativeAudioPlayerTest {
             assertEquals(PlaybackStatus.Playing, player.state.value.status)
             assertTrue(player.state.value.buffering)
 
-            // 3. completeSyncTransition() updates playbackInstanceId synchronously
-            player.prepareSyncDeckB("https://example.com/c.mp3", cueInSec = 1f)
-            player.startSyncDeckB()
-            player.completeSyncTransition()
-            val syncCompleteId = player.state.value.playbackInstanceId
-            assertTrue(syncCompleteId > crossfadeId)
-
-            // 4. cancelSyncTransition(keepIncoming = true) updates playbackInstanceId synchronously
-            player.cancelSyncTransition(keepIncoming = true)
-            val syncKeepId = player.state.value.playbackInstanceId
-            assertTrue(syncKeepId > syncCompleteId)
-
-            // 5. stop() updates playbackInstanceId synchronously and resets to Idle
+            // 3. stop() updates playbackInstanceId synchronously and resets to Idle
             player.stop()
             val stopId = player.state.value.playbackInstanceId
-            assertTrue(stopId > syncKeepId)
+            assertTrue(stopId > crossfadeId)
             assertEquals(PlaybackStatus.Idle, player.state.value.status)
         } finally {
             player.release()
@@ -640,79 +574,6 @@ class NativeAudioPlayerTest {
     }
 
     @Test
-    fun syncDualDeckMapsOutgoingToActiveIncomingToOutgoingAndCompletesOrCancels() = runTest {
-        val (player, backend) = createPlayer()
-        try {
-            assertTrue(player.supportsSyncDualDeck)
-            player.load("https://example.com/deckA.mp3", userAgent = "SyncUA", autoPlay = true)
-            val initialGen = player.state.value.playbackInstanceId
-            advanceTimeBy(60L)
-            runCurrent()
-
-            player.prepareSyncDeckB(
-                url = "https://example.com/deckB.mp3",
-                cueInSec = 4.5f,
-                expectFlac = true,
-                normalizationGainDb = -1.5f,
-            )
-            val prep = backend.prepareSyncCalls.single()
-            assertEquals("https://example.com/deckB.mp3", prep.url)
-            assertEquals("SyncUA", prep.userAgent)
-            assertTrue(prep.expectFlac)
-            assertEquals(-1.5f, prep.normalizationGainDb)
-            assertEquals(4.5f, prep.cueInSec)
-
-            val beforeEnsure = backend.ensureOutputStartedCount
-            player.startSyncDeckB()
-            assertEquals(beforeEnsure + 1, backend.ensureOutputStartedCount)
-            assertEquals(1, backend.startSyncDeckBCount)
-
-            val pair = DjMixEvaluator.evaluate(DjMixSettings(engineVersion = DjEngineVersion.V1), progress = 0.5f)
-            player.applySyncTransitionFrame(
-                outgoing = pair.outgoing,
-                incoming = pair.incoming,
-                outgoingRateMultiplier = 1.01f,
-                incomingRateMultiplier = 0.99f,
-                incomingGainTrim = 0.8f,
-            )
-
-            // Deck A (outgoing) -> NativeDeckRole.Active; Deck B (incoming) -> NativeDeckRole.Outgoing
-            val activeFrame = assertNotNull(backend.dspFrames[NativeDeckRole.Active])
-            val outgoingFrame = assertNotNull(backend.dspFrames[NativeDeckRole.Outgoing])
-            assertEquals(1.01f, activeFrame.playbackRate)
-            assertEquals(pair.outgoing.lowGain, activeFrame.lowGain)
-            assertEquals(0.99f, outgoingFrame.playbackRate)
-            assertEquals(pair.incoming.volume * 0.8f, outgoingFrame.volume, 1e-4f)
-            val expectedHeadroom = crossfadePairHeadroom(
-                pair.outgoing.weightedScalarGain(),
-                pair.incoming.weightedScalarGain() * 0.8f,
-            )
-            assertEquals(expectedHeadroom, backend.headroomHistory.last(), 1e-4f)
-
-            // Complete sync transition
-            player.completeSyncTransition()
-            val completedGen = player.state.value.playbackInstanceId
-            assertTrue(completedGen > initialGen)
-            assertEquals(1, backend.completeSyncCount)
-            assertNull(backend.dspFrames[NativeDeckRole.Active])
-            assertNull(backend.dspFrames[NativeDeckRole.Outgoing])
-            assertEquals(1f, backend.headroomHistory.last())
-
-            // Cancel sync transition (keepIncoming = false keeps genId)
-            player.cancelSyncTransition(keepIncoming = false)
-            assertEquals(completedGen, player.state.value.playbackInstanceId)
-            assertEquals(false to completedGen, backend.cancelSyncCalls.last())
-
-            // Cancel sync transition (keepIncoming = true bumps genId)
-            player.cancelSyncTransition(keepIncoming = true)
-            assertTrue(player.state.value.playbackInstanceId > completedGen)
-            assertEquals(true to player.state.value.playbackInstanceId, backend.cancelSyncCalls.last())
-        } finally {
-            player.release()
-        }
-    }
-
-    @Test
     fun bassSamplesFeedBassMeterBusWhenCaptureActive() = runTest {
         val (player, backend) = createPlayer()
         try {
@@ -933,7 +794,7 @@ class NativeAudioPlayerTest {
     }
 
     @Test
-    fun crossfadeAndSyncDualDeckStageSilentPreloadFrameBeforeStart() = runTest {
+    fun crossfadeStagesSilentPreloadFrameBeforeCommit() = runTest {
         val (player, backend) = createPlayer()
         try {
             player.load("https://example.com/out.mp3", autoPlay = true)
@@ -954,16 +815,6 @@ class NativeAudioPlayerTest {
             val commitIdx = backend.callLog.indexOf("commitCrossfadeIfReady")
             assertTrue(preloadStageIdx >= 0, "Expected Preload t=0 silent frame before commit, log=${backend.callLog}")
             assertTrue(commitIdx > preloadStageIdx, "Expected Preload frame staged BEFORE commitCrossfadeIfReady, log=${backend.callLog}")
-
-            // Sync Dual-Deck start must also stage a silent Preload frame before startSyncDeckB()
-            backend.callLog.clear()
-            player.prepareSyncDeckB("https://example.com/syncB.mp3", cueInSec = 2.0f)
-            player.startSyncDeckB()
-
-            val syncPreloadIdx = backend.callLog.indexOf("setDeckDspFrame:Preload:0.0")
-            val syncStartIdx = backend.callLog.indexOf("startSyncDeckB")
-            assertTrue(syncPreloadIdx >= 0, "Expected Preload t=0 silent frame before startSyncDeckB, log=${backend.callLog}")
-            assertTrue(syncStartIdx > syncPreloadIdx, "Expected Preload frame staged BEFORE startSyncDeckB, log=${backend.callLog}")
         } finally {
             player.release()
         }

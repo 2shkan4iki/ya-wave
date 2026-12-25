@@ -103,8 +103,6 @@ data class RoomSyncState(
     val bluetoothLatencyOffsetMs: Long = 0L,
     val isTransitionActive: Boolean = false,
     val activeTransitionEvent: SyncGuestTransitionEvent? = null,
-    val preloadedNextTrackId: String? = null,
-    val nextTrackReadyPeers: Set<String> = emptySet(),
     val compatibility: RoomNegotiatedCompatibility = RoomNegotiatedCompatibility(),
     val errorMessage: String? = null,
 )

@@ -36,7 +36,7 @@ import platform.darwin.NSObjectProtocol
 actual fun createAudioPlayer(): AudioPlayer = IosAudioPlayer()
 
 /**
- * Thin iOS [AudioPlayer] shell delegating playback, DSP, crossfade, Sync Dual-Deck,
+ * Thin iOS [AudioPlayer] shell delegating playback, DSP, crossfade,
  * and bass telemetry to [NativeAudioPlayer] backed by `YWNativeAudioEngine`
  * (`AVAudioEngine` + `AVAudioSourceNode` + `native-audio-core`).
  */
@@ -315,18 +315,6 @@ private class UnavailableIosNativeAudioBackend : NativeAudioBackend {
 
     override fun commitCrossfadeIfReady(newGenId: Long): Boolean = false
     override fun finishCrossfade() = Unit
-
-    override fun prepareSyncDeckB(
-        url: String,
-        userAgent: String,
-        expectFlac: Boolean,
-        normalizationGainDb: Float,
-        cueInSec: Float,
-    ) = Unit
-
-    override fun startSyncDeckB(): Boolean = false
-    override fun completeSyncTransition(newGenId: Long): Boolean = false
-    override fun cancelSyncTransition(keepIncoming: Boolean, genId: Long) = Unit
     override fun play() = Unit
     override fun pause() = Unit
     override fun stop() {

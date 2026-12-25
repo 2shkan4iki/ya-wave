@@ -2,7 +2,6 @@ package com.yawave.app.sync.protocol
 
 import com.yawave.app.sync.engine.RoomQueueState
 import com.yawave.app.sync.engine.SyncTrackMetadata
-import com.yawave.app.sync.engine.SyncTransitionMode
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -11,21 +10,6 @@ enum class TrackReadySource {
     LOCAL_CACHE,
     DOWNLOADED_FROM_HOST,
     ONLINE_STREAM,
-}
-
-@Serializable
-enum class SyncTransitionCurve {
-    LINEAR,
-    EQUAL_POWER,
-    S_CURVE,
-}
-
-@Serializable
-enum class SyncEqPresetType {
-    NONE,
-    BASS_SWAP,
-    FILTER_SWEEP,
-    HYBRID_CLUB,
 }
 
 @Serializable
@@ -146,60 +130,6 @@ sealed interface SyncMessage {
     data class QueueSync(
         override val seq: Long,
         val queueState: RoomQueueState,
-        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
-    ) : SyncMessage
-
-    @Serializable
-    @SerialName("PRELOAD_NEXT_TRACK")
-    data class PreloadNextTrack(
-        override val seq: Long,
-        val commandId: String,
-        val nextTrack: SyncTrackMetadata,
-        val transitionMode: SyncTransitionMode,
-        val crossfadeDurationMs: Long,
-        val cueInMs: Long = 0L,
-        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
-    ) : SyncMessage
-
-    @Serializable
-    @SerialName("NEXT_TRACK_READY")
-    data class NextTrackReady(
-        override val seq: Long,
-        val commandId: String,
-        val peerId: String,
-        val trackId: String,
-        val source: TrackReadySource,
-        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
-    ) : SyncMessage
-
-    @Serializable
-    @SerialName("SCHEDULE_TRANSITION")
-    data class ScheduleTransition(
-        override val seq: Long,
-        val commandId: String,
-        val fromTrackId: String,
-        val toTrackId: String,
-        val transitionStartHostMonoMs: Long,
-        val durationMs: Long,
-        val deckACueOutMs: Long = 0L,
-        val deckBCueInMs: Long = 0L,
-        val deckAStartRate: Float = 1.0f,
-        val deckAEndRate: Float = 1.0f,
-        val deckBStartRate: Float = 1.0f,
-        val deckBEndRate: Float = 1.0f,
-        val incomingGainTrim: Float = 1.0f,
-        val curveType: SyncTransitionCurve = SyncTransitionCurve.EQUAL_POWER,
-        val eqPresetType: SyncEqPresetType = SyncEqPresetType.NONE,
-        val syncTempoBpm: Float? = null,
-        override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
-    ) : SyncMessage
-
-    @Serializable
-    @SerialName("CANCEL_TRANSITION")
-    data class CancelTransition(
-        override val seq: Long,
-        val commandId: String,
-        val reason: String = "",
         override val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
     ) : SyncMessage
 

@@ -70,34 +70,6 @@ final class IosNativeAudioBridgeAdapter: NSObject, IosNativeAudioHandler {
         engine.finishCrossfade()
     }
 
-    func prepareSyncDeckB(
-        url: String,
-        userAgent: String,
-        expectFlac: Bool,
-        normalizationGainDb: Float,
-        cueInSec: Float
-    ) {
-        engine.prepareSyncDeckBURL(
-            url,
-            userAgent: userAgent,
-            expectFlac: expectFlac,
-            normalizationDb: normalizationGainDb,
-            cueInSec: cueInSec
-        )
-    }
-
-    func startSyncDeckB_() -> Bool {
-        engine.startSyncDeckB()
-    }
-
-    func completeSyncTransition(newGenId: Int64) -> Bool {
-        engine.completeSyncTransition(withNewGenId: newGenId)
-    }
-
-    func cancelSyncTransition(keepIncoming: Bool, genId: Int64) {
-        engine.cancelSyncTransitionKeepingIncoming(keepIncoming, genId: genId)
-    }
-
     func play() {
         engine.play()
     }

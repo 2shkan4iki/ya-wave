@@ -69,30 +69,6 @@ internal class JvmNativeAudioBackend(
 
     override fun finishCrossfade() = jni.finishCrossfade()
 
-    override fun prepareSyncDeckB(
-        url: String,
-        userAgent: String,
-        expectFlac: Boolean,
-        normalizationGainDb: Float,
-        cueInSec: Float,
-    ) {
-        jni.prepareSyncDeckB(
-            url = url,
-            userAgent = userAgent,
-            expectFlac = expectFlac,
-            normalizationDb = normalizationGainDb,
-            cueInSec = cueInSec,
-        )
-    }
-
-    override fun startSyncDeckB(): Boolean = jni.startSyncDeckB()
-
-    override fun completeSyncTransition(newGenId: Long): Boolean =
-        jni.completeSyncTransition(newGenId)
-
-    override fun cancelSyncTransition(keepIncoming: Boolean, genId: Long) =
-        jni.cancelSyncTransition(keepIncoming, genId)
-
     override fun play() = jni.play()
 
     override fun pause() = jni.pause()

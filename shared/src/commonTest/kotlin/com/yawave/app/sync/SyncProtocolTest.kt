@@ -17,12 +17,10 @@ import com.yawave.app.sync.protocol.OfflineRoomNegotiator
 import com.yawave.app.sync.protocol.OfflineRoomVersion
 import com.yawave.app.sync.protocol.RoomCompatibilityStatus
 import com.yawave.app.sync.protocol.RoomIncompatibilityReason
-import com.yawave.app.sync.protocol.SyncEqPresetType
 import com.yawave.app.sync.protocol.SyncInvitePayload
 import com.yawave.app.sync.protocol.SyncMessage
 import com.yawave.app.sync.protocol.SyncProtocolCodec
 import com.yawave.app.sync.protocol.SyncRoomDjSettings
-import com.yawave.app.sync.protocol.SyncTransitionCurve
 import com.yawave.app.sync.protocol.TrackReadySource
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -122,52 +120,6 @@ class SyncProtocolTest {
                     transitionMode = SyncTransitionMode.DJ_MIX,
                     crossfadeDurationMs = 8_000L,
                 ),
-            ),
-            "PRELOAD_NEXT_TRACK" to SyncMessage.PreloadNextTrack(
-                seq = 10L,
-                commandId = "preload-1",
-                nextTrack = SyncTrackMetadata(
-                    trackId = "track-43",
-                    title = "Sunrise",
-                    artists = "Artist B",
-                    durationMs = 180_000L,
-                    fileSizeBytes = 5_000_000L,
-                    audioExtension = "mp3",
-                    transferPath = "/sync/tracks/track-43",
-                ),
-                transitionMode = SyncTransitionMode.DJ_MIX,
-                crossfadeDurationMs = 8_000L,
-                cueInMs = 2_500L,
-            ),
-            "NEXT_TRACK_READY" to SyncMessage.NextTrackReady(
-                seq = 11L,
-                commandId = "preload-1",
-                peerId = "guest-1",
-                trackId = "track-43",
-                source = TrackReadySource.DOWNLOADED_FROM_HOST,
-            ),
-            "SCHEDULE_TRANSITION" to SyncMessage.ScheduleTransition(
-                seq = 12L,
-                commandId = "trans-1",
-                fromTrackId = "track-42",
-                toTrackId = "track-43",
-                transitionStartHostMonoMs = 95_000L,
-                durationMs = 8_000L,
-                deckACueOutMs = 200_000L,
-                deckBCueInMs = 2_500L,
-                deckAStartRate = 1.0f,
-                deckAEndRate = 1.0f,
-                deckBStartRate = 0.96f,
-                deckBEndRate = 1.0f,
-                incomingGainTrim = 0.92f,
-                curveType = SyncTransitionCurve.S_CURVE,
-                eqPresetType = SyncEqPresetType.HYBRID_CLUB,
-                syncTempoBpm = 124.5f,
-            ),
-            "CANCEL_TRANSITION" to SyncMessage.CancelTransition(
-                seq = 13L,
-                commandId = "trans-1",
-                reason = "manual",
             ),
             "GUEST_ACTION_REQUEST" to SyncMessage.GuestActionRequest(
                 seq = 14L,
@@ -380,21 +332,12 @@ class SyncProtocolTest {
             bufferedPositionMs = 4_500L,
         )
 
-        val onlineNextReady = SyncMessage.NextTrackReady(
-            seq = 26L,
-            commandId = "preload-77",
-            peerId = "guest-online",
-            trackId = "track-78",
-            source = TrackReadySource.ONLINE_STREAM,
-        )
-
         val cases: List<Pair<String, SyncMessage>> = listOf(
             "PEER_STATUS" to onlinePeer,
             "PEER_STATUS" to offlinePeer,
             "DJ_SETTINGS_SYNC" to djSync,
             "LOAD_TRACK" to transitionLoad,
             "READY" to onlineReady,
-            "NEXT_TRACK_READY" to onlineNextReady,
         )
         for ((discriminator, original) in cases) {
             val encoded = SyncProtocolCodec.encode(original)
@@ -483,11 +426,14 @@ class SyncProtocolTest {
         )
 
         val preSeeingV1 = OfflineRoomNegotiator.evaluatePair(v1PreVersioning, v1)
-        assertEquals(RoomCompatibilityStatus.FULL_MATCH, preSeeingV1.status)
+        assertEquals(RoomCompatibilityStatus.COMPATIBILITY_MODE, preSeeingV1.status)
         assertTrue(preSeeingV1.isCompatible)
         assertEquals(1, preSeeingV1.effectiveVersion)
-        assertTrue(preSeeingV1.restrictedFeatures.isEmpty())
-        assertEquals(OfflineRoomVersion.LEGACY_PRE_VERSIONING_FEATURES, preSeeingV1.activeFeatures)
+        assertEquals(setOf(OfflineRoomFeature.SCHEDULED_TRANSITIONS), preSeeingV1.restrictedFeatures)
+        assertEquals(
+            OfflineRoomVersion.LEGACY_PRE_VERSIONING_FEATURES - OfflineRoomFeature.SCHEDULED_TRANSITIONS,
+            preSeeingV1.activeFeatures,
+        )
 
         // v1 (1.0) <-> future v2 (minCompat=1) with preserved v1 features & deprecated feature test
         val v2WithAllV1 = OfflineRoomCapabilities(

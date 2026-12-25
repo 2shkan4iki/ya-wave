@@ -103,7 +103,6 @@ class JvmNativeAudioIntegrationTest {
                 "Expected createAudioPlayer() to return NativeAudioPlayer when libyawave_audio is available",
             )
             assertTrue(player.supportsPlaybackRateControl)
-            assertTrue(player.supportsSyncDualDeck)
         } finally {
             player.release()
         }

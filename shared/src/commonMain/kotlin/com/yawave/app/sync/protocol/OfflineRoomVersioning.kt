@@ -59,7 +59,8 @@ object OfflineRoomVersion {
         OfflineRoomFeature.GUEST_ACTIONS,
     )
 
-    val LOCAL_SUPPORTED_FEATURES: Set<OfflineRoomFeature> = OfflineRoomFeature.entries.toSet()
+    val LOCAL_SUPPORTED_FEATURES: Set<OfflineRoomFeature> =
+        OfflineRoomFeature.entries.filterTo(LinkedHashSet()) { it != OfflineRoomFeature.SCHEDULED_TRANSITIONS }
     val LOCAL_CAPABILITIES: OfflineRoomCapabilities = OfflineRoomCapabilities()
 
     private val COMPATIBILITY_TAG_REGEX = Regex("^or(\\d+)-compat(\\d+)$", RegexOption.IGNORE_CASE)

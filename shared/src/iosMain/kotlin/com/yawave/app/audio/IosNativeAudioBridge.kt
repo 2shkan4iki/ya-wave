@@ -71,20 +71,6 @@ interface IosNativeAudioHandler {
 
     fun finishCrossfade()
 
-    fun prepareSyncDeckB(
-        url: String,
-        userAgent: String,
-        expectFlac: Boolean,
-        normalizationGainDb: Float,
-        cueInSec: Float,
-    )
-
-    fun startSyncDeckB(): Boolean
-
-    fun completeSyncTransition(newGenId: Long): Boolean
-
-    fun cancelSyncTransition(keepIncoming: Boolean, genId: Long)
-
     fun play()
 
     fun pause()
@@ -231,31 +217,6 @@ internal class IosNativeAudioBackend(
         handler.commitCrossfadeIfReady(newGenId)
 
     override fun finishCrossfade() = handler.finishCrossfade()
-
-    override fun prepareSyncDeckB(
-        url: String,
-        userAgent: String,
-        expectFlac: Boolean,
-        normalizationGainDb: Float,
-        cueInSec: Float,
-    ) {
-        handler.prepareSyncDeckB(
-            url = url,
-            userAgent = userAgent,
-            expectFlac = expectFlac,
-            normalizationGainDb = normalizationGainDb,
-            cueInSec = cueInSec,
-        )
-    }
-
-    override fun startSyncDeckB(): Boolean = handler.startSyncDeckB()
-
-    override fun completeSyncTransition(newGenId: Long): Boolean =
-        handler.completeSyncTransition(newGenId)
-
-    override fun cancelSyncTransition(keepIncoming: Boolean, genId: Long) {
-        handler.cancelSyncTransition(keepIncoming = keepIncoming, genId = genId)
-    }
 
     override fun play() = handler.play()
 

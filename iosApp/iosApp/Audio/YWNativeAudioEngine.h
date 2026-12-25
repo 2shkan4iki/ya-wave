@@ -87,22 +87,6 @@ retireFadeOutMs:(float)retireFadeOutMs
 
 - (void)finishCrossfade;
 
-- (void)prepareSyncDeckBURL:(NSString *)url
-                  userAgent:(NSString *)userAgent
-                 expectFlac:(BOOL)expectFlac
-            normalizationDb:(float)normalizationDb
-                   cueInSec:(float)cueInSec
-    NS_SWIFT_NAME(prepareSyncDeckBURL(_:userAgent:expectFlac:normalizationDb:cueInSec:));
-
-- (BOOL)startSyncDeckB;
-
-- (BOOL)completeSyncTransitionWithNewGenId:(int64_t)newGenId
-    NS_SWIFT_NAME(completeSyncTransition(withNewGenId:));
-
-- (void)cancelSyncTransitionKeepingIncoming:(BOOL)keepIncoming
-                                      genId:(int64_t)genId
-    NS_SWIFT_NAME(cancelSyncTransitionKeepingIncoming(_:genId:));
-
 - (void)play;
 - (void)pause;
 - (void)stop;

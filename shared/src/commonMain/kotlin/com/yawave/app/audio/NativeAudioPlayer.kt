@@ -30,7 +30,7 @@ private fun defaultNativeAudioClockMs(): Long =
  * Unified cross-platform audio player orchestrator backed by [NativeAudioBackend].
  *
  * Manages synchronous `playbackInstanceId` publication, equal-power & DJ Mix V1/V2
- * crossfade envelopes, Sync Dual-Deck (A/B) transitions, [BassMeter]/[BassMeterBus]
+ * crossfade envelopes, [BassMeter]/[BassMeterBus]
  * telemetry draining, platform audio lifecycle hooks, and idle battery sleep.
  */
 @OptIn(ExperimentalAtomicApi::class)
@@ -42,7 +42,6 @@ class NativeAudioPlayer(
 ) : AudioPlayer {
 
     override val supportsPlaybackRateControl: Boolean = true
-    override val supportsSyncDualDeck: Boolean = true
 
     private val _state = MutableStateFlow(AudioPlaybackState())
     override val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
@@ -83,12 +82,6 @@ class NativeAudioPlayer(
 
     @Volatile
     private var lastUserAgent: String = ""
-
-    @Volatile
-    private var syncTransitionActive: Boolean = false
-
-    @Volatile
-    private var syncDeckBPending: Boolean = false
 
     @Volatile
     private var crossfadeSession: CrossfadeSession? = null
@@ -193,11 +186,6 @@ class NativeAudioPlayer(
 
         clearCrossfadeState(resetDsp = true)
         deferredPreload = null
-        syncDeckBPending = false
-        if (syncTransitionActive) {
-            syncTransitionActive = false
-            resetTransitionDsp()
-        }
         DjTelemetryBus.resetTrack()
         bassMeter.reset()
 
@@ -431,7 +419,6 @@ class NativeAudioPlayer(
         val nowMs = clockMs()
 
         deferredPreload = null
-        syncDeckBPending = false
         pendingStartOnResume = false
         userPaused = false
         idleSinceMs = -1L
@@ -577,8 +564,6 @@ class NativeAudioPlayer(
         pendingStartOnResume = false
         wasPlayingBeforeSystemEvent = false
         userPaused = true
-        syncTransitionActive = false
-        syncDeckBPending = false
         deferredPreload = null
         clearCrossfadeState(resetDsp = true)
         DjTelemetryBus.resetTrack()
@@ -661,9 +646,9 @@ class NativeAudioPlayer(
         if (released) return
         lastUserAgent = userAgent.ifBlank { lastUserAgent }
         val safeNormDb = normalizationGainDb.finiteOr(0f)
-        // Do not overwrite the backend's preload slot while an uncommitted crossfade or Sync Deck B
-        // is actively loading in it — defer and flush as soon as the transition commits or cancels.
-        if (crossfadeSession?.committed == false || syncDeckBPending) {
+        // Do not overwrite the backend's preload slot while an uncommitted crossfade is actively
+        // loading in it — defer and flush as soon as the transition commits or cancels.
+        if (crossfadeSession?.committed == false) {
             deferredPreload = PendingPreload(
                 url = url,
                 userAgent = userAgent,
@@ -686,7 +671,7 @@ class NativeAudioPlayer(
     override fun clearPreload() {
         if (released) return
         deferredPreload = null
-        if (crossfadeSession?.committed == false || syncDeckBPending) {
+        if (crossfadeSession?.committed == false) {
             return
         }
         backend.clearPreload()
@@ -715,116 +700,6 @@ class NativeAudioPlayer(
 
     override fun estimatedOutputLatencyMs(): Long =
         if (released) 0L else backend.estimatedOutputLatencyMs().coerceAtLeast(0L)
-
-    override fun prepareSyncDeckB(
-        url: String,
-        cueInSec: Float,
-        expectFlac: Boolean,
-    ) {
-        prepareSyncDeckB(
-            url = url,
-            cueInSec = cueInSec,
-            expectFlac = expectFlac,
-            normalizationGainDb = 0f,
-        )
-    }
-
-    override fun prepareSyncDeckB(
-        url: String,
-        cueInSec: Float,
-        expectFlac: Boolean,
-        normalizationGainDb: Float,
-    ) {
-        if (released) return
-        deferredPreload = null
-        syncDeckBPending = true
-        backend.prepareSyncDeckB(
-            url = url,
-            userAgent = lastUserAgent,
-            expectFlac = expectFlac,
-            normalizationGainDb = normalizationGainDb.finiteOr(0f),
-            cueInSec = cueInSec.finiteOr(0f).coerceAtLeast(0f),
-        )
-    }
-
-    override fun startSyncDeckB() {
-        if (released) return
-        idleSinceMs = -1L
-        outputSleeping = false
-        backend.ensureOutputStarted()
-        backend.setDeckDspFrame(NativeDeckRole.Preload, unityDspFrame(0f))
-        if (backend.startSyncDeckB()) {
-            syncDeckBPending = false
-            syncTransitionActive = true
-            flushDeferredPreload()
-            wakePollLoop()
-        }
-    }
-
-    override fun applySyncTransitionFrame(
-        outgoing: DjDeckDspFrame,
-        incoming: DjDeckDspFrame,
-        outgoingRateMultiplier: Float,
-        incomingRateMultiplier: Float,
-        incomingGainTrim: Float,
-    ) {
-        if (released) return
-        val safeOutRate = outgoingRateMultiplier.finiteOr(1f).coerceIn(0.5f, 2.0f)
-        val safeInRate = incomingRateMultiplier.finiteOr(1f).coerceIn(0.5f, 2.0f)
-        val safeTrim = incomingGainTrim.finiteOr(1f).coerceIn(0f, 2.0f)
-
-        // In Sync Dual-Deck mode, Deck A (outgoing, clock owner) is Active
-        // and Deck B (incoming, secondary audible deck) is Outgoing.
-        val outFrame = outgoing.copy(playbackRate = safeOutRate)
-        val inFrame = incoming.copy(
-            volume = (incoming.volume * safeTrim).coerceIn(0f, 2.0f),
-            playbackRate = safeInRate,
-        )
-        backend.setDeckDspFrame(NativeDeckRole.Active, outFrame)
-        backend.setDeckDspFrame(NativeDeckRole.Outgoing, inFrame)
-        backend.setPairHeadroom(
-            crossfadePairHeadroom(
-                outgoing.weightedScalarGain(),
-                incoming.weightedScalarGain() * safeTrim,
-            ),
-        )
-    }
-
-    override fun completeSyncTransition() {
-        if (released) return
-        syncTransitionActive = false
-        val newGenId = allocateNextGenId()
-        backend.completeSyncTransition(newGenId)
-        resetTransitionDsp()
-        val snap = backend.getSnapshot()
-        _state.value = snapshotToPlaybackState(snap, playbackInstanceId = newGenId)
-        notifyLifecycleIfChanged(
-            isPlaying = snap.status == PlaybackStatus.Playing,
-            isAudible = snap.hasAudibleOutput,
-            status = snap.status,
-        )
-        wakePollLoop()
-    }
-
-    override fun cancelSyncTransition(keepIncoming: Boolean) {
-        if (released) return
-        syncTransitionActive = false
-        syncDeckBPending = false
-        val genId = if (keepIncoming) allocateNextGenId() else currentGenId.load()
-        backend.cancelSyncTransition(keepIncoming, genId)
-        resetTransitionDsp()
-        flushDeferredPreload()
-        if (keepIncoming) {
-            val snap = backend.getSnapshot()
-            _state.value = snapshotToPlaybackState(snap, playbackInstanceId = genId)
-            notifyLifecycleIfChanged(
-                isPlaying = snap.status == PlaybackStatus.Playing,
-                isAudible = snap.hasAudibleOutput,
-                status = snap.status,
-            )
-        }
-        wakePollLoop()
-    }
 
     /** Platform helper for transient audio ducking (e.g. Android AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK). */
     fun setDuckGain(gain: Float) {
@@ -857,8 +732,6 @@ class NativeAudioPlayer(
     override fun release() {
         if (released) return
         released = true
-        syncTransitionActive = false
-        syncDeckBPending = false
         deferredPreload = null
         lastPositionMs = 0L
         lastDurationMs = 0L
@@ -900,7 +773,7 @@ class NativeAudioPlayer(
                 outputSleeping = false
             } else {
                 val intervalMs = when {
-                    crossfadeSession != null || syncTransitionActive -> CROSSFADE_POLL_INTERVAL_MS
+                    crossfadeSession != null -> CROSSFADE_POLL_INTERVAL_MS
                     BassMeterBus.uiVisible -> ACTIVE_POLL_INTERVAL_MS
                     lastDurationMs > 0L && (lastDurationMs - lastPositionMs) in 0L..BACKGROUND_TRACK_END_GUARD_MS ->
                         ACTIVE_POLL_INTERVAL_MS
@@ -956,7 +829,7 @@ class NativeAudioPlayer(
             )
         }
 
-        if (!syncTransitionActive && !snap.hasAudibleOutput && snap.status.isIdleForSleep()) {
+        if (!snap.hasAudibleOutput && snap.status.isIdleForSleep()) {
             if (idleSinceMs < 0L) {
                 idleSinceMs = nowMs
             } else if ((nowMs - idleSinceMs) >= IDLE_SLEEP_DELAY_MS) {
@@ -1142,7 +1015,7 @@ class NativeAudioPlayer(
     }
 
     private fun flushDeferredPreload() {
-        if (released || crossfadeSession?.committed == false || syncDeckBPending) return
+        if (released || crossfadeSession?.committed == false) return
         val pending = deferredPreload ?: return
         deferredPreload = null
         backend.preloadNext(
@@ -1184,7 +1057,7 @@ class NativeAudioPlayer(
     }
 
     private fun shouldEnableBassTap(): Boolean {
-        if (crossfadeSession != null || syncTransitionActive) return true
+        if (crossfadeSession != null) return true
         if (BassMeterBus.uiVisible) {
             return BassMeterBus.isCaptureActive() || djEnabled
         }

@@ -320,38 +320,6 @@ interface AudioPlayer {
 
     /** Estimated hardware audio output latency in milliseconds, if reported by the OS. */
     fun estimatedOutputLatencyMs(): Long = 0L
-
-    /** Whether this player engine supports synchronized dual-deck (A/B) playback for DJ room transitions. */
-    val supportsSyncDualDeck: Boolean get() = false
-
-    fun prepareSyncDeckB(
-        url: String,
-        cueInSec: Float = 0f,
-        expectFlac: Boolean = false,
-    ) {}
-
-    fun prepareSyncDeckB(
-        url: String,
-        cueInSec: Float = 0f,
-        expectFlac: Boolean = false,
-        normalizationGainDb: Float,
-    ) {
-        prepareSyncDeckB(url = url, cueInSec = cueInSec, expectFlac = expectFlac)
-    }
-
-    fun startSyncDeckB() {}
-
-    fun applySyncTransitionFrame(
-        outgoing: DjDeckDspFrame,
-        incoming: DjDeckDspFrame,
-        outgoingRateMultiplier: Float = 1.0f,
-        incomingRateMultiplier: Float = 1.0f,
-        incomingGainTrim: Float = 1.0f,
-    ) {}
-
-    fun completeSyncTransition() {}
-
-    fun cancelSyncTransition(keepIncoming: Boolean = false) {}
 }
 
 internal data class DetectedAudioFormat(

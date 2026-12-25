@@ -172,50 +172,6 @@ void test_crossfade_dj_swap_and_pause_freeze(const std::string& track_a, const s
     std::printf("[PASS] test_crossfade_dj_swap_and_pause_freeze\n");
 }
 
-void test_sync_dual_deck_lifecycle(const std::string& track_a, const std::string& track_b) {
-    yw_engine_t* eng = yw_engine_create(nullptr);
-    yw_engine_set_output_format(eng, 48000, 2);
-    yw_engine_load(eng, track_a.c_str(), "", true, false, 0.0f, 0.0f, 100, 0.0f);
-    assert(wait_status(eng, YW_STATUS_PLAYING));
-
-    std::vector<float> buf(4800 * 2, 0.0f);
-    yw_engine_render_interleaved_f32(eng, buf.data(), 4800); /* 100ms into Deck A */
-    const int64_t pos_a_before = yw_engine_exact_position_ms(eng);
-    assert(pos_a_before >= 90);
-
-    /* Prepare & start Sync Deck B cued at 0.5s while Deck A stays clock owner */
-    yw_engine_prepare_sync_deck_b(eng, track_b.c_str(), "", false, 0.0f, 0.5f);
-    assert(wait_preload_ready(eng));
-    assert(yw_engine_start_sync_deck_b(eng));
-
-    yw_engine_snapshot_t snap{};
-    yw_engine_get_snapshot(eng, &snap);
-    assert(snap.active_gen_id == 100); /* Deck A still clock owner! */
-    assert(snap.outgoing_active);      /* Deck B audible in secondary slot! */
-
-    yw_engine_render_interleaved_f32(eng, buf.data(), 4800); /* +100ms -> Deck A ~200ms, Deck B ~600ms */
-    assert(yw_engine_exact_position_ms(eng) >= 180 && yw_engine_exact_position_ms(eng) <= 250);
-
-    /* Complete sync transition -> Deck B becomes Active (clock owner, ~600ms) */
-    assert(yw_engine_complete_sync_transition(eng, 101));
-    yw_engine_get_snapshot(eng, &snap);
-    assert(snap.active_gen_id == 101);
-    assert(!snap.outgoing_active);
-    assert(yw_engine_exact_position_ms(eng) >= 550);
-
-    /* Test cancel_sync_transition(keep_incoming=false) */
-    yw_engine_prepare_sync_deck_b(eng, track_a.c_str(), "", false, 0.0f, 0.0f);
-    assert(wait_preload_ready(eng));
-    assert(yw_engine_start_sync_deck_b(eng));
-    yw_engine_cancel_sync_transition(eng, false, 101);
-    yw_engine_get_snapshot(eng, &snap);
-    assert(snap.active_gen_id == 101);
-    assert(!snap.outgoing_active);
-
-    yw_engine_destroy(eng);
-    std::printf("[PASS] test_sync_dual_deck_lifecycle\n");
-}
-
 void test_volume_eq_norm_bass_and_planar(const std::string& track_a) {
     yw_engine_t* eng = yw_engine_create(nullptr);
     yw_engine_set_output_format(eng, 48000, 2);
@@ -399,7 +355,6 @@ int main() {
 
     test_preload_promotion_and_retire_fade(track_a, track_b);
     test_crossfade_dj_swap_and_pause_freeze(track_a, track_b);
-    test_sync_dual_deck_lifecycle(track_a, track_b);
     test_volume_eq_norm_bass_and_planar(track_a);
     test_buffering_clock_freeze(track_long);
     test_preload_next_does_not_clobber_pending_crossfade(track_a, track_b, track_long);

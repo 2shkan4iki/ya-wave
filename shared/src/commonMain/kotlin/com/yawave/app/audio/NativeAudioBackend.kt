@@ -79,20 +79,6 @@ interface NativeAudioBackend {
 
     fun finishCrossfade()
 
-    fun prepareSyncDeckB(
-        url: String,
-        userAgent: String,
-        expectFlac: Boolean,
-        normalizationGainDb: Float,
-        cueInSec: Float,
-    )
-
-    fun startSyncDeckB(): Boolean
-
-    fun completeSyncTransition(newGenId: Long): Boolean
-
-    fun cancelSyncTransition(keepIncoming: Boolean, genId: Long)
-
     fun play()
 
     fun pause()

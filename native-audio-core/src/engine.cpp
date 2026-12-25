@@ -230,10 +230,10 @@ void AudioEngine::open_preload_locked(
 ) {
     const int pre = preload_slot_.load(std::memory_order_acquire);
 
-    /* Never allow a background NextTrack preload to clobber a pending Crossfade or SyncDeckB! */
+    /* Never allow a background NextTrack preload to clobber a pending Crossfade! */
     if (purpose == PreloadPurpose::NextTrack &&
         pre >= 0 &&
-        (preload_purpose_ == PreloadPurpose::Crossfade || preload_purpose_ == PreloadPurpose::SyncDeckB)) {
+        preload_purpose_ == PreloadPurpose::Crossfade) {
         return;
     }
 
@@ -350,104 +350,6 @@ void AudioEngine::finish_crossfade() {
     if (out >= 0) {
         wait_rt_idle();
         decks_[out].close_and_join();
-    }
-}
-
-void AudioEngine::prepare_sync_deck_b(
-    const std::string& url,
-    const std::string& user_agent,
-    bool expect_flac,
-    float normalization_db,
-    float cue_in_sec
-) {
-    std::lock_guard<std::mutex> lock(control_mutex_);
-    open_preload_locked(
-        url,
-        user_agent,
-        expect_flac,
-        normalization_db,
-        cue_in_sec,
-        PreloadPurpose::SyncDeckB
-    );
-}
-
-bool AudioEngine::start_sync_deck_b() {
-    std::lock_guard<std::mutex> lock(control_mutex_);
-    reap_finished_retiring_slot_locked();
-
-    const int pre = preload_slot_.load(std::memory_order_acquire);
-    if (pre < 0 || preload_purpose_ != PreloadPurpose::SyncDeckB || decks_[pre].state() != DeckState::Ready) {
-        return false;
-    }
-
-    const int stale_out = outgoing_slot_.exchange(-1, std::memory_order_seq_cst);
-    if (stale_out >= 0) {
-        wait_rt_idle();
-        decks_[stale_out].close_and_join();
-    }
-
-    preload_slot_.store(-1, std::memory_order_release);
-    preload_purpose_ = PreloadPurpose::None;
-    const int32_t fade_in_samples = std::max(1, master_params_.sample_rate * 8 / 1000);
-    decks_[pre].fade_ramp().reset(0.0f);
-    decks_[pre].fade_ramp().set_target(1.0f, fade_in_samples);
-
-    /* Deck B enters outgoing_slot_ (audible secondary) while Deck A remains active_slot_ (clock owner) */
-    decks_[pre].set_consuming(master_params_.playing_requested);
-    outgoing_slot_.store(pre, std::memory_order_seq_cst);
-    return true;
-}
-
-bool AudioEngine::complete_sync_transition(int64_t new_gen_id) {
-    std::lock_guard<std::mutex> lock(control_mutex_);
-    reap_finished_retiring_slot_locked();
-
-    const int deck_b = outgoing_slot_.load(std::memory_order_acquire);
-    if (deck_b < 0) {
-        return false;
-    }
-
-    const int deck_a = active_slot_.load(std::memory_order_acquire);
-
-    /* Promote Deck B to Active (clock owner), detach from Outgoing */
-    outgoing_slot_.store(-1, std::memory_order_seq_cst);
-    active_ended_.store(false, std::memory_order_release);
-    rt_buffering_.store(false, std::memory_order_release);
-    active_gen_id_.store(new_gen_id, std::memory_order_release);
-    active_slot_.store(deck_b, std::memory_order_seq_cst);
-
-    /* Smoothly retire Deck A (12ms cosine ramp) */
-    if (deck_a >= 0 && deck_a != deck_b) {
-        retire_or_close_slot_locked(deck_a, 12.0f);
-    }
-    return true;
-}
-
-void AudioEngine::cancel_sync_transition(bool keep_incoming, int64_t gen_id) {
-    std::lock_guard<std::mutex> lock(control_mutex_);
-    reap_finished_retiring_slot_locked();
-
-    const int deck_b = outgoing_slot_.exchange(-1, std::memory_order_seq_cst);
-    if (keep_incoming && deck_b >= 0) {
-        const int deck_a = active_slot_.load(std::memory_order_acquire);
-        active_ended_.store(false, std::memory_order_release);
-        rt_buffering_.store(false, std::memory_order_release);
-        active_gen_id_.store(gen_id, std::memory_order_release);
-        decks_[deck_b].set_consuming(master_params_.playing_requested);
-        active_slot_.store(deck_b, std::memory_order_seq_cst);
-        if (deck_a >= 0 && deck_a != deck_b) {
-            retire_or_close_slot_locked(deck_a, 12.0f);
-        }
-    } else {
-        if (deck_b >= 0) {
-            retire_or_close_slot_locked(deck_b, 12.0f);
-        }
-    }
-
-    const int pre = preload_slot_.exchange(-1, std::memory_order_acq_rel);
-    preload_purpose_ = PreloadPurpose::None;
-    if (pre >= 0) {
-        decks_[pre].close_and_join();
     }
 }
 
@@ -829,7 +731,7 @@ void AudioEngine::render_block_rt(
         }
     }
 
-    /* 2. Render Outgoing Deck (Crossfade outgoing OR Sync Dual-Deck B) */
+    /* 2. Render Outgoing Deck (Crossfade outgoing) */
     if (dual_audible && should_render_transport && !is_buffering) {
         Deck& deck = decks_[outgoing_idx];
         const yw_deck_dsp_frame_t& dsp = deck.read_dsp_frame_rt();

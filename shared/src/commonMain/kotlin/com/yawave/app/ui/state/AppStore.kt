@@ -2824,9 +2824,6 @@ class AppStore(
         if (interceptGuestPlaybackAction(GuestActionKind.SKIP_NEXT)) return
         val p = _state.value.player
         if (p.queue.isEmpty()) return
-        if (syncRoomController.isActiveHost && syncRoomController.isTransitionActive) {
-            syncRoomController.onHostCancelTransition("manual")
-        }
         if (p.repeatMode == RepeatMode.One) {
             restartCurrentTrack()
             return
@@ -2847,9 +2844,6 @@ class AppStore(
         if (interceptGuestPlaybackAction(GuestActionKind.SKIP_PREV)) return
         val p = _state.value.player
         if (p.queue.isEmpty()) return
-        if (syncRoomController.isActiveHost && syncRoomController.isTransitionActive) {
-            syncRoomController.onHostCancelTransition("manual")
-        }
         if (_playbackPositionSec.value > 3f) {
             seekTo(0f)
             return
@@ -3080,10 +3074,6 @@ class AppStore(
             )
         ) {
             return
-        }
-        if (syncRoomController.isActiveHost && syncRoomController.isTransitionActive) {
-            crossfadeTriggeredForGen = -1L
-            syncRoomController.onHostCancelTransition("manual")
         }
         updateListenedTime(false)
         playbackWatchdog?.cancel()

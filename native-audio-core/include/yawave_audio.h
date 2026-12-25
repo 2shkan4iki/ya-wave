@@ -143,7 +143,7 @@ int32_t yw_engine_render_planar_f32(
     int32_t frame_count
 );
 
-/* Track loading, preloading, crossfade, and Sync Dual-Deck transitions */
+/* Track loading, preloading, and crossfade transitions */
 void yw_engine_load(
     yw_engine_t* engine,
     const char* url,
@@ -174,22 +174,6 @@ void yw_engine_prepare_crossfade(
 );
 bool yw_engine_commit_crossfade_if_ready(yw_engine_t* engine, int64_t new_gen_id);
 void yw_engine_finish_crossfade(yw_engine_t* engine);
-
-void yw_engine_prepare_sync_deck_b(
-    yw_engine_t* engine,
-    const char* url,
-    const char* user_agent,
-    bool expect_flac,
-    float normalization_db,
-    float cue_in_sec
-);
-bool yw_engine_start_sync_deck_b(yw_engine_t* engine);
-bool yw_engine_complete_sync_transition(yw_engine_t* engine, int64_t new_gen_id);
-void yw_engine_cancel_sync_transition(
-    yw_engine_t* engine,
-    bool keep_incoming,
-    int64_t gen_id
-);
 
 /* Transport & DSP parameters */
 void yw_engine_play(yw_engine_t* engine);

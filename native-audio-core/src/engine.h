@@ -55,7 +55,7 @@ public:
     int32_t render_interleaved_f32(float* out_interleaved, int32_t frame_count) noexcept;
     int32_t render_planar_f32(float* out_left, float* out_right, int32_t frame_count) noexcept;
 
-    /* Track / Preload / Crossfade / Sync Dual-Deck */
+    /* Track / Preload / Crossfade */
     void load(
         const std::string& url,
         const std::string& user_agent,
@@ -84,17 +84,6 @@ public:
     bool commit_crossfade_if_ready(int64_t new_gen_id);
     void finish_crossfade();
 
-    void prepare_sync_deck_b(
-        const std::string& url,
-        const std::string& user_agent,
-        bool expect_flac,
-        float normalization_db,
-        float cue_in_sec
-    );
-    bool start_sync_deck_b();
-    bool complete_sync_transition(int64_t new_gen_id);
-    void cancel_sync_transition(bool keep_incoming, int64_t gen_id);
-
     /* Transport & DSP params */
     void play();
     void pause();
@@ -121,7 +110,6 @@ private:
         None = 0,
         NextTrack = 1,
         Crossfade = 2,
-        SyncDeckB = 3,
     };
 
     void open_preload_locked(

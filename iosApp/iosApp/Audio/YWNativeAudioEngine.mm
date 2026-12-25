@@ -872,7 +872,7 @@ NSString *nsStringFromFixedCString(const char *buf, size_t maxLen) {
     return YES;
 }
 
-#pragma mark - Track Loading, Crossfade & Sync Dual-Deck
+#pragma mark - Track Loading & Crossfade
 
 - (void)loadURL:(NSString *)url
       userAgent:(NSString *)userAgent
@@ -950,47 +950,6 @@ retireFadeOutMs:(float)retireFadeOutMs {
     std::lock_guard<std::mutex> lock(_lifecycleMutex);
     if (_engine) {
         yw_engine_finish_crossfade(_engine);
-    }
-}
-
-- (void)prepareSyncDeckBURL:(NSString *)url
-                  userAgent:(NSString *)userAgent
-                 expectFlac:(BOOL)expectFlac
-            normalizationDb:(float)normalizationDb
-                   cueInSec:(float)cueInSec {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    yw_engine_t *eng = [self ensureNativeEngineLocked];
-    yw_engine_prepare_sync_deck_b(
-        eng,
-        url.UTF8String ?: "",
-        userAgent.UTF8String ?: "",
-        expectFlac ? true : false,
-        normalizationDb,
-        cueInSec
-    );
-}
-
-- (BOOL)startSyncDeckB {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    if (!_engine) {
-        return NO;
-    }
-    return yw_engine_start_sync_deck_b(_engine) ? YES : NO;
-}
-
-- (BOOL)completeSyncTransitionWithNewGenId:(int64_t)newGenId {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    if (!_engine) {
-        return NO;
-    }
-    return yw_engine_complete_sync_transition(_engine, newGenId) ? YES : NO;
-}
-
-- (void)cancelSyncTransitionKeepingIncoming:(BOOL)keepIncoming
-                                      genId:(int64_t)genId {
-    std::lock_guard<std::mutex> lock(_lifecycleMutex);
-    if (_engine) {
-        yw_engine_cancel_sync_transition(_engine, keepIncoming ? true : false, genId);
     }
 }
 

@@ -92,24 +92,6 @@ class NativeAudioJni {
 
     fun finishCrossfade() = withHandle(Unit) { h -> nativeFinishCrossfade(h) }
 
-    fun prepareSyncDeckB(
-        url: String,
-        userAgent: String,
-        expectFlac: Boolean,
-        normalizationDb: Float,
-        cueInSec: Float,
-    ) = withHandle(Unit) { h ->
-        nativePrepareSyncDeckB(h, url, userAgent, expectFlac, normalizationDb, cueInSec)
-    }
-
-    fun startSyncDeckB(): Boolean = withHandle(false) { h -> nativeStartSyncDeckB(h) }
-
-    fun completeSyncTransition(newGenId: Long): Boolean =
-        withHandle(false) { h -> nativeCompleteSyncTransition(h, newGenId) }
-
-    fun cancelSyncTransition(keepIncoming: Boolean, genId: Long) =
-        withHandle(Unit) { h -> nativeCancelSyncTransition(h, keepIncoming, genId) }
-
     fun play() = withHandle(Unit) { h -> nativePlay(h) }
 
     fun pause() = withHandle(Unit) { h -> nativePause(h) }
@@ -273,22 +255,6 @@ class NativeAudioJni {
 
     private external fun nativeCommitCrossfadeIfReady(handle: Long, newGenId: Long): Boolean
     private external fun nativeFinishCrossfade(handle: Long)
-    private external fun nativePrepareSyncDeckB(
-        handle: Long,
-        url: String,
-        userAgent: String,
-        expectFlac: Boolean,
-        normalizationDb: Float,
-        cueInSec: Float,
-    )
-
-    private external fun nativeStartSyncDeckB(handle: Long): Boolean
-    private external fun nativeCompleteSyncTransition(handle: Long, newGenId: Long): Boolean
-    private external fun nativeCancelSyncTransition(
-        handle: Long,
-        keepIncoming: Boolean,
-        genId: Long,
-    )
 
     private external fun nativePlay(handle: Long)
     private external fun nativePause(handle: Long)

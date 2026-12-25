@@ -37,8 +37,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -153,15 +151,11 @@ class RoomSyncEngine(
     @Volatile
     private var guestLoadJob: Job? = null
     @Volatile
-    private var guestPreloadJob: Job? = null
-    @Volatile
     private var guestSeekJob: Job? = null
     @Volatile
     private var guestPauseJob: Job? = null
     @Volatile
     private var localTransitionClearJob: Job? = null
-    @Volatile
-    private var transitionJob: Job? = null
     @Volatile
     private var operationsCancelled: Boolean = false
     @Volatile
@@ -179,23 +173,6 @@ class RoomSyncEngine(
     private var activeLoadReadyDeferred: CompletableDeferred<Unit>? = null
     @Volatile
     private var pendingStartPositionMs: Long? = null
-
-    @Volatile
-    private var activePreloadCommandId: String? = null
-    @Volatile
-    private var activePreloadTrackId: String? = null
-    @Volatile
-    private var preloadedNextTrack: SyncTrackMetadata? = null
-    @Volatile
-    private var preloadedNextTrackUrl: String? = null
-    @Volatile
-    private var preloadedNextExpectFlac: Boolean = false
-    @Volatile
-    private var preloadedNextUserAgent: String = ""
-    @Volatile
-    private var activeTransitionParams: SyncTransitionParams? = null
-    @Volatile
-    private var transitionDriftMultiplier: Float = 1.0f
 
     suspend fun start(role: SyncRole) {
         stopInternal(stopTransport = false)
@@ -441,7 +418,6 @@ class RoomSyncEngine(
                     if (role == SyncRole.GUEST && connState is TransportConnectionState.Failed && !connState.recoverable) {
                         cancelGuestPlaybackJobs()
                         driftController.reset()
-                        clearPreloadAndTransitionState()
                         if (!guestAudioStopped) {
                             guestAudioStopped = true
                             audioPlayer.stop()
@@ -528,10 +504,6 @@ class RoomSyncEngine(
     }
 
     private fun cancelGuestPlaybackJobs() {
-        transitionJob?.cancel()
-        transitionJob = null
-        guestPreloadJob?.cancel()
-        guestPreloadJob = null
         scheduledPlayJob?.cancel()
         scheduledPlayJob = null
         guestLoadJob?.cancel()
@@ -612,9 +584,6 @@ class RoomSyncEngine(
         isPlaying: Boolean,
     ) {
         require(_state.value.role == SyncRole.HOST) { "hostAttachCurrentTrack can only be called in HOST role" }
-        transitionJob?.cancel()
-        transitionJob = null
-        clearPreloadAndTransitionState()
         scheduledPlayJob?.cancel()
         scheduledPlayJob = null
         heartbeatJob?.cancel()
@@ -651,8 +620,6 @@ class RoomSyncEngine(
                 readyPeerIds = emptySet(),
                 isTransitionActive = false,
                 activeTransitionEvent = null,
-                preloadedNextTrackId = null,
-                nextTrackReadyPeers = emptySet(),
                 errorMessage = null,
             )
         }
@@ -674,9 +641,6 @@ class RoomSyncEngine(
         isPlaying: Boolean = true,
     ) {
         require(_state.value.role == SyncRole.HOST) { "hostNotifyLocalTransition can only be called in HOST role" }
-        transitionJob?.cancel()
-        transitionJob = null
-        clearPreloadAndTransitionState()
         scheduledPlayJob?.cancel()
         scheduledPlayJob = null
         heartbeatJob?.cancel()
@@ -718,8 +682,6 @@ class RoomSyncEngine(
                 readyPeerIds = emptySet(),
                 isTransitionActive = false,
                 activeTransitionEvent = null,
-                preloadedNextTrackId = null,
-                nextTrackReadyPeers = emptySet(),
                 errorMessage = null,
             )
         }
@@ -734,12 +696,6 @@ class RoomSyncEngine(
         readyTimeoutMs: Long = 10_000L,
     ) {
         require(_state.value.role == SyncRole.HOST) { "hostLoadTrack can only be called in HOST role" }
-        transitionJob?.cancel()
-        transitionJob = null
-        if (_state.value.isTransitionActive) {
-            audioPlayer.cancelSyncTransition(keepIncoming = false)
-        }
-        clearPreloadAndTransitionState()
         scheduledPlayJob?.cancel()
         scheduledPlayJob = null
         heartbeatJob?.cancel()
@@ -762,8 +718,6 @@ class RoomSyncEngine(
                 readyPeerIds = emptySet(),
                 isTransitionActive = false,
                 activeTransitionEvent = null,
-                preloadedNextTrackId = null,
-                nextTrackReadyPeers = emptySet(),
                 errorMessage = null,
             )
         }
@@ -917,117 +871,6 @@ class RoomSyncEngine(
         }.isSuccess
     }
 
-    suspend fun hostPreloadNextTrack(
-        nextTrack: SyncTrackMetadata,
-        transitionMode: SyncTransitionMode,
-        crossfadeDurationMs: Long,
-        cueInMs: Long = 0L,
-    ) {
-        require(_state.value.role == SyncRole.HOST) { "hostPreloadNextTrack can only be called in HOST role" }
-        val clampedCueInMs = cueInMs.coerceAtLeast(0L)
-        val commandId = "preload-${nextSeq()}"
-        activePreloadCommandId = commandId
-        activePreloadTrackId = nextTrack.trackId
-        preloadedNextTrack = nextTrack
-
-        _state.update {
-            it.copy(
-                preloadedNextTrackId = nextTrack.trackId,
-                nextTrackReadyPeers = emptySet(),
-            )
-        }
-
-        val resolved = trackResolver.resolveTrack(nextTrack, SyncRole.HOST)
-        val expectFlac = if (resolved.source == TrackReadySource.DOWNLOADED_FROM_HOST) {
-            resolved.expectFlac || nextTrack.audioExtension.equals("flac", ignoreCase = true)
-        } else {
-            resolved.expectFlac
-        }
-        preloadedNextTrackUrl = resolved.localUrlOrPath
-        preloadedNextExpectFlac = expectFlac
-        if (audioPlayer.supportsSyncDualDeck) {
-            audioPlayer.prepareSyncDeckB(
-                url = resolved.localUrlOrPath,
-                cueInSec = clampedCueInMs / 1000f,
-                expectFlac = expectFlac,
-            )
-        }
-
-        if (_compatibility.value.supports(OfflineRoomFeature.SCHEDULED_TRANSITIONS)) {
-            sendHostBroadcast(
-                SyncMessage.PreloadNextTrack(
-                    protocolVersion = localCapabilities.roomVersion,
-                    seq = nextSeq(),
-                    commandId = commandId,
-                    nextTrack = nextTrack,
-                    transitionMode = transitionMode,
-                    crossfadeDurationMs = crossfadeDurationMs.coerceAtLeast(0L),
-                    cueInMs = clampedCueInMs,
-                ),
-            )
-        }
-    }
-
-    suspend fun hostScheduleTransition(params: SyncTransitionParams) {
-        require(_state.value.role == SyncRole.HOST) { "hostScheduleTransition can only be called in HOST role" }
-        val commandId = params.commandId.ifBlank { "trans-${nextSeq()}" }
-        val resolvedParams = params.copy(commandId = commandId)
-        transitionJob?.cancel()
-        transitionJob = null
-
-        if (_compatibility.value.supports(OfflineRoomFeature.SCHEDULED_TRANSITIONS)) {
-            sendHostBroadcast(
-                SyncMessage.ScheduleTransition(
-                    protocolVersion = localCapabilities.roomVersion,
-                    seq = nextSeq(),
-                    commandId = commandId,
-                    fromTrackId = resolvedParams.fromTrackId,
-                    toTrackId = resolvedParams.toTrackId,
-                    transitionStartHostMonoMs = resolvedParams.transitionStartHostMonoMs,
-                    durationMs = resolvedParams.durationMs,
-                    deckACueOutMs = resolvedParams.deckACueOutMs,
-                    deckBCueInMs = resolvedParams.deckBCueInMs,
-                    deckAStartRate = resolvedParams.deckAStartRate,
-                    deckAEndRate = resolvedParams.deckAEndRate,
-                    deckBStartRate = resolvedParams.deckBStartRate,
-                    deckBEndRate = resolvedParams.deckBEndRate,
-                    incomingGainTrim = resolvedParams.incomingGainTrim,
-                    curveType = resolvedParams.curveType,
-                    eqPresetType = resolvedParams.eqPresetType,
-                    syncTempoBpm = resolvedParams.syncTempoBpm,
-                ),
-            )
-        }
-
-        transitionJob = engineScope.launch {
-            runScheduledTransition(resolvedParams)
-        }
-    }
-
-    suspend fun hostCancelTransition(reason: String = "manual") {
-        require(_state.value.role == SyncRole.HOST) { "hostCancelTransition can only be called in HOST role" }
-        val commandId = activeTransitionParams?.commandId?.takeIf { it.isNotBlank() } ?: "cancel-${nextSeq()}"
-        val job = transitionJob
-        transitionJob = null
-        job?.cancelAndJoin()
-        activeTransitionParams = null
-        transitionDriftMultiplier = 1.0f
-        audioPlayer.cancelSyncTransition(keepIncoming = false)
-        localTransitionClearJob?.cancel()
-        localTransitionClearJob = null
-        _state.update { it.copy(isTransitionActive = false, activeTransitionEvent = null) }
-        if (_compatibility.value.supports(OfflineRoomFeature.SCHEDULED_TRANSITIONS)) {
-            sendHostBroadcast(
-                SyncMessage.CancelTransition(
-                    protocolVersion = localCapabilities.roomVersion,
-                    seq = nextSeq(),
-                    commandId = commandId,
-                    reason = reason,
-                ),
-            )
-        }
-    }
-
     suspend fun hostPlay(leadTimeMs: Long = DEFAULT_PLAY_LEAD_TIME_MS) {
         require(_state.value.role == SyncRole.HOST) { "hostPlay can only be called in HOST role" }
         val track = _state.value.currentTrack ?: return
@@ -1151,7 +994,6 @@ class RoomSyncEngine(
         stopGuestAudio: Boolean = true,
     ) {
         val wasGuest = _state.value.role == SyncRole.GUEST
-        val wasTransitionActive = _state.value.isTransitionActive
         cancelActiveOperations()
         if (stopTransport && wasGuest) {
             if (stopGuestAudio && !guestAudioStopped) {
@@ -1160,10 +1002,7 @@ class RoomSyncEngine(
             } else {
                 guestAudioStopped = true
             }
-        } else if (wasTransitionActive) {
-            audioPlayer.cancelSyncTransition(keepIncoming = false)
         }
-        clearPreloadAndTransitionState()
         activeLoadCommandId = null
         activeLoadTrackId = null
         pendingStartPositionMs = null
@@ -1209,8 +1048,6 @@ class RoomSyncEngine(
                     lastCorrectionAction = DriftCorrectionAction.None,
                     isTransitionActive = false,
                     activeTransitionEvent = null,
-                    preloadedNextTrackId = null,
-                    nextTrackReadyPeers = emptySet(),
                     activeTrackSource = null,
                     compatibility = _compatibility.value,
                 )
@@ -1687,11 +1524,6 @@ class RoomSyncEngine(
                     }
                 }
             }
-            is SyncMessage.NextTrackReady -> {
-                if (msg.commandId == activePreloadCommandId && msg.trackId == activePreloadTrackId) {
-                    _state.update { it.copy(nextTrackReadyPeers = it.nextTrackReadyPeers + msg.peerId) }
-                }
-            }
             is SyncMessage.GuestActionRequest -> {
                 if (_compatibility.value.supports(OfflineRoomFeature.GUEST_ACTIONS)) {
                     _incomingGuestRequests.emit(
@@ -1776,24 +1608,6 @@ class RoomSyncEngine(
                     _queueState.value = msg.queueState
                 }
             }
-            is SyncMessage.PreloadNextTrack -> {
-                if (_compatibility.value.supports(OfflineRoomFeature.SCHEDULED_TRANSITIONS)) {
-                    guestPreloadJob?.cancel()
-                    guestPreloadJob = engineScope.launch {
-                        handleGuestPreloadNextTrack(msg)
-                    }
-                }
-            }
-            is SyncMessage.ScheduleTransition -> {
-                if (_compatibility.value.supports(OfflineRoomFeature.SCHEDULED_TRANSITIONS)) {
-                    handleGuestScheduleTransition(msg)
-                }
-            }
-            is SyncMessage.CancelTransition -> {
-                if (_compatibility.value.supports(OfflineRoomFeature.SCHEDULED_TRANSITIONS)) {
-                    handleGuestCancelTransition(msg)
-                }
-            }
             is SyncMessage.GuestPermissionsSync -> {
                 if (_compatibility.value.supports(OfflineRoomFeature.GUEST_ACTIONS)) {
                     _guestPermissions.value = msg.permissions
@@ -1811,7 +1625,6 @@ class RoomSyncEngine(
             }
             is SyncMessage.Ping,
             is SyncMessage.Ready,
-            is SyncMessage.NextTrackReady,
             is SyncMessage.GuestActionRequest,
             is SyncMessage.PeerStatus -> Unit
         }
@@ -1956,14 +1769,6 @@ class RoomSyncEngine(
     }
 
     private suspend fun handleGuestLoadTrack(msg: SyncMessage.LoadTrack) {
-        transitionJob?.cancel()
-        transitionJob = null
-        guestPreloadJob?.cancel()
-        guestPreloadJob = null
-        if (_state.value.isTransitionActive) {
-            audioPlayer.cancelSyncTransition(keepIncoming = false)
-        }
-        clearPreloadAndTransitionState()
         driftController.reset()
         if (audioPlayer.supportsPlaybackRateControl) {
             audioPlayer.setPlaybackRate(1.0f, preservePitch = DRIFT_PRESERVE_PITCH)
@@ -1998,8 +1803,6 @@ class RoomSyncEngine(
                 lastCorrectionAction = DriftCorrectionAction.None,
                 isTransitionActive = false,
                 activeTransitionEvent = null,
-                preloadedNextTrackId = null,
-                nextTrackReadyPeers = emptySet(),
                 errorMessage = null,
             )
         }
@@ -2409,44 +2212,6 @@ class RoomSyncEngine(
         }
     }
 
-    private suspend fun handleGuestPreloadNextTrack(msg: SyncMessage.PreloadNextTrack) {
-        if (operationsCancelled) return
-        val resolved = try {
-            trackResolver.resolveTrack(msg.nextTrack, SyncRole.GUEST)
-        } catch (err: Throwable) {
-            if (err is CancellationException) throw err
-            return
-        }
-        if (operationsCancelled) return
-        val expectFlac = if (resolved.source == TrackReadySource.DOWNLOADED_FROM_HOST) {
-            resolved.expectFlac || msg.nextTrack.audioExtension.equals("flac", ignoreCase = true)
-        } else {
-            resolved.expectFlac
-        }
-        preloadedNextTrack = msg.nextTrack
-        preloadedNextTrackUrl = resolved.localUrlOrPath
-        preloadedNextExpectFlac = expectFlac
-        preloadedNextUserAgent = resolved.userAgent
-        _state.update { it.copy(preloadedNextTrackId = msg.nextTrack.trackId) }
-        if (audioPlayer.supportsSyncDualDeck) {
-            audioPlayer.prepareSyncDeckB(
-                url = resolved.localUrlOrPath,
-                cueInSec = msg.cueInMs.coerceAtLeast(0L) / 1000f,
-                expectFlac = expectFlac,
-            )
-        }
-        sendGuestMessageSafely(
-            SyncMessage.NextTrackReady(
-                protocolVersion = localCapabilities.roomVersion,
-                seq = nextSeq(),
-                commandId = msg.commandId,
-                peerId = localPeerId,
-                trackId = msg.nextTrack.trackId,
-                source = sanitizeReadySourceForWire(resolved.source),
-            ),
-        )
-    }
-
     private suspend fun sendGuestMessageSafely(message: SyncMessage) {
         if (operationsCancelled) return
         try {
@@ -2456,176 +2221,6 @@ class RoomSyncEngine(
         } catch (_: Throwable) {
             // Transport closed/disconnected concurrently while leaving or shutting down room.
         }
-    }
-
-    private fun handleGuestScheduleTransition(msg: SyncMessage.ScheduleTransition) {
-        transitionJob?.cancel()
-        val params = SyncTransitionParams(
-            commandId = msg.commandId,
-            fromTrackId = msg.fromTrackId,
-            toTrackId = msg.toTrackId,
-            transitionStartHostMonoMs = msg.transitionStartHostMonoMs,
-            durationMs = msg.durationMs,
-            deckACueOutMs = msg.deckACueOutMs,
-            deckBCueInMs = msg.deckBCueInMs,
-            deckAStartRate = msg.deckAStartRate,
-            deckAEndRate = msg.deckAEndRate,
-            deckBStartRate = msg.deckBStartRate,
-            deckBEndRate = msg.deckBEndRate,
-            incomingGainTrim = msg.incomingGainTrim,
-            curveType = msg.curveType,
-            eqPresetType = msg.eqPresetType,
-            syncTempoBpm = msg.syncTempoBpm,
-        )
-        transitionJob = engineScope.launch {
-            guestPreloadJob?.join()
-            runScheduledTransition(params)
-        }
-    }
-
-    private fun handleGuestCancelTransition(msg: SyncMessage.CancelTransition) {
-        transitionJob?.cancel()
-        transitionJob = null
-        activeTransitionParams = null
-        transitionDriftMultiplier = 1.0f
-        audioPlayer.cancelSyncTransition(keepIncoming = false)
-        localTransitionClearJob?.cancel()
-        localTransitionClearJob = null
-        _state.update { it.copy(isTransitionActive = false, activeTransitionEvent = null) }
-    }
-
-    private suspend fun runScheduledTransition(params: SyncTransitionParams) {
-        activeTransitionParams = params
-        transitionDriftMultiplier = 1.0f
-        _state.update { it.copy(isTransitionActive = true) }
-
-        var completed = false
-        try {
-            val targetLocalMonoMs = clockSynchronizer.hostToLocalMs(params.transitionStartHostMonoMs) -
-                _state.value.bluetoothLatencyOffsetMs
-            val waitMs = targetLocalMonoMs - clock.nowMs()
-            if (waitMs > 0L) {
-                delay(waitMs)
-            }
-
-            val transitionEvent = SyncGuestTransitionEvent(
-                eventId = ++guestTransitionEventCounter,
-                fromTrackId = params.fromTrackId,
-                toTrackId = params.toTrackId,
-                durationMs = params.durationMs,
-                isDjMode = _queueState.value.transitionMode == SyncTransitionMode.DJ_MIX,
-            )
-            _state.update { it.copy(activeTransitionEvent = transitionEvent) }
-
-            if (operationsCancelled) return
-            if (!audioPlayer.supportsSyncDualDeck) {
-                val fallbackUrl = preloadedNextTrackUrl
-                if (fallbackUrl != null) {
-                    audioPlayer.load(
-                        url = fallbackUrl,
-                        userAgent = preloadedNextUserAgent,
-                        autoPlay = true,
-                        expectFlac = preloadedNextExpectFlac,
-                    )
-                    if (params.deckBCueInMs > 0L) {
-                        audioPlayer.seekTo(params.deckBCueInMs / 1000f)
-                    }
-                }
-                completed = true
-            } else {
-                audioPlayer.startSyncDeckB()
-                val safeDurationMs = params.durationMs.coerceAtLeast(1L)
-                while (currentCoroutineContext().isActive && !operationsCancelled) {
-                    val nowHostMonoMs = clockSynchronizer.localToHostMs(
-                        clock.nowMs() + _state.value.bluetoothLatencyOffsetMs,
-                    )
-                    val t = ((nowHostMonoMs - params.transitionStartHostMonoMs).toFloat() / safeDurationMs.toFloat())
-                        .coerceIn(0f, 1f)
-                    val pair = SyncTransitionEvaluator.evaluate(t, params)
-                    audioPlayer.applySyncTransitionFrame(
-                        outgoing = pair.outgoing,
-                        incoming = pair.incoming,
-                        outgoingRateMultiplier = 1.0f,
-                        incomingRateMultiplier = transitionDriftMultiplier.coerceIn(0.985f, 1.015f),
-                        incomingGainTrim = params.incomingGainTrim,
-                    )
-                    if (t >= 1.0f) break
-                    delay(TRANSITION_FRAME_INTERVAL_MS)
-                }
-                if (operationsCancelled) return
-                audioPlayer.completeSyncTransition()
-                completed = true
-            }
-
-            if (completed) {
-                val promotedTrack = preloadedNextTrack?.takeIf { it.trackId == params.toTrackId }
-                    ?: _queueState.value.upcomingTracks.firstOrNull { it.trackId == params.toTrackId }
-                    ?: _state.value.currentTrack?.copy(trackId = params.toTrackId)
-                    ?: SyncTrackMetadata(
-                        trackId = params.toTrackId,
-                        title = "",
-                        artists = "",
-                        durationMs = 0L,
-                        fileSizeBytes = 0L,
-                        audioExtension = "mp3",
-                    )
-                clearPreloadAndTransitionState()
-                driftController.reset()
-                _state.update {
-                    it.copy(
-                        currentTrack = promotedTrack,
-                        phase = SyncSessionPhase.PLAYING,
-                        isTransitionActive = false,
-                        preloadedNextTrackId = null,
-                        nextTrackReadyPeers = emptySet(),
-                        currentPlaybackRate = 1.0f,
-                        lastDriftMs = 0L,
-                        lastCorrectionAction = DriftCorrectionAction.None,
-                    )
-                }
-                if (_state.value.role == SyncRole.HOST) {
-                    val transitionCommandId = "transition-${params.commandId.ifBlank { nextSeq().toString() }}"
-                    syncMapMutex.withLock {
-                        catchupCommandIds.clear()
-                        lastLoadTrackMessage = SyncMessage.LoadTrack(
-                            protocolVersion = localCapabilities.roomVersion,
-                            seq = nextSeq(),
-                            commandId = transitionCommandId,
-                            trackId = promotedTrack.trackId,
-                            title = promotedTrack.title,
-                            artists = promotedTrack.artists,
-                            durationMs = promotedTrack.durationMs,
-                            fileSizeBytes = promotedTrack.fileSizeBytes,
-                            audioExtension = promotedTrack.audioExtension,
-                            contentSha256Prefix = promotedTrack.contentSha256Prefix,
-                            transferPath = promotedTrack.transferPath,
-                            startPositionMs = params.deckBCueInMs.coerceAtLeast(0L),
-                            coverPath = promotedTrack.coverUrlOrLocalPath,
-                        )
-                    }
-                    startHeartbeatLoop(params.toTrackId)
-                }
-            }
-        } finally {
-            driftController.reset()
-            driftGraceUntilMonoMs = clock.nowMs() + CONTROL_SETTLE_GRACE_MS
-            if (!completed) {
-                activeTransitionParams = null
-                transitionDriftMultiplier = 1.0f
-                _state.update { it.copy(isTransitionActive = false) }
-            }
-        }
-    }
-
-    private fun clearPreloadAndTransitionState() {
-        activePreloadCommandId = null
-        activePreloadTrackId = null
-        preloadedNextTrack = null
-        preloadedNextTrackUrl = null
-        preloadedNextExpectFlac = false
-        preloadedNextUserAgent = ""
-        activeTransitionParams = null
-        transitionDriftMultiplier = 1.0f
     }
 
     private fun currentLocalConnectivity(): Pair<Boolean, Boolean> =
@@ -2795,7 +2390,6 @@ class RoomSyncEngine(
         const val DEFAULT_HEARTBEAT_INTERVAL_MS: Long = 1_000L
         const val DEFAULT_LOAD_READY_TIMEOUT_MS: Long = 30_000L
         private const val CLOCK_SYNC_WAIT_TIMEOUT_MS: Long = 3_000L
-        private const val TRANSITION_FRAME_INTERVAL_MS: Long = 20L
         private const val POSITION_RESEEK_TOLERANCE_MS: Long = 20L
         private const val PAUSE_ALIGN_THRESHOLD_MS: Long = 40L
         private const val HARD_SEEK_SETTLE_GRACE_MS: Long = 1_200L

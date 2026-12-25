@@ -135,43 +135,6 @@ void yw_engine_finish_crossfade(yw_engine_t* engine) {
     engine->impl.finish_crossfade();
 }
 
-void yw_engine_prepare_sync_deck_b(
-    yw_engine_t* engine,
-    const char* url,
-    const char* user_agent,
-    bool expect_flac,
-    float normalization_db,
-    float cue_in_sec
-) {
-    if (!engine) return;
-    engine->impl.prepare_sync_deck_b(
-        safe_str(url),
-        safe_str(user_agent),
-        expect_flac,
-        normalization_db,
-        cue_in_sec
-    );
-}
-
-bool yw_engine_start_sync_deck_b(yw_engine_t* engine) {
-    if (!engine) return false;
-    return engine->impl.start_sync_deck_b();
-}
-
-bool yw_engine_complete_sync_transition(yw_engine_t* engine, int64_t new_gen_id) {
-    if (!engine) return false;
-    return engine->impl.complete_sync_transition(new_gen_id);
-}
-
-void yw_engine_cancel_sync_transition(
-    yw_engine_t* engine,
-    bool keep_incoming,
-    int64_t gen_id
-) {
-    if (!engine) return;
-    engine->impl.cancel_sync_transition(keep_incoming, gen_id);
-}
-
 void yw_engine_play(yw_engine_t* engine) {
     if (!engine) return;
     engine->impl.play();
