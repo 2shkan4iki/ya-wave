@@ -183,9 +183,11 @@ struct iOSApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
     private let animatedArtworkAdapter = AnimatedArtworkBridgeAdapter()
+    private let nativeAudioAdapter = IosNativeAudioBridgeAdapter()
 
     init() {
         IosAnimatedArtworkBridge.shared.register(handler: animatedArtworkAdapter)
+        IosNativeAudioBridge.shared.register(handler: nativeAudioAdapter)
         DownloadLiveActivityManager.shared.registerBackgroundTasks()
         IosDownloadLiveActivityBridge.shared.register(handler: DownloadLiveActivityManager.shared)
     }
