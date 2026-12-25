@@ -850,6 +850,9 @@ class NativeAudioPlayer(
         syncDeckBPending = false
         deferredPreload = null
         clearCrossfadeState(resetDsp = false)
+        DjTelemetryBus.resetTrack()
+        BassMeterBus.reset()
+        bassMeter.reset()
         scope.cancel()
         wakeSignal.close()
         backend.release()
