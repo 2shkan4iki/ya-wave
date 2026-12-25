@@ -936,6 +936,27 @@ class WindowsWindowChromeController {
                         callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
                     }
                 }
+                WM_NCXBUTTONDOWN, WM_APPCOMMAND -> {
+                    val navDir = classifyWin32MouseNavMessage(
+                        uMsg = uMsg,
+                        wParamValue = wParam?.let(Pointer::nativeValue) ?: 0L,
+                        lParamValue = lParam?.let(Pointer::nativeValue) ?: 0L,
+                    )
+                    if (navDir != null && PlatformMouseNavHooks.hasHandlers()) {
+                        PlatformMouseNavHooks.dispatch(navDir)
+                        Pointer(1L)
+                    } else {
+                        callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
+                    }
+                }
+                WM_NCXBUTTONUP -> {
+                    val xButton = wParam?.let { ((Pointer.nativeValue(it) ushr 16) and 0xFFFFL).toInt() } ?: 0
+                    if ((xButton == XBUTTON1 || xButton == XBUTTON2) && PlatformMouseNavHooks.hasHandlers()) {
+                        Pointer(1L)
+                    } else {
+                        callPrev(u32, prev, hWnd, uMsg, wParam, lParam)
+                    }
+                }
                 WM_ACTIVATE -> {
                     val activeFlag = wParam?.let { Pointer.nativeValue(it).toInt() and 0xFFFF } ?: 0
                     if (activeFlag == 0 && (rawMaxButtonHovered || rawMaxButtonPressed)) {
@@ -1165,12 +1186,39 @@ private const val WM_NCMOUSEMOVE = 0x00A0
 private const val WM_NCLBUTTONDOWN = 0x00A1
 private const val WM_NCLBUTTONUP = 0x00A2
 private const val WM_NCLBUTTONDBLCLK = 0x00A3
+internal const val WM_NCXBUTTONDOWN = 0x00AB
+internal const val WM_NCXBUTTONUP = 0x00AC
 internal const val WM_COMMAND = 0x0111
 private const val WM_SYSCOMMAND = 0x0112
 private const val WM_MOUSEMOVE = 0x0200
 private const val WM_PARENTNOTIFY = 0x0210
 private const val WM_CAPTURECHANGED = 0x0215
 private const val WM_NCMOUSELEAVE = 0x02A2
+internal const val WM_APPCOMMAND = 0x0319
+
+internal const val XBUTTON1 = 0x0001
+internal const val XBUTTON2 = 0x0002
+private const val APPCOMMAND_MASK = 0x0FFFL
+internal const val APPCOMMAND_BROWSER_BACKWARD = 1
+internal const val APPCOMMAND_BROWSER_FORWARD = 2
+
+internal fun classifyWin32MouseNavMessage(
+    uMsg: Int,
+    wParamValue: Long,
+    lParamValue: Long,
+): MouseNavDirection? = when (uMsg) {
+    WM_NCXBUTTONDOWN -> when (((wParamValue ushr 16) and 0xFFFFL).toInt()) {
+        XBUTTON1 -> MouseNavDirection.Back
+        XBUTTON2 -> MouseNavDirection.Forward
+        else -> null
+    }
+    WM_APPCOMMAND -> when (((lParamValue ushr 16) and APPCOMMAND_MASK).toInt()) {
+        APPCOMMAND_BROWSER_BACKWARD -> MouseNavDirection.Back
+        APPCOMMAND_BROWSER_FORWARD -> MouseNavDirection.Forward
+        else -> null
+    }
+    else -> null
+}
 
 private const val SC_MAXIMIZE = 0xF030
 private const val SC_RESTORE = 0xF120

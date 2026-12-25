@@ -29,6 +29,9 @@ import com.yawave.app.ui.shell.FullscreenPlayer
 import com.yawave.app.ui.shell.MouseNavDebounce
 import com.yawave.app.ui.shell.MouseNavDirection
 import com.yawave.app.ui.shell.classifyAwtMouseNavButton
+import com.yawave.app.ui.shell.dispatchAwtMouseNavEvent
+import java.awt.Panel
+import java.awt.event.MouseEvent
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
@@ -88,16 +91,69 @@ class TwelveFixesVerificationTest {
 
     @Test
     fun awtMouseButtonClassificationHandlesWindowsWaylandAndX11() {
-        assertEquals(MouseNavDirection.Back, classifyAwtMouseNavButton(4))
-        assertEquals(MouseNavDirection.Back, classifyAwtMouseNavButton(8))
-        assertEquals(MouseNavDirection.Forward, classifyAwtMouseNavButton(5))
-        assertEquals(MouseNavDirection.Forward, classifyAwtMouseNavButton(9))
-        assertNull(classifyAwtMouseNavButton(1))
-        assertNull(classifyAwtMouseNavButton(2))
-        assertNull(classifyAwtMouseNavButton(3))
-        assertNull(classifyAwtMouseNavButton(6))
-        assertNull(classifyAwtMouseNavButton(7))
-        assertNull(classifyAwtMouseNavButton(0))
+        // Non-X11 toolkits (Windows WToolkit, macOS LWCToolkit, native Wayland WLToolkit)
+        assertEquals(MouseNavDirection.Back, classifyAwtMouseNavButton(4, isX11Toolkit = false))
+        assertEquals(MouseNavDirection.Forward, classifyAwtMouseNavButton(5, isX11Toolkit = false))
+        assertNull(classifyAwtMouseNavButton(1, isX11Toolkit = false))
+        assertNull(classifyAwtMouseNavButton(2, isX11Toolkit = false))
+        assertNull(classifyAwtMouseNavButton(3, isX11Toolkit = false))
+        assertNull(classifyAwtMouseNavButton(6, isX11Toolkit = false))
+        assertNull(classifyAwtMouseNavButton(7, isX11Toolkit = false))
+        assertNull(classifyAwtMouseNavButton(8, isX11Toolkit = false))
+        assertNull(classifyAwtMouseNavButton(9, isX11Toolkit = false))
+        assertNull(classifyAwtMouseNavButton(0, isX11Toolkit = false))
+
+        // OpenJDK XToolkit (X11 / XWayland): X11 8/9 -> AWT 6/7, while AWT 4/5 is horizontal scroll
+        assertEquals(MouseNavDirection.Back, classifyAwtMouseNavButton(6, isX11Toolkit = true))
+        assertEquals(MouseNavDirection.Forward, classifyAwtMouseNavButton(7, isX11Toolkit = true))
+        assertNull(classifyAwtMouseNavButton(4, isX11Toolkit = true))
+        assertNull(classifyAwtMouseNavButton(5, isX11Toolkit = true))
+        assertNull(classifyAwtMouseNavButton(1, isX11Toolkit = true))
+        assertNull(classifyAwtMouseNavButton(2, isX11Toolkit = true))
+        assertNull(classifyAwtMouseNavButton(3, isX11Toolkit = true))
+        assertNull(classifyAwtMouseNavButton(8, isX11Toolkit = true))
+        assertNull(classifyAwtMouseNavButton(9, isX11Toolkit = true))
+        assertNull(classifyAwtMouseNavButton(0, isX11Toolkit = true))
+    }
+
+    @Test
+    fun awtMouseNavDispatcherFiresOnPressAndConsumesPressReleaseClick() {
+        val source = Panel()
+        fun makeEvent(id: Int, button: Int) = MouseEvent(source, id, 0L, 0, 0, 0, 1, false, button)
+
+        var backs = 0
+        var forwards = 0
+
+        val pressBack = makeEvent(MouseEvent.MOUSE_PRESSED, 6)
+        assertTrue(dispatchAwtMouseNavEvent(pressBack, { backs++ }, { forwards++ }, isX11Toolkit = true))
+        assertTrue(pressBack.isConsumed)
+        assertEquals(1, backs)
+        assertEquals(0, forwards)
+
+        val releaseBack = makeEvent(MouseEvent.MOUSE_RELEASED, 6)
+        assertTrue(dispatchAwtMouseNavEvent(releaseBack, { backs++ }, { forwards++ }, isX11Toolkit = true))
+        assertTrue(releaseBack.isConsumed)
+        assertEquals(1, backs)
+
+        val clickForward = makeEvent(MouseEvent.MOUSE_CLICKED, 7)
+        assertTrue(dispatchAwtMouseNavEvent(clickForward, { backs++ }, { forwards++ }, isX11Toolkit = true))
+        assertTrue(clickForward.isConsumed)
+        assertEquals(0, forwards)
+
+        val pressForward = makeEvent(MouseEvent.MOUSE_PRESSED, 7)
+        assertTrue(dispatchAwtMouseNavEvent(pressForward, { backs++ }, { forwards++ }, isX11Toolkit = true))
+        assertTrue(pressForward.isConsumed)
+        assertEquals(1, forwards)
+
+        // Already-consumed event is ignored
+        assertFalse(dispatchAwtMouseNavEvent(pressBack, { backs++ }, { forwards++ }, isX11Toolkit = true))
+        assertEquals(1, backs)
+
+        // Horizontal scroll (AWT 4/5) on XToolkit is untouched
+        val hScroll = makeEvent(MouseEvent.MOUSE_PRESSED, 4)
+        assertFalse(dispatchAwtMouseNavEvent(hScroll, { backs++ }, { forwards++ }, isX11Toolkit = true))
+        assertFalse(hScroll.isConsumed)
+        assertEquals(1, backs)
     }
 
     @Test
