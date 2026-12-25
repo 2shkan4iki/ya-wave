@@ -322,6 +322,7 @@ internal fun SystemSettingsContent(
 ) {
     val strings = LocalStrings.current
     var languageExpanded by remember { mutableStateOf(false) }
+    var storageExpanded by remember { mutableStateOf(false) }
     val languageOptions = remember {
         listOf(
             RadioOption(value = "ru", title = "Русский", description = ""),
@@ -351,6 +352,85 @@ internal fun SystemSettingsContent(
     SettingItemRow(
         title = strings.settingsNetwork,
         onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Network)) },
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        SettingItemRow(
+            title = strings.settingsStorage,
+            description = store.formatOfflineSubtitle(state.downloadedTracks.size, state.offlineSizeBytes),
+            expanded = storageExpanded,
+            onClick = { storageExpanded = !storageExpanded },
+        )
+
+        AnimatedVisibility(
+            visible = storageExpanded,
+            enter = expandVertically(tween(220)) + fadeIn(tween(220)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                SettingItemRow(
+                    title = strings.settingsAutoDownloadListened,
+                    description = strings.settingsAutoDownloadListenedDesc,
+                    toggle = true,
+                    checked = state.autoDownloadListened,
+                    onClick = { store.setAutoDownloadListened(!state.autoDownloadListened) },
+                )
+                SettingItemRow(
+                    title = strings.settingsAutoLikedDownloads,
+                    description = strings.settingsOfflineReserveDesc,
+                    toggle = true,
+                    checked = state.offlineWaveSettings.autoLikesEnabled,
+                    enabled = state.uid.isNotBlank(),
+                    onClick = { store.setAutoLikedDownloads(!state.offlineWaveSettings.autoLikesEnabled) },
+                )
+                val reserveQuotaPresets = listOf(
+                    250_000_000L,
+                    500_000_000L,
+                    1_000_000_000L,
+                    2_000_000_000L,
+                    4_000_000_000L,
+                    OFFLINE_RESERVE_UNLIMITED,
+                )
+                SettingSteppedSlider(
+                    title = strings.settingsOfflineReserveQuota,
+                    description = strings.settingsOfflineReserveQuotaDesc,
+                    options = reserveQuotaPresets.map(strings::formatOfflineReserveQuota),
+                    selectedIndex = resolveReserveQuotaIndex(state.offlineWaveSettings.quotaBytes, reserveQuotaPresets),
+                    enabled = state.uid.isNotBlank(),
+                    onSelect = { idx -> reserveQuotaPresets.getOrNull(idx)?.let(store::setOfflineReserveQuota) },
+                )
+                SettingSteppedSlider(
+                    title = strings.settingsDownloadSpeedLimit,
+                    description = strings.settingsDownloadSpeedLimitDesc,
+                    options = DownloadSpeedLimitPresets.map(strings::formatDownloadSpeedLimit),
+                    selectedIndex = resolveDownloadSpeedLimitIndex(state.downloadSpeedLimitKbps),
+                    onSelect = { idx ->
+                        DownloadSpeedLimitPresets.getOrNull(idx)?.let(store::setDownloadSpeedLimitKbps)
+                    },
+                )
+                SettingSteppedSlider(
+                    title = strings.settingsParallelDownloads,
+                    description = strings.settingsParallelDownloadsDesc,
+                    options = ParallelDownloadsPresets.map(strings::formatParallelDownloads),
+                    selectedIndex = resolveParallelDownloadsIndex(state.maxParallelDownloads),
+                    onSelect = { idx ->
+                        ParallelDownloadsPresets.getOrNull(idx)?.let(store::setMaxParallelDownloads)
+                    },
+                )
+                SettingItemRow(
+                    title = strings.offlineClearAll,
+                    enabled = state.downloadedTracks.isNotEmpty() ||
+                        state.downloadingTrackIds.isNotEmpty() || state.queuedDownloadTrackIds.isNotEmpty(),
+                    onClick = store::clearOfflineDownloads,
+                )
+            }
+        }
+    }
+
+    SettingItemRow(
+        title = strings.settingsNetworkErrorLogs,
+        description = strings.settingsNetworkErrorLogsDesc,
+        onClick = store::openErrorLogs,
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -832,7 +912,6 @@ internal fun NetworkSettingsContent(
     var proxyInput by remember(state.bypass451CustomUrl) {
         mutableStateOf(state.bypass451CustomUrl)
     }
-    var storageExpanded by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
         SettingItemRow(
@@ -926,82 +1005,6 @@ internal fun NetworkSettingsContent(
             }
         }
     }
-
-    SettingItemRow(
-        title = strings.settingsStorage,
-        description = store.formatOfflineSubtitle(state.downloadedTracks.size, state.offlineSizeBytes),
-        onClick = { storageExpanded = !storageExpanded },
-    )
-
-    AnimatedVisibility(
-        visible = storageExpanded,
-        enter = expandVertically(tween(220)) + fadeIn(tween(220)),
-        exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            SettingItemRow(
-                title = strings.settingsAutoDownloadListened,
-                description = strings.settingsAutoDownloadListenedDesc,
-                toggle = true,
-                checked = state.autoDownloadListened,
-                onClick = { store.setAutoDownloadListened(!state.autoDownloadListened) },
-            )
-            SettingItemRow(
-                title = strings.settingsAutoLikedDownloads,
-                description = strings.settingsOfflineReserveDesc,
-                toggle = true,
-                checked = state.offlineWaveSettings.autoLikesEnabled,
-                enabled = state.uid.isNotBlank(),
-                onClick = { store.setAutoLikedDownloads(!state.offlineWaveSettings.autoLikesEnabled) },
-            )
-            val reserveQuotaPresets = listOf(
-                250_000_000L,
-                500_000_000L,
-                1_000_000_000L,
-                2_000_000_000L,
-                4_000_000_000L,
-                OFFLINE_RESERVE_UNLIMITED,
-            )
-            SettingSteppedSlider(
-                title = strings.settingsOfflineReserveQuota,
-                description = strings.settingsOfflineReserveQuotaDesc,
-                options = reserveQuotaPresets.map(strings::formatOfflineReserveQuota),
-                selectedIndex = resolveReserveQuotaIndex(state.offlineWaveSettings.quotaBytes, reserveQuotaPresets),
-                enabled = state.uid.isNotBlank(),
-                onSelect = { idx -> reserveQuotaPresets.getOrNull(idx)?.let(store::setOfflineReserveQuota) },
-            )
-            SettingSteppedSlider(
-                title = strings.settingsDownloadSpeedLimit,
-                description = strings.settingsDownloadSpeedLimitDesc,
-                options = DownloadSpeedLimitPresets.map(strings::formatDownloadSpeedLimit),
-                selectedIndex = resolveDownloadSpeedLimitIndex(state.downloadSpeedLimitKbps),
-                onSelect = { idx ->
-                    DownloadSpeedLimitPresets.getOrNull(idx)?.let(store::setDownloadSpeedLimitKbps)
-                },
-            )
-            SettingSteppedSlider(
-                title = strings.settingsParallelDownloads,
-                description = strings.settingsParallelDownloadsDesc,
-                options = ParallelDownloadsPresets.map(strings::formatParallelDownloads),
-                selectedIndex = resolveParallelDownloadsIndex(state.maxParallelDownloads),
-                onSelect = { idx ->
-                    ParallelDownloadsPresets.getOrNull(idx)?.let(store::setMaxParallelDownloads)
-                },
-            )
-            SettingItemRow(
-                title = strings.offlineClearAll,
-                enabled = state.downloadedTracks.isNotEmpty() ||
-                    state.downloadingTrackIds.isNotEmpty() || state.queuedDownloadTrackIds.isNotEmpty(),
-                onClick = store::clearOfflineDownloads,
-            )
-        }
-    }
-
-    SettingItemRow(
-        title = strings.settingsNetworkErrorLogs,
-        description = strings.settingsNetworkErrorLogsDesc,
-        onClick = store::openErrorLogs,
-    )
 }
 
 @Composable

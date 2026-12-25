@@ -1295,8 +1295,8 @@ class SettingsPageRenderTest {
             generalScene.close()
         }
 
-        // 3. System contains Autostart, Run in background, Network, and expandable Language list
-        val systemScene = ImageComposeScene(width = 1024, height = 1200, density = Density(1f)) {
+        // 3. System contains Autostart, Run in background, Network, expandable Storage, Error logs, and expandable Language list
+        val systemScene = ImageComposeScene(width = 1024, height = 1400, density = Density(1f)) {
             val uiState by store.state.collectAsState()
             YaWaveTheme(dark = true) {
                 CompositionLocalProvider(
@@ -1318,9 +1318,31 @@ class SettingsPageRenderTest {
             assertTrue(ruStrings.settingsAutostart in initialTexts)
             assertTrue(ruStrings.settingsRunInBackground in initialTexts)
             assertTrue(ruStrings.settingsNetwork in initialTexts)
+            assertTrue(ruStrings.settingsStorage in initialTexts)
+            assertTrue(ruStrings.settingsNetworkErrorLogs in initialTexts)
             assertTrue(ruStrings.settingsInterfaceLanguage in initialTexts)
             assertTrue("Русский" in initialTexts)
             assertFalse("English" in initialTexts, "Language list should start collapsed")
+            assertFalse(ruStrings.settingsAutoDownloadListened in initialTexts, "Storage section should start collapsed")
+
+            // Click storage row to expand storage options
+            val storageNode = findSemanticsNodeByText(systemScene, ruStrings.settingsStorage)
+            assertTrue(storageNode != null, "Expected storage row semantics node")
+            val storageCenter = storageNode.boundsInRoot.center
+            systemScene.sendPointerEvent(PointerEventType.Press, storageCenter)
+            systemScene.sendPointerEvent(PointerEventType.Release, storageCenter)
+            systemScene.render(nanoTime = 300_000_000L)
+
+            val storageExpandedTexts = collectSemanticsTexts(systemScene)
+            assertTrue(
+                ruStrings.settingsAutoDownloadListened in storageExpandedTexts,
+                "Storage section should show offline options after expanding",
+            )
+
+            // Collapse storage row before testing language expansion
+            systemScene.sendPointerEvent(PointerEventType.Press, storageCenter)
+            systemScene.sendPointerEvent(PointerEventType.Release, storageCenter)
+            systemScene.render(nanoTime = 600_000_000L)
 
             // Click language row to expand vertical language list
             val langNode = findSemanticsNodeByText(systemScene, ruStrings.settingsInterfaceLanguage)
@@ -1328,13 +1350,40 @@ class SettingsPageRenderTest {
             val langCenter = langNode.boundsInRoot.center
             systemScene.sendPointerEvent(PointerEventType.Press, langCenter)
             systemScene.sendPointerEvent(PointerEventType.Release, langCenter)
-            systemScene.render(nanoTime = 300_000_000L)
+            systemScene.render(nanoTime = 900_000_000L)
 
             val expandedTexts = collectSemanticsTexts(systemScene)
             assertTrue("Русский" in expandedTexts)
             assertTrue("English" in expandedTexts, "Language list should show English after expanding")
         } finally {
             systemScene.close()
+        }
+
+        // 4. Network contains offline/bypass451 settings and does NOT contain Storage or Error logs
+        val networkScene = ImageComposeScene(width = 1024, height = 1200, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    SettingsDetailPage(
+                        section = SettingsSection.Network,
+                        state = AppUiState(route = AppRoute.SettingsDetail(SettingsSection.Network), lang = "ru"),
+                        store = store,
+                        narrow = false,
+                    )
+                }
+            }
+        }
+        try {
+            networkScene.render()
+            val networkTexts = collectSemanticsTexts(networkScene)
+            assertTrue(ruStrings.settingsOfflineMode in networkTexts)
+            assertTrue(ruStrings.settingsNetworkBypass451 in networkTexts)
+            assertFalse(ruStrings.settingsStorage in networkTexts, "Storage should live inside System")
+            assertFalse(ruStrings.settingsNetworkErrorLogs in networkTexts, "Error logs should live inside System")
+        } finally {
+            networkScene.close()
         }
 
         store.release()
