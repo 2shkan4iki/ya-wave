@@ -88,6 +88,44 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
 
+      - name: Set up MSYS2 (UCRT64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            make
+            diffutils
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-zlib
+
+      - name: Cache desktop FFmpeg (Windows x86_64)
+        uses: actions/cache@v4
+        with:
+          path: third_party/ffmpeg/desktop/windows-x86_64
+          key: ffmpeg-desktop-win64-v1-${{ hashFiles('scripts/audio/build-ffmpeg-common.sh', 'scripts/audio/build-ffmpeg-desktop.sh') }}
+
+      - name: Build Windows native audio engine (yawave_audio.dll)
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          if [ -n "${JAVA_HOME:-}" ]; then
+            export JAVA_HOME="$(cygpath -m "$JAVA_HOME")"
+          fi
+          chmod +x scripts/audio/*.sh
+          ./scripts/audio/build-desktop-native.sh --target windows-x86_64
+          dll="third_party/native-audio-desktop/windows-x86_64/yawave_audio.dll"
+          test -s "$dll"
+          deps="$(objdump -p "$dll" | grep -i "DLL Name:" || true)"
+          echo "$deps"
+          if echo "$deps" | grep -Eiq "libgcc_s|libstdc\+\+|libwinpthread|zlib1"; then
+            echo "Error: yawave_audio.dll unexpectedly links MinGW runtime DLLs!" >&2
+            exit 1
+          fi
+
       - name: Build Windows release app image
         shell: bash
         env:
@@ -105,6 +143,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          audio="desktopApp/build/compose/binaries/main-release/app/YaWave/app/resources/audio"
+          test -s "$audio/yawave_audio.dll"
+          test -s "$audio/COPYING.LGPLv2.1"
+          test -s "$audio/NOTICE.txt"
           decoder="desktopApp/build/compose/binaries/main-release/app/YaWave/app/resources/ffmpeg"
           test -s "$decoder/COPYING.GPLv3"
           test -s "$decoder/NOTICE.txt"
@@ -179,7 +221,7 @@ jobs:
       - name: Install Linux packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y binutils rpm fakeroot zstd flatpak flatpak-builder
+          sudo apt-get install -y binutils rpm fakeroot zstd flatpak flatpak-builder cmake ninja-build pkg-config
 
       - name: Set up JDK 21 (Zulu)
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -189,6 +231,18 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+
+      - name: Cache desktop FFmpeg (Linux x86_64)
+        uses: actions/cache@v4
+        with:
+          path: third_party/ffmpeg/desktop/linux-x86_64
+          key: ffmpeg-desktop-linux64-v1-${{ hashFiles('scripts/audio/build-ffmpeg-common.sh', 'scripts/audio/build-ffmpeg-desktop.sh') }}
+
+      - name: Build Linux native audio engine (libyawave_audio.so)
+        run: |
+          set -euo pipefail
+          chmod +x scripts/audio/*.sh
+          ./scripts/audio/build-desktop-native.sh --target linux-x86_64
 
       - name: Build release DEB, RPM and app image
         env:
@@ -208,6 +262,24 @@ jobs:
           mkdir -p dist/linux
           DIST_DIR="$(find desktopApp/build/compose/binaries/main-release/app -mindepth 1 -maxdepth 1 -type d | head -n1)"
           test -d "$DIST_DIR"
+
+          AUDIO_DIR=""
+          for candidate in "$DIST_DIR/lib/app/resources/audio" "$DIST_DIR/app/resources/audio"; do
+            if [ -d "$candidate" ]; then
+              AUDIO_DIR="$candidate"
+              break
+            fi
+          done
+          test -n "$AUDIO_DIR"
+          test -s "$AUDIO_DIR/libyawave_audio.so"
+          test -s "$AUDIO_DIR/COPYING.LGPLv2.1"
+          test -s "$AUDIO_DIR/NOTICE.txt"
+          ldd_out="$(ldd "$AUDIO_DIR/libyawave_audio.so")"
+          echo "$ldd_out"
+          if echo "$ldd_out" | grep -Eiq "libavformat|libavcodec|libswresample|libavutil"; then
+            echo "Error: libyawave_audio.so unexpectedly links external FFmpeg shared libraries!" >&2
+            exit 1
+          fi
 
           ./packaging/linux/build-appimage.sh "$DIST_DIR" "$SAFE_VERSION" dist/linux
           ./packaging/linux/build-arch-pkg.sh "$DIST_DIR" "$SAFE_VERSION" dist/linux
