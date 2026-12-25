@@ -128,6 +128,7 @@ import com.yawave.app.ui.components.rememberBeatLevel
 import com.yawave.app.ui.components.resolveCoverUrl
 import com.yawave.app.ui.components.resolveTrackArtistClick
 import com.yawave.app.ui.i18n.LocalStrings
+import com.yawave.app.ui.player.CoverAuraColors
 import com.yawave.app.ui.player.DefaultPlayerBackgroundColor
 import com.yawave.app.ui.player.LocalProgressiveBlurFallbackBitmap
 import com.yawave.app.ui.player.createBlurredBottomBitmap
@@ -135,6 +136,7 @@ import com.yawave.app.ui.player.createBlurredFullBitmap
 import com.yawave.app.ui.player.createEaseInOutScrimStops
 import com.yawave.app.ui.player.disableHardwareBitmaps
 import com.yawave.app.ui.player.extractBottomAverageColor
+import com.yawave.app.ui.player.extractCoverAuraColors
 import com.yawave.app.ui.player.needsCpuBlurFallback
 import com.yawave.app.ui.player.progressiveBottomBlur
 import com.yawave.app.ui.player.toReadableImageBitmap
@@ -159,6 +161,7 @@ import kotlinx.coroutines.withContext
 
 private data class ProcessedArtwork(
     val color: Color,
+    val auraColors: CoverAuraColors?,
     val blurredBottom: ImageBitmap?,
     val blurredFull: ImageBitmap?,
 )
@@ -310,12 +313,14 @@ fun FullscreenPlayer(
     val painterState by heroPainter.state.collectAsState()
 
     var extractedColor by remember { mutableStateOf<Color?>(null) }
+    var extractedAuraColors by remember { mutableStateOf<CoverAuraColors?>(null) }
     var blurredBottomBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var blurredFullBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
     LaunchedEffect(painterState, heroCoverUrl) {
         if (heroCoverUrl == null) {
             extractedColor = null
+            extractedAuraColors = null
             blurredBottomBitmap = null
             blurredFullBitmap = null
             return@LaunchedEffect
@@ -325,9 +330,11 @@ fun FullscreenPlayer(
                 val processed = withContext(Dispatchers.Default) {
                     val bitmap = current.result.image.toReadableImageBitmap() ?: return@withContext null
                     val avgColor = extractBottomAverageColor(bitmap)
+                    val auraColors = extractCoverAuraColors(bitmap)
                     val useCpuBlur = needsCpuBlurFallback()
                     ProcessedArtwork(
                         color = avgColor,
+                        auraColors = auraColors,
                         blurredBottom = if (useCpuBlur) {
                             createBlurredBottomBitmap(bitmap, startYFraction = 0.55f)
                         } else {
@@ -342,10 +349,12 @@ fun FullscreenPlayer(
                 }
                 if (processed != null) {
                     extractedColor = processed.color
+                    extractedAuraColors = processed.auraColors
                     blurredBottomBitmap = processed.blurredBottom
                     blurredFullBitmap = processed.blurredFull
                 } else {
                     extractedColor = null
+                    extractedAuraColors = null
                     blurredBottomBitmap = null
                     blurredFullBitmap = null
                 }
@@ -354,6 +363,7 @@ fun FullscreenPlayer(
             is AsyncImagePainter.State.Empty,
             is AsyncImagePainter.State.Error -> {
                 extractedColor = null
+                extractedAuraColors = null
                 blurredBottomBitmap = null
                 blurredFullBitmap = null
             }
@@ -475,8 +485,8 @@ fun FullscreenPlayer(
                     centerXFraction = 0.5f,
                     centerYFraction = auraCenterY,
                     intensity = auraIntensity,
-                    isWinter = isWinter,
                     fallbackColor = extractedColor,
+                    coverColors = extractedAuraColors,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -639,8 +649,8 @@ fun FullscreenPlayer(
                     centerXFraction = 0.5f,
                     centerYFraction = 0.46f,
                     intensity = if (blurredBg && heroCoverUrl != null) 0.78f else 0.94f,
-                    isWinter = isWinter,
                     fallbackColor = extractedColor,
+                    coverColors = extractedAuraColors,
                     modifier = Modifier.fillMaxSize(),
                 )
             }

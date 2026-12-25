@@ -1,5 +1,7 @@
 package com.yawave.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -18,10 +20,9 @@ import com.yawave.app.audio.BassMeterBus
 import com.yawave.app.audio.BeatEnvelopeSmoother
 import com.yawave.app.audio.easeBeat
 import com.yawave.app.network.model.RgbColor
-import com.yawave.app.ui.theme.WinterPalette
-import com.yawave.app.ui.theme.YaWaveTheme
-import com.yawave.app.ui.wave.VibeHsl
-import com.yawave.app.ui.wave.VibePalette
+import com.yawave.app.ui.player.CoverAuraColors
+import com.yawave.app.ui.player.hslToRgb
+import com.yawave.app.ui.player.rgbToHsl
 import com.yawave.app.ui.wave.createFullscreenAuraGpuShader
 import kotlin.math.cos
 import kotlin.math.max
@@ -114,38 +115,69 @@ internal data class WaveAuraPalette(
     val bottom: Color,
 )
 
+private val DefaultNeutralWarmAuraPalette = WaveAuraPalette(
+    top = Color(0xFF8C5A44),
+    middle = Color(0xFF6E4738),
+    bottom = Color(0xFF473028),
+)
+
 internal fun Color.toRgbColor(): RgbColor = RgbColor(
     r = (red * 255f).roundToInt().coerceIn(0, 255),
     g = (green * 255f).roundToInt().coerceIn(0, 255),
     b = (blue * 255f).roundToInt().coerceIn(0, 255),
 )
 
-internal fun VibeHsl.toComposeColor(): Color {
-    val normalizedHue = (((h % 360.0) + 360.0) % 360.0).toFloat()
-    return Color.hsl(
-        hue = normalizedHue,
-        saturation = s.coerceIn(0.0, 1.0).toFloat(),
-        lightness = l.coerceIn(0.0, 1.0).toFloat(),
+private fun auraColorFromHsl(h: Float, s: Float, l: Float): Color {
+    val rgb = hslToRgb(h, s, l)
+    return Color(rgb[0], rgb[1], rgb[2], 1f)
+}
+
+private fun deriveCoverFaithfulPalette(rgb: RgbColor): WaveAuraPalette {
+    val hsl = rgbToHsl(
+        r = (rgb.r.coerceIn(0, 255)) / 255f,
+        g = (rgb.g.coerceIn(0, 255)) / 255f,
+        b = (rgb.b.coerceIn(0, 255)) / 255f,
+    )
+    if (hsl[1] < 0.08f) {
+        return WaveAuraPalette(
+            top = auraColorFromHsl(220f, 0.06f, 0.54f),
+            middle = auraColorFromHsl(220f, 0.06f, 0.42f),
+            bottom = auraColorFromHsl(220f, 0.06f, 0.30f),
+        )
+    }
+    val hue = hsl[0]
+    val topS = hsl[1].coerceIn(0.62f, 0.94f)
+    val topL = hsl[2].coerceIn(0.46f, 0.58f)
+    val midHue = (hue + 10f) % 360f
+    val midS = hsl[1].coerceIn(0.60f, 0.92f)
+    val midL = (topL + 0.04f).coerceIn(0.48f, 0.62f)
+    val botHue = (hue - 8f + 360f) % 360f
+    val botL = (topL - 0.14f).coerceIn(0.28f, 0.40f)
+    return WaveAuraPalette(
+        top = auraColorFromHsl(hue, topS, topL),
+        middle = auraColorFromHsl(midHue, midS, midL),
+        bottom = auraColorFromHsl(botHue, topS, botL),
     )
 }
 
 internal fun resolveWaveAuraPalette(
     baseColor: RgbColor?,
     fallbackColor: Color?,
-    isWinter: Boolean,
+    @Suppress("UNUSED_PARAMETER") isWinter: Boolean = false,
+    coverColors: CoverAuraColors? = null,
 ): WaveAuraPalette {
-    val effectiveRgb = baseColor ?: fallbackColor?.toRgbColor()
-    val vibePalette = when {
-        effectiveRgb != null && isWinter -> VibePalette.winterFromRgb(effectiveRgb)
-        effectiveRgb != null -> VibePalette.fromRgb(effectiveRgb)
-        isWinter -> VibePalette.winterFromRgb(WinterPalette.FallbackRgb)
-        else -> VibePalette.DEFAULT
+    if (coverColors != null) {
+        return WaveAuraPalette(
+            top = coverColors.primary,
+            middle = coverColors.secondary,
+            bottom = coverColors.tertiary,
+        )
     }
-    return WaveAuraPalette(
-        top = vibePalette.top.toComposeColor(),
-        middle = vibePalette.middle.toComposeColor(),
-        bottom = vibePalette.bottom.toComposeColor(),
-    )
+    val effectiveRgb = baseColor ?: fallbackColor?.toRgbColor()
+    if (effectiveRgb != null) {
+        return deriveCoverFaithfulPalette(effectiveRgb)
+    }
+    return DefaultNeutralWarmAuraPalette
 }
 
 internal fun computeAuraSide(width: Float, height: Float, beat: Float): Float {
@@ -156,7 +188,7 @@ internal fun computeAuraSide(width: Float, height: Float, beat: Float): Float {
 /**
  * Pure deterministic phase accumulator updated synchronously when `timeSec` advances.
  * Produces zero invalidations when `timeSec` is frozen (paused), and surges fluid plasma
- * motion organically on bass hits (`dt * (1 + beat * 0.85)`).
+ * motion organically on bass hits (`dt * (1 + beat * 0.95)`).
  */
 internal class AuraPhaseAccumulator {
     private var lastTimeSec: Float = Float.NaN
@@ -173,7 +205,7 @@ internal class AuraPhaseAccumulator {
         lastTimeSec = timeSec
         if (dt > 0f) {
             val clampedDt = dt.coerceAtMost(0.25f)
-            phase += clampedDt * (1f + beat.coerceIn(0f, 1f) * 0.85f)
+            phase += clampedDt * (1f + beat.coerceIn(0f, 1f) * 0.95f)
         } else if (dt < 0f) {
             phase = timeSec
         }
@@ -192,21 +224,20 @@ private fun DrawScope.drawVolumetricFallbackAura(
     palette: WaveAuraPalette,
 ) {
     val base = min(width, height) * 0.98f
-    val center = Offset(cx, cy)
 
     val topGlow = lerp(palette.top, palette.middle, 0.25f + 0.25f * sin(0.45f * phase))
     val midGlow = lerp(palette.middle, palette.bottom, 0.25f + 0.25f * sin(0.36f * phase + 2.1f))
     val bottomGlow = lerp(palette.bottom, palette.top, 0.25f + 0.25f * cos(0.38f * phase + 1.4f))
 
-    // Cloud 1: Outer velvet nebula lobe (top <-> mid)
-    val dx1 = base * (0.11f + 0.045f * beat) * cos(0.32f * phase)
-    val dy1 = base * (0.09f + 0.035f * beat) * sin(0.27f * phase)
+    // Cloud 1: Outer velvet nebula lobe (top <-> mid) with buoyant Lissajous float
+    val dx1 = base * (0.16f + 0.06f * beat) * cos(0.32f * phase) + base * 0.06f * sin(0.57f * phase)
+    val dy1 = base * (0.14f + 0.05f * beat) * sin(0.27f * phase) + base * 0.05f * cos(0.49f * phase)
     val lobe1Center = Offset(cx + dx1, cy + dy1)
-    val lobe1Radius = base * 0.62f * (1f + 0.035f * sin(0.48f * phase) + beat * 0.18f)
+    val lobe1Radius = base * 0.64f * (1f + 0.045f * sin(0.48f * phase) + beat * 0.18f)
     drawCircle(
         brush = Brush.radialGradient(
-            0.00f to topGlow.copy(alpha = ((0.40f + 0.18f * beat) * alphaScale).coerceIn(0f, 1f)),
-            0.40f to palette.middle.copy(alpha = ((0.20f + 0.10f * beat) * alphaScale).coerceIn(0f, 1f)),
+            0.00f to topGlow.copy(alpha = ((0.42f + 0.18f * beat) * alphaScale).coerceIn(0f, 1f)),
+            0.40f to palette.middle.copy(alpha = ((0.22f + 0.10f * beat) * alphaScale).coerceIn(0f, 1f)),
             0.78f to Color.Transparent,
             center = lobe1Center,
             radius = lobe1Radius,
@@ -216,14 +247,14 @@ private fun DrawScope.drawVolumetricFallbackAura(
     )
 
     // Cloud 2: Counter-drifting atmospheric nebula lobe (bottom <-> top)
-    val dx2 = -base * (0.12f + 0.045f * beat) * cos(0.29f * phase + 1.05f)
-    val dy2 = -base * (0.10f + 0.035f * beat) * sin(0.34f * phase + 0.70f)
+    val dx2 = -base * (0.17f + 0.06f * beat) * cos(0.29f * phase + 1.05f) - base * 0.05f * sin(0.51f * phase)
+    val dy2 = -base * (0.15f + 0.05f * beat) * sin(0.34f * phase + 0.70f) + base * 0.05f * cos(0.43f * phase)
     val lobe2Center = Offset(cx + dx2, cy + dy2)
-    val lobe2Radius = base * 0.58f * (1f + 0.040f * cos(0.42f * phase) + beat * 0.18f)
+    val lobe2Radius = base * 0.60f * (1f + 0.050f * cos(0.42f * phase) + beat * 0.18f)
     drawCircle(
         brush = Brush.radialGradient(
-            0.00f to bottomGlow.copy(alpha = ((0.38f + 0.18f * beat) * alphaScale).coerceIn(0f, 1f)),
-            0.44f to palette.top.copy(alpha = ((0.16f + 0.08f * beat) * alphaScale).coerceIn(0f, 1f)),
+            0.00f to bottomGlow.copy(alpha = ((0.40f + 0.18f * beat) * alphaScale).coerceIn(0f, 1f)),
+            0.44f to palette.top.copy(alpha = ((0.18f + 0.08f * beat) * alphaScale).coerceIn(0f, 1f)),
             0.82f to Color.Transparent,
             center = lobe2Center,
             radius = lobe2Radius,
@@ -233,14 +264,14 @@ private fun DrawScope.drawVolumetricFallbackAura(
     )
 
     // Cloud 3: Inner luminous veil lobe (mid <-> bottom)
-    val dx3 = base * (0.07f + 0.03f * beat) * sin(0.41f * phase + 0.5f)
-    val dy3 = -base * (0.07f + 0.03f * beat) * cos(0.37f * phase + 1.8f)
+    val dx3 = base * (0.11f + 0.045f * beat) * sin(0.41f * phase + 0.5f)
+    val dy3 = -base * (0.11f + 0.045f * beat) * cos(0.37f * phase + 1.8f)
     val lobe3Center = Offset(cx + dx3, cy + dy3)
-    val lobe3Radius = base * 0.48f * (1f + 0.03f * sin(0.55f * phase) + beat * 0.16f)
+    val lobe3Radius = base * 0.50f * (1f + 0.04f * sin(0.55f * phase) + beat * 0.16f)
     drawCircle(
         brush = Brush.radialGradient(
-            0.00f to midGlow.copy(alpha = ((0.34f + 0.20f * beat) * alphaScale).coerceIn(0f, 1f)),
-            0.46f to palette.bottom.copy(alpha = ((0.14f + 0.09f * beat) * alphaScale).coerceIn(0f, 1f)),
+            0.00f to midGlow.copy(alpha = ((0.36f + 0.20f * beat) * alphaScale).coerceIn(0f, 1f)),
+            0.46f to palette.bottom.copy(alpha = ((0.16f + 0.09f * beat) * alphaScale).coerceIn(0f, 1f)),
             0.84f to Color.Transparent,
             center = lobe3Center,
             radius = lobe3Radius,
@@ -249,19 +280,23 @@ private fun DrawScope.drawVolumetricFallbackAura(
         center = lobe3Center,
     )
 
-    // Warm beat-pulsing radiant core
-    val warmCore = lerp(palette.middle, Color(0xFFFFFAF5), 0.28f * beat)
-    val coreRadius = base * (0.40f + 0.025f * sin(0.65f * phase + 0.8f) + 0.12f * beat)
+    // Saturated cover-tinted beat-pulsing radiant core (no white washout)
+    val coreTint = lerp(palette.top, palette.middle, 0.5f)
+    val coreDrift = Offset(
+        cx + base * 0.06f * sin(0.35f * phase),
+        cy + base * 0.05f * cos(0.31f * phase),
+    )
+    val coreRadius = base * (0.42f + 0.035f * sin(0.65f * phase + 0.8f) + 0.14f * beat)
     drawCircle(
         brush = Brush.radialGradient(
-            0.00f to warmCore.copy(alpha = ((0.32f + 0.26f * beat) * alphaScale).coerceIn(0f, 1f)),
-            0.46f to palette.top.copy(alpha = ((0.14f + 0.10f * beat) * alphaScale).coerceIn(0f, 1f)),
+            0.00f to coreTint.copy(alpha = ((0.34f + 0.26f * beat) * alphaScale).coerceIn(0f, 1f)),
+            0.46f to palette.top.copy(alpha = ((0.16f + 0.10f * beat) * alphaScale).coerceIn(0f, 1f)),
             0.84f to Color.Transparent,
-            center = center,
+            center = coreDrift,
             radius = coreRadius,
         ),
         radius = coreRadius,
-        center = center,
+        center = coreDrift,
     )
 }
 
@@ -279,16 +314,32 @@ fun BeatAuraCanvas(
     centerYFraction: Float = 0.46f,
     modifier: Modifier = Modifier,
     intensity: Float = 1f,
-    isWinter: Boolean = YaWaveTheme.isNewYearTheme,
+    @Suppress("UNUSED_PARAMETER") isWinter: Boolean = false,
     fallbackColor: Color? = null,
+    coverColors: CoverAuraColors? = null,
 ) {
-    val palette = remember(baseColor, fallbackColor, isWinter) {
+    val targetPalette = remember(coverColors, baseColor, fallbackColor) {
         resolveWaveAuraPalette(
             baseColor = baseColor,
             fallbackColor = fallbackColor,
-            isWinter = isWinter,
+            coverColors = coverColors,
         )
     }
+    val animTop by animateColorAsState(
+        targetValue = targetPalette.top,
+        animationSpec = tween(durationMillis = 650),
+        label = "auraColorTop",
+    )
+    val animMid by animateColorAsState(
+        targetValue = targetPalette.middle,
+        animationSpec = tween(durationMillis = 650),
+        label = "auraColorMid",
+    )
+    val animBot by animateColorAsState(
+        targetValue = targetPalette.bottom,
+        animationSpec = tween(durationMillis = 650),
+        label = "auraColorBot",
+    )
     val gpuShader = remember { createFullscreenAuraGpuShader() }
     val phaseAccumulator = remember { AuraPhaseAccumulator() }
 
@@ -314,9 +365,9 @@ fun BeatAuraCanvas(
                 time = phase,
                 beat = e,
                 opacity = opacity,
-                colorTop = palette.top,
-                colorMid = palette.middle,
-                colorBot = palette.bottom,
+                colorTop = animTop,
+                colorMid = animMid,
+                colorBot = animBot,
             )
             return@Canvas
         }
@@ -329,7 +380,7 @@ fun BeatAuraCanvas(
             phase = phase,
             beat = e,
             alphaScale = alphaScale,
-            palette = palette,
+            palette = WaveAuraPalette(top = animTop, middle = animMid, bottom = animBot),
         )
     }
 }

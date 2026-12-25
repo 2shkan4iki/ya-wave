@@ -28,6 +28,9 @@ class FullscreenAuraShaderTest {
         beat: Float,
         opacity: Float = 0.9f,
         side: Float = size.toFloat(),
+        top: Color = colorTop,
+        mid: Color = colorMid,
+        bot: Color = colorBot,
     ): ByteArray {
         val surface = Surface.makeRasterN32Premul(size, size)
         try {
@@ -38,9 +41,9 @@ class FullscreenAuraShaderTest {
                 time = time,
                 beat = beat,
                 opacity = opacity,
-                colorTop = colorTop,
-                colorMid = colorMid,
-                colorBot = colorBot,
+                colorTop = top,
+                colorMid = mid,
+                colorBot = bot,
             )
             val paint = Paint().apply {
                 this.shader = skiaShader
@@ -145,5 +148,62 @@ class FullscreenAuraShaderTest {
         // Time evolution produces distinct fluid frames
         val laterRgba = renderAuraToRgba(shader, size = size, time = 6.5f, beat = 0.95f)
         assertNotEquals(beatRgba.contentHashCode(), laterRgba.contentHashCode())
+    }
+
+    @Test
+    fun auraHasAsymmetricFloatingSilhouetteAndPreservesSaturatedRedWithoutWashout() {
+        val shader = createFullscreenAuraGpuShader()
+        assertNotNull(shader)
+
+        val size = 256
+        val crimsonTop = Color(0.88f, 0.12f, 0.16f, 1f)
+        val crimsonMid = Color(0.92f, 0.22f, 0.14f, 1f)
+        val crimsonBot = Color(0.62f, 0.08f, 0.12f, 1f)
+
+        val rgba = renderAuraToRgba(
+            shader = shader,
+            size = size,
+            time = 3.7f,
+            beat = 0.85f,
+            top = crimsonTop,
+            mid = crimsonMid,
+            bot = crimsonBot,
+        )
+
+        // Verify non-radial asymmetric floating shape around the ring
+        val half = size / 2
+        val radius = 56
+        val ringSamples = listOf(
+            (half) * size + (half + radius),
+            (half) * size + (half - radius),
+            (half + radius) * size + (half),
+            (half - radius) * size + (half),
+        ).map { idx -> rgba[idx * 4 + 3].toInt() and 0xFF }
+        val spread = (ringSamples.maxOrNull() ?: 0) - (ringSamples.minOrNull() ?: 0)
+        assertTrue(
+            spread > 15,
+            "Expected asymmetric domain-warped floating silhouette around ring, got alphas=$ringSamples",
+        )
+
+        // Verify saturated red stays crimson/scarlet without washing to salmon-pink or blue
+        var sumR = 0L
+        var sumG = 0L
+        var sumB = 0L
+        var visibleCount = 0
+        for (i in 0 until size * size) {
+            val p = i * 4
+            val a = rgba[p + 3].toInt() and 0xFF
+            if (a >= 40) {
+                sumR += rgba[p].toInt() and 0xFF
+                sumG += rgba[p + 1].toInt() and 0xFF
+                sumB += rgba[p + 2].toInt() and 0xFF
+                visibleCount++
+            }
+        }
+        assertTrue(visibleCount > 500, "Expected substantial visible red aura, got $visibleCount pixels")
+        assertTrue(
+            sumR > sumG * 22 / 10 && sumR > sumB * 22 / 10,
+            "Expected saturated red without pink/blue washout, got sums R=$sumR G=$sumG B=$sumB",
+        )
     }
 }

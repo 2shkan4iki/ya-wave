@@ -136,11 +136,22 @@ half4 main(float2 fragCoord) {
     float len = sqrt(ux * ux + uy * uy);
 
     // Quick bounding reject before computing simplex noise
-    if (len >= 2.2) {
+    if (len >= 2.6) {
         return half4(0.0);
     }
 
-    float n0 = snoise3(ux * 1.15, uy * 1.15, uTime * 0.42);
+    // 2D Simplex domain warping + asymmetric buoyant Lissajous drift
+    float flowT = uTime * 0.50;
+    float floatX = 0.15 * sin(flowT * 0.71) + 0.08 * cos(flowT * 1.19);
+    float floatY = 0.13 * cos(flowT * 0.59) + 0.07 * sin(flowT * 1.03);
+    float wx = snoise3(ux * 0.70 + 1.3, uy * 0.70 - 0.8, flowT * 0.68);
+    float wy = snoise3(ux * 0.70 + 5.7, uy * 0.70 + 3.1, flowT * 0.68 + 2.4);
+    float warpAmt = 0.38 + 0.16 * beat;
+    float wux = ux + floatX + wx * warpAmt;
+    float wuy = uy + floatY + wy * warpAmt;
+    float wlen = sqrt(wux * wux + wuy * wuy);
+
+    float n0 = snoise3(wux * 1.05, wuy * 1.05, flowT * 0.85);
 
     float3 rr = float3(0.0);
     float alpha = 0.0;
@@ -150,12 +161,12 @@ half4 main(float2 fragCoord) {
     for (int i = 0; i < 2; i++) {
         float3 c1 = (i == 0) ? uColorTop : uColorMid;
         float3 c2 = (i == 0) ? uColorMid : uColorBot;
-        float3 rot = (i == 0) ? float3(-0.24, 0.22, 0.18) : float3(0.22, -0.24, -0.15);
+        float3 rot = (i == 0) ? float3(-0.34, 0.30, 0.24) : float3(0.32, -0.34, -0.20);
 
         float outer = (i == 0)
-            ? (1.05 + 0.36 * beat + 0.28 * n0)
-            : (0.92 + 0.30 * beat + 0.24 * n0);
-        if (len >= outer) continue;
+            ? (1.12 + 0.34 * beat + 0.36 * n0)
+            : (0.98 + 0.28 * beat + 0.32 * n0);
+        if (wlen >= outer) continue;
 
         float offset = (i == 0) ? 0.0 : 1.75;
         float ang = uTime * rot.z;
@@ -165,14 +176,14 @@ half4 main(float2 fragCoord) {
         float shiftX = rot.x * c - rot.y * s;
         float shiftY = rot.x * s + rot.y * c;
 
-        float lx = ux * scale + shiftX;
-        float ly = uy * scale + shiftY;
+        float lx = wux * scale + shiftX;
+        float ly = wuy * scale + shiftY;
         float llen = sqrt(lx * lx + ly * ly);
 
         float r0 = snoise3(lx * 1.15 + offset, ly * 1.15 + offset, uTime * 0.46 + offset) * 0.5 + 0.5;
         float sinT = sin(uTime * 0.85 + offset);
         float v0 = safeSmoothstep(r0 + 0.22 + 0.75 * (sinT + 1.0), r0, llen);
-        float a = v0 * safeSmoothstep(outer, 0.35, len);
+        float a = v0 * safeSmoothstep(outer, 0.32, wlen);
         if (a <= 0.0) continue;
 
         float pulseBreath = 1.0 + 0.28 * sin(uTime * 1.5 + offset);
@@ -182,19 +193,20 @@ half4 main(float2 fragCoord) {
         float d0 = abs(llen - r0);
         float glow = strengthBase / (1.0 + d0 * 1.3 + d0 * d0 * 8.5);
 
-        float m = clamp(ly * 0.65 + 0.5, 0.0, 1.0);
+        float m = clamp(0.5 + 0.45 * snoise3(lx * 0.85 - offset, ly * 0.85 + offset, flowT * 0.55) + 0.25 * ly, 0.0, 1.0);
         float3 baseCol = mix(c1, c2, m);
-        float3 glowTint = mix(baseCol, float3(1.0, 0.98, 0.95), 0.42);
-        float3 col = clamp(baseCol + glowTint * glow, 0.0, 1.0);
+        float3 richLift = pow(max(baseCol, float3(0.001)), float3(0.72));
+        float3 glowTint = mix(baseCol, richLift, 0.60);
+        float3 col = clamp(baseCol + glowTint * glow + float3(0.08 * beat * glow), 0.0, 1.0);
 
         rr += (col - rr) * a;
         alpha = max(alpha, a);
     }
 
-    // Warm radiant core bloom on bass hits
-    float beatBloom = 0.32 * beat * (1.0 - safeSmoothstep(0.10, 1.35, len));
+    // Saturated cover-tinted radiant core bloom on bass hits
+    float beatBloom = 0.34 * beat * (1.0 - safeSmoothstep(0.10, 1.40, wlen));
     if (beatBloom > 0.001) {
-        float3 bloomCol = mix(uColorMid, float3(1.0, 0.98, 0.96), 0.30);
+        float3 bloomCol = mix(uColorTop, uColorMid, 0.5);
         rr = clamp(rr + bloomCol * beatBloom, 0.0, 1.0);
         alpha = max(alpha, beatBloom * 0.85);
     }
@@ -202,7 +214,8 @@ half4 main(float2 fragCoord) {
     if (alpha <= 0.0) {
         return half4(0.0);
     }
-    float outA = clamp(alpha, 0.0, 1.0) * clamp(uOpacity, 0.0, 1.0);
+    float edgeGuard = 1.0 - safeSmoothstep(2.15, 2.58, len);
+    float outA = clamp(alpha, 0.0, 1.0) * edgeGuard * clamp(uOpacity, 0.0, 1.0);
     if (outA < (0.5 / 255.0)) {
         return half4(0.0);
     }

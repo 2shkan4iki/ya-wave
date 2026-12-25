@@ -16,6 +16,189 @@ val DefaultPlayerBackgroundColor = Color(DEFAULT_PLAYER_BG_HEX)
 private const val DEFAULT_ACHROMATIC_HUE = 220f
 
 /**
+ * Three-stop cover-faithful palette extracted across the full artwork for the fullscreen aura.
+ */
+data class CoverAuraColors(
+    val primary: Color,
+    val secondary: Color,
+    val tertiary: Color,
+)
+
+private fun hueDistanceDegrees(h1: Float, h2: Float): Float =
+    abs(((h1 - h2) % 360f + 540f) % 360f - 180f)
+
+private fun hslToComposeColor(h: Float, s: Float, l: Float): Color {
+    val rgb = hslToRgb(h, s, l)
+    return Color(rgb[0], rgb[1], rgb[2], 1f)
+}
+
+private fun normalizeCoverAuraColor(hsl: FloatArray): Color {
+    val s = hsl[1].coerceIn(0.55f, 0.94f)
+    val l = hsl[2].coerceIn(0.38f, 0.56f)
+    return hslToComposeColor(hsl[0], s, l)
+}
+
+/**
+ * Extracts a vivid, cover-faithful 3-color palette across the full [bitmap] by bucketing
+ * chromatic pixels into 24 hue slices (15° each) weighted toward saturated midtones.
+ */
+fun extractCoverAuraColors(
+    bitmap: ImageBitmap,
+    targetSamplesPerAxis: Int = 24,
+): CoverAuraColors? {
+    val width = bitmap.width
+    val height = bitmap.height
+    if (width <= 0 || height <= 0) return null
+
+    val buffer = IntArray(width * height)
+    bitmap.readPixels(
+        buffer = buffer,
+        startX = 0,
+        startY = 0,
+        width = width,
+        height = height,
+        bufferOffset = 0,
+        stride = width,
+    )
+
+    val samples = targetSamplesPerAxis.coerceAtLeast(1)
+    val stepX = (width / samples).coerceAtLeast(1)
+    val stepY = (height / samples).coerceAtLeast(1)
+
+    val bucketCount = 24
+    val bucketWeight = FloatArray(bucketCount)
+    val bucketR = FloatArray(bucketCount)
+    val bucketG = FloatArray(bucketCount)
+    val bucketB = FloatArray(bucketCount)
+    var totalChromaticWeight = 0f
+    var totalSampled = 0
+
+    var y = 0
+    while (y < height) {
+        val rowOffset = y * width
+        var x = 0
+        while (x < width) {
+            val argb = buffer[rowOffset + x]
+            val alpha = (argb ushr 24) and 0xFF
+            if (alpha > 0) {
+                totalSampled++
+                val r = ((argb ushr 16) and 0xFF) / 255f
+                val g = ((argb ushr 8) and 0xFF) / 255f
+                val b = (argb and 0xFF) / 255f
+                val hsl = rgbToHsl(r, g, b)
+                val sat = hsl[1]
+                val lit = hsl[2]
+                if (sat >= 0.14f && lit in 0.08f..0.92f) {
+                    val bucket = (hsl[0] / 15f).toInt().coerceIn(0, bucketCount - 1)
+                    val weight = (0.35f + sat * 1.4f) * (1f - abs(lit - 0.48f) * 1.15f).coerceAtLeast(0.15f)
+                    bucketWeight[bucket] += weight
+                    bucketR[bucket] += r * weight
+                    bucketG[bucket] += g * weight
+                    bucketB[bucket] += b * weight
+                    totalChromaticWeight += weight
+                }
+            }
+            x += stepX
+        }
+        y += stepY
+    }
+
+    if (totalSampled == 0) return null
+
+    if (totalChromaticWeight < totalSampled * 0.02f) {
+        return CoverAuraColors(
+            primary = hslToComposeColor(DEFAULT_ACHROMATIC_HUE, 0.06f, 0.54f),
+            secondary = hslToComposeColor(DEFAULT_ACHROMATIC_HUE, 0.06f, 0.42f),
+            tertiary = hslToComposeColor(DEFAULT_ACHROMATIC_HUE, 0.06f, 0.30f),
+        )
+    }
+
+    val bucketHsls = Array<FloatArray?>(bucketCount) { i ->
+        val w = bucketWeight[i]
+        if (w > 0f) {
+            rgbToHsl(bucketR[i] / w, bucketG[i] / w, bucketB[i] / w)
+        } else {
+            null
+        }
+    }
+
+    var primaryIdx = -1
+    var primaryWeight = 0f
+    for (i in 0 until bucketCount) {
+        if (bucketWeight[i] > primaryWeight) {
+            primaryWeight = bucketWeight[i]
+            primaryIdx = i
+        }
+    }
+    val primaryHsl = bucketHsls[primaryIdx] ?: return null
+    val primaryColor = normalizeCoverAuraColor(primaryHsl)
+    val primaryNormS = primaryHsl[1].coerceIn(0.55f, 0.94f)
+    val primaryNormL = primaryHsl[2].coerceIn(0.38f, 0.56f)
+
+    var secondaryIdx = -1
+    var secondaryWeight = 0f
+    val minSecondaryWeight = primaryWeight * 0.12f
+    for (i in 0 until bucketCount) {
+        val hsl = bucketHsls[i] ?: continue
+        val w = bucketWeight[i]
+        if (w >= minSecondaryWeight &&
+            w > secondaryWeight &&
+            hueDistanceDegrees(hsl[0], primaryHsl[0]) >= 28f
+        ) {
+            secondaryWeight = w
+            secondaryIdx = i
+        }
+    }
+
+    val secondaryHue: Float
+    val secondaryColor: Color
+    if (secondaryIdx >= 0) {
+        val secHsl = bucketHsls[secondaryIdx]!!
+        secondaryHue = secHsl[0]
+        secondaryColor = normalizeCoverAuraColor(secHsl)
+    } else {
+        secondaryHue = (primaryHsl[0] + 10f) % 360f
+        secondaryColor = hslToComposeColor(
+            h = secondaryHue,
+            s = primaryNormS,
+            l = (primaryNormL + 0.06f).coerceIn(0.38f, 0.62f),
+        )
+    }
+
+    var tertiaryIdx = -1
+    var tertiaryWeight = 0f
+    val minTertiaryWeight = primaryWeight * 0.10f
+    for (i in 0 until bucketCount) {
+        val hsl = bucketHsls[i] ?: continue
+        val w = bucketWeight[i]
+        if (w >= minTertiaryWeight &&
+            w > tertiaryWeight &&
+            hueDistanceDegrees(hsl[0], primaryHsl[0]) >= 28f &&
+            hueDistanceDegrees(hsl[0], secondaryHue) >= 28f
+        ) {
+            tertiaryWeight = w
+            tertiaryIdx = i
+        }
+    }
+
+    val tertiaryColor = if (tertiaryIdx >= 0) {
+        normalizeCoverAuraColor(bucketHsls[tertiaryIdx]!!)
+    } else {
+        hslToComposeColor(
+            h = (primaryHsl[0] - 8f + 360f) % 360f,
+            s = primaryNormS,
+            l = (primaryNormL - 0.10f).coerceAtLeast(0.24f),
+        )
+    }
+
+    return CoverAuraColors(
+        primary = primaryColor,
+        secondary = secondaryColor,
+        tertiary = tertiaryColor,
+    )
+}
+
+/**
  * Extracts a darkened, saturated background color from the bottom slice of [bitmap].
  */
 fun extractBottomAverageColor(
