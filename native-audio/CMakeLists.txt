@@ -53,6 +53,10 @@ target_link_libraries(yawave_audio PRIVATE
 )
 
 target_link_options(yawave_audio PRIVATE
+    # Hide symbols from static archives (FFmpeg, yawave_audio_core) so AArch64 NEON
+    # PC-relative relocations (R_AARCH64_ADR_PREL_PG_HI21) against internal ff_*
+    # tables bind locally in libyawave_audio.so and only JNI entry points are exported.
+    "-Wl,--exclude-libs,ALL"
     "-Wl,-z,max-page-size=16384"
     "-Wl,-z,common-page-size=16384"
 )

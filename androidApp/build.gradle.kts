@@ -41,6 +41,9 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = resolvedAppVersionCode
         versionName = resolvedAppVersion
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
     }
     signingConfigs {
         val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
