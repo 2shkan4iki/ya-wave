@@ -36,6 +36,7 @@ import com.yawave.app.ui.assets.SpriteSheet
 import com.yawave.app.ui.shell.AppShell
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
+import com.yawave.app.ui.state.AppStorageBreakdown
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.HotkeyAction
@@ -1346,7 +1347,7 @@ class SettingsPageRenderTest {
             systemScene.render(nanoTime = 200_000_000L)
             assertFalse(store.state.value.autoLightModeInGameMode, "Auto-enable in Game Mode should toggle off")
 
-            // Click storage row to expand storage options
+            // Click storage row to navigate to dedicated Storage settings screen
             val storageNode = findSemanticsNodeByText(systemScene, ruStrings.settingsStorage)
             assertTrue(storageNode != null, "Expected storage row semantics node")
             val storageCenter = storageNode.boundsInRoot.center
@@ -1354,16 +1355,11 @@ class SettingsPageRenderTest {
             systemScene.sendPointerEvent(PointerEventType.Release, storageCenter)
             systemScene.render(nanoTime = 300_000_000L)
 
-            val storageExpandedTexts = collectSemanticsTexts(systemScene)
-            assertTrue(
-                ruStrings.settingsAutoDownloadListened in storageExpandedTexts,
-                "Storage section should show offline options after expanding",
+            assertEquals(
+                AppRoute.SettingsDetail(SettingsSection.Storage),
+                store.state.value.route,
+                "Clicking Storage row should navigate to SettingsSection.Storage",
             )
-
-            // Collapse storage row before testing language expansion
-            systemScene.sendPointerEvent(PointerEventType.Press, storageCenter)
-            systemScene.sendPointerEvent(PointerEventType.Release, storageCenter)
-            systemScene.render(nanoTime = 600_000_000L)
 
             // Click language row to expand vertical language list
             val langNode = findSemanticsNodeByText(systemScene, ruStrings.settingsInterfaceLanguage)
@@ -1378,6 +1374,53 @@ class SettingsPageRenderTest {
             assertTrue("English" in expandedTexts, "Language list should show English after expanding")
         } finally {
             systemScene.close()
+        }
+
+        // 3b. Dedicated Storage settings screen renders segmented breakdown, cache/offline actions, and download settings
+        val storageScene = ImageComposeScene(width = 1024, height = 1600, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    SettingsDetailPage(
+                        section = SettingsSection.Storage,
+                        state = AppUiState(
+                            route = AppRoute.SettingsDetail(SettingsSection.Storage),
+                            lang = "ru",
+                            offlineSizeBytes = 120L * 1024L * 1024L,
+                            storageBreakdown = AppStorageBreakdown(
+                                audioBytes = 120L * 1024L * 1024L,
+                                audioFileCount = 15,
+                                photoBytes = 32L * 1024L * 1024L,
+                                photoFileCount = 80,
+                                textBytes = 4L * 1024L * 1024L,
+                                textFileCount = 24,
+                                otherBytes = 2L * 1024L * 1024L,
+                                otherFileCount = 3,
+                                scanned = true,
+                                loading = false,
+                            ),
+                        ),
+                        store = store,
+                        narrow = false,
+                    )
+                }
+            }
+        }
+        try {
+            storageScene.render()
+            val storageTexts = collectSemanticsTexts(storageScene)
+            assertTrue(ruStrings.settingsStorage in storageTexts)
+            assertTrue(ruStrings.storageCategoryAudio in storageTexts)
+            assertTrue(ruStrings.storageCategoryPhotos in storageTexts)
+            assertTrue(ruStrings.storageCategoryText in storageTexts)
+            assertTrue(ruStrings.storageCategoryOther in storageTexts)
+            assertTrue(ruStrings.storageClearCache in storageTexts)
+            assertTrue(ruStrings.settingsAutoDownloadListened in storageTexts)
+            assertTrue(ruStrings.offlineClearAll in storageTexts)
+        } finally {
+            storageScene.close()
         }
 
         // 4. Network contains offline/bypass451 settings and does NOT contain Storage or Error logs

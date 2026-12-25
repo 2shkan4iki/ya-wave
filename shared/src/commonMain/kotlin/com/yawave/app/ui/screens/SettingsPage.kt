@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,12 +95,16 @@ import com.yawave.app.ui.shell.rememberRestorableScrollState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppIconVariant
 import com.yawave.app.ui.state.AppRoute
+import com.yawave.app.ui.state.AppStorageBreakdown
+import com.yawave.app.ui.state.AppStorageCategory
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
 import com.yawave.app.ui.state.Bypass451Mode
 import com.yawave.app.ui.state.SettingsSection
 import com.yawave.app.ui.state.SloplessMode
 import com.yawave.app.ui.state.ThemeMode
+import com.yawave.app.ui.state.computeStorageBarSegments
+import com.yawave.app.ui.state.formatStorageSizeBytes
 import com.yawave.app.ui.theme.ColorExtractor
 import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.WinterSnowOverlay
@@ -226,6 +232,7 @@ fun SettingsDetailPage(
         SettingsSection.SidebarSections -> if (narrow) strings.settingsNavigationBar else strings.settingsSidebarSections
         SettingsSection.System -> strings.settingsSystem
         SettingsSection.Network -> strings.settingsNetwork
+        SettingsSection.Storage -> strings.settingsStorage
         SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
     }
 
@@ -236,7 +243,11 @@ fun SettingsDetailPage(
             if (state.canBack) store.back() else store.navigate(AppRoute.Settings)
         },
         narrow = narrow,
-        maxContentWidth = if (section == SettingsSection.DjMix || section == SettingsSection.OfflineRoom) 560.dp else 482.dp,
+        maxContentWidth = if (
+            section == SettingsSection.DjMix ||
+            section == SettingsSection.OfflineRoom ||
+            section == SettingsSection.Storage
+        ) 560.dp else 482.dp,
         modifier = modifier,
     ) {
         when (section) {
@@ -248,6 +259,7 @@ fun SettingsDetailPage(
             SettingsSection.SidebarSections -> SidebarSectionsSettingsContent(state, store)
             SettingsSection.System -> SystemSettingsContent(state, store)
             SettingsSection.Network -> NetworkSettingsContent(state, store)
+            SettingsSection.Storage -> StorageSettingsContent(state, store)
             SettingsSection.OfflineRoom -> OfflineRoomSettingsContent(state, store)
         }
     }
@@ -322,7 +334,6 @@ internal fun SystemSettingsContent(
 ) {
     val strings = LocalStrings.current
     var languageExpanded by remember { mutableStateOf(false) }
-    var storageExpanded by remember { mutableStateOf(false) }
     val languageOptions = remember {
         listOf(
             RadioOption(value = "ru", title = "Русский", description = ""),
@@ -375,78 +386,11 @@ internal fun SystemSettingsContent(
         onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Network)) },
     )
 
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        SettingItemRow(
-            title = strings.settingsStorage,
-            description = store.formatOfflineSubtitle(state.downloadedTracks.size, state.offlineSizeBytes),
-            expanded = storageExpanded,
-            onClick = { storageExpanded = !storageExpanded },
-        )
-
-        AnimatedVisibility(
-            visible = storageExpanded,
-            enter = expandVertically(tween(220)) + fadeIn(tween(220)),
-            exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                SettingItemRow(
-                    title = strings.settingsAutoDownloadListened,
-                    description = strings.settingsAutoDownloadListenedDesc,
-                    toggle = true,
-                    checked = state.autoDownloadListened,
-                    onClick = { store.setAutoDownloadListened(!state.autoDownloadListened) },
-                )
-                SettingItemRow(
-                    title = strings.settingsAutoLikedDownloads,
-                    description = strings.settingsOfflineReserveDesc,
-                    toggle = true,
-                    checked = state.offlineWaveSettings.autoLikesEnabled,
-                    enabled = state.uid.isNotBlank(),
-                    onClick = { store.setAutoLikedDownloads(!state.offlineWaveSettings.autoLikesEnabled) },
-                )
-                val reserveQuotaPresets = listOf(
-                    250_000_000L,
-                    500_000_000L,
-                    1_000_000_000L,
-                    2_000_000_000L,
-                    4_000_000_000L,
-                    OFFLINE_RESERVE_UNLIMITED,
-                )
-                SettingSteppedSlider(
-                    title = strings.settingsOfflineReserveQuota,
-                    description = strings.settingsOfflineReserveQuotaDesc,
-                    options = reserveQuotaPresets.map(strings::formatOfflineReserveQuota),
-                    selectedIndex = resolveReserveQuotaIndex(state.offlineWaveSettings.quotaBytes, reserveQuotaPresets),
-                    enabled = state.uid.isNotBlank(),
-                    onSelect = { idx -> reserveQuotaPresets.getOrNull(idx)?.let(store::setOfflineReserveQuota) },
-                )
-                SettingSteppedSlider(
-                    title = strings.settingsDownloadSpeedLimit,
-                    description = strings.settingsDownloadSpeedLimitDesc,
-                    options = DownloadSpeedLimitPresets.map(strings::formatDownloadSpeedLimit),
-                    selectedIndex = resolveDownloadSpeedLimitIndex(state.downloadSpeedLimitKbps),
-                    onSelect = { idx ->
-                        DownloadSpeedLimitPresets.getOrNull(idx)?.let(store::setDownloadSpeedLimitKbps)
-                    },
-                )
-                SettingSteppedSlider(
-                    title = strings.settingsParallelDownloads,
-                    description = strings.settingsParallelDownloadsDesc,
-                    options = ParallelDownloadsPresets.map(strings::formatParallelDownloads),
-                    selectedIndex = resolveParallelDownloadsIndex(state.maxParallelDownloads),
-                    onSelect = { idx ->
-                        ParallelDownloadsPresets.getOrNull(idx)?.let(store::setMaxParallelDownloads)
-                    },
-                )
-                SettingItemRow(
-                    title = strings.offlineClearAll,
-                    enabled = state.downloadedTracks.isNotEmpty() ||
-                        state.downloadingTrackIds.isNotEmpty() || state.queuedDownloadTrackIds.isNotEmpty(),
-                    onClick = store::clearOfflineDownloads,
-                )
-            }
-        }
-    }
+    SettingItemRow(
+        title = strings.settingsStorage,
+        description = store.formatStorageSummary(state.storageBreakdown, state.downloadedTracks.size, state.offlineSizeBytes),
+        onClick = { store.navigate(AppRoute.SettingsDetail(SettingsSection.Storage)) },
+    )
 
     SettingItemRow(
         title = strings.settingsNetworkErrorLogs,
@@ -476,6 +420,539 @@ internal fun SystemSettingsContent(
                 },
             )
         }
+    }
+}
+
+@Composable
+internal fun StorageSettingsContent(
+    state: AppUiState,
+    store: AppStore,
+) {
+    val strings = LocalStrings.current
+    val colors = YaWaveTheme.colors
+
+    LaunchedEffect(state.uid, state.offlineSizeBytes, state.downloadedTracks.size) {
+        store.refreshStorageBreakdown()
+    }
+
+    val breakdown = state.storageBreakdown
+    val effectiveBreakdown = remember(breakdown, state.offlineSizeBytes, state.downloadedTracks.size) {
+        breakdown.copy(
+            audioBytes = maxOf(breakdown.audioBytes, state.offlineSizeBytes),
+            audioFileCount = maxOf(breakdown.audioFileCount, state.downloadedTracks.size),
+        )
+    }
+    val totalBytes = effectiveBreakdown.totalBytes
+    val segments = remember(effectiveBreakdown) { computeStorageBarSegments(effectiveBreakdown) }
+
+    val audioColor = colors.controlsColorPrimaryDefaultEnabled
+    val photosColor = Color(0xFFFF8A3D)
+    val textColor = Color(0xFF2ED8C3)
+    val otherColor = Color(0xFF8E96A4)
+
+    fun colorFor(category: AppStorageCategory): Color = when (category) {
+        AppStorageCategory.Audio -> audioColor
+        AppStorageCategory.Photos -> photosColor
+        AppStorageCategory.Text -> textColor
+        AppStorageCategory.Other -> otherColor
+    }
+
+    val cardShape = RoundedCornerShape(16.dp)
+
+    // Card 1: Visual Storage Overview & Segmented Breakdown
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(colors.backgroundColorPrimaryEnabledPopover)
+            .border(1.dp, colors.outlineColorPrimaryDisabled, cardShape)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // Header: Total size + Refresh button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (breakdown.loading && !breakdown.scanned && totalBytes == 0L) {
+                        strings.storageScanning
+                    } else {
+                        formatStorageSizeBytes(totalBytes)
+                    },
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = 22.sp,
+                    lineHeight = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = if (breakdown.loading && breakdown.scanned) strings.storageScanning else strings.storageTotalUsed,
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            StorageActionPill(
+                label = strings.storageRefresh,
+                enabled = !breakdown.loading,
+                destructive = false,
+                onClick = store::refreshStorageBreakdown,
+            )
+        }
+
+        // Segmented Horizontal Bar
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val barShape = RoundedCornerShape(999.dp)
+            if (segments.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(14.dp)
+                        .clip(barShape)
+                        .background(colors.controlsColorSecondaryDefaultEnabled),
+                )
+                Text(
+                    text = strings.storageEmpty,
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(14.dp)
+                        .clip(barShape)
+                        .background(colors.controlsColorSecondaryDefaultEnabled),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    segments.forEach { segment ->
+                        val animatedFraction by animateFloatAsState(
+                            targetValue = segment.fraction.coerceAtLeast(0.01f),
+                            animationSpec = tween(260),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(animatedFraction.coerceAtLeast(0.01f))
+                                .fillMaxHeight()
+                                .background(colorFor(segment.category)),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Optional Offline Reserve Quota Indicator
+        val quotaBytes = state.offlineWaveSettings.quotaBytes
+        if (quotaBytes > 0L && quotaBytes < OFFLINE_RESERVE_UNLIMITED) {
+            val quotaFraction by animateFloatAsState(
+                targetValue = (state.offlineSizeBytes.toFloat() / quotaBytes.toFloat()).coerceIn(0f, 1f),
+                animationSpec = tween(260),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = strings.storageQuotaUsage,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = "${formatStorageSizeBytes(state.offlineSizeBytes)} / ${strings.formatOfflineReserveQuota(quotaBytes)}",
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(colors.controlsColorSecondaryDefaultEnabled),
+                ) {
+                    if (quotaFraction > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(quotaFraction)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(audioColor),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Category Breakdown Rows
+        val visibleCategories = buildList {
+            add(AppStorageCategory.Audio)
+            add(AppStorageCategory.Photos)
+            add(AppStorageCategory.Text)
+            if (effectiveBreakdown.otherBytes > 0L) {
+                add(AppStorageCategory.Other)
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            visibleCategories.forEachIndexed { index, category ->
+                if (index > 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(colors.outlineColorPrimaryDisabled),
+                    )
+                }
+                val bytes = effectiveBreakdown.bytesFor(category)
+                val pct = if (totalBytes > 0L && bytes > 0L) {
+                    ((bytes.toDouble() / totalBytes.toDouble()) * 100.0).roundToInt().coerceIn(1, 100)
+                } else {
+                    0
+                }
+                val title = when (category) {
+                    AppStorageCategory.Audio -> strings.storageCategoryAudio
+                    AppStorageCategory.Photos -> strings.storageCategoryPhotos
+                    AppStorageCategory.Text -> strings.storageCategoryText
+                    AppStorageCategory.Other -> strings.storageCategoryOther
+                }
+                val baseDesc = when (category) {
+                    AppStorageCategory.Audio -> strings.storageCategoryAudioDesc
+                    AppStorageCategory.Photos -> strings.storageCategoryPhotosDesc
+                    AppStorageCategory.Text -> strings.storageCategoryTextDesc
+                    AppStorageCategory.Other -> strings.storageCategoryOtherDesc
+                }
+                val desc = if (category == AppStorageCategory.Audio && state.downloadedTracks.isNotEmpty()) {
+                    "$baseDesc • ${strings.tracksCount(state.downloadedTracks.size)}"
+                } else {
+                    baseDesc
+                }
+                val canClear = when (category) {
+                    AppStorageCategory.Audio -> bytes > 0L ||
+                        state.downloadedTracks.isNotEmpty() ||
+                        state.downloadingTrackIds.isNotEmpty() ||
+                        state.queuedDownloadTrackIds.isNotEmpty()
+                    AppStorageCategory.Photos -> bytes > 0L
+                    AppStorageCategory.Text -> true
+                    AppStorageCategory.Other -> bytes > 0L
+                }
+                StorageCategoryRow(
+                    dotColor = colorFor(category),
+                    title = title,
+                    description = desc,
+                    sizeLabel = formatStorageSizeBytes(bytes),
+                    percentLabel = if (totalBytes > 0L) "$pct%" else "",
+                    clearLabel = strings.storageClearCategory,
+                    clearEnabled = canClear,
+                    onClear = { store.clearStorageCategory(category) },
+                )
+            }
+        }
+
+        // Quick Actions Row
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(colors.outlineColorPrimaryDisabled),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val hasOfflineDownloads = state.downloadedTracks.isNotEmpty() ||
+                state.offlineSizeBytes > 0L ||
+                state.downloadingTrackIds.isNotEmpty() ||
+                state.queuedDownloadTrackIds.isNotEmpty()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                StorageActionButton(
+                    label = strings.storageClearCache,
+                    enabled = true,
+                    destructive = false,
+                    onClick = store::clearCache,
+                    modifier = Modifier.weight(1f),
+                )
+                StorageActionButton(
+                    label = strings.offlineClearAll,
+                    enabled = hasOfflineDownloads,
+                    destructive = true,
+                    onClick = store::clearOfflineDownloads,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                text = strings.storageClearCacheDesc,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+
+    // Section 2: Downloads, Auto-Save & Quota Controls
+    SettingSectionGroup(title = strings.storageDownloadsSection) {
+        SettingItemRow(
+            title = strings.settingsAutoDownloadListened,
+            description = strings.settingsAutoDownloadListenedDesc,
+            toggle = true,
+            checked = state.autoDownloadListened,
+            onClick = { store.setAutoDownloadListened(!state.autoDownloadListened) },
+        )
+        SettingItemRow(
+            title = strings.settingsAutoLikedDownloads,
+            description = strings.settingsOfflineReserveDesc,
+            toggle = true,
+            checked = state.offlineWaveSettings.autoLikesEnabled,
+            enabled = state.uid.isNotBlank(),
+            onClick = { store.setAutoLikedDownloads(!state.offlineWaveSettings.autoLikesEnabled) },
+        )
+        val reserveQuotaPresets = listOf(
+            250_000_000L,
+            500_000_000L,
+            1_000_000_000L,
+            2_000_000_000L,
+            4_000_000_000L,
+            OFFLINE_RESERVE_UNLIMITED,
+        )
+        SettingSteppedSlider(
+            title = strings.settingsOfflineReserveQuota,
+            description = strings.settingsOfflineReserveQuotaDesc,
+            options = reserveQuotaPresets.map(strings::formatOfflineReserveQuota),
+            selectedIndex = resolveReserveQuotaIndex(state.offlineWaveSettings.quotaBytes, reserveQuotaPresets),
+            enabled = state.uid.isNotBlank(),
+            onSelect = { idx -> reserveQuotaPresets.getOrNull(idx)?.let(store::setOfflineReserveQuota) },
+        )
+        SettingSteppedSlider(
+            title = strings.settingsDownloadSpeedLimit,
+            description = strings.settingsDownloadSpeedLimitDesc,
+            options = DownloadSpeedLimitPresets.map(strings::formatDownloadSpeedLimit),
+            selectedIndex = resolveDownloadSpeedLimitIndex(state.downloadSpeedLimitKbps),
+            onSelect = { idx ->
+                DownloadSpeedLimitPresets.getOrNull(idx)?.let(store::setDownloadSpeedLimitKbps)
+            },
+        )
+        SettingSteppedSlider(
+            title = strings.settingsParallelDownloads,
+            description = strings.settingsParallelDownloadsDesc,
+            options = ParallelDownloadsPresets.map(strings::formatParallelDownloads),
+            selectedIndex = resolveParallelDownloadsIndex(state.maxParallelDownloads),
+            onSelect = { idx ->
+                ParallelDownloadsPresets.getOrNull(idx)?.let(store::setMaxParallelDownloads)
+            },
+        )
+    }
+}
+
+@Composable
+private fun StorageCategoryRow(
+    dotColor: Color,
+    title: String,
+    description: String,
+    sizeLabel: String,
+    percentLabel: String,
+    clearLabel: String,
+    clearEnabled: Boolean,
+    onClear: () -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(dotColor),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = description,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                text = sizeLabel,
+                color = colors.controlsColorPrimaryTextEnabledVariant,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (percentLabel.isNotEmpty()) {
+                Text(
+                    text = percentLabel,
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+        StorageActionPill(
+            label = clearLabel,
+            enabled = clearEnabled,
+            destructive = false,
+            onClick = onClear,
+        )
+    }
+}
+
+@Composable
+private fun StorageActionPill(
+    label: String,
+    enabled: Boolean,
+    destructive: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = YaWaveTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val shape = RoundedCornerShape(999.dp)
+    val bg = when {
+        !enabled -> colors.controlsColorSecondaryDefaultDisabled
+        destructive && hovered -> colors.messageColorErrorTextEnabled.copy(alpha = 0.22f)
+        destructive -> colors.messageColorErrorTextEnabled.copy(alpha = 0.14f)
+        hovered -> colors.controlsColorSecondaryDefaultHovered
+        else -> colors.controlsColorSecondaryDefaultEnabled
+    }
+    val fg = when {
+        !enabled -> colors.controlsColorPrimaryTextDisabled
+        destructive -> colors.messageColorErrorTextEnabled
+        else -> colors.controlsColorPrimaryTextEnabledVariant
+    }
+
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(bg)
+            .then(
+                if (enabled) {
+                    Modifier
+                        .hoverable(interaction)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = null,
+                            onClick = onClick,
+                        )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun StorageActionButton(
+    label: String,
+    enabled: Boolean,
+    destructive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = YaWaveTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val shape = RoundedCornerShape(12.dp)
+    val bg = when {
+        !enabled -> colors.controlsColorSecondaryDefaultDisabled
+        destructive && hovered -> colors.messageColorErrorTextEnabled.copy(alpha = 0.22f)
+        destructive -> colors.messageColorErrorTextEnabled.copy(alpha = 0.14f)
+        hovered -> colors.controlsColorSecondaryDefaultHovered
+        else -> colors.controlsColorSecondaryDefaultEnabled
+    }
+    val fg = when {
+        !enabled -> colors.controlsColorPrimaryTextDisabled
+        destructive -> colors.messageColorErrorTextEnabled
+        else -> colors.controlsColorPrimaryTextEnabledVariant
+    }
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(bg)
+            .border(
+                width = 1.dp,
+                color = if (destructive && enabled) {
+                    colors.messageColorErrorTextEnabled.copy(alpha = 0.28f)
+                } else {
+                    colors.outlineColorPrimaryDisabled
+                },
+                shape = shape,
+            )
+            .then(
+                if (enabled) {
+                    Modifier
+                        .hoverable(interaction)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = null,
+                            onClick = onClick,
+                        )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

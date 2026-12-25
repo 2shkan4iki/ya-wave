@@ -94,6 +94,7 @@ private fun defaultMobileRouteTitle(
         SettingsSection.SidebarSections -> strings.settingsNavigationBar
         SettingsSection.System -> strings.settingsSystem
         SettingsSection.Network -> strings.settingsNetwork
+        SettingsSection.Storage -> strings.settingsStorage
         SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
     }
     is AppRoute.Grid -> route.title

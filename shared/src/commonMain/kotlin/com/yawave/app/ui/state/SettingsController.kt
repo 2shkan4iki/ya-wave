@@ -26,6 +26,7 @@ internal class SettingsController(
     private val store: AppStore,
 ) {
     private var toastJob: Job? = null
+    private var storageScanJob: Job? = null
 
     private companion object {
         val HEX_COLOR_REGEX = Regex("^#[0-9A-F]{6}$")
@@ -642,8 +643,77 @@ internal class SettingsController(
             }
     }
 
+    fun refreshStorageBreakdown() {
+        storageScanJob?.cancel()
+        store._state.update { it.copy(storageBreakdown = it.storageBreakdown.copy(loading = true)) }
+        val uid = store._state.value.uid
+        storageScanJob = store.scope.launch {
+            val scanned = runCatching { scanAppStorageBreakdown(uid) }
+                .getOrElse { store._state.value.storageBreakdown.copy(loading = false) }
+            val current = store._state.value
+            val normalized = scanned.copy(
+                audioBytes = maxOf(scanned.audioBytes, current.offlineSizeBytes),
+                audioFileCount = maxOf(scanned.audioFileCount, current.downloadedTracks.size),
+                scanned = true,
+                loading = false,
+            )
+            store._state.update { it.copy(storageBreakdown = normalized) }
+        }
+    }
+
+    fun clearStorageCategory(category: AppStorageCategory) {
+        when (category) {
+            AppStorageCategory.Audio -> {
+                store.clearOfflineDownloads()
+                store.scope.launch {
+                    runCatching { clearPlatformAudioTempCaches() }
+                    refreshStorageBreakdown()
+                }
+                showToast(store.strings.storageCategoryCleared)
+            }
+            AppStorageCategory.Photos -> {
+                store.scope.launch {
+                    runCatching { clearPlatformPhotoCaches() }
+                    runCatching { com.yawave.app.ui.shell.clearPlatformMediaCaches() }
+                    refreshStorageBreakdown()
+                }
+                showToast(store.strings.storageCategoryCleared)
+            }
+            AppStorageCategory.Text -> {
+                runCatching { com.yawave.app.network.SloplessService.clearCache() }
+                store._state.update {
+                    it.copy(
+                        landings = emptyMap(),
+                        search = SearchUiState(),
+                        artistPage = ArtistPageUiState(),
+                        myArtists = MyArtistsUiState(),
+                        history = HistoryUiState(),
+                        chart = ChartUiState(),
+                        cachedListPages = emptyMap(),
+                        cachedArtistPages = emptyMap(),
+                        cachedCollectionSections = emptyMap(),
+                        cachedArtistFamiliar = emptyMap(),
+                    )
+                }
+                store.scope.launch {
+                    runCatching { clearPlatformTextAndLogCaches() }
+                    refreshStorageBreakdown()
+                }
+                showToast(store.strings.storageCategoryCleared)
+            }
+            AppStorageCategory.Other -> {
+                store.scope.launch {
+                    runCatching { clearPlatformOtherCaches() }
+                    refreshStorageBreakdown()
+                }
+                showToast(store.strings.storageCategoryCleared)
+            }
+        }
+    }
+
     fun clearCache() {
         runCatching { com.yawave.app.ui.shell.clearPlatformMediaCaches() }
+        runCatching { com.yawave.app.network.SloplessService.clearCache() }
         store._state.update {
             it.copy(
                 landings = emptyMap(),
@@ -652,9 +722,22 @@ internal class SettingsController(
                 myArtists = MyArtistsUiState(),
                 history = HistoryUiState(),
                 chart = ChartUiState(),
+                cachedListPages = emptyMap(),
+                cachedArtistPages = emptyMap(),
+                cachedCollectionSections = emptyMap(),
+                cachedArtistFamiliar = emptyMap(),
             )
         }
         showToast(store.strings.cacheCleared)
+        store.scope.launch {
+            runCatching { clearPlatformPhotoCaches() }
+            runCatching { clearPlatformAudioTempCaches() }
+            runCatching { clearPlatformTextAndLogCaches() }
+            runCatching { clearPlatformOtherCaches() }
+            if (store._state.value.storageBreakdown.scanned) {
+                refreshStorageBreakdown()
+            }
+        }
     }
 
     fun setLang(lang: String) {
@@ -868,4 +951,24 @@ internal class SettingsController(
         store.persistSettingsDebounced()
     }
 
+}
+
+internal fun formatStorageSizeBytes(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    if (safe == 0L) return "0 B"
+    if (safe < 1024L) return "$safe B"
+    val kb = 1024L
+    val mb = kb * 1024L
+    val gb = mb * 1024L
+    return when {
+        safe < mb -> "${(safe + kb / 2L) / kb} KB"
+        safe < gb -> {
+            val tenths = ((safe * 10L) / mb).coerceAtLeast(1L)
+            "${tenths / 10}.${tenths % 10} MB"
+        }
+        else -> {
+            val tenths = ((safe * 10L) / gb).coerceAtLeast(1L)
+            "${tenths / 10}.${tenths % 10} GB"
+        }
+    }
 }

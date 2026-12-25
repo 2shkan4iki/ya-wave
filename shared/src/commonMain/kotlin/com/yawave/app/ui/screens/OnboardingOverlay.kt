@@ -103,6 +103,7 @@ fun OnboardingOverlay(
         SettingsSection.Slopless -> strings.settingsSlopless
         SettingsSection.Censorship -> strings.settingsCensorship
         SettingsSection.Network -> strings.settingsNetwork
+        SettingsSection.Storage -> strings.settingsStorage
         SettingsSection.SidebarSections -> strings.settingsSidebarSections
         SettingsSection.System -> strings.settingsSystem
         SettingsSection.OfflineRoom -> strings.settingsOfflineRoom
@@ -338,6 +339,7 @@ fun OnboardingOverlay(
                         SettingsSection.Slopless -> SloplessSettingsContent(state, store)
                         SettingsSection.Censorship -> CensorshipSettingsContent(state, store)
                         SettingsSection.Network -> NetworkSettingsContent(state, store)
+                        SettingsSection.Storage -> StorageSettingsContent(state, store)
                         SettingsSection.SidebarSections -> GeneralPlaybackSettingsContent(state, store)
                         SettingsSection.System -> SystemSettingsContent(state, store)
                         SettingsSection.OfflineRoom -> OfflineRoomSettingsContent(state, store)

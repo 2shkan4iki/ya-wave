@@ -545,6 +545,24 @@ interface AppStrings {
     val settingsInterfaceLanguage: String
     val settingsClearCache: String
     val settingsStorage: String
+    val storageTotalUsed: String
+    val storageEmpty: String
+    val storageScanning: String
+    val storageRefresh: String
+    val storageCategoryAudio: String
+    val storageCategoryAudioDesc: String
+    val storageCategoryPhotos: String
+    val storageCategoryPhotosDesc: String
+    val storageCategoryText: String
+    val storageCategoryTextDesc: String
+    val storageCategoryOther: String
+    val storageCategoryOtherDesc: String
+    val storageClearCategory: String
+    val storageClearCache: String
+    val storageClearCacheDesc: String
+    val storageQuotaUsage: String
+    val storageDownloadsSection: String
+    val storageCategoryCleared: String
     val settingsOfflineMode: String
     val settingsOfflineModeDesc: String
     val cacheCleared: String

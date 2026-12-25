@@ -377,6 +377,7 @@ data class AppUiState(
     val offlinePromptDismissed: Boolean = false,
     val networkAvailable: Boolean = true,
     val offlineSizeBytes: Long = 0L,
+    val storageBreakdown: AppStorageBreakdown = AppStorageBreakdown(),
     val player: PlayerUiState = PlayerUiState(),
     val wave: WaveUiState = WaveUiState(),
     val collection: CollectionUiState = CollectionUiState(),

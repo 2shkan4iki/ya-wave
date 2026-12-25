@@ -11,6 +11,7 @@ enum class SettingsSection {
     SidebarSections,
     System,
     Network,
+    Storage,
     OfflineRoom,
 }
 

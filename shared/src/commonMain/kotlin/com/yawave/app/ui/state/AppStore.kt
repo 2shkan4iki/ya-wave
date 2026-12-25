@@ -1896,6 +1896,8 @@ class AppStore(
     }
 
     fun clearCache() = settingsController.clearCache()
+    fun refreshStorageBreakdown() = settingsController.refreshStorageBreakdown()
+    fun clearStorageCategory(category: AppStorageCategory) = settingsController.clearStorageCategory(category)
     fun setLang(lang: String) = settingsController.setLang(lang)
     fun requestLangChange(targetLang: String) = settingsController.requestLangChange(targetLang)
     fun confirmLangChange(targetLang: String) = settingsController.confirmLangChange(targetLang)
@@ -6051,6 +6053,17 @@ class AppStore(
         return "$countText • $mbText"
     }
 
+    internal fun formatStorageSummary(
+        breakdown: AppStorageBreakdown,
+        downloadedCount: Int,
+        offlineSizeBytes: Long,
+    ): String {
+        if (breakdown.scanned && breakdown.totalBytes > 0L) {
+            return formatStorageSizeBytes(breakdown.totalBytes)
+        }
+        return formatOfflineSubtitle(downloadedCount, offlineSizeBytes)
+    }
+
     private data class OfflineDownloadRequest(
         val track: Track,
         var automatic: Boolean = false,
@@ -7014,6 +7027,9 @@ class AppStore(
         OfflineCollectionsStore.clear(_state.value.uid)
         savePendingTracksAsync(emptyList())
         refreshOfflineDownloads()
+        if (_state.value.storageBreakdown.scanned) {
+            refreshStorageBreakdown()
+        }
         if (cleared) {
             showToast(strings.offlineClearedToast)
         }
