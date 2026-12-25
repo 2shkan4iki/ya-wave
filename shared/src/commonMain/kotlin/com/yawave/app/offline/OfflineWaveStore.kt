@@ -12,8 +12,8 @@ const val OFFLINE_RESERVE_UNLIMITED: Long = Long.MAX_VALUE
 
 @Serializable
 data class OfflineWaveSettings(
-    val autoWaveEnabled: Boolean = true,
-    val autoLikesEnabled: Boolean = true,
+    val autoWaveEnabled: Boolean = false,
+    val autoLikesEnabled: Boolean = false,
     val quotaBytes: Long = 1_000_000_000L,
 ) {
     init { require(quotaBytes > 0L) }
@@ -75,6 +75,8 @@ data class OfflineWaveSnapshot(
     val serverData: List<Int> = emptyList(),
     val serverDataSessionId: String = "",
     val serverDataBatchId: String = "",
+    val apiCooldownUntilMs: Long = 0L,
+    val apiCooldownKind: String = "",
 ) {
     fun withFeedback(event: OfflineWaveFeedback): OfflineWaveSnapshot =
         if (feedback.any { it.eventId == event.eventId }) this

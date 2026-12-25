@@ -53,7 +53,8 @@ object OfflineReserveBackgroundScheduler {
                     val context = PlatformAssetStorage.contextOrNull() ?: return@withLock
                     val manager = WorkManager.getInstance(context)
                     val uid = currentBackgroundUid()
-                    val jobs = uid?.let { pendingBackgroundJobs(it) }.orEmpty()
+                    val snapshot = uid?.let { createOfflineWaveStore().load(it) }
+                    val jobs = snapshot?.let(::pendingBackgroundJobs).orEmpty()
                     if (generation.get() != requested) return@withLock
                     if (uid == null || jobs.isEmpty()) {
                         manager.cancelAllWorkByTag(WORK_TAG).await()
@@ -79,7 +80,8 @@ object OfflineReserveBackgroundScheduler {
                     if (generation.get() != requested) return@withLock
 
                     val now = System.currentTimeMillis()
-                    val delay = (jobs.minOf { it.retryAfterMs } - now).coerceAtLeast(0L)
+                    val earliestAllowed = maxOf(jobs.minOf { it.retryAfterMs }, snapshot?.apiCooldownUntilMs ?: 0L)
+                    val delay = (earliestAllowed - now).coerceAtLeast(0L)
                     val existing = manager.getWorkInfosForUniqueWorkFlow(immediateName(uid)).first()
                         .filterNot { it.state.isFinished }
                     val queued = existing.firstOrNull { it.state != WorkInfo.State.RUNNING }
@@ -149,6 +151,10 @@ class OfflineReserveWorker(context: Context, parameters: WorkerParameters) : Cor
             val result = withTimeout(TimeUnit.MINUTES.toMillis(8L)) {
                 runOfflineReserveBackgroundWork(expectedUid = uid)
             }
+            if (result.blockedUntilMs != null) {
+                OfflineReserveBackgroundScheduler.refresh()
+                return Result.success()
+            }
             OfflineReserveBackgroundScheduler.retireCompletedQueue(uid)
             return if (!result.cancelled && (result.failed > 0 || pendingBackgroundJobs(uid).isNotEmpty())) {
                 Result.retry()
@@ -171,22 +177,24 @@ private fun currentBackgroundUid(): String? {
     val session = createTokenStorage().loadSession() ?: return null
     if (session.accessToken.isBlank()) return null
     if (session.expiresAtEpochSec?.let { it <= currentEpochSeconds() } == true) return null
+    if (!session.hasVerifiedTruthfulPlus) return null
     return session.accountStatus?.account?.uid?.takeIf { it > 0L }?.toString()
 }
 
 actual fun refreshOfflineReserveBackgroundWork() = OfflineReserveBackgroundScheduler.refresh()
 actual fun cancelOfflineReserveBackgroundWork() = OfflineReserveBackgroundScheduler.cancel()
 
-private suspend fun pendingBackgroundJobs(uid: String): List<OfflineWaveDownloadJob> {
-    val snapshot = createOfflineWaveStore().load(uid)
-    return snapshot.downloadJobs.filter { job ->
+private suspend fun pendingBackgroundJobs(uid: String): List<OfflineWaveDownloadJob> =
+    pendingBackgroundJobs(createOfflineWaveStore().load(uid))
+
+private fun pendingBackgroundJobs(snapshot: OfflineWaveSnapshot): List<OfflineWaveDownloadJob> =
+    snapshot.downloadJobs.filter { job ->
         job.track != null && when (job.owner) {
             OfflineTrackOwner.AutoWave -> snapshot.settings.autoWaveEnabled
             OfflineTrackOwner.AutoLikes -> snapshot.settings.autoLikesEnabled
             OfflineTrackOwner.Manual -> false
         }
     }
-}
 
 private fun accountTag(uid: String): String = "$WORK_TAG:${offlineWaveAccountKey(uid)}"
 private fun periodicName(uid: String): String = "${accountTag(uid)}:periodic"

@@ -1,7 +1,9 @@
 package com.yawave.app.offline
 
+import com.yawave.app.network.ApiProtectionException
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
+import com.yawave.app.network.ProtectionEventKind
 import com.yawave.app.network.model.Track
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -371,5 +373,45 @@ class OfflineReserveCoordinatorTest {
         )
         assertEquals(1, coordinator.trimToQuota())
         assertEquals(setOf("new", "manual"), catalog.tracks.keys)
+    }
+
+    @Test
+    fun apiProtectionFailureStopsLoopImmediatelyAndPersistsCooldown() = runTest {
+        val store = InMemoryOfflineWaveStore()
+        enable(store)
+        val catalog = Catalog()
+        var attempts = 0
+        val cooldownUntil = 300_000L
+        val coordinator = OfflineReserveCoordinator(
+            uid = "42",
+            store = store,
+            catalog = catalog,
+            nowMs = { 10_000L },
+            downloader = { _, _ ->
+                attempts++
+                throw ApiProtectionException.RateLimited(
+                    message = "429",
+                    retryAfterMs = 290_000L,
+                    retryAtEpochMs = cooldownUntil,
+                )
+            },
+        )
+        coordinator.offerTracks(
+            listOf(Track(id = "one", title = "One"), Track(id = "two", title = "Two")),
+            OfflineTrackOwner.AutoWave,
+        )
+        val firstRun = coordinator.runPending()
+        assertEquals(1, attempts, "Must stop loop immediately on 429/403")
+        assertEquals(1, firstRun.failed)
+        assertEquals(cooldownUntil, firstRun.blockedUntilMs)
+        val saved = store.load("42")
+        assertEquals(cooldownUntil, saved.apiCooldownUntilMs)
+        assertEquals(ProtectionEventKind.RateLimited.name, saved.apiCooldownKind)
+        assertEquals(cooldownUntil, saved.downloadJobs.first { it.trackId == "one" }.retryAfterMs)
+
+        // Subsequent run while cooldown is active skips without calling downloader
+        val blockedRun = coordinator.runPending()
+        assertEquals(1, attempts)
+        assertEquals(cooldownUntil, blockedRun.blockedUntilMs)
     }
 }

@@ -1,9 +1,11 @@
 package com.yawave.app.auth
 
 import com.yawave.app.network.HttpClientFactory
+import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.PlusInfo
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
@@ -11,8 +13,11 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -148,6 +153,200 @@ class AuthControllerLifecycleTest {
             assertEquals("", api.token)
         } finally {
             release.complete(Unit)
+            api.close()
+        }
+    }
+
+    @Test
+    fun protectionFailures403Captcha403RestrictedAnd429PreserveSessionAndSkipRefresh() = runTest {
+        val cases = listOf(
+            Triple(
+                "403-captcha",
+                HttpStatusCode.Forbidden,
+                """{"type":"captcha","captcha":{"captcha-url":"https://ya.ru/showcaptcha"}}""",
+            ),
+            Triple(
+                "403-restricted",
+                HttpStatusCode.Forbidden,
+                """{"error":{"name":"access-denied","message":"API access restricted"}}""",
+            ),
+            Triple(
+                "429-rate-limit",
+                HttpStatusCode.TooManyRequests,
+                """{"error":{"name":"too-many-requests"}}""",
+            ),
+        )
+        for ((name, statusCode, body) in cases) {
+            var refreshCalls = 0
+            val savedSession = AuthSession(
+                accessToken = "valid-token",
+                refreshToken = "refresh-token",
+                accountStatus = AccountStatusResult(AccountInfo(uid = 42), PlusInfo(hasPlus = true)),
+                sessionSchemaVersion = CURRENT_SESSION_SCHEMA_VERSION,
+            )
+            val storage = Storage(savedSession)
+            val engine = MockEngine.create {
+                dispatcher = StandardTestDispatcher(testScheduler)
+                addHandler { request ->
+                    when (request.url.encodedPath) {
+                        "/token" -> {
+                            refreshCalls++
+                            respond("""{"access_token":"refreshed-token"}""", headers = jsonHeaders)
+                        }
+                        "/account/status" -> respond(
+                            body,
+                            status = statusCode,
+                            headers = if (statusCode == HttpStatusCode.TooManyRequests) {
+                                headersOf(
+                                    HttpHeaders.ContentType to listOf("application/json"),
+                                    HttpHeaders.RetryAfter to listOf("60"),
+                                )
+                            } else jsonHeaders,
+                        )
+                        else -> error("Unexpected request ${request.url.encodedPath}")
+                    }
+                }
+            }
+            val api = YaMusicApi(HttpClientFactory.create(engine)).apply { offlineMode = false }
+            try {
+                val controller = AuthController(api, storage, "test", backgroundScope)
+                runCurrent()
+                assertEquals(0, refreshCalls, "$name must not trigger token refresh")
+                assertEquals("valid-token", storage.session?.accessToken, "$name must preserve stored session")
+                assertEquals("valid-token", api.token, "$name must keep token")
+                val auth = assertIs<AuthUiState.Authenticated>(controller.state.value, "$name must stay authenticated")
+                assertTrue(auth.statusVerified, "$name should keep verified status for current schema session")
+            } finally {
+                api.close()
+            }
+        }
+    }
+
+    @Test
+    fun unauthorized401RefreshesOrLogsOutCleanly() = runTest {
+        // With refresh token: refreshes and saves CURRENT_SESSION_SCHEMA_VERSION
+        var refreshCalls = 0
+        val storageWithRefresh = Storage(
+            AuthSession(
+                accessToken = "expired-token",
+                refreshToken = "refresh-token",
+                accountStatus = AccountStatusResult(AccountInfo(uid = 42)),
+                sessionSchemaVersion = CURRENT_SESSION_SCHEMA_VERSION,
+            ),
+        )
+        val refreshEngine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { request ->
+                when (request.url.encodedPath) {
+                    "/account/status" -> if (request.headers[HttpHeaders.Authorization] == "OAuth expired-token") {
+                        respond("{}", status = HttpStatusCode.Unauthorized, headers = jsonHeaders)
+                    } else {
+                        respond(status(42), headers = jsonHeaders)
+                    }
+                    "/token" -> {
+                        refreshCalls++
+                        respond("""{"access_token":"new-token","refresh_token":"new-refresh"}""", headers = jsonHeaders)
+                    }
+                    else -> error("Unexpected request ${request.url.encodedPath}")
+                }
+            }
+        }
+        val refreshApi = YaMusicApi(HttpClientFactory.create(refreshEngine)).apply { offlineMode = false }
+        try {
+            val controller = AuthController(refreshApi, storageWithRefresh, "test", backgroundScope)
+            runCurrent()
+            assertEquals(1, refreshCalls)
+            assertEquals("new-token", storageWithRefresh.session?.accessToken)
+            assertEquals(CURRENT_SESSION_SCHEMA_VERSION, storageWithRefresh.session?.sessionSchemaVersion)
+            assertNotNull(storageWithRefresh.session?.statusVerifiedAtEpochSec)
+            val auth = assertIs<AuthUiState.Authenticated>(controller.state.value)
+            assertTrue(auth.statusVerified)
+            assertEquals(SubscriptionTier.Plus, refreshApi.subscriptionTier)
+        } finally {
+            refreshApi.close()
+        }
+
+        // Without refresh token: clears session and logs out
+        val storageNoRefresh = Storage(
+            AuthSession(
+                accessToken = "expired-token",
+                accountStatus = AccountStatusResult(AccountInfo(uid = 42)),
+                sessionSchemaVersion = CURRENT_SESSION_SCHEMA_VERSION,
+            ),
+        )
+        val logoutEngine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { respond("{}", status = HttpStatusCode.Unauthorized, headers = jsonHeaders) }
+        }
+        val logoutApi = YaMusicApi(HttpClientFactory.create(logoutEngine)).apply { offlineMode = false }
+        try {
+            val controller = AuthController(logoutApi, storageNoRefresh, "test", backgroundScope)
+            runCurrent()
+            assertNull(storageNoRefresh.session)
+            assertIs<AuthUiState.LoggedOut>(controller.state.value)
+            assertEquals("", logoutApi.token)
+        } finally {
+            logoutApi.close()
+        }
+    }
+
+    @Test
+    fun legacySessionStripsCachedPlusUntilVerifiedAndMigratesOnSuccess() = runTest {
+        var failWithCaptcha = true
+        val legacySession = AuthSession(
+            accessToken = "legacy-token",
+            accountStatus = AccountStatusResult(AccountInfo(uid = 42), PlusInfo(hasPlus = true)),
+            sessionSchemaVersion = 0,
+        )
+        val storage = Storage(legacySession)
+        val engine = MockEngine.create {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler {
+                if (failWithCaptcha) {
+                    respond(
+                        """{"type":"captcha","captcha":{"captcha-url":"https://ya.ru/showcaptcha"}}""",
+                        status = HttpStatusCode.Forbidden,
+                        headers = jsonHeaders,
+                    )
+                } else {
+                    respond(status(42), headers = jsonHeaders)
+                }
+            }
+        }
+        val api = YaMusicApi(HttpClientFactory.create(engine)).apply { offlineMode = false }
+        try {
+            val controller = AuthController(api, storage, "test", backgroundScope)
+            runCurrent()
+            val unverified = assertIs<AuthUiState.Authenticated>(controller.state.value)
+            assertFalse(unverified.statusVerified)
+            assertNull(unverified.accountStatus.plus)
+            assertEquals(SubscriptionTier.Unknown, api.subscriptionTier)
+            assertNotNull(storage.session)
+
+            failWithCaptcha = false
+            api.protectionGuard.clearCooldownManually()
+            controller.restoreSession()
+            runCurrent()
+            val verified = assertIs<AuthUiState.Authenticated>(controller.state.value)
+            assertTrue(verified.statusVerified)
+            assertEquals(true, verified.accountStatus.plus?.hasPlus)
+            assertEquals(SubscriptionTier.Plus, api.subscriptionTier)
+            assertEquals(CURRENT_SESSION_SCHEMA_VERSION, storage.session?.sessionSchemaVersion)
+            assertNotNull(storage.session?.statusVerifiedAtEpochSec)
+
+            // updateCachedAccountStatus updates matching UID and ignores mismatched UID
+            val updatedStatus = AccountStatusResult(AccountInfo(uid = 42), PlusInfo(hasPlus = false))
+            controller.updateCachedAccountStatus(updatedStatus)
+            runCurrent()
+            assertEquals(false, assertIs<AuthUiState.Authenticated>(controller.state.value).accountStatus.plus?.hasPlus)
+            assertEquals(SubscriptionTier.Free, api.subscriptionTier)
+            assertEquals(false, storage.session?.accountStatus?.plus?.hasPlus)
+
+            controller.updateCachedAccountStatus(AccountStatusResult(AccountInfo(uid = 99), PlusInfo(hasPlus = true)))
+            runCurrent()
+            assertEquals(42L, storage.session?.accountStatus?.account?.uid)
+            assertEquals(SubscriptionTier.Free, api.subscriptionTier)
+        } finally {
             api.close()
         }
     }

@@ -1,13 +1,16 @@
 package com.yawave.app.offline
 
 import com.yawave.app.auth.AuthSession
+import com.yawave.app.auth.CURRENT_SESSION_SCHEMA_VERSION
 import com.yawave.app.auth.TokenStorage
 import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
+import com.yawave.app.network.ProtectionEventKind
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.network.model.PlusInfo
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.AppSettingsStorage
 import com.yawave.app.ui.state.PersistedSettings
@@ -26,7 +29,11 @@ import kotlinx.coroutines.test.runTest
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfflineReserveBackgroundWorkTest {
     private class Tokens : TokenStorage {
-        var session: AuthSession? = AuthSession("test-token", accountStatus = AccountStatusResult(AccountInfo(uid = 42)))
+        var session: AuthSession? = AuthSession(
+            "test-token",
+            accountStatus = AccountStatusResult(AccountInfo(uid = 42), PlusInfo(hasPlus = true)),
+            sessionSchemaVersion = CURRENT_SESSION_SCHEMA_VERSION,
+        )
         override fun getOrCreateDeviceId() = "test-device"
         override fun loadSession() = session
         override fun saveSession(session: AuthSession) { this.session = session }
@@ -67,7 +74,7 @@ class OfflineReserveBackgroundWorkTest {
                 downloadJobs = listOf(OfflineWaveDownloadJob("one", OfflineTrackOwner.AutoWave, track = track)),
             ))
         }
-        suspend fun run(expectedUid: String? = "42") = runOfflineReserveBackgroundWork(
+        suspend fun run(expectedUid: String? = "42", nowMs: () -> Long = { 1_000L }) = runOfflineReserveBackgroundWork(
             expectedUid, tokens, settings, store, catalog = { uid -> assertEquals("42", uid); catalog },
             createApi = { token, deviceId ->
                 clients++
@@ -82,6 +89,7 @@ class OfflineReserveBackgroundWorkTest {
                     id = track.id, title = track.title, sizeBytes = 1L, accountUid = "42", owners = setOf(owner),
                 ), "stage")
             },
+            nowMs = nowMs,
         )
     }
 
@@ -153,5 +161,47 @@ class OfflineReserveBackgroundWorkTest {
             assertEquals(listOf("stage"), fixture.catalog.discarded)
             assertEquals(1, fixture.store.load("42").downloadJobs.size)
         }
+    }
+
+    @Test
+    fun nonPlusAndLegacyUnmigratedSessionsSkipBackgroundWorkWithoutCreatingClient() = runTest {
+        val nonPlusFixture = Fixture()
+        nonPlusFixture.prepare()
+        nonPlusFixture.tokens.session = AuthSession(
+            "test-token",
+            accountStatus = AccountStatusResult(AccountInfo(uid = 42), PlusInfo(hasPlus = false)),
+            sessionSchemaVersion = CURRENT_SESSION_SCHEMA_VERSION,
+        )
+        assertTrue(nonPlusFixture.run().cancelled)
+        assertEquals(0, nonPlusFixture.clients)
+        assertEquals(0, nonPlusFixture.downloads)
+
+        val legacyFixture = Fixture()
+        legacyFixture.prepare()
+        legacyFixture.tokens.session = AuthSession(
+            "test-token",
+            accountStatus = AccountStatusResult(AccountInfo(uid = 42), PlusInfo(hasPlus = true)),
+            sessionSchemaVersion = 0,
+        )
+        assertTrue(legacyFixture.run().cancelled)
+        assertEquals(0, legacyFixture.clients)
+        assertEquals(0, legacyFixture.downloads)
+    }
+
+    @Test
+    fun persistedCooldownSkipsBackgroundWorkBeforeCreatingClient() = runTest {
+        val fixture = Fixture()
+        fixture.prepare()
+        fixture.store.update("42") {
+            it.copy(
+                apiCooldownUntilMs = 60_000L,
+                apiCooldownKind = ProtectionEventKind.RateLimited.name,
+            )
+        }
+        val result = fixture.run(nowMs = { 10_000L })
+        assertTrue(result.cancelled)
+        assertEquals(60_000L, result.blockedUntilMs)
+        assertEquals(0, fixture.clients)
+        assertEquals(0, fixture.downloads)
     }
 }

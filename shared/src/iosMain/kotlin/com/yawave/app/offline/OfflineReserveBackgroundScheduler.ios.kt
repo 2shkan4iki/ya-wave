@@ -122,6 +122,7 @@ object IosOfflineReserveBackgroundBridge {
         val session = tokens.loadSession() ?: return null
         val uid = session.accountStatus?.account?.uid?.takeIf { it > 0L }?.toString() ?: return null
         if (session.accessToken.isBlank() ||
+            !session.hasVerifiedTruthfulPlus ||
             session.expiresAtEpochSec?.let { it <= currentEpochSeconds() } == true ||
             createAppSettingsStorage().load().offlineMode) return null
         val snapshot = createOfflineWaveStore().load(uid)
@@ -129,7 +130,9 @@ object IosOfflineReserveBackgroundBridge {
         if (!settings.autoWaveEnabled && !settings.autoLikesEnabled) return null
         // Loading durable state may suspend while another account signs in or changes policy.
         val latest = tokens.loadSession() ?: return null
-        if (latest.accessToken != session.accessToken || latest.accountStatus?.account?.uid?.toString() != uid ||
+        if (latest.accessToken != session.accessToken ||
+            latest.accountStatus?.account?.uid?.toString() != uid ||
+            !latest.hasVerifiedTruthfulPlus ||
             latest.expiresAtEpochSec?.let { it <= currentEpochSeconds() } == true ||
             createAppSettingsStorage().load().offlineMode) return null
         val nowMs = currentEpochMillis()
@@ -140,7 +143,12 @@ object IosOfflineReserveBackgroundBridge {
                 OfflineTrackOwner.Manual -> false
             }
         }.minOfOrNull { it.retryAfterMs }
-        val earliestBeginMs = nextRetryMs?.coerceAtLeast(nowMs + MINIMUM_DELAY_MS)
+        val earliestAllowedMs = when {
+            nextRetryMs != null -> maxOf(nextRetryMs, snapshot.apiCooldownUntilMs)
+            snapshot.apiCooldownUntilMs > nowMs -> snapshot.apiCooldownUntilMs
+            else -> null
+        }
+        val earliestBeginMs = earliestAllowedMs?.coerceAtLeast(nowMs + MINIMUM_DELAY_MS)
             ?: (nowMs + PERIODIC_DELAY_MS)
         return Plan(uid, earliestBeginMs)
     }

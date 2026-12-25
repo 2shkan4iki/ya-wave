@@ -1,9 +1,13 @@
 package com.yawave.app.offline
 
 import com.yawave.app.auth.currentEpochSeconds
+import com.yawave.app.network.ApiProtectionException
+import com.yawave.app.network.ApiProtectionGuard
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
+import com.yawave.app.network.ProtectionEventKind
+import com.yawave.app.network.RequestClass
 import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.Track
 import kotlin.concurrent.Volatile
@@ -45,6 +49,7 @@ data class OfflineReserveRunResult(
     val failed: Int = 0,
     val cancelled: Boolean = false,
     val likesQuotaReached: Boolean = false,
+    val blockedUntilMs: Long? = null,
 )
 
 // All process entry points share the catalog and staging directory. Keep transfer, publication
@@ -60,6 +65,7 @@ class OfflineReserveCoordinator(
     private val nowMs: () -> Long = { currentEpochSeconds() * 1_000L },
     private val isAccountActive: () -> Boolean = { true },
     private val canRun: () -> Boolean = { true },
+    private val protectionGuard: ApiProtectionGuard? = null,
 ) {
     @Volatile private var generation = 0L
     @Volatile private var activeTransfer: Deferred<OfflineReserveDownload>? = null
@@ -118,11 +124,21 @@ class OfflineReserveCoordinator(
         var result = OfflineReserveRunResult()
         val attempted = mutableSetOf<Pair<String, OfflineTrackOwner>>()
         while (isAccountActive() && canRun() && generation == currentGeneration) {
+            val now = nowMs()
             val snapshot = store.update(uid) { state ->
                 state.copy(downloadJobs = state.downloadJobs.filter { state.settings.enabled(it.owner) && it.track != null })
             }
+            if (snapshot.apiCooldownUntilMs > now) {
+                result = result.copy(blockedUntilMs = snapshot.apiCooldownUntilMs)
+                break
+            }
+            if (protectionGuard?.isBlocked(RequestClass.BackgroundAuto) == true) {
+                val guardUntil = protectionGuard.state.value.blockedUntilEpochMs.takeIf { it > now }
+                result = result.copy(blockedUntilMs = guardUntil)
+                break
+            }
             val job = snapshot.downloadJobs.firstOrNull {
-                it.retryAfterMs <= nowMs() && (it.trackId to it.owner) !in attempted
+                it.retryAfterMs <= now && (it.trackId to it.owner) !in attempted
             } ?: break
             attempted += job.trackId to job.owner
             var staged: OfflineReserveDownload? = null
@@ -132,7 +148,7 @@ class OfflineReserveCoordinator(
                 val indexed = initialIndex.firstOrNull { it.id == job.trackId }
                 check(indexed == null || indexed.visibleTo(uid)) { "Track belongs to another account cache" }
                 val existing = indexed?.takeIf { it.visibleTo(uid) }
-                val victims: List<OfflineTrackMeta>
+                var victims: List<OfflineTrackMeta> = emptyList()
                 if (existing != null && catalog.isDownloaded(job.trackId)) {
                     if (!valid(currentGeneration)) return@withLock result.copy(cancelled = true)
                     check(catalog.addOwner(job.trackId, job.owner)) { "Cannot retain downloaded track" }
@@ -200,6 +216,43 @@ class OfflineReserveCoordinator(
             } catch (cancelled: CancellationException) {
                 if (!currentCoroutineContext().isActive) throw cancelled
                 return@withLock result.copy(cancelled = true)
+            } catch (err: ApiProtectionException) {
+                val failedAt = nowMs()
+                val cooldownUntil = err.retryAtEpochMs ?: 0L
+                val cooldownKind = protectionGuard?.state?.value?.activeEvent
+                    ?.takeIf { it != ProtectionEventKind.None }
+                    ?: inferProtectionEventKind(err)
+                store.update(uid) { state ->
+                    val persistedUntil = if (cooldownUntil > 0L) {
+                        maxOf(state.apiCooldownUntilMs, cooldownUntil)
+                    } else {
+                        state.apiCooldownUntilMs
+                    }
+                    val persistedKind = if (
+                        cooldownUntil > 0L &&
+                        cooldownUntil >= state.apiCooldownUntilMs &&
+                        cooldownKind != ProtectionEventKind.None
+                    ) {
+                        cooldownKind.name
+                    } else {
+                        state.apiCooldownKind
+                    }
+                    state.copy(
+                        apiCooldownUntilMs = persistedUntil,
+                        apiCooldownKind = persistedKind,
+                        downloadJobs = state.downloadJobs.map { queued ->
+                            if (!queued.matches(job)) queued else queued.copy(
+                                attempts = queued.attempts + 1,
+                                retryAfterMs = maxOf(failedAt + retryDelayMs(queued.attempts), cooldownUntil),
+                            )
+                        },
+                    )
+                }
+                result = result.copy(
+                    failed = result.failed + 1,
+                    blockedUntilMs = cooldownUntil.takeIf { it > 0L },
+                )
+                break
             } catch (_: Exception) {
                 store.update(uid) { state ->
                     state.copy(downloadJobs = state.downloadJobs.map { queued ->
@@ -253,6 +306,19 @@ class OfflineReserveCoordinator(
     }
 
     private fun retryDelayMs(attempts: Int): Long = 30_000L * (1L shl attempts.coerceIn(0, 7))
+}
+
+private fun inferProtectionEventKind(err: ApiProtectionException): ProtectionEventKind = when (err) {
+    is ApiProtectionException.RateLimited -> ProtectionEventKind.RateLimited
+    is ApiProtectionException.CaptchaRequired -> ProtectionEventKind.CaptchaRequired
+    is ApiProtectionException.AccessRestricted -> ProtectionEventKind.AccessRestricted
+    is ApiProtectionException.WaveShadowbanned -> ProtectionEventKind.WaveShadowbanned
+    is ApiProtectionException.CooldownActive -> err.kind
+    is ApiProtectionException.Unauthorized,
+    is ApiProtectionException.SubscriptionRequired,
+    is ApiProtectionException.UnavailableForLegalReasons,
+    is ApiProtectionException.AdSubstituted,
+    -> ProtectionEventKind.None
 }
 
 private fun OfflineWaveSettings.enabled(owner: OfflineTrackOwner): Boolean = when (owner) {

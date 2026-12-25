@@ -1,12 +1,14 @@
 package com.yawave.app.offline
 
 import com.yawave.app.auth.currentEpochMillis
+import com.yawave.app.network.ApiProtectionException
 import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.FckCensorService
 import com.yawave.app.network.LocalAudioReplacements
 import com.yawave.app.network.OfflineIndexCodec
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
+import com.yawave.app.network.RequestClass
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
 import io.ktor.client.plugins.HttpTimeoutConfig
@@ -17,6 +19,7 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentLength
+import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
@@ -75,12 +78,17 @@ internal suspend fun downloadOfflineReserveTrack(
     if (!canContinue()) throw CancellationException("Automatic download policy changed")
     check(!api.offlineMode) { "Offline mode" }
 
-    if (uncensoredTracks) {
-        runCatching { FckCensorService.ensureLoaded(api.client, force = true) }
-            .onFailure { if (it is CancellationException) throw it }
+    var localPath = FckCensorService.localReplacementPath(track.id, allowWhenDisabled = uncensoredTracks)
+    var localBytes = localPath?.let(LocalAudioReplacements::readLocalAudioBytes)?.takeIf { it.isNotEmpty() }
+    if (localBytes == null) {
+        api.protectionGuard.acquire(RequestClass.BackgroundAuto)
+        if (uncensoredTracks) {
+            runCatching { FckCensorService.ensureLoaded(api.client, force = true) }
+                .onFailure { if (it is CancellationException) throw it }
+            localPath = FckCensorService.localReplacementPath(track.id, allowWhenDisabled = true)
+            localBytes = localPath?.let(LocalAudioReplacements::readLocalAudioBytes)?.takeIf { it.isNotEmpty() }
+        }
     }
-    val localPath = FckCensorService.localReplacementPath(track.id, allowWhenDisabled = uncensoredTracks)
-    val localBytes = localPath?.let(LocalAudioReplacements::readLocalAudioBytes)?.takeIf { it.isNotEmpty() }
 
     val (candidateUrls, formatLabel) = if (localBytes != null) {
         emptyList<String>() to "LOCAL"
@@ -195,7 +203,16 @@ internal suspend fun downloadOfflineReserveTrack(
                         }
                         if (!response.status.isSuccess()) {
                             val code = response.status.value
-                            if (code in 400..499 && code != 408 && code != 429) {
+                            if (code == 429 || code == 403 || code == 401) {
+                                nonRetryableStatus = true
+                                throw api.protectionGuard.classifyAndRecordHttpFailure(
+                                    code,
+                                    response.headers,
+                                    "",
+                                    response.contentType()?.toString(),
+                                )
+                            }
+                            if (code in 400..499 && code != 408) {
                                 nonRetryableStatus = true
                             }
                             error("Audio HTTP $code")
@@ -259,7 +276,7 @@ internal suspend fun downloadOfflineReserveTrack(
                     completedUrl = currentUrl
                     break
                 } catch (err: Throwable) {
-                    if (err is CancellationException) throw err
+                    if (err is CancellationException || err is ApiProtectionException) throw err
                     if (api.offlineMode) throw err
                     lastError = err
                     if (nonRetryableStatus) {

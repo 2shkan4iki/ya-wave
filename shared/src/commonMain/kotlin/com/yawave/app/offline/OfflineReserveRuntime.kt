@@ -1,5 +1,7 @@
 package com.yawave.app.offline
 
+import com.yawave.app.auth.currentEpochMillis
+import com.yawave.app.network.ApiProtectionException
 import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.FckCensorService
 import com.yawave.app.network.OfflineTrackOwner
@@ -59,6 +61,7 @@ class OfflineReserveRuntime(
     private val coordinator = OfflineReserveCoordinator(
         uid = uid, store = store, catalog = catalog,
         canRun = { !closed && canRun() }, isAccountActive = { !closed && isAccountActive() },
+        protectionGuard = api.protectionGuard,
         downloader = downloader ?: { track, owner ->
             downloadOfflineReserveTrack(api, uid, track, owner, speedLimitKbps, downloadSpeedLimiter,
                 onProgress = { fraction -> progress(track, fraction) },
@@ -82,6 +85,7 @@ class OfflineReserveRuntime(
         if (loop?.isActive == true) return
         loop = scope.launch(ioDispatcher) {
             while (isActive && !closed && isAccountActive()) {
+                var wakeDelayMs = DEFAULT_WAKE_DELAY_MS
                 if (canRun()) safely {
                     fetchPendingLikes()
                     val result = coordinator.runPending()
@@ -93,8 +97,14 @@ class OfflineReserveRuntime(
                     }
                     if (result.completed > 0) onCatalogChanged()
                     if (result.completed > 0 || result.failed > 0) refreshOfflineReserveBackgroundWork()
+                    result.blockedUntilMs?.let { blockedUntil ->
+                        val remaining = blockedUntil - currentEpochMillis()
+                        if (remaining > 0L) {
+                            wakeDelayMs = remaining.coerceIn(DEFAULT_WAKE_DELAY_MS, MAX_BLOCKED_WAKE_DELAY_MS)
+                        }
+                    }
                 }
-                withTimeoutOrNull(30_000L) { wake.receive() }
+                withTimeoutOrNull(wakeDelayMs) { wake.receive() }
             }
         }
     }
@@ -157,7 +167,13 @@ class OfflineReserveRuntime(
                 val wanted = pendingLikes.value
                 for (chunk in wanted.toList().chunked(100)) {
                     if (closed || !canRun() || !isAccountActive()) return@safely
-                    val tracks = api.tracks(chunk).getOrThrow()
+                    val tracks = try {
+                        api.tracks(chunk).getOrThrow()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: ApiProtectionException) {
+                        break
+                    }
                     likesMutex.withLock {
                         if (closed || generation != likesGeneration) return@safely
                         coordinator.offerTracks(tracks.filter { it.id in likedIds }, OfflineTrackOwner.AutoLikes)
@@ -229,5 +245,10 @@ class OfflineReserveRuntime(
         try { block() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {
             // Durable jobs retain their retry deadline; the next foreground wake can retry storage/network failures.
         }
+    }
+
+    private companion object {
+        const val DEFAULT_WAKE_DELAY_MS = 30_000L
+        const val MAX_BLOCKED_WAKE_DELAY_MS = 15L * 60_000L
     }
 }

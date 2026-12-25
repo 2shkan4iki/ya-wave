@@ -80,4 +80,31 @@ class OfflineWaveStoreTest {
         }.awaitAll()
         assertEquals(20, store.load("42").ownership.size)
     }
+
+    @Test
+    fun settingsDefaultToOptInFalseAndCooldownFieldsPersistWithBackwardsCompat() = runTest {
+        val defaults = OfflineWaveSettings()
+        assertEquals(false, defaults.autoWaveEnabled)
+        assertEquals(false, defaults.autoLikesEnabled)
+
+        val directory = Files.createTempDirectory("offline-wave-cooldown")
+        try {
+            val uid = "user-99"
+            val key = offlineWaveAccountKey(uid)
+            Files.writeString(directory.resolve("$key.json"), """{"schemaVersion":1}""")
+            val store = DesktopOfflineWaveStore(directory)
+            val legacy = store.load(uid)
+            assertEquals(0L, legacy.apiCooldownUntilMs)
+            assertEquals("", legacy.apiCooldownKind)
+
+            store.update(uid) {
+                it.copy(apiCooldownUntilMs = 123_456L, apiCooldownKind = "RateLimited")
+            }
+            val reloaded = DesktopOfflineWaveStore(directory).load(uid)
+            assertEquals(123_456L, reloaded.apiCooldownUntilMs)
+            assertEquals("RateLimited", reloaded.apiCooldownKind)
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
 }
