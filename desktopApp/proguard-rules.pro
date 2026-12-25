@@ -53,3 +53,23 @@
 
 # JmDNS resolves ServiceInfo$Fields via EnumMap and performs internal mDNS state/record lookups.
 -keep class javax.jmdns.** { *; }
+
+# Desktop native audio engine JNI bridge (native-audio-desktop).
+-keep class com.yawave.app.audio.JvmNativeAudioJni {
+    native <methods>;
+    *;
+}
+-keep class com.yawave.app.audio.JvmOkHttpRangeStream {
+    public static *** readRange(long, java.lang.String, java.lang.String, long, long);
+    public static void cancelRequest(long);
+}
+-keep class com.yawave.app.audio.JvmOkHttpRangeStream$RangeResult {
+    public <fields>;
+    public <init>(...);
+}
+-keep interface com.yawave.app.audio.JvmNativePcmCallback {
+    public boolean onPcmChunk(short[], int);
+}
+-keep class * implements com.yawave.app.audio.JvmNativePcmCallback {
+    public boolean onPcmChunk(short[], int);
+}

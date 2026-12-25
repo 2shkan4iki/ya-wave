@@ -29,6 +29,10 @@
   #error Windows app image is missing FFmpeg. Rebuild with :desktopApp:createReleaseDistributable.
 #endif
 
+#if !FileExists(SourceDir + "\app\resources\audio\yawave_audio.dll")
+  #error Windows app image is missing native audio engine (yawave_audio.dll). Run scripts/audio/build-desktop-native.sh --target windows-x86_64 and rebuild.
+#endif
+
 [Setup]
 ; Double opening brace escapes '{' in Inno Setup so the GUID is stable across updates
 AppId={{9D74F2C1-6E3B-4C9A-9F8E-3B2E7A14D8C0}
