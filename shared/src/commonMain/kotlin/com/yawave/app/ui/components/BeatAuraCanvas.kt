@@ -6,8 +6,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -32,6 +34,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 /**
  * Polls [BassMeterBus.currentTargetEnergy] at display refresh rate while [active] and [isPlaying]
@@ -91,16 +94,35 @@ fun rememberBeatLevel(
  * Returns a [State] so callers can defer reads to draw/graphicsLayer scopes without recomposing.
  */
 @Composable
-fun rememberAuraClockState(active: Boolean): State<Float> {
+fun rememberAuraClockState(
+    active: Boolean,
+    targetFps: Int = 0,
+): State<Float> {
     val timeSecState = remember { mutableFloatStateOf(0f) }
+    val currentTargetFps by rememberUpdatedState(targetFps)
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
         val baseTimeSec = timeSecState.floatValue
         var startNanos = 0L
+        var lastEmitNanos = 0L
         while (true) {
-            withFrameNanos { frameNanos ->
+            val waitMs = withFrameNanos { frameNanos ->
                 if (startNanos == 0L) startNanos = frameNanos
+                val fps = currentTargetFps
+                if (fps > 0 && lastEmitNanos != 0L) {
+                    val minIntervalMs = 1000.0 / fps.toDouble()
+                    val elapsedMs = (frameNanos - lastEmitNanos) / 1_000_000.0
+                    if (elapsedMs < minIntervalMs) {
+                        val remainingMs = minIntervalMs - elapsedMs
+                        return@withFrameNanos if (remainingMs >= 4.0) remainingMs.toLong() else 0L
+                    }
+                }
+                lastEmitNanos = frameNanos
                 timeSecState.floatValue = baseTimeSec + ((frameNanos - startNanos) / 1_000_000_000.0).toFloat()
+                0L
+            }
+            if (waitMs > 0L) {
+                delay(waitMs)
             }
         }
     }
@@ -111,7 +133,10 @@ fun rememberAuraClockState(active: Boolean): State<Float> {
  * Continuous time in seconds driven by display frames for smooth aura motion.
  */
 @Composable
-fun rememberAuraClock(active: Boolean): Float = rememberAuraClockState(active).value
+fun rememberAuraClock(
+    active: Boolean,
+    targetFps: Int = 0,
+): Float = rememberAuraClockState(active, targetFps).value
 
 /**
  * Computes cover scale pulse using FckYMusic's Hermite smoothstep formula:

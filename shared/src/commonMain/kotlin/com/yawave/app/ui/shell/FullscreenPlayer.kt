@@ -150,6 +150,7 @@ import com.yawave.app.ui.player.needsCpuBlurFallback
 import com.yawave.app.ui.player.progressiveBottomBlur
 import com.yawave.app.ui.player.toReadableImageBitmap
 import com.yawave.app.ui.state.ActiveMixVisual
+import com.yawave.app.ui.state.DEFAULT_WAVE_FPS
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
@@ -381,6 +382,7 @@ fun FullscreenPlayer(
     activeMixVisual: ActiveMixVisual? = null,
     mixTransitionAnimation: Boolean = true,
     positionSecFlow: StateFlow<Float>? = null,
+    waveFps: Int = DEFAULT_WAVE_FPS,
     modifier: Modifier = Modifier,
 ) {
     val track = player.currentTrack
@@ -520,7 +522,10 @@ fun FullscreenPlayer(
         isPlaying = player.isPlaying,
         sharpnessPercent = pulseSharpness,
     )
-    val auraTimeState = rememberAuraClockState(active = beatPulse && player.isPlaying)
+    val auraTimeState = rememberAuraClockState(
+        active = beatPulse && player.isPlaying,
+        targetFps = waveFps,
+    )
     val coverScaleProvider: () -> Float = {
         computeBeatCoverScale(
             enabled = !narrow && beatPulse && coverShake,

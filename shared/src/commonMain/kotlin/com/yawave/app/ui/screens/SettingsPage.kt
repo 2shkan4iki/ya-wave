@@ -1248,6 +1248,7 @@ private fun WaveAppearancePreview(
                 active = previewActive,
                 paletteOverride = if (state.isNewYearThemeActive) VibePalette.winterFromRgb(previewRgb) else null,
                 lightMode = state.effectiveLightMode,
+                targetFps = state.waveFps,
                 modifier = Modifier.fillMaxSize(),
             )
             if (state.isNewYearThemeActive) {

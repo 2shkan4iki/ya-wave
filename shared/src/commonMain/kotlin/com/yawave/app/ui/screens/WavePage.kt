@@ -98,7 +98,9 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -158,13 +160,18 @@ import com.yawave.app.ui.shell.MobileTopBarWaveContextPill
 import com.yawave.app.ui.shell.RegisterMobileTopBar
 import com.yawave.app.ui.shell.horizontalTrackSwipe
 import com.yawave.app.ui.shell.isPrimaryPointerPress
+import com.yawave.app.ui.shell.rememberPlaybackPositionProvider
+import com.yawave.app.ui.shell.rememberSmoothPlaybackProgressState
 import com.yawave.app.ui.shell.rememberTrackSwipeController
 import com.yawave.app.ui.shell.rememberTransitionStartFraction
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.DEFAULT_WAVE_FPS
+import com.yawave.app.ui.state.WAVE_FPS_VSYNC
 import com.yawave.app.ui.state.WavePlaybackMode
+import com.yawave.app.ui.state.normalizeWaveFps
 import com.yawave.app.ui.theme.LocalLightMode
 import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.WinterSnowOverlay
@@ -189,6 +196,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -330,6 +338,7 @@ internal fun shouldShowWaveStageCover(
 
 internal data class WaveMobileStageMetrics(
     val compactTitle: Boolean,
+    val titleAreaHeight: Dp = 112.dp,
     val titleToPlayGap: Dp,
     val playButtonSize: Dp,
     val playIconSize: Dp,
@@ -345,6 +354,7 @@ internal fun computeWaveMobileStageMetrics(availableHeight: Dp, hasTrack: Boolea
     return when {
         veryTight -> WaveMobileStageMetrics(
             compactTitle = true,
+            titleAreaHeight = 76.dp,
             titleToPlayGap = 10.dp,
             playButtonSize = 64.dp,
             playIconSize = 26.dp,
@@ -355,6 +365,7 @@ internal fun computeWaveMobileStageMetrics(availableHeight: Dp, hasTrack: Boolea
         )
         tight -> WaveMobileStageMetrics(
             compactTitle = true,
+            titleAreaHeight = 92.dp,
             titleToPlayGap = 14.dp,
             playButtonSize = 72.dp,
             playIconSize = 30.dp,
@@ -365,6 +376,7 @@ internal fun computeWaveMobileStageMetrics(availableHeight: Dp, hasTrack: Boolea
         )
         else -> WaveMobileStageMetrics(
             compactTitle = false,
+            titleAreaHeight = 112.dp,
             titleToPlayGap = 22.dp,
             playButtonSize = 82.dp,
             playIconSize = 34.dp,
@@ -818,6 +830,7 @@ fun WavePage(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(stageMetrics.titleAreaHeight)
                                 .graphicsLayer { translationX = waveSwipeController.offsetX.value * 0.5f },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -934,14 +947,19 @@ fun WavePage(
                                 label = "mobileWavePlayToPillGap",
                             )
                             Spacer(Modifier.height(playToPillGap))
-                            val progress = state.player.progress.coerceIn(0f, 1f)
                             var scrubProgress by remember(currentTrack.id) { mutableStateOf<Float?>(null) }
-                            val animatedProgress by animateFloatAsState(
-                                targetValue = progress,
-                                animationSpec = tween(durationMillis = 220, easing = LinearEasing),
-                                label = "mobileWavePillProgress",
+                            val isScrubbing = scrubProgress != null
+                            val positionSecProvider = rememberPlaybackPositionProvider(
+                                fallbackPositionSec = state.player.positionSec,
+                                positionSecFlow = store.playbackPositionSec,
                             )
-                            val shownProgress = scrubProgress ?: animatedProgress
+                            val smoothProgressState = rememberSmoothPlaybackProgressState(
+                                trackId = currentTrack.id,
+                                positionSecProvider = positionSecProvider,
+                                durationSec = state.player.durationSec,
+                                isPlaying = isPlayingWave,
+                                isDragging = isScrubbing,
+                            )
                             val bubbleBg = if (stagePalette.useDarkContent) {
                                 stagePalette.mobilePillBg
                             } else {
@@ -971,26 +989,32 @@ fun WavePage(
                                 animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
                                 label = "mobileWaveLikeScale",
                             )
+                            val showSideCircles = isPlayingWave && !isScrubbing
+                            val showInternalLike = !isPlayingWave && !isScrubbing
                             val pillTextEndPadding by animateDpAsState(
-                                targetValue = if (isPlayingWave) 16.dp else 4.dp,
+                                targetValue = if (showInternalLike) 4.dp else 16.dp,
                                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                                 label = "mobileWavePillTextEndPadding",
                             )
                             val pillTextStartPadding by animateDpAsState(
-                                targetValue = if (isPlayingWave) 16.dp else 56.dp,
+                                targetValue = if (showInternalLike) 56.dp else 16.dp,
                                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                                 label = "mobileWavePillTextStartPadding",
                             )
+                            var fullRowWidthPx by remember { mutableIntStateOf(0) }
+                            var capsuleOffsetXInRow by remember { mutableFloatStateOf(0f) }
 
                             Row(
                                 modifier = Modifier
                                     .widthIn(max = 380.dp)
                                     .fillMaxWidth()
-                                    .padding(horizontal = 4.dp),
+                                    .height(56.dp)
+                                    .padding(horizontal = 4.dp)
+                                    .onSizeChanged { fullRowWidthPx = it.width },
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 AnimatedVisibility(
-                                    visible = isPlayingWave,
+                                    visible = showSideCircles,
                                     enter = expandHorizontally(
                                         expandFrom = Alignment.Start,
                                         animationSpec = tween(280, easing = FastOutSlowInEasing),
@@ -1043,6 +1067,7 @@ fun WavePage(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(56.dp)
+                                        .onGloballyPositioned { capsuleOffsetXInRow = it.positionInParent().x }
                                         .clip(RoundedCornerShape(28.dp))
                                         .background(bubbleBg, RoundedCornerShape(28.dp))
                                         .border(1.dp, bubbleBorder, RoundedCornerShape(28.dp))
@@ -1051,21 +1076,22 @@ fun WavePage(
                                             enabled = state.player.durationSec > 0f,
                                             onPreview = { scrubProgress = it },
                                             onSeek = store::seekTo,
+                                            rowWidthPxProvider = { fullRowWidthPx },
+                                            offsetInRowPxProvider = { capsuleOffsetXInRow },
                                         )
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .clickable { store.setFullscreen(true) },
                                 ) {
-                                    if (shownProgress > 0f) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxHeight()
-                                                .fillMaxWidth(shownProgress)
-                                                .background(bubbleFill),
-                                        )
-                                    }
-                                    if (transitionStartFraction != null) {
-                                        val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
-                                        Canvas(modifier = Modifier.fillMaxSize()) {
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        val fillProgress = (scrubProgress ?: smoothProgressState.value).coerceIn(0f, 1f)
+                                        if (fillProgress > 0f) {
+                                            drawRect(
+                                                color = bubbleFill,
+                                                size = Size(size.width * fillProgress, size.height),
+                                            )
+                                        }
+                                        if (transitionStartFraction != null) {
+                                            val clampedMarker = transitionStartFraction.coerceIn(0.01f, 0.99f)
                                             val markerX = (size.width * clampedMarker)
                                                 .coerceIn(2.dp.toPx(), (size.width - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
                                             drawRect(
@@ -1087,7 +1113,7 @@ fun WavePage(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         AnimatedContent(
-                                            targetState = isPlayingWave to (scrubProgress != null),
+                                            targetState = isPlayingWave to isScrubbing,
                                             transitionSpec = {
                                                 fadeIn(tween(200)) togetherWith fadeOut(tween(160))
                                             },
@@ -1099,7 +1125,8 @@ fun WavePage(
                                             label = "mobileWavePillTextMorph",
                                         ) { (playing, scrubbing) ->
                                             val pillDisplayTitle = if (scrubbing) {
-                                                "${Fmt.mmss(shownProgress * state.player.durationSec)} / ${Fmt.mmss(state.player.durationSec)}"
+                                                val scrubFraction = (scrubProgress ?: smoothProgressState.value).coerceIn(0f, 1f)
+                                                "${Fmt.mmss(scrubFraction * state.player.durationSec)} / ${Fmt.mmss(state.player.durationSec)}"
                                             } else if (!playing && currentTrack.artists.isNotBlank()) {
                                                 "${currentTrack.artists} — ${currentTrack.title}"
                                             } else {
@@ -1148,7 +1175,7 @@ fun WavePage(
                                             }
                                         }
                                         AnimatedVisibility(
-                                            visible = !isPlayingWave,
+                                            visible = showInternalLike,
                                             enter = fadeIn(tween(200)) + expandHorizontally(),
                                             exit = fadeOut(tween(140)) + shrinkHorizontally(),
                                         ) {
@@ -1176,7 +1203,7 @@ fun WavePage(
                                 }
 
                                 AnimatedVisibility(
-                                    visible = isPlayingWave,
+                                    visible = showSideCircles,
                                     enter = expandHorizontally(
                                         expandFrom = Alignment.End,
                                         animationSpec = tween(280, easing = FastOutSlowInEasing),
@@ -1660,6 +1687,8 @@ fun WavePage(
                                 onSeek = store::seekTo,
                                 onClick = { store.setFullscreen(true) },
                                 transitionStartFraction = transitionStartFraction,
+                                positionSec = state.player.positionSec,
+                                positionSecFlow = store.playbackPositionSec,
                                 modifier = Modifier
                                     .weight(1f, fill = false)
                                     .widthIn(min = if (stageUltraTight) 64.dp else 120.dp, max = 346.dp),
@@ -2147,6 +2176,7 @@ internal fun measureFitWaveFontSize(
     availWidthPx: Int,
     fontFamily: FontFamily?,
     textMeasurer: TextMeasurer,
+    availHeightPx: Int = Int.MAX_VALUE,
 ): Int {
     val candidates = if (compact) {
         listOf(56, 48, 42, 36, 32, 28, 24)
@@ -2181,7 +2211,7 @@ internal fun measureFitWaveFontSize(
                 style = style,
                 constraints = Constraints(maxWidth = widthPx),
             )
-            layout.lineCount <= maxLines && !layout.hasVisualOverflow
+            layout.lineCount <= maxLines && !layout.hasVisualOverflow && layout.size.height <= availHeightPx
         }
     } ?: candidates.last()
 }
@@ -2202,7 +2232,8 @@ internal fun FitWaveTitle(
         contentAlignment = Alignment.Center,
     ) {
         val availWidthPx = constraints.maxWidth.coerceAtLeast(1)
-        val chosenSize = remember(text, availWidthPx, compact, typo.headlineFontFamily, maxLines) {
+        val availHeightPx = if (constraints.hasBoundedHeight) constraints.maxHeight.coerceAtLeast(1) else Int.MAX_VALUE
+        val chosenSize = remember(text, availWidthPx, availHeightPx, compact, typo.headlineFontFamily, maxLines) {
             measureFitWaveFontSize(
                 text = text,
                 maxLines = maxLines,
@@ -2210,6 +2241,7 @@ internal fun FitWaveTitle(
                 availWidthPx = availWidthPx,
                 fontFamily = typo.headlineFontFamily,
                 textMeasurer = textMeasurer,
+                availHeightPx = availHeightPx,
             )
         }
 
@@ -2551,6 +2583,7 @@ private fun WaveBackgroundLayers(
                     active = waveBackdropActive,
                     paletteOverride = if (state.isNewYearThemeActive) VibePalette.winterFromRgb(accentRgb) else null,
                     lightMode = lightMode,
+                    targetFps = state.waveFps,
                     modifier = Modifier.fillMaxSize().alpha(auraAlpha),
                 )
             }
@@ -2652,6 +2685,15 @@ internal fun StaticAdaptiveWaveBackdrop(
 /**
  * My Vibe animation powered by the procedural vibe renderer.
  */
+internal fun waveFrameIntervalMs(targetFps: Int, isPlayingOrPulse: Boolean): Double {
+    val fps = normalizeWaveFps(targetFps)
+    if (fps == WAVE_FPS_VSYNC) {
+        return if (isPlayingOrPulse) 0.0 else 66.7
+    }
+    val activeMs = 1000.0 / fps.toDouble()
+    return if (isPlayingOrPulse) activeMs else maxOf(activeMs, 66.7)
+}
+
 @Composable
 internal fun OriginalWaveVibeCanvas(
     accentRgb: ApiRgbColor?,
@@ -2664,6 +2706,7 @@ internal fun OriginalWaveVibeCanvas(
     active: Boolean = true,
     paletteOverride: VibePalette? = null,
     lightMode: Boolean = LocalLightMode.current,
+    targetFps: Int = DEFAULT_WAVE_FPS,
     modifier: Modifier = Modifier,
 ) {
     val palette = remember(accentRgb, paletteOverride) {
@@ -2682,6 +2725,7 @@ internal fun OriginalWaveVibeCanvas(
     val currentPlaying by rememberUpdatedState(isPlaying)
     val currentLikePulse by rememberUpdatedState(likePulseCount)
     val currentBeatReactive by rememberUpdatedState(beatReactive)
+    val currentTargetFps by rememberUpdatedState(targetFps)
 
     LaunchedEffect(beatSharpnessPercent) {
         BassMeterBus.setSharpnessPercent(beatSharpnessPercent)
@@ -2707,13 +2751,13 @@ internal fun OriginalWaveVibeCanvas(
                     } else {
                         (frameNanos - lastNanos) / 1_000_000.0
                     }
-                    // Cap to ~30 FPS while playing / on like pulse and ~15 FPS when paused to save GPU/battery.
                     val hasLike = currentLikePulse != handledLikePulse
-                    val minFrameMs = if (currentPlaying || hasLike) 33.3 else 66.7
-                    if (lastNanos != 0L && rawDtMs < minFrameMs) {
-                        return@withFrameNanos (minFrameMs - rawDtMs).toLong().coerceAtLeast(1L)
+                    val minFrameMs = waveFrameIntervalMs(currentTargetFps, currentPlaying || hasLike)
+                    if (minFrameMs > 0.0 && lastNanos != 0L && rawDtMs < minFrameMs) {
+                        val remainingMs = minFrameMs - rawDtMs
+                        return@withFrameNanos if (remainingMs >= 4.0) remainingMs.toLong() else 0L
                     }
-                    val dtMs = rawDtMs.coerceIn(4.0, 60.0)
+                    val dtMs = rawDtMs.coerceIn(2.0, 100.0)
                     lastNanos = frameNanos
                     val beatNow = if (currentBeatReactive && currentPlaying) {
                         beatSmoother.step(
@@ -2777,12 +2821,11 @@ internal fun OriginalWaveVibeCanvas(
                 }
                 val playingNow = currentPlaying
                 val hasLike = currentLikePulse != handledLikePulse
-                // Cap CPU fallback to ~30 FPS while playing and ~12 FPS when paused to prevent jank & GC churn.
-                val minFrameIntervalMs = if (playingNow || hasLike) 32.0 else 80.0
-                if (lastFrameAtNanos != 0L && rawDtMs < minFrameIntervalMs) {
+                val minFrameIntervalMs = waveFrameIntervalMs(currentTargetFps, playingNow || hasLike)
+                if (minFrameIntervalMs > 0.0 && lastFrameAtNanos != 0L && rawDtMs < minFrameIntervalMs) {
                     continue
                 }
-                val dtMs = rawDtMs.coerceIn(8.0, 100.0)
+                val dtMs = rawDtMs.coerceIn(4.0, 120.0)
                 lastFrameAtNanos = nowNanos
                 val beatActive = currentBeatReactive
                 val beatNow = if (beatActive && playingNow) {
@@ -2852,9 +2895,13 @@ internal fun Modifier.mobileWaveTitleScrub(
     enabled: Boolean,
     onPreview: (Float?) -> Unit,
     onSeek: (Float) -> Unit,
+    rowWidthPxProvider: (() -> Int)? = null,
+    offsetInRowPxProvider: (() -> Float)? = null,
 ): Modifier {
     val currentOnPreview by rememberUpdatedState(onPreview)
     val currentOnSeek by rememberUpdatedState(onSeek)
+    val currentRowWidthProvider by rememberUpdatedState(rowWidthPxProvider)
+    val currentOffsetInRowProvider by rememberUpdatedState(offsetInRowPxProvider)
     return pointerInput(trackId, enabled) {
         if (!enabled) return@pointerInput
         awaitEachGesture {
@@ -2865,7 +2912,13 @@ internal fun Modifier.mobileWaveTitleScrub(
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (change.isConsumed) break
-                    val progress = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    val rowWidth = currentRowWidthProvider?.invoke() ?: 0
+                    val progress = if (rowWidth > 0) {
+                        val offsetX = currentOffsetInRowProvider?.invoke() ?: 0f
+                        ((offsetX + change.position.x) / rowWidth.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    }
                     if (!change.pressed) {
                         if (scrubbing) {
                             change.consume()
@@ -2907,6 +2960,8 @@ internal fun WaveTrackTitlePill(
     isPlaying: Boolean = true,
     palette: WaveSurfacePalette = resolveWaveSurfacePalette(isDark = true, hasMediaBackdrop = false),
     transitionStartFraction: Float? = null,
+    positionSec: Float = progress * durationSec,
+    positionSecFlow: StateFlow<Float>? = null,
 ) {
     val typo = YaWaveTheme.typography
     val density = LocalDensity.current
@@ -2920,50 +2975,17 @@ internal fun WaveTrackTitlePill(
     val currentOnClick by rememberUpdatedState(onClick)
     val pillHeight = if (stageUltraTight) 54.dp else 64.dp
     val pillRadius = pillHeight / 2
-    val clampedProgress = progress.coerceIn(0f, 1f)
-    val smoothProgress = remember(trackId) { Animatable(clampedProgress) }
-
-    LaunchedEffect(trackId, clampedProgress, isPlaying, seekActive, dragProgress, durationSec) {
-        if (seekActive && dragProgress != null) {
-            smoothProgress.snapTo(dragProgress!!.coerceIn(0f, 1f))
-            return@LaunchedEffect
-        }
-
-        if (!isPlaying || durationSec <= 0f) {
-            if (abs(smoothProgress.value - clampedProgress) > 0.001f) {
-                smoothProgress.animateTo(
-                    targetValue = clampedProgress,
-                    animationSpec = tween(durationMillis = 120, easing = LinearEasing),
-                )
-            }
-            return@LaunchedEffect
-        }
-
-        val drift = abs(smoothProgress.value - clampedProgress)
-        if (drift > 0.03f) {
-            smoothProgress.snapTo(clampedProgress)
-        } else if (drift > 0.002f) {
-            smoothProgress.animateTo(
-                targetValue = clampedProgress,
-                animationSpec = tween(durationMillis = 140, easing = LinearEasing),
-            )
-        }
-
-        val remainingFraction = (1f - smoothProgress.value).coerceIn(0f, 1f)
-        val remainingMs = (remainingFraction * durationSec * 1000f).roundToInt()
-        if (remainingMs > 0) {
-            smoothProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = remainingMs, easing = LinearEasing),
-            )
-        }
-    }
-
-    val shownProgress = if (seekActive && dragProgress != null) {
-        dragProgress!!.coerceIn(0f, 1f)
-    } else {
-        smoothProgress.value.coerceIn(0f, 1f)
-    }
+    val positionSecProvider = rememberPlaybackPositionProvider(
+        fallbackPositionSec = positionSec,
+        positionSecFlow = positionSecFlow,
+    )
+    val smoothProgressState = rememberSmoothPlaybackProgressState(
+        trackId = trackId,
+        positionSecProvider = positionSecProvider,
+        durationSec = durationSec,
+        isPlaying = isPlaying,
+        isDragging = seekActive && dragProgress != null,
+    )
     val displayTitle = if (!isPlaying && artists.isNotBlank()) {
         "$artists - $title"
     } else {
@@ -3049,6 +3071,11 @@ internal fun WaveTrackTitlePill(
         ) {
             val fillColor = if (seekActive) palette.pillSeekFill else palette.pillFill
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val shownProgress = if (seekActive && dragProgress != null) {
+                    dragProgress!!.coerceIn(0f, 1f)
+                } else {
+                    smoothProgressState.value.coerceIn(0f, 1f)
+                }
                 val fillW = (size.width * shownProgress).coerceIn(0f, size.width)
                 if (fillW > 0f) {
                     drawRect(
@@ -3115,6 +3142,11 @@ internal fun WaveTrackTitlePill(
                             modifier = Modifier.fillMaxWidth(),
                             contentAlignment = Alignment.Center,
                         ) {
+                            val shownProgress = if (seekActive && dragProgress != null) {
+                                dragProgress!!.coerceIn(0f, 1f)
+                            } else {
+                                smoothProgressState.value.coerceIn(0f, 1f)
+                            }
                             Text(
                                 text = "${Fmt.mmss(shownProgress * durationSec)} / ${Fmt.mmss(durationSec)}",
                                 fontFamily = typo.headlineFontFamily,

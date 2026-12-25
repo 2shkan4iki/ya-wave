@@ -3,8 +3,10 @@ package com.yawave.app.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -89,6 +91,70 @@ class MobileWaveTitleScrubTest {
             assertEquals(1, fixture.clicks, "Disabled seeking must preserve taps")
         } finally {
             fixture.scene.close()
+        }
+    }
+
+    @Test
+    fun expandingCapsuleMidDragKeepsScrubProgressInvariantToOffsetShift() {
+        val previews = mutableListOf<Float?>()
+        val seeks = mutableListOf<Float>()
+        val fullRowWidthPx = 320
+        var offsetX by mutableFloatStateOf(60f)
+        var capsuleWidthDp by mutableStateOf(200.dp)
+        var timeMillis = 0L
+        val scene = ImageComposeScene(width = fullRowWidthPx, height = 100, density = Density(1f)) {
+            Box(Modifier.width(fullRowWidthPx.dp).height(100.dp)) {
+                Box(
+                    Modifier
+                        .offset(x = offsetX.dp)
+                        .width(capsuleWidthDp)
+                        .height(56.dp)
+                        .mobileWaveTitleScrub(
+                            trackId = "expand-track",
+                            enabled = true,
+                            onPreview = { p ->
+                                previews.add(p)
+                                if (p != null) {
+                                    // Simulate left/right side circles collapsing to expand capsule to full row width.
+                                    offsetX = 0f
+                                    capsuleWidthDp = fullRowWidthPx.dp
+                                }
+                            },
+                            onSeek = seeks::add,
+                            rowWidthPxProvider = { fullRowWidthPx },
+                            offsetInRowPxProvider = { offsetX },
+                        ),
+                )
+            }
+        }
+        fun render() {
+            timeMillis += 20L
+            scene.render(timeMillis * 1_000_000L).close()
+        }
+        fun touch(eventType: PointerEventType, x: Float, y: Float) {
+            timeMillis += 20L
+            scene.sendPointerEvent(eventType, Offset(x, y), timeMillis = timeMillis, type = PointerType.Touch)
+            render()
+        }
+        try {
+            render()
+            // Press inside unexpanded capsule [60..260] at physical X = 140 (local x = 80)
+            touch(PointerEventType.Press, 140f, 28f)
+            // Drag right past touch slop to physical X = 160 (0.50 of 320px full row)
+            touch(PointerEventType.Move, 160f, 28f)
+            val progressBeforeExpand = previews.last()!!
+            assertEquals(0.5f, progressBeforeExpand, 0.001f)
+            // Capsule has now expanded to [0..320]; finger stays at physical X = 160 -> progress must NOT jump!
+            touch(PointerEventType.Move, 160f, 28f)
+            assertEquals(progressBeforeExpand, previews.last()!!, 0.001f)
+            // Drag to 75% of full expanded row (physical X = 240) and release
+            touch(PointerEventType.Move, 240f, 28f)
+            assertEquals(0.75f, previews.last()!!, 0.001f)
+            touch(PointerEventType.Release, 240f, 28f)
+            assertEquals(listOf(0.75f), seeks)
+            assertEquals(null, previews.last())
+        } finally {
+            scene.close()
         }
     }
 

@@ -951,6 +951,7 @@ fun AppShell(
                 beatPulse = state.playerBeatPulse && !state.effectiveLightMode,
                 coverShake = if (narrow || com.yawave.app.getPlatform().isMobile) false else (state.playerCoverShake && !state.effectiveLightMode),
                 pulseSharpness = state.playerPulseSharpness,
+                waveFps = state.waveFps,
                 activeMixVisual = state.activeMixVisual,
                 mixTransitionAnimation = state.mixTransitionAnimation && !state.effectiveLightMode,
                 onClose = { store.setFullscreen(false) },
