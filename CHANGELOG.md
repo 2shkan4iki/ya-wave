@@ -5,6 +5,52 @@ All notable changes to **YaWave** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-beta.3]
+
+### Unified Native Audio Engine (Cross-Platform)
+
+- **Shared C++20 FFmpeg Dual-Deck Engine**: Replaced legacy platform players with a unified, real-time dual-deck audio engine (`native-audio-core`) powered by reproducible LGPL audio-only **FFmpeg 7.1.1**:
+  - **Android**: Migrated from `MediaPlayer` to **Oboe + FFmpeg** with 16KB ELF page alignment and hidden static FFmpeg symbols for `arm64-v8a`.
+  - **iOS**: Migrated from `AVPlayer` to **AVAudioEngine + FFmpeg** with automatic Xcode FFmpeg build/cache, HTTP Range streaming, route-change restart handling, and media-services reset recovery.
+  - **Desktop (Linux / Windows / macOS)**: Added a **miniaudio + JNI** native audio backend with an in-process 8 kHz mono FFmpeg analyzer, bundled across desktop distributables.
+- **EBU R128 Volume Normalization**: Implemented cross-platform EBU R128 loudness normalization and removed the legacy logarithmic volume curve.
+- **Playback & Transition Reliability**: Fixed crossfade/preload races, track-switch stutter, WSOLA EOF handling, HE-AAC analysis, silent FFmpeg stderr logging by default (`YAWAVE_FFMPEG_LOG_LEVEL` override), and clean telemetry resets on engine release.
+
+### Offline Rooms & Proximity Sync
+
+- **LAN / Offline Sync Rooms (`yawave-sync`)**: Added synchronized multi-device listening rooms powered by a local Ktor CIO host server (with `Range` audio/cover streaming), protocol version negotiation (`1.0`), monotonic clock drift sync using varispeed (eliminating WSOLA distortion), and dual-deck A/B synchronous crossfade and DJ transitions.
+- **Discovery & Joining**: Added mDNS (`JmDNS`), QR code joining, BLE proximity beacon advertising/RSSI detection with a join bottom sheet, Android hotspot fallback, direct LAN join error handling (default port `41731`), and `ACCESS_LOCAL_NETWORK` / BLE / hotspot permission handling on Android and iOS.
+- **Room Controls & Compatibility**: Added queue state sync, online/offline track resolution, Wave late-join attach, guest action permissions with host approval dialogs, share-to-room flow, local DJ settings sync, instant off-main-thread room teardown, background room survival with WebSocket reconnect, and Windows Inno Setup optional firewall rule support.
+
+### Player, Wave & Visual Polish
+
+- **Fullscreen 3:4 Dissolving Artwork Player**: Redesigned the fullscreen player with a dissolving 3:4 cover backdrop, progressive blur, luminance-adaptive top bar contrast, smooth backdrop crossfades, and a fullscreen image viewer for album covers, artist photos (with swipe/keyboard gallery browsing), and avatars.
+- **Beat-Reactive Fullscreen Wave Aura**: Replaced stroke-based aura lines with a volumetric beat-reactive GPU Wave shader featuring Gaussian clouds, area-faithful cover colors, and seamless blending behind the hero cover.
+- **Liquid Mix Transitions**: Reworked dual-track mix transitions into a clean liquid color sweep across player bars and fullscreen players, and fixed manual-skip transitions to start from the live skip position.
+- **iOS Hardware Wave Video Clips**: Implemented hardware-accelerated muted Wave video clips on iOS via `AVQueuePlayer` + `AVPlayerLooper`, plus persistent lock-screen animated artwork and cover disk caching.
+- **Wave UX & Controls**: Fixed live pill progress, stage height stability, seek capsule expansion, dynamic wheel refreshes, accent-tinted preset icons, and added a configurable **Wave FPS** setting.
+
+### Themes, Icons & Customization
+
+- **Seasonal New Year / Winter Theme**: Added a winter palette (active Dec 25 – Jan 15), shared `WinterSnowOverlay` with pause guards, winter Wave tinting, and winter app icon styling across shell, players, menus, onboarding, and splash screens.
+- **Multiplatform App Icon Switcher**: Generated rounded icons in 8 color variants across platforms with an in-app appearance picker and icon-matched splash screen backdrop, aura, and wave colors.
+- **Reorganized Settings & Dedicated Storage Screen**: Moved Storage and Error Logs into a new **System** section, added a segmented Storage usage breakdown screen with granular cache cleaners (preserving offline reactions), and added a **Light mode** with automatic desktop Game Mode detection.
+- **Slopless & Discovery**: Added proactive AI-track detection with `AiBadge` indicators across player surfaces, a setting to hide AI tracks/artists from lists, and a GitHub submit-track button.
+
+### Platform Integration (Android, iOS & Desktop)
+
+- **Android Home Screen Widgets**: Added `4×2`, `4×1`, and `2×2` home screen widgets and deduplicated widget updates.
+- **Desktop System Tray & Navigation**: Added a native Windows tray icon with mouse-wheel volume scroll, live volume label updates & scroll direction tuning on Linux D-Bus tray, `_JAVA_AWT_WM_NONREPARENTING` fix for tiling WMs, mouse side-button navigation fixes on X11/XWayland and Windows, and album card hover overlay actions.
+- **Offline & Library Improvements**: Added full offline artist downloading, a parallel downloads slider, always-hidden ads, full-queue expansion from preview lists, scoped scroll restoration with pinned list headers, and removed the iOS `DownloadWidgetExtension` / ActivityKit Live Activity.
+- **Windows UI Fix**: Removed the dark titlebar strip inside the desktop content frame.
+
+### Performance & Reliability
+
+- **Startup & Splash**: Preloaded `AppStore` and bootstrap data during splash, removed white flash/post-splash black screen, eliminated splash micro-stutter, and prompted the 451 bypass only on actual HTTP 451 responses.
+- **UI & Rendering**: Eliminated high-frequency player recompositions, paused covered bars/idle animations/video clips offscreen and in background, downscaled GPU aura shaders, cached progressive blur, deferred `TrackRow` animations to `graphicsLayer`, added `LazyColumn` keys/content types, and flattened `HistoryPage`.
+- **I/O, State & Power**: Split high-frequency playback/download flows, streamed offline downloads, added streaming network sink APIs, offloaded disk/JSON/playback I/O off the main thread, eliminated idle native audio thread wakeups and iOS 20s HEAD polling, gated background `BassTap`, and trimmed Android wake locks.
+- **Build & CI**: Added FFmpeg prebuilt caching, 16KB ELF alignment checks, C++ ASan/UBSan tests in CI, ProGuard/R8 fixes for Ktor/JmDNS/enums, and made unsigned iOS IPA builds optional in GitHub Releases.
+
 ## [1.0.0-beta.2.1]
 
 ### Mobile Fixes (Android & iOS)
