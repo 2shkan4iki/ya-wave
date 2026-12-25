@@ -343,6 +343,7 @@ class BassMeter(
         dtSec: Float = (blockSize.toDouble() / sr).toFloat(),
         sharpness: Float = BassMeterBus.sharpness,
         publishToBus: Boolean = true,
+        updateDjTelemetry: Boolean = BassMeterBus.captureEnabled,
     ): Float {
         val safeLow = if (rmsLow.isFinite() && rmsLow > 0f) rmsLow else 0f
         val safeMid = if (rmsMid.isFinite() && rmsMid > 0f) rmsMid else 0f
@@ -391,7 +392,7 @@ class BassMeter(
         elapsedMs += realDtSec.toDouble() * 1000.0
         bpmTracker.onBandEnergy(safeLow, safeMid, fluxForBpm, elapsedMs.toLong())
 
-        if (BassMeterBus.captureEnabled) {
+        if (updateDjTelemetry) {
             DjTelemetryBus.updateFromTracker(bpmTracker)
         }
 
