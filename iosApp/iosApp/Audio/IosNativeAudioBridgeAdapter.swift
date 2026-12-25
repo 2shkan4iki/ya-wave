@@ -86,7 +86,7 @@ final class IosNativeAudioBridgeAdapter: NSObject, IosNativeAudioHandler {
         )
     }
 
-    func startSyncDeckB() -> Bool {
+    func startSyncDeckB_() -> Bool {
         engine.startSyncDeckB()
     }
 

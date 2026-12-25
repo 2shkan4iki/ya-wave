@@ -153,8 +153,10 @@ retireFadeOutMs:(float)retireFadeOutMs
 - (void)ensureOutputStarted;
 - (void)allowOutputIdleSleep;
 - (void)handleRouteOrSampleRateChange;
-- (void)rebuildAudioEngineAfterMediaServicesReset;
-- (void)releaseEngine;
+- (void)rebuildAudioEngineAfterMediaServicesReset
+    NS_SWIFT_NAME(rebuildAudioEngineAfterMediaServicesReset());
+- (void)releaseEngine
+    NS_SWIFT_NAME(releaseEngine());
 
 @end
 
