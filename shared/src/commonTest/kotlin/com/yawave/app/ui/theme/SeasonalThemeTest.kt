@@ -28,7 +28,8 @@ class SeasonalThemeTest {
     @Test
     fun newYearSeasonDateBoundaries() {
         assertFalse(isNewYearSeason(12, 22))
-        assertTrue(isNewYearSeason(12, 23))
+        assertFalse(isNewYearSeason(12, 23))
+        assertFalse(isNewYearSeason(12, 24))
         assertTrue(isNewYearSeason(12, 25))
         assertTrue(isNewYearSeason(12, 28))
         assertTrue(isNewYearSeason(12, 31))
