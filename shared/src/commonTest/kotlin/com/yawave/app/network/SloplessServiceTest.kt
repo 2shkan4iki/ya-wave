@@ -294,4 +294,72 @@ class SloplessServiceTest {
 
         store.release()
     }
+
+    @Test
+    fun switchingFromTrackOnlyToBalancedStillFetchesUncachedArtistAndFlagsAi() = runTest {
+        val artistRequests = mutableListOf<String>()
+        val trackRequests = mutableListOf<String>()
+        val client = HttpClient(
+            MockEngine { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/track/t-clean-score") -> {
+                        trackRequests += path
+                        respond(
+                            content = """{"score":0.05}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                        )
+                    }
+                    path.endsWith("/artist/ai-artist-uncached") -> {
+                        artistRequests += path
+                        respond(
+                            content = """{"aiTracks":6,"totalTracks":10,"aiRatio":0.6,"clean":false}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                        )
+                    }
+                    else -> respond("{}", HttpStatusCode.NotFound)
+                }
+            },
+        )
+
+        val item = track("t-clean-score", "ai-artist-uncached")
+
+        // 1. Check in TrackOnly mode: fetches only /track/{id}, caches clean score, does not fetch artist
+        val trackOnlyDetected = LinkedHashSet<String>()
+        SloplessService.checkTracks(
+            tracks = listOf(item),
+            mode = SloplessMode.TrackOnly,
+            thresholdPercent = 10,
+            client = client,
+            onAiTracksDetected = { trackOnlyDetected += it },
+        )
+        assertTrue(trackOnlyDetected.isEmpty())
+        assertEquals(listOf("/api/track/t-clean-score"), trackRequests)
+        assertTrue(artistRequests.isEmpty())
+
+        // In Balanced mode, clean track verdict alone must stay indeterminate while artist is uncached
+        assertNull(
+            SloplessService.cachedIsAi(
+                trackId = item.id,
+                artistIds = listOf("ai-artist-uncached"),
+                mode = SloplessMode.Balanced,
+                thresholdPercent = 10,
+            ),
+        )
+
+        // 2. Switch to Balanced mode: must still fetch /artist/{id} and flag the track as AI
+        val balancedDetected = LinkedHashSet<String>()
+        SloplessService.checkTracks(
+            tracks = listOf(item),
+            mode = SloplessMode.Balanced,
+            thresholdPercent = 10,
+            client = client,
+            onAiTracksDetected = { balancedDetected += it },
+        )
+        assertEquals(listOf("/api/artist/ai-artist-uncached"), artistRequests)
+        assertEquals(listOf("/api/track/t-clean-score"), trackRequests, "Track verdict should remain cached")
+        assertEquals(setOf("t-clean-score"), balancedDetected)
+    }
 }

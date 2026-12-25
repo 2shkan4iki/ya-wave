@@ -7,6 +7,7 @@ import com.yawave.app.network.JsonParsers.asLong
 import com.yawave.app.network.JsonParsers.asObj
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.SloplessMode
+import kotlin.concurrent.Volatile
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.DefaultRequest
 import io.ktor.client.plugins.HttpTimeout
@@ -61,8 +62,10 @@ object SloplessService {
         val fetchedAtMs: Long = currentEpochMillis(),
     )
 
-    private val artistCache = HashMap<String, ArtistVerdict>()
-    private val trackCache = HashMap<String, TrackVerdict>()
+    @Volatile
+    private var artistCache: Map<String, ArtistVerdict> = emptyMap()
+    @Volatile
+    private var trackCache: Map<String, TrackVerdict> = emptyMap()
     private val inFlightArtists = HashMap<String, CompletableDeferred<ArtistVerdict>>()
     private val inFlightTracks = HashMap<String, CompletableDeferred<TrackVerdict>>()
 
@@ -80,10 +83,19 @@ object SloplessService {
     }
 
     fun clearCache() {
-        artistCache.clear()
-        trackCache.clear()
-        inFlightArtists.clear()
-        inFlightTracks.clear()
+        if (mutex.tryLock()) {
+            try {
+                artistCache = emptyMap()
+                trackCache = emptyMap()
+                inFlightArtists.clear()
+                inFlightTracks.clear()
+            } finally {
+                mutex.unlock()
+            }
+        } else {
+            artistCache = emptyMap()
+            trackCache = emptyMap()
+        }
     }
 
     private fun evaluate(
@@ -167,14 +179,19 @@ object SloplessService {
         if (uniqueTracks.isEmpty()) return
 
         // 1. Immediate cache-only evaluation
-        val cachedAiHits = LinkedHashSet<String>()
-        val unresolved = ArrayList<PreparedTrack>()
-        for (item in uniqueTracks.values) {
-            when (cachedIsAi(item.id, item.artistIds, mode, thresholdPercent)) {
-                true -> cachedAiHits.add(item.id)
-                false -> Unit
-                null -> unresolved.add(item)
+        val (cachedAiHits, unresolved) = mutex.withLock {
+            val hits = LinkedHashSet<String>()
+            val pending = ArrayList<PreparedTrack>()
+            val artistsSnapshot = artistCache
+            val tracksSnapshot = trackCache
+            for (item in uniqueTracks.values) {
+                when (cachedIsAiLocked(item.id, item.artistIds, mode, thresholdPercent, artistsSnapshot, tracksSnapshot)) {
+                    true -> hits.add(item.id)
+                    false -> Unit
+                    null -> pending.add(item)
+                }
             }
+            hits to pending
         }
         if (cachedAiHits.isNotEmpty()) {
             onAiTracksDetected(cachedAiHits)
@@ -211,14 +228,19 @@ object SloplessService {
             }
 
             // 4. Re-evaluate unresolved tracks with freshly fetched artist verdicts
-            val artistAiHits = LinkedHashSet<String>()
-            val remaining = ArrayList<PreparedTrack>()
-            for (item in unresolved) {
-                when (cachedIsAi(item.id, item.artistIds, mode, thresholdPercent)) {
-                    true -> artistAiHits.add(item.id)
-                    false -> Unit
-                    null -> remaining.add(item)
+            val (artistAiHits, remaining) = mutex.withLock {
+                val hits = LinkedHashSet<String>()
+                val pending = ArrayList<PreparedTrack>()
+                val artistsSnapshot = artistCache
+                val tracksSnapshot = trackCache
+                for (item in unresolved) {
+                    when (cachedIsAiLocked(item.id, item.artistIds, mode, thresholdPercent, artistsSnapshot, tracksSnapshot)) {
+                        true -> hits.add(item.id)
+                        false -> Unit
+                        null -> pending.add(item)
+                    }
                 }
+                hits to pending
             }
             if (artistAiHits.isNotEmpty()) {
                 onAiTracksDetected(artistAiHits)
@@ -283,12 +305,14 @@ object SloplessService {
         thresholdPercent: Int,
     ): Set<String> {
         if (tracks.isEmpty()) return emptySet()
+        val artistsSnapshot = artistCache
+        val tracksSnapshot = trackCache
         val result = LinkedHashSet<String>()
         for (track in tracks) {
             val cleanId = track.id.trim()
             if (cleanId.isEmpty()) continue
             val artistIds = track.artistList.map { it.id.trim() }.filter { it.isNotEmpty() }.distinct()
-            if (cachedIsAi(cleanId, artistIds, mode, thresholdPercent) == true) {
+            if (cachedIsAiLocked(cleanId, artistIds, mode, thresholdPercent, artistsSnapshot, tracksSnapshot) == true) {
                 result.add(cleanId)
             }
         }
@@ -307,12 +331,23 @@ object SloplessService {
         val cleanTrackId = trackId.trim()
         if (cleanTrackId.isEmpty()) return false
         val cleanArtistIds = artistIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        return cachedIsAiLocked(cleanTrackId, cleanArtistIds, mode, thresholdPercent, artistCache, trackCache)
+    }
+
+    private fun cachedIsAiLocked(
+        cleanTrackId: String,
+        cleanArtistIds: List<String>,
+        mode: SloplessMode,
+        thresholdPercent: Int,
+        artistsMap: Map<String, ArtistVerdict>,
+        tracksMap: Map<String, TrackVerdict>,
+    ): Boolean? {
         val now = currentEpochMillis()
-        val trackVerdict = trackCache[cleanTrackId]?.takeIf { it.expiresAtMs > now }
+        val trackVerdict = tracksMap[cleanTrackId]?.takeIf { it.expiresAtMs > now }
         if (mode == SloplessMode.TrackOnly) {
             return trackVerdict?.let { it.score > TRACK_AI_THRESHOLD }
         }
-        val artists = cleanArtistIds.mapNotNull { artistCache[it]?.takeIf { v -> v.expiresAtMs > now } }
+        val artists = cleanArtistIds.mapNotNull { artistsMap[it]?.takeIf { v -> v.expiresAtMs > now } }
         if (artists.isNotEmpty() && evaluate(mode, thresholdPercent, artists, null)) {
             return true
         }
@@ -320,7 +355,10 @@ object SloplessService {
             return false
         }
         if (trackVerdict != null) {
-            return evaluate(mode, thresholdPercent, artists, trackVerdict)
+            if (evaluate(mode, thresholdPercent, artists, trackVerdict)) {
+                return true
+            }
+            return if (artists.size == cleanArtistIds.size) false else null
         }
         return null
     }
@@ -350,8 +388,10 @@ object SloplessService {
             try {
                 val verdict = executeArtistRequest(artistId, client)
                 mutex.withLock {
-                    pruneIfNeeded(artistCache, currentEpochMillis(), { it.expiresAtMs }, { it.fetchedAtMs })
-                    artistCache[artistId] = verdict
+                    val next = HashMap(artistCache)
+                    pruneIfNeeded(next, currentEpochMillis(), { it.expiresAtMs }, { it.fetchedAtMs })
+                    next[artistId] = verdict
+                    artistCache = next
                     if (inFlightArtists[artistId] === deferred) {
                         inFlightArtists.remove(artistId)
                     }
@@ -452,8 +492,10 @@ object SloplessService {
             try {
                 val verdict = executeTrackRequest(trackId, client)
                 mutex.withLock {
-                    pruneIfNeeded(trackCache, currentEpochMillis(), { it.expiresAtMs }, { it.fetchedAtMs })
-                    trackCache[trackId] = verdict
+                    val next = HashMap(trackCache)
+                    pruneIfNeeded(next, currentEpochMillis(), { it.expiresAtMs }, { it.fetchedAtMs })
+                    next[trackId] = verdict
+                    trackCache = next
                     if (inFlightTracks[trackId] === deferred) {
                         inFlightTracks.remove(trackId)
                     }

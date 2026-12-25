@@ -3085,39 +3085,47 @@ class AppStore(
     private fun scheduleSloplessListScan() {
         if (sloplessListJob?.isActive == true) return
         sloplessListJob = scope.launch {
-            while (true) {
-                delay(120L)
-                val st = _state.value
-                if (!st.sloplessEnabled || st.offlineMode || !st.networkAvailable) {
+            try {
+                while (true) {
+                    delay(120L)
+                    val st = _state.value
+                    if (!st.sloplessEnabled || st.offlineMode || !st.networkAvailable) {
+                        pendingSloplessTracks.clear()
+                        break
+                    }
+                    if (pendingSloplessTracks.isEmpty()) break
+                    val batch = pendingSloplessTracks.values.toList()
                     pendingSloplessTracks.clear()
-                    break
+                    val mode = st.sloplessMode
+                    val threshold = st.sloplessArtistThreshold
+                    try {
+                        com.yawave.app.network.SloplessService.checkTracks(
+                            tracks = batch,
+                            mode = mode,
+                            thresholdPercent = threshold,
+                            client = sloplessClient ?: com.yawave.app.network.SloplessService.plainClient,
+                            maxConcurrency = 4,
+                            onAiTracksDetected = { detected ->
+                                val latest = _state.value
+                                if (latest.sloplessEnabled &&
+                                    latest.sloplessMode == mode &&
+                                    latest.sloplessArtistThreshold == threshold
+                                ) {
+                                    mergeSloplessAiTrackIds(detected)
+                                }
+                            },
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                    }
+                    if (pendingSloplessTracks.isEmpty()) break
                 }
-                if (pendingSloplessTracks.isEmpty()) break
-                val batch = pendingSloplessTracks.values.toList()
-                pendingSloplessTracks.clear()
-                val mode = st.sloplessMode
-                val threshold = st.sloplessArtistThreshold
-                runCatching {
-                    com.yawave.app.network.SloplessService.checkTracks(
-                        tracks = batch,
-                        mode = mode,
-                        thresholdPercent = threshold,
-                        client = sloplessClient ?: com.yawave.app.network.SloplessService.plainClient,
-                        maxConcurrency = 4,
-                        onAiTracksDetected = { detected ->
-                            val latest = _state.value
-                            if (latest.sloplessEnabled &&
-                                latest.sloplessMode == mode &&
-                                latest.sloplessArtistThreshold == threshold
-                            ) {
-                                mergeSloplessAiTrackIds(detected)
-                            }
-                        },
-                    )
+            } finally {
+                if (sloplessListJob === coroutineContext[Job]) {
+                    sloplessListJob = null
                 }
-                if (pendingSloplessTracks.isEmpty()) break
             }
-            sloplessListJob = null
         }
     }
 

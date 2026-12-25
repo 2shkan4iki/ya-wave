@@ -21,6 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -279,74 +280,84 @@ internal class WaveController(
         wheelJob?.cancel()
         val requestUid = currentState.uid
         wheelJob = store.scope.launch {
-            if (debounceMs > 0L) {
-                delay(debounceMs)
-            }
-            val latestState = store._state.value
-            if (latestState.uid != requestUid) return@launch
-            if (latestState.offlineMode || !latestState.networkAvailable) {
-                wheelDirty = true
-                if (!silent) {
-                    store._state.update { it.copy(wave = it.wave.copy(loading = false, error = null)) }
+            val job = coroutineContext[Job]
+            try {
+                if (debounceMs > 0L) {
+                    delay(debounceMs)
                 }
-                return@launch
-            }
+                val latestState = store._state.value
+                if (latestState.uid != requestUid) return@launch
+                if (latestState.offlineMode || !latestState.networkAvailable) {
+                    wheelDirty = true
+                    if (!silent) {
+                        store._state.update { it.copy(wave = it.wave.copy(loading = false, error = null)) }
+                    }
+                    return@launch
+                }
 
-            store.api.wheel(effectiveSeeds).onSuccess { items ->
-                if (store._state.value.uid != requestUid) return@onSuccess
-                wheelDirty = false
-                lastWheelContextKey = contextKey
-                lastWheelRefreshMs = currentEpochMillis()
-                store._state.update { st ->
-                    val effectiveItems = if (items.isEmpty() && st.wave.wheel.isNotEmpty()) {
-                        st.wave.wheel
-                    } else {
-                        items
+                store.api.wheel(effectiveSeeds).onSuccess { items ->
+                    if (!isActive || wheelJob !== job) return@launch
+                    if (store._state.value.uid != requestUid) return@onSuccess
+                    wheelDirty = false
+                    lastWheelContextKey = contextKey
+                    lastWheelRefreshMs = currentEpochMillis()
+                    store._state.update { st ->
+                        val effectiveItems = if (items.isEmpty() && st.wave.wheel.isNotEmpty()) {
+                            st.wave.wheel
+                        } else {
+                            items
+                        }
+                        val station = store.activeWaveStation.ifBlank {
+                            if (st.player.isWaveQueue) st.wave.activeStation else ""
+                        }
+                        val matchedIdx = if (station.isNotBlank()) {
+                            findMatchingWheelIndex(effectiveItems, station)
+                        } else {
+                            null
+                        }
+                        val nextSelectedIndex = when {
+                            matchedIdx != null -> matchedIdx
+                            effectiveItems.isEmpty() -> 0
+                            else -> st.wave.selectedWheelIndex.coerceIn(effectiveItems.indices)
+                        }
+                        val matchedName = matchedIdx?.let { effectiveItems.getOrNull(it)?.name }?.takeIf { it.isNotBlank() }
+                        val wheelChanged = effectiveItems != st.wave.wheel
+                        val indexChanged = nextSelectedIndex != st.wave.selectedWheelIndex
+                        val nextWave = if (wheelChanged || indexChanged || (!silent && st.wave.loading)) {
+                            st.wave.copy(
+                                wheel = effectiveItems,
+                                selectedWheelIndex = nextSelectedIndex,
+                                loading = if (silent) st.wave.loading else false,
+                            )
+                        } else {
+                            st.wave
+                        }
+                        val nextPlayer = if (st.player.isWaveQueue &&
+                            matchedName != null &&
+                            (st.player.sourceTitle.isBlank() || st.player.sourceTitle == store.strings.myWave)
+                        ) {
+                            st.player.copy(sourceTitle = matchedName)
+                        } else {
+                            st.player
+                        }
+                        if (nextWave === st.wave && nextPlayer === st.player) {
+                            st
+                        } else {
+                            st.copy(wave = nextWave, player = nextPlayer)
+                        }
                     }
-                    val station = store.activeWaveStation.ifBlank {
-                        if (st.player.isWaveQueue) st.wave.activeStation else ""
-                    }
-                    val matchedIdx = if (station.isNotBlank()) {
-                        findMatchingWheelIndex(effectiveItems, station)
-                    } else {
-                        null
-                    }
-                    val nextSelectedIndex = when {
-                        matchedIdx != null -> matchedIdx
-                        effectiveItems.isEmpty() -> 0
-                        else -> st.wave.selectedWheelIndex.coerceIn(effectiveItems.indices)
-                    }
-                    val matchedName = matchedIdx?.let { effectiveItems.getOrNull(it)?.name }?.takeIf { it.isNotBlank() }
-                    val wheelChanged = effectiveItems != st.wave.wheel
-                    val indexChanged = nextSelectedIndex != st.wave.selectedWheelIndex
-                    val nextWave = if (wheelChanged || indexChanged || (!silent && st.wave.loading)) {
-                        st.wave.copy(
-                            wheel = effectiveItems,
-                            selectedWheelIndex = nextSelectedIndex,
-                            loading = if (silent) st.wave.loading else false,
-                        )
-                    } else {
-                        st.wave
-                    }
-                    val nextPlayer = if (st.player.isWaveQueue &&
-                        matchedName != null &&
-                        (st.player.sourceTitle.isBlank() || st.player.sourceTitle == store.strings.myWave)
-                    ) {
-                        st.player.copy(sourceTitle = matchedName)
-                    } else {
-                        st.player
-                    }
-                    if (nextWave === st.wave && nextPlayer === st.player) {
-                        st
-                    } else {
-                        st.copy(wave = nextWave, player = nextPlayer)
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    if (!isActive || wheelJob !== job) return@launch
+                    if (store._state.value.uid != requestUid) return@onFailure
+                    wheelDirty = true
+                    if (!silent) {
+                        store._state.update { it.copy(wave = it.wave.copy(loading = false, error = err.message)) }
                     }
                 }
-            }.onFailure { err ->
-                if (store._state.value.uid != requestUid) return@onFailure
-                wheelDirty = true
-                if (!silent) {
-                    store._state.update { it.copy(wave = it.wave.copy(loading = false, error = err.message)) }
+            } finally {
+                if (wheelJob === job) {
+                    wheelJob = null
                 }
             }
         }
