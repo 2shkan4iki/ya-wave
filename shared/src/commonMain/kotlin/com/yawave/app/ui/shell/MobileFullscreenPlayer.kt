@@ -94,10 +94,12 @@ import com.yawave.app.network.model.Named
 import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.ArtistClickAction
 import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.YaIcon
@@ -757,6 +759,9 @@ internal fun MobileFullscreenPlayerView(
                                         if (track?.explicit == true) {
                                             ExplicitMark(tint = Color.White.copy(alpha = 0.7f))
                                         }
+                                        if (track != null && track.id in LocalSloplessAiTrackIds.current) {
+                                            AiBadge()
+                                        }
                                     }
                                     val artistAction = remember(track?.id, track?.artistList) { resolveTrackArtistClick(track) }
                                     var artistPickerOpen by remember(track?.id) { mutableStateOf(false) }
@@ -1301,6 +1306,9 @@ internal fun MobileFullscreenPlayerView(
                                 )
                                 if (track.explicit) {
                                     ExplicitMark(tint = Color.White.copy(alpha = 0.6f))
+                                }
+                                if (track.id in LocalSloplessAiTrackIds.current) {
+                                    AiBadge()
                                 }
                             }
                             Text(

@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,6 +84,12 @@ fun TrackRow(
     onTitleClick: ((Track) -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
+    val sloplessObserver = LocalSloplessTrackObserver.current
+    if (sloplessObserver != null) {
+        LaunchedEffect(track.id, sloplessObserver) {
+            sloplessObserver(track)
+        }
+    }
     val colors = YaWaveTheme.colors
     val sizes = YaWaveTheme.sizes
     val typo = YaWaveTheme.typography

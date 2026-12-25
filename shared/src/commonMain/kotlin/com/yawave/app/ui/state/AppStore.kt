@@ -183,6 +183,7 @@ class AppStore(
     initialScreenLocked: Boolean = false,
     private val isScreenLockedProvider: (() -> Boolean)? = null,
     initialIsNewYearSeason: Boolean = isNewYearSeasonNow(),
+    internal val sloplessClient: io.ktor.client.HttpClient? = null,
 ) {
     internal val scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     private val isTestScope: Boolean =
@@ -412,6 +413,9 @@ class AppStore(
     private var mixVisualNextColorJob: Job? = null
     private var trailerLimitHandledForGen: Long = -1L
     private var sloplessCheckJob: Job? = null
+    private var sloplessListJob: Job? = null
+    private val observedSloplessTracks = LinkedHashMap<String, Track>()
+    private val pendingSloplessTracks = LinkedHashMap<String, Track>()
     private var sleepTimerJob: Job? = null
     private val trackProfileCache = MutableStateFlow<Map<String, TrackAudioProfile>>(emptyMap())
     private var currentTrackResolvedUrl: Pair<String, String>? = null
@@ -604,6 +608,8 @@ class AppStore(
         waveSettingsJob?.cancel()
         tickerJob?.cancel()
         sleepTimerJob?.cancel()
+        sloplessCheckJob?.cancel()
+        sloplessListJob?.cancel()
         streamLoadJob?.cancel()
         waveMoreJob?.cancel()
         audioObserverJob?.cancel()
@@ -1651,6 +1657,12 @@ class AppStore(
         bootstrap()
         waveController.reconnect()
         pagesController.refreshCurrentRouteAfterReconnect()
+        if (_state.value.sloplessEnabled) {
+            checkCurrentTrackSlopless()
+            if (observedSloplessTracks.isNotEmpty()) {
+                observeTracksForSlopless(observedSloplessTracks.values.toList())
+            }
+        }
     }
     fun setAutoWaveDownloads(enabled: Boolean) = settingsController.setAutoWaveDownloads(enabled)
     fun setAutoLikedDownloads(enabled: Boolean) = settingsController.setAutoLikedDownloads(enabled)
@@ -2210,6 +2222,7 @@ class AppStore(
             )
         }
         startTrackPlayback(current)
+        observeUpcomingQueueForSlopless(tracks, idx)
         syncHostQueueToRoom()
         loadTrackMetadata(current)
         if (!isWave && !trailerMode) {
@@ -2987,6 +3000,141 @@ class AppStore(
         }
     }
 
+    fun observeTrackForSlopless(track: Track) {
+        observeTracksForSlopless(listOf(track))
+    }
+
+    fun observeTracksForSlopless(tracks: Collection<Track>) {
+        if (tracks.isEmpty()) return
+        val st = _state.value
+        var queuedAny = false
+        for (track in tracks) {
+            val id = track.id.trim()
+            if (id.isEmpty()) continue
+            observedSloplessTracks.remove(id)
+            observedSloplessTracks[id] = track
+            while (observedSloplessTracks.size > 400) {
+                val oldestKey = observedSloplessTracks.entries.firstOrNull()?.key ?: break
+                observedSloplessTracks.remove(oldestKey)
+            }
+            if (st.sloplessEnabled) {
+                pendingSloplessTracks[id] = track
+                queuedAny = true
+            }
+        }
+        if (!st.sloplessEnabled || !queuedAny) return
+
+        val cachedHits = com.yawave.app.network.SloplessService.evaluateCachedAiTrackIds(
+            tracks = tracks,
+            mode = st.sloplessMode,
+            thresholdPercent = st.sloplessArtistThreshold,
+        )
+        if (cachedHits.isNotEmpty()) {
+            mergeSloplessAiTrackIds(cachedHits)
+        }
+
+        if (st.offlineMode || !st.networkAvailable) return
+        scheduleSloplessListScan()
+    }
+
+    internal fun observeUpcomingQueueForSlopless(queue: List<Track>, currentIndex: Int) {
+        if (!_state.value.sloplessEnabled || queue.isEmpty()) return
+        val window = upcomingQueueWindowForSlopless(queue, currentIndex)
+        if (window.isNotEmpty()) {
+            observeTracksForSlopless(window)
+        }
+    }
+
+    private fun upcomingQueueWindowForSlopless(queue: List<Track>, currentIndex: Int): List<Track> {
+        if (queue.isEmpty()) return emptyList()
+        val start = (currentIndex.coerceAtLeast(0) - 2).coerceAtLeast(0)
+        val endExclusive = (start + 25).coerceAtMost(queue.size)
+        return queue.subList(start, endExclusive)
+    }
+
+    internal fun refreshSloplessForSettingsChange() {
+        sloplessListJob?.cancel()
+        sloplessListJob = null
+        pendingSloplessTracks.clear()
+        val st = _state.value
+        if (!st.sloplessEnabled) {
+            if (st.sloplessAiTrackIds.isNotEmpty()) {
+                _state.update { it.copy(sloplessAiTrackIds = emptySet()) }
+            }
+            return
+        }
+        val allTracks = LinkedHashMap<String, Track>(observedSloplessTracks.size + 26)
+        allTracks.putAll(observedSloplessTracks)
+        st.player.currentTrack?.let { if (it.id.isNotBlank()) allTracks[it.id.trim()] = it }
+        for (track in upcomingQueueWindowForSlopless(st.player.queue, st.player.index)) {
+            if (track.id.isNotBlank()) allTracks[track.id.trim()] = track
+        }
+        val recomputed = com.yawave.app.network.SloplessService.evaluateCachedAiTrackIds(
+            tracks = allTracks.values,
+            mode = st.sloplessMode,
+            thresholdPercent = st.sloplessArtistThreshold,
+        )
+        if (recomputed != st.sloplessAiTrackIds) {
+            _state.update { it.copy(sloplessAiTrackIds = recomputed) }
+        }
+        if (allTracks.isNotEmpty()) {
+            observeTracksForSlopless(allTracks.values)
+        }
+    }
+
+    private fun scheduleSloplessListScan() {
+        if (sloplessListJob?.isActive == true) return
+        sloplessListJob = scope.launch {
+            while (true) {
+                delay(120L)
+                val st = _state.value
+                if (!st.sloplessEnabled || st.offlineMode || !st.networkAvailable) {
+                    pendingSloplessTracks.clear()
+                    break
+                }
+                if (pendingSloplessTracks.isEmpty()) break
+                val batch = pendingSloplessTracks.values.toList()
+                pendingSloplessTracks.clear()
+                val mode = st.sloplessMode
+                val threshold = st.sloplessArtistThreshold
+                runCatching {
+                    com.yawave.app.network.SloplessService.checkTracks(
+                        tracks = batch,
+                        mode = mode,
+                        thresholdPercent = threshold,
+                        client = sloplessClient ?: com.yawave.app.network.SloplessService.plainClient,
+                        maxConcurrency = 4,
+                        onAiTracksDetected = { detected ->
+                            val latest = _state.value
+                            if (latest.sloplessEnabled &&
+                                latest.sloplessMode == mode &&
+                                latest.sloplessArtistThreshold == threshold
+                            ) {
+                                mergeSloplessAiTrackIds(detected)
+                            }
+                        },
+                    )
+                }
+                if (pendingSloplessTracks.isEmpty()) break
+            }
+            sloplessListJob = null
+        }
+    }
+
+    private fun mergeSloplessAiTrackIds(detected: Set<String>) {
+        if (detected.isEmpty()) return
+        val current = _state.value.sloplessAiTrackIds
+        if (current.containsAll(detected)) return
+        _state.update { st ->
+            if (!st.sloplessEnabled) {
+                st
+            } else {
+                val next = st.sloplessAiTrackIds + detected
+                if (next.size == st.sloplessAiTrackIds.size) st else st.copy(sloplessAiTrackIds = next)
+            }
+        }
+    }
+
     internal fun checkCurrentTrackSlopless() {
         sloplessCheckJob?.cancel()
         sloplessCheckJob = null
@@ -3011,12 +3159,12 @@ class AppStore(
                     artistIds = artistIds,
                     mode = mode,
                     thresholdPercent = threshold,
-                    client = api.client,
+                    client = sloplessClient ?: com.yawave.app.network.SloplessService.plainClient,
                 )
             }.getOrDefault(false)
 
             if (!isAi) return@launch
-            _state.update { it.copy(sloplessAiTrackIds = it.sloplessAiTrackIds + track.id) }
+            mergeSloplessAiTrackIds(setOf(track.id))
 
             val cur = _state.value
             if (cur.sloplessEnabled && cur.sloplessBlockEnabled && gen == playbackGeneration) {

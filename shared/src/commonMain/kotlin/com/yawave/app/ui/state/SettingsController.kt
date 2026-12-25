@@ -461,6 +461,7 @@ internal class SettingsController(
             )
         }
         store.persistSettingsNow()
+        store.refreshSloplessForSettingsChange()
         if (enabled) {
             store.checkCurrentTrackSlopless()
         }
@@ -480,6 +481,7 @@ internal class SettingsController(
         store._state.update { it.copy(sloplessMode = mode) }
         store.persistSettingsNow()
         if (store._state.value.sloplessEnabled) {
+            store.refreshSloplessForSettingsChange()
             store.checkCurrentTrackSlopless()
         }
     }
@@ -489,6 +491,7 @@ internal class SettingsController(
         store._state.update { it.copy(sloplessArtistThreshold = valid) }
         store.persistSettingsNow()
         if (store._state.value.sloplessEnabled) {
+            store.refreshSloplessForSettingsChange()
             store.checkCurrentTrackSlopless()
         }
     }

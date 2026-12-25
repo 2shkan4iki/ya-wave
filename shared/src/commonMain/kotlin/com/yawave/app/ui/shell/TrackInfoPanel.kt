@@ -44,10 +44,12 @@ import com.yawave.app.network.ApiTarget
 import com.yawave.app.network.Fmt
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.ArtistClickAction
 import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.YaCircleButton
@@ -149,6 +151,9 @@ fun TrackInfoSidePanel(
                         )
                         if (track.explicit) {
                             ExplicitMark()
+                        }
+                        if (track.id in LocalSloplessAiTrackIds.current) {
+                            AiBadge()
                         }
                     }
 
@@ -503,6 +508,9 @@ private fun SimilarTrackCompactRow(
                 )
                 if (track.explicit) {
                     ExplicitMark()
+                }
+                if (track.id in LocalSloplessAiTrackIds.current) {
+                    AiBadge()
                 }
             }
             if (track.artists.isNotBlank()) {

@@ -1421,6 +1421,9 @@ fun MiniPlayer(
                                     if (track?.explicit == true) {
                                         ExplicitMark(tint = colors.controlsColorPrimaryTextEnabled)
                                     }
+                                    if (track != null && track.id in LocalSloplessAiTrackIds.current) {
+                                        AiBadge()
+                                    }
                                 }
                                 if (!track?.artists.isNullOrEmpty()) {
                                     Text(

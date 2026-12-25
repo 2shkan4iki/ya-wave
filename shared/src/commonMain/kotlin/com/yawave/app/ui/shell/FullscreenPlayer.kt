@@ -112,11 +112,13 @@ import com.yawave.app.network.model.Playlist
 import com.yawave.app.network.model.SyncLine
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.ArtistClickAction
 import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.BeatAuraCanvas
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.TrackDropdownMenu
 import com.yawave.app.ui.components.YaIcon
@@ -1172,6 +1174,9 @@ private fun DesktopPoster(
             if (track?.explicit == true) {
                 ExplicitMark(tint = Color.White.copy(alpha = 0.55f))
             }
+            if (track != null && track.id in LocalSloplessAiTrackIds.current) {
+                AiBadge()
+            }
         }
 
         Spacer(Modifier.height(4.dp))
@@ -1556,6 +1561,9 @@ private fun FullscreenQueueRow(
                 )
                 if (track.explicit) {
                     ExplicitMark(tint = Color.White.copy(alpha = 0.55f))
+                }
+                if (track.id in LocalSloplessAiTrackIds.current) {
+                    AiBadge()
                 }
             }
             Text(

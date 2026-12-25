@@ -584,6 +584,7 @@ internal class WaveController(
                     )
                 }
                 store.offlineReserve?.offerWave(freshTracks)
+                store.observeUpcomingQueueForSlopless(store._state.value.player.queue, store._state.value.player.index)
                 store.recomputeActiveDjPlan()
                 store.scheduleNextTrackAnalysisIfNeeded()
                 store.syncHostQueueToRoom()

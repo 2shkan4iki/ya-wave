@@ -482,6 +482,7 @@ fun BestMark(
 }
 
 val LocalSloplessAiTrackIds = androidx.compose.runtime.compositionLocalOf<Set<String>> { emptySet() }
+val LocalSloplessTrackObserver = androidx.compose.runtime.compositionLocalOf<((com.yawave.app.network.model.Track) -> Unit)?> { null }
 
 /**
  * Red rounded "AI" pill badge matching FckYMusic / Slopless styling (`#FF3B30`, bold white "AI").

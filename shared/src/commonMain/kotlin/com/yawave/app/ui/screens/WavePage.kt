@@ -125,10 +125,12 @@ import com.yawave.app.network.model.RgbColor as ApiRgbColor
 import com.yawave.app.network.model.Track
 import com.yawave.app.network.model.WheelItem
 import com.yawave.app.ui.assets.YaIconId
+import com.yawave.app.ui.components.AiBadge
 import com.yawave.app.ui.components.ArtistClickAction
 import com.yawave.app.ui.components.ArtistPickerMenu
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.ExplicitMark
+import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.LocalTrackMenuCallbacks
 import com.yawave.app.ui.components.MobileWaveBlobImage
 import com.yawave.app.ui.components.WaveTuneDropdown
@@ -1109,6 +1111,9 @@ fun WavePage(
                                                 }
                                                 if (playing && !scrubbing && currentTrack.explicit) {
                                                     ExplicitMark(tint = bubbleText.copy(alpha = 0.65f))
+                                                }
+                                                if (playing && !scrubbing && currentTrack.id in LocalSloplessAiTrackIds.current) {
+                                                    AiBadge()
                                                 }
                                             }
                                         }

@@ -786,7 +786,7 @@ internal fun SloplessSettingsContent(
     )
 
     AnimatedVisibility(
-        visible = state.sloplessEnabled && state.sloplessBlockEnabled,
+        visible = state.sloplessEnabled,
         enter = expandVertically(tween(220)) + fadeIn(tween(220)),
         exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
     ) {

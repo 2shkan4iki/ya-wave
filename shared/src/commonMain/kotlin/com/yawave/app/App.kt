@@ -52,6 +52,7 @@ import com.yawave.app.ui.assets.LocalSpriteSheet
 import com.yawave.app.ui.assets.createYaWaveImageLoader
 import com.yawave.app.ui.components.LocalAppIconVariant
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
+import com.yawave.app.ui.components.LocalSloplessTrackObserver
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.components.isLikesTarget
 import com.yawave.app.widget.WidgetBridge
@@ -984,10 +985,14 @@ fun App(
                             }
 
                             val scrollRegistry = remember { RouteScrollRegistry() }
+                            val sloplessObserver = remember(uiState.sloplessEnabled, appStore) {
+                                if (uiState.sloplessEnabled) appStore::observeTrackForSlopless else null
+                            }
 
                             CompositionLocalProvider(
                                 LocalStrings provides strings,
                                 LocalSloplessAiTrackIds provides if (uiState.sloplessEnabled) uiState.sloplessAiTrackIds else emptySet(),
+                                LocalSloplessTrackObserver provides sloplessObserver,
                                 LocalRouteScrollRegistry provides scrollRegistry,
                                 LocalAppIconVariant provides uiState.effectiveAppIcon,
                                 LocalWinterMotion provides WinterMotionConfig(
