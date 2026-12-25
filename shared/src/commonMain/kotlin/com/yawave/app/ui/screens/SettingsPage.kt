@@ -121,7 +121,7 @@ private val SloplessThresholdOptions = listOf(5, 10, 25, 50)
 private val DownloadSpeedLimitPresets = listOf(256, 512, 1024, 2048, 5120, 0)
 private val ParallelDownloadsPresets = listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 0)
 
-internal fun shouldShowDesktopSettings(platform: Platform = getPlatform()): Boolean = !platform.isMobile
+internal fun shouldShowDesktopSettings(platform: Platform = getPlatform()): Boolean = platform.isDesktop
 
 @Composable
 fun SettingsPage(
@@ -332,7 +332,8 @@ internal fun SystemSettingsContent(
     val selectedLang = if (state.lang == "en") "en" else "ru"
     val currentLangLabel = languageOptions.firstOrNull { it.value == selectedLang }?.title ?: "Русский"
 
-    val lightModeDesc = if (!state.lightMode && state.effectiveLightMode) {
+    val showDesktopSettings = remember { shouldShowDesktopSettings() }
+    val lightModeDesc = if (showDesktopSettings && !state.lightMode && state.effectiveLightMode) {
         strings.settingsLightModeActiveByGameMode
     } else {
         strings.settingsLightModeDesc
@@ -345,7 +346,7 @@ internal fun SystemSettingsContent(
         onClick = { store.setLightMode(!state.lightMode) },
     )
 
-    if (remember { shouldShowDesktopSettings() }) {
+    if (showDesktopSettings) {
         SettingItemRow(
             title = strings.settingsAutoLightModeGameMode,
             description = strings.settingsAutoLightModeGameModeDesc,

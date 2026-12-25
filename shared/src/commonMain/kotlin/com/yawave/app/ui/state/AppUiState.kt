@@ -1,6 +1,7 @@
 package com.yawave.app.ui.state
 
 import androidx.compose.runtime.Immutable
+import com.yawave.app.getPlatform
 import com.yawave.app.ui.theme.resolveEffectiveAppIcon
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.AutoDjTransitionPlan
@@ -270,6 +271,13 @@ data class ActiveMixVisual(
     val isLeadIn: Boolean = false,
 )
 
+internal fun resolveEffectiveLightMode(
+    lightMode: Boolean,
+    autoLightModeInGameMode: Boolean,
+    gameModeActive: Boolean,
+    isDesktop: Boolean = getPlatform().isDesktop,
+): Boolean = lightMode || (isDesktop && autoLightModeInGameMode && gameModeActive)
+
 @Immutable
 data class AppUiState(
     val offlineWaveSettings: com.yawave.app.offline.OfflineWaveSettings = com.yawave.app.offline.OfflineWaveSettings(),
@@ -405,7 +413,11 @@ data class AppUiState(
         get() = isNewYearSeason && newYearThemeEnabled
 
     val effectiveLightMode: Boolean
-        get() = lightMode || (autoLightModeInGameMode && gameModeActive)
+        get() = resolveEffectiveLightMode(
+            lightMode = lightMode,
+            autoLightModeInGameMode = autoLightModeInGameMode,
+            gameModeActive = gameModeActive,
+        )
 
     val effectiveAppIcon: AppIconVariant
         get() = resolveEffectiveAppIcon(

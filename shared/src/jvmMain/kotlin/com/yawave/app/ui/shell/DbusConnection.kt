@@ -280,6 +280,7 @@ internal data class DbusMessage(
         const val TYPE_SIGNAL = 4
 
         const val FLAG_NO_REPLY_EXPECTED = 1
+        const val FLAG_NO_AUTO_START = 2
 
         private const val FIELD_PATH = 1
         private const val FIELD_INTERFACE = 2
@@ -456,11 +457,12 @@ internal class DbusConnection : AutoCloseable {
         iface: String,
         member: String,
         signature: String? = null,
+        flags: Int = 0,
         body: DbusWriter.() -> Unit = {},
     ): Int {
         val serial = nextSerial()
         writeMessage(DbusMessage.encode(
-            type = DbusMessage.TYPE_METHOD_CALL, serial = serial, path = path, iface = iface,
+            type = DbusMessage.TYPE_METHOD_CALL, serial = serial, flags = flags, path = path, iface = iface,
             member = member, destination = destination, signature = signature,
             body = DbusWriter().apply(body).toByteArray(),
         ))

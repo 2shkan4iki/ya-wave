@@ -233,10 +233,11 @@ internal class SettingsController(
     }
 
     fun setAutoLightModeInGameMode(enabled: Boolean) {
+        val effectiveEnabled = if (getPlatform().isDesktop) enabled else false
         store._state.update {
             it.copy(
-                autoLightModeInGameMode = enabled,
-                gameModeActive = if (enabled) it.gameModeActive else false,
+                autoLightModeInGameMode = effectiveEnabled,
+                gameModeActive = if (effectiveEnabled) it.gameModeActive else false,
             )
         }
         syncBeatCaptureEnabled()
@@ -244,6 +245,7 @@ internal class SettingsController(
     }
 
     fun setGameModeActive(active: Boolean) {
+        if (!getPlatform().isDesktop) return
         if (store._state.value.gameModeActive == active) return
         store._state.update { it.copy(gameModeActive = active) }
         syncBeatCaptureEnabled()
