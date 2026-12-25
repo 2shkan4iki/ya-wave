@@ -86,25 +86,28 @@ Root: HKA; Subkey: "Software\Classes\yawave-sync\shell\open\command"; ValueType:
 Root: HKA; Subkey: "Software\YaWave"; ValueType: dword; ValueName: "FirewallRuleAdded"; ValueData: 1; Tasks: firewallrule; Flags: uninsdeletevalue uninsdeletekeyifempty
 
 [Run]
-Filename: "{sys}\cmd.exe"; Parameters: "/c """"{sys}\netsh.exe"" advfirewall firewall delete rule name=""YaWave Sync (TCP)"" & ""{sys}\netsh.exe"" advfirewall firewall delete rule name=""YaWave Sync (UDP)"" & ""{sys}\netsh.exe"" advfirewall firewall add rule name=""YaWave Sync (TCP)"" dir=in action=allow program=""{app}\{#AppExeName}"" protocol=TCP localport={#SyncHostPort} profile=private,domain remoteip=localsubnet enable=yes & ""{sys}\netsh.exe"" advfirewall firewall add rule name=""YaWave Sync (UDP)"" dir=in action=allow program=""{app}\{#AppExeName}"" protocol=UDP localport={#MdnsPort} profile=private,domain remoteip=localsubnet enable=yes"""; Verb: "runas"; StatusMsg: "{cm:FirewallRuleStatus}"; Tasks: firewallrule; Flags: shellexec runhidden waituntilterminated skipifsilent
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""YaWave Sync (TCP)"""; Verb: "runas"; StatusMsg: "{cm:FirewallRuleStatus}"; Tasks: firewallrule; Check: HasNamedFirewallRule('YaWave Sync (TCP)'); Flags: shellexec runhidden waituntilterminated skipifsilent
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""YaWave Sync (UDP)"""; Verb: "runas"; StatusMsg: "{cm:FirewallRuleStatus}"; Tasks: firewallrule; Check: HasNamedFirewallRule('YaWave Sync (UDP)'); Flags: shellexec runhidden waituntilterminated skipifsilent
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""YaWave Sync (TCP)"" dir=in action=allow program=""{app}\{#AppExeName}"" protocol=TCP localport={#SyncHostPort} profile=private,domain remoteip=localsubnet enable=yes"; Verb: "runas"; StatusMsg: "{cm:FirewallRuleStatus}"; Tasks: firewallrule; Flags: shellexec runhidden waituntilterminated skipifsilent
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""YaWave Sync (UDP)"" dir=in action=allow program=""{app}\{#AppExeName}"" protocol=UDP localport={#MdnsPort} profile=private,domain remoteip=localsubnet enable=yes"; Verb: "runas"; StatusMsg: "{cm:FirewallRuleStatus}"; Tasks: firewallrule; Flags: shellexec runhidden waituntilterminated skipifsilent
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "{sys}\cmd.exe"; Parameters: "/c """"{sys}\netsh.exe"" advfirewall firewall delete rule name=""YaWave Sync (TCP)"" & ""{sys}\netsh.exe"" advfirewall firewall delete rule name=""YaWave Sync (UDP)"""""; Verb: "runas"; RunOnceId: "RemoveFirewallRules"; Check: HasFirewallRule; Flags: shellexec runhidden waituntilterminated
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""YaWave Sync (TCP)"""; Verb: "runas"; RunOnceId: "RemoveFirewallRuleTcp"; Check: HasFirewallRuleFor('YaWave Sync (TCP)'); Flags: shellexec runhidden waituntilterminated
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""YaWave Sync (UDP)"""; Verb: "runas"; RunOnceId: "RemoveFirewallRuleUdp"; Check: HasFirewallRuleFor('YaWave Sync (UDP)'); Flags: shellexec runhidden waituntilterminated
 
 [Code]
-function HasFirewallRule: Boolean;
+function HasNamedFirewallRule(const RuleName: String): Boolean;
 var
   ResultCode: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall show rule name="' + RuleName + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+end;
+
+function HasFirewallRuleFor(const RuleName: String): Boolean;
 begin
   Result := False;
   if not RegValueExists(HKA, 'Software\YaWave', 'FirewallRuleAdded') then
     Exit;
-  if Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall show rule name="YaWave Sync (TCP)"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
-  begin
-    Result := True;
-    Exit;
-  end;
-  if Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall show rule name="YaWave Sync (UDP)"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
-    Result := True;
+  Result := HasNamedFirewallRule(RuleName);
 end;

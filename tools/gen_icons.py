@@ -596,16 +596,14 @@ def main() -> None:
 
         write_android_bg_xml(variant, android_res / f"drawable/{bg_name}.xml")
 
-        # Android mipmaps: legacy rounded square, legacy round circle, adaptive foreground (2/3 scale)
+        # Android adaptive foreground mipmaps (minSdk = 26 uses mipmap-anydpi-v26 adaptive icons)
         fg_432 = render_wave_layer(
             432,
             (variant.wave_top, variant.wave_mid, variant.wave_bottom),
             content_scale=72.0 / 108.0,
             snowflakes=variant.snowflakes,
         )
-        for density, (icon_px, fg_px) in ANDROID_DENSITIES.items():
-            save_png(render_icon(icon_px, variant, shape="rounded"), android_res / f"mipmap-{density}/{launcher_base}.png")
-            save_png(render_icon(icon_px, variant, shape="circle"), android_res / f"mipmap-{density}/{launcher_base}_round.png")
+        for density, (_icon_px, fg_px) in ANDROID_DENSITIES.items():
             fg_img = fg_432 if fg_px == 432 else fg_432.resize((fg_px, fg_px), Image.Resampling.LANCZOS)
             save_png(fg_img, android_res / f"mipmap-{density}/{fg_name}.png")
 

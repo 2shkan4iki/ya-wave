@@ -62,7 +62,14 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            val releaseSigning = signingConfigs.findByName("release")
+            val isCi = System.getenv("CI") == "true"
+            val allowDebugReleaseSigning = System.getenv("ALLOW_DEBUG_RELEASE_SIGNING") == "true"
+            signingConfig = when {
+                releaseSigning != null -> releaseSigning
+                isCi && !allowDebugReleaseSigning -> null
+                else -> signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -75,5 +82,22 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+}
+
+if (
+    System.getenv("CI") == "true" &&
+    System.getenv("ANDROID_KEYSTORE_PATH").isNullOrBlank() &&
+    System.getenv("ALLOW_DEBUG_RELEASE_SIGNING") != "true"
+) {
+    tasks.matching {
+        it.name == "assembleRelease" || it.name == "bundleRelease" || it.name == "packageRelease"
+    }.configureEach {
+        doFirst {
+            throw GradleException(
+                "Release signing keystore (ANDROID_KEYSTORE_PATH) is required in CI. " +
+                    "Set ALLOW_DEBUG_RELEASE_SIGNING=true to opt into debug signing for non-release builds."
+            )
+        }
     }
 }

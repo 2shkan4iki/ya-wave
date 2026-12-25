@@ -2,6 +2,7 @@ package com.yawave.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
@@ -181,22 +182,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra("force_onboarding", false) == true) {
-            OnboardingLaunchConfig.forceShowOnboarding = true
-        }
-        if (intent?.getBooleanExtra("force_update", false) == true) {
-            val customVersion = intent.getStringExtra("force_update_version")?.takeIf { it.isNotBlank() }
-            if (customVersion != null) {
-                AppUpdateManager.simulateUpdateAvailable(customVersion)
-            } else {
-                AppUpdateManager.simulateUpdateAvailable()
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (isDebuggable) {
+            if (intent?.getBooleanExtra("force_onboarding", false) == true) {
+                OnboardingLaunchConfig.forceShowOnboarding = true
+            }
+            if (intent?.getBooleanExtra("force_update", false) == true) {
+                val customVersion = intent.getStringExtra("force_update_version")?.takeIf { it.isNotBlank() }
+                if (customVersion != null) {
+                    AppUpdateManager.simulateUpdateAvailable(customVersion)
+                } else {
+                    AppUpdateManager.simulateUpdateAvailable()
+                }
             }
         }
         if (intent?.action == Intent.ACTION_VIEW) {
             intent.dataString?.let { DeepLinkBus.emit(it) }
         }
-        WidgetActionReceiver.commandFromIntent(intent)?.let { command ->
-            intent?.removeExtra(WidgetActionReceiver.EXTRA_WIDGET_ACTION)
+        WidgetActionReceiver.consumePendingColdStartCommand()?.let { command ->
             WidgetCommandBus.emit(command)
         }
     }

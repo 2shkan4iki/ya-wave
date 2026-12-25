@@ -36,7 +36,9 @@ internal class DesktopMediaTools(
         } else {
             entries + sequenceOf("/usr/bin", "/usr/local/bin", "/opt/homebrew/bin")
         }
-        return directories.filter { it.isNotBlank() }.firstNotNullOfOrNull { File(it, name).executablePath() }
+        return directories
+            .filter { it.isNotBlank() && File(it).isAbsolute }
+            .firstNotNullOfOrNull { File(it, name).executablePath() }
     }
 
     private fun File.executablePath(): String? = if (isFile && canExecute()) absolutePath else null
