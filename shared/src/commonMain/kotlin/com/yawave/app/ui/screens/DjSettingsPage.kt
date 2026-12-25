@@ -53,6 +53,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import com.yawave.app.ui.components.SettingsRangeSliderTrack
+import com.yawave.app.ui.components.SettingsSliderTrack
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
@@ -2832,10 +2834,6 @@ private fun DjBaseSlider(
     onFractionPick: (Float) -> Unit,
 ) {
     val colors = YaWaveTheme.colors
-    val density = LocalDensity.current
-    val thumbSizeDp = 16.dp
-    val thumbPx = with(density) { thumbSizeDp.toPx() }
-    val currentPick by rememberUpdatedState(onFractionPick)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -2878,67 +2876,10 @@ private fun DjBaseSlider(
             )
         }
 
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val trackWidthPx = with(density) { maxWidth.toPx() }
-            val usablePx = (trackWidthPx - thumbPx).coerceAtLeast(1f)
-            val currentUsablePx by rememberUpdatedState(usablePx)
-
-            fun pickFromX(xPx: Float) {
-                val frac = ((xPx - thumbPx / 2f) / currentUsablePx).coerceIn(0f, 1f)
-                currentPick(frac)
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .pointerInput(Unit) {
-                        detectTapGestures { offset -> pickFromX(offset.x) }
-                    }
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset -> pickFromX(offset.x) },
-                            onHorizontalDrag = { change, _ ->
-                                change.consume()
-                                pickFromX(change.position.x)
-                            },
-                        )
-                    },
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = thumbSizeDp / 2)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.controlsColorPrimaryDefaultDisabled),
-                )
-                val fillDp = with(density) { (usablePx * fraction).toDp() }
-                val thumbX = (usablePx * fraction).roundToInt()
-                Box(
-                    modifier = Modifier
-                        .padding(start = thumbSizeDp / 2)
-                        .width(fillDp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.controlsColorPrimaryDefaultEnabled),
-                )
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(thumbX, 0) }
-                        .size(thumbSizeDp)
-                        .clip(CircleShape)
-                        .background(colors.controlsColorPrimaryDefaultEnabled)
-                        .border(2.dp, Color.White, CircleShape),
-                )
-            }
-        }
+        SettingsSliderTrack(
+            fraction = fraction,
+            onFractionChange = onFractionPick,
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2978,9 +2919,6 @@ private fun DjRangeSlider(
     onRangeChange: (Float, Float) -> Unit,
 ) {
     val colors = YaWaveTheme.colors
-    val density = LocalDensity.current
-    val thumbSizeDp = 16.dp
-    val thumbPx = with(density) { thumbSizeDp.toPx() }
     val span = (max - min).coerceAtLeast(1e-4f)
     val safeStart = startValue.coerceIn(min, (max - minGap).coerceAtLeast(min))
     val safeEnd = endValue.coerceIn((safeStart + minGap).coerceAtMost(max), max)
@@ -2990,7 +2928,6 @@ private fun DjRangeSlider(
     val currentStart by rememberUpdatedState(safeStart)
     val currentEnd by rememberUpdatedState(safeEnd)
     val currentOnChange by rememberUpdatedState(onRangeChange)
-    var draggingStartThumb by remember { mutableStateOf(true) }
 
     fun snap(raw: Float): Float {
         val steps = ((raw - min) / step).roundToInt()
@@ -3038,101 +2975,27 @@ private fun DjRangeSlider(
             )
         }
 
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val trackWidthPx = with(density) { maxWidth.toPx() }
-            val usablePx = (trackWidthPx - thumbPx).coerceAtLeast(1f)
-            val currentUsablePx by rememberUpdatedState(usablePx)
-
-            fun valueAtX(xPx: Float): Float {
-                val frac = ((xPx - thumbPx / 2f) / currentUsablePx).coerceIn(0f, 1f)
-                return min + frac * span
-            }
-
-            fun applyThumbMove(isStart: Boolean, rawVal: Float) {
-                if (isStart) {
-                    val clamped = snap(rawVal).coerceIn(min, (currentEnd - minGap).coerceAtLeast(min))
-                    if (abs(clamped - currentStart) > 1e-4f) {
-                        currentOnChange(clamped, currentEnd)
-                    }
-                } else {
-                    val clamped = snap(rawVal).coerceIn((currentStart + minGap).coerceAtMost(max), max)
-                    if (abs(clamped - currentEnd) > 1e-4f) {
-                        currentOnChange(currentStart, clamped)
-                    }
+        fun applyThumbMove(isStart: Boolean, rawVal: Float) {
+            if (isStart) {
+                val clamped = snap(rawVal).coerceIn(min, (currentEnd - minGap).coerceAtLeast(min))
+                if (abs(clamped - currentStart) > 1e-4f) {
+                    currentOnChange(clamped, currentEnd)
+                }
+            } else {
+                val clamped = snap(rawVal).coerceIn((currentStart + minGap).coerceAtMost(max), max)
+                if (abs(clamped - currentEnd) > 1e-4f) {
+                    currentOnChange(currentStart, clamped)
                 }
             }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .pointerInput(Unit) {
-                        detectTapGestures { offset ->
-                            val rawVal = valueAtX(offset.x)
-                            val pickStart = abs(rawVal - currentStart) <= abs(rawVal - currentEnd)
-                            applyThumbMove(pickStart, rawVal)
-                        }
-                    }
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset ->
-                                val rawVal = valueAtX(offset.x)
-                                draggingStartThumb = abs(rawVal - currentStart) <= abs(rawVal - currentEnd)
-                                applyThumbMove(draggingStartThumb, rawVal)
-                            },
-                            onHorizontalDrag = { change, _ ->
-                                change.consume()
-                                val rawVal = valueAtX(change.position.x)
-                                applyThumbMove(draggingStartThumb, rawVal)
-                            },
-                        )
-                    },
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = thumbSizeDp / 2)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.controlsColorPrimaryDefaultDisabled),
-                )
-                val startOffsetPx = usablePx * startFraction
-                val endOffsetPx = usablePx * endFraction
-                val startOffsetDp = with(density) { startOffsetPx.toDp() }
-                val fillWidthDp = with(density) { (endOffsetPx - startOffsetPx).coerceAtLeast(0f).toDp() }
-
-                Box(
-                    modifier = Modifier
-                        .padding(start = thumbSizeDp / 2 + startOffsetDp)
-                        .width(fillWidthDp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.controlsColorPrimaryDefaultEnabled),
-                )
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(startOffsetPx.roundToInt(), 0) }
-                        .size(thumbSizeDp)
-                        .clip(CircleShape)
-                        .background(colors.controlsColorPrimaryDefaultEnabled)
-                        .border(2.dp, Color.White, CircleShape),
-                )
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(endOffsetPx.roundToInt(), 0) }
-                        .size(thumbSizeDp)
-                        .clip(CircleShape)
-                        .background(colors.controlsColorPrimaryDefaultEnabled)
-                        .border(2.dp, Color.White, CircleShape),
-                )
-            }
         }
+
+        SettingsRangeSliderTrack(
+            startFraction = startFraction,
+            endFraction = endFraction,
+            onFractionMove = { isStart, frac ->
+                applyThumbMove(isStart, min + frac * span)
+            },
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),

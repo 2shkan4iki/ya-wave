@@ -14,18 +14,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.model.Card
-import com.yawave.app.ui.components.CardTile
+import com.yawave.app.ui.components.MediaCardGridItem
 import com.yawave.app.ui.components.NavArrows
-import com.yawave.app.ui.components.PlaylistCardMenuItems
-import com.yawave.app.ui.components.PodcastBookCardMenuItems
-import com.yawave.app.ui.components.ObserveSloplessArtist
-import com.yawave.app.ui.components.albumFromTargetOrNull
-import com.yawave.app.ui.components.extractSloplessArtistId
-import com.yawave.app.ui.components.formatPlaylistSubtitle
-import com.yawave.app.ui.components.isLikesTarget
-import com.yawave.app.ui.components.isNonMusicAlbumCard
 import com.yawave.app.ui.components.rememberSloplessFilteredCards
-import com.yawave.app.ui.components.resolvePlaylistAuthor
 import com.yawave.app.ui.shell.LocalMobileBottomOverlayPadding
 import com.yawave.app.ui.shell.LocalMobileTopOverlayPadding
 import com.yawave.app.ui.shell.rememberRestorableLazyGridState
@@ -80,101 +71,12 @@ fun GridPage(
                 key = { idx, card -> "${card.target}_${card.title}_$idx" },
                 contentType = { _, _ -> "card" },
             ) { _, card ->
-                ObserveSloplessArtist(extractSloplessArtistId(card.target))
-                val isLikesCard = isLikesTarget(card.target)
-                val isPlaylistCard = card.target.startsWith("playlist:") || isLikesCard
-                val isNonMusicAlbum = isNonMusicAlbumCard(card.target, card.kind)
-                val album = albumFromTargetOrNull(
-                    target = card.target,
-                    title = card.title,
-                    artists = card.subtitle,
-                    covers = card.covers,
-                    explicit = card.explicit,
-                )
-                val isAlbumCard = album != null
-                val isAlbumLiked = album != null && album.id in state.likedAlbumIds
-                val isPinned = (isPlaylistCard || isAlbumCard) && state.isTargetPinned(card.target)
-                val resolvedSubtitle = if (isPlaylistCard) {
-                    val author = resolvePlaylistAuthor(
-                        owner = card.subtitle,
-                        target = card.target,
-                        currentUid = state.uid,
-                        accountName = state.accountName,
-                        accountLogin = state.accountLogin,
-                    )
-                    formatPlaylistSubtitle(
-                        author = author,
-                        tracksLabel = card.lines.second,
-                    ).ifEmpty { card.year }
-                } else {
-                    card.subtitle.ifEmpty { card.year }
-                }
-                CardTile(
-                    title = card.title,
-                    subtitle = resolvedSubtitle,
-                    subtitleMaxLines = if (isPlaylistCard) 2 else 1,
-                    covers = if (isLikesCard) {
-                        listOfNotNull(card.covers.firstOrNull { it.isNotBlank() } ?: state.resolvedLikesCover)
-                    } else {
-                        card.covers
-                    },
-                    round = card.round,
-                    explicit = card.explicit,
-                    isLikes = isLikesCard,
-                    isPinned = isPinned,
-                    isLiked = isAlbumLiked,
+                MediaCardGridItem(
+                    card = card,
                     cardWidth = 204.dp,
-                    onClick = { store.openTarget(card.target, card.title) },
-                    onPlay = when {
-                        isPlaylistCard || isAlbumCard -> {
-                            { store.playTarget(card.target, card.title) }
-                        }
-                        card.round && card.target.startsWith("artist:") -> {
-                            { store.playArtist(card.target.removePrefix("artist:"), card.title) }
-                        }
-                        else -> null
-                    },
-                    onWave = if (isPlaylistCard) {
-                        { store.startPlaylistWave(card.target, card.title) }
-                    } else {
-                        null
-                    },
-                    onPin = if (isPlaylistCard || isAlbumCard) {
-                        { store.togglePin(card.target) }
-                    } else {
-                        null
-                    },
-                    onLike = album?.let { { store.toggleLikeAlbum(it) } },
-                    moreMenuContent = when {
-                        isPlaylistCard -> {
-                            { dismiss ->
-                                PlaylistCardMenuItems(
-                                    target = card.target,
-                                    isPinned = isPinned,
-                                    onPlay = { store.playTarget(card.target, card.title) },
-                                    onWave = { store.startPlaylistWave(card.target, card.title) },
-                                    onTogglePin = { store.togglePin(card.target) },
-                                    onOpen = { store.openTarget(card.target, card.title) },
-                                    onDismiss = dismiss,
-                                )
-                            }
-                        }
-                        isNonMusicAlbum && album != null -> {
-                            { dismiss ->
-                                PodcastBookCardMenuItems(
-                                    target = card.target,
-                                    isPinned = isPinned,
-                                    isLiked = isAlbumLiked,
-                                    onPlay = { store.playTarget(card.target, card.title) },
-                                    onToggleLike = { store.toggleLikeAlbum(album) },
-                                    onTogglePin = { store.togglePin(card.target) },
-                                    onOpen = { store.openTarget(card.target, card.title) },
-                                    onDismiss = dismiss,
-                                )
-                            }
-                        }
-                        else -> null
-                    },
+                    state = state,
+                    store = store,
+                    allowNonMusicAlbumMenu = true,
                 )
             }
         }

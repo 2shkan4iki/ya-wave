@@ -240,22 +240,6 @@ internal class TrackMouseEventStruct : Structure() {
     override fun getFieldOrder(): List<String> = listOf("cbSize", "dwFlags", "hwndTrack", "dwHoverTime")
 }
 
-internal class WinPoint : Structure() {
-    @JvmField var x: Int = 0
-    @JvmField var y: Int = 0
-
-    override fun getFieldOrder(): List<String> = listOf("x", "y")
-}
-
-internal class WinRect : Structure() {
-    @JvmField var left: Int = 0
-    @JvmField var top: Int = 0
-    @JvmField var right: Int = 0
-    @JvmField var bottom: Int = 0
-
-    override fun getFieldOrder(): List<String> = listOf("left", "top", "right", "bottom")
-}
-
 internal class MinMaxInfo(p: Pointer? = null) : Structure(p) {
     @JvmField var ptReserved: WinPoint = WinPoint()
     @JvmField var ptMaxSize: WinPoint = WinPoint()

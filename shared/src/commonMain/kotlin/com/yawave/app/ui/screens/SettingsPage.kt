@@ -11,14 +11,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -48,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import com.yawave.app.ui.components.SettingsSliderTrack
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -1773,9 +1771,6 @@ private fun OfflineRoomBluetoothOffsetSlider(
     onValueChange: (Long) -> Unit,
 ) {
     val colors = YaWaveTheme.colors
-    val density = LocalDensity.current
-    val thumbSizeDp = 16.dp
-    val thumbPx = with(density) { thumbSizeDp.toPx() }
     val minValue = -300L
     val maxValue = 300L
     val stepMs = 10L
@@ -1847,71 +1842,17 @@ private fun OfflineRoomBluetoothOffsetSlider(
             }
         }
 
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val trackWidthPx = with(density) { maxWidth.toPx() }
-            val usablePx = (trackWidthPx - thumbPx).coerceAtLeast(1f)
-            val currentUsablePx by rememberUpdatedState(usablePx)
-
-            fun pickFromX(xPx: Float) {
-                val frac = ((xPx - thumbPx / 2f) / currentUsablePx).coerceIn(0f, 1f)
+        SettingsSliderTrack(
+            fraction = fraction,
+            onFractionChange = { frac ->
                 val raw = minValue + frac * (maxValue - minValue)
                 val stepped = ((raw / stepMs.toFloat()).roundToInt() * stepMs).coerceIn(minValue, maxValue)
                 if (stepped != currentValue) {
                     currentOnChange(stepped)
                 }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .pointerInput(minValue, maxValue) {
-                        detectTapGestures { offset -> pickFromX(offset.x) }
-                    }
-                    .pointerInput(minValue, maxValue) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset -> pickFromX(offset.x) },
-                            onHorizontalDrag = { change, _ ->
-                                change.consume()
-                                pickFromX(change.position.x)
-                            },
-                        )
-                    },
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = thumbSizeDp / 2)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.controlsColorPrimaryDefaultDisabled),
-                )
-                val fillDp = with(density) { (usablePx * fraction).toDp() }
-                val thumbX = (usablePx * fraction).roundToInt()
-                Box(
-                    modifier = Modifier
-                        .padding(start = thumbSizeDp / 2)
-                        .width(fillDp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.controlsColorPrimaryDefaultEnabled),
-                )
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(thumbX, 0) }
-                        .size(thumbSizeDp)
-                        .clip(CircleShape)
-                        .background(colors.controlsColorPrimaryDefaultEnabled)
-                        .border(2.dp, Color.White, CircleShape),
-                )
-            }
-        }
+            },
+            pointerInputKey = minValue to maxValue,
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2689,9 +2630,6 @@ internal fun SettingSteppedSlider(
 ) {
     if (options.isEmpty()) return
     val colors = YaWaveTheme.colors
-    val density = LocalDensity.current
-    val thumbSizeDp = 16.dp
-    val thumbPx = with(density) { thumbSizeDp.toPx() }
     val maxIndex = options.lastIndex
     val safeIndex = selectedIndex.coerceIn(0, maxIndex)
     val fraction = if (maxIndex > 0) safeIndex.toFloat() / maxIndex.toFloat() else 0f
@@ -2745,78 +2683,17 @@ internal fun SettingSteppedSlider(
             )
         }
 
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val trackWidthPx = with(density) { maxWidth.toPx() }
-            val usablePx = (trackWidthPx - thumbPx).coerceAtLeast(1f)
-            val currentUsablePx by rememberUpdatedState(usablePx)
-
-            fun pickFromX(xPx: Float) {
-                if (!enabled || maxIndex <= 0) return
-                val frac = ((xPx - thumbPx / 2f) / currentUsablePx).coerceIn(0f, 1f)
+        SettingsSliderTrack(
+            fraction = fraction,
+            onFractionChange = { frac ->
                 val picked = (frac * maxIndex).roundToInt().coerceIn(0, maxIndex)
                 if (picked != currentIndex) {
                     currentOnSelect(picked)
                 }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (enabled && maxIndex > 0) {
-                            Modifier
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .pointerInput(maxIndex) {
-                                    detectTapGestures { offset -> pickFromX(offset.x) }
-                                }
-                                .pointerInput(maxIndex) {
-                                    detectHorizontalDragGestures(
-                                        onDragStart = { offset -> pickFromX(offset.x) },
-                                        onHorizontalDrag = { change, _ ->
-                                            change.consume()
-                                            pickFromX(change.position.x)
-                                        },
-                                    )
-                                }
-                        } else {
-                            Modifier
-                        },
-                    ),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = thumbSizeDp / 2)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.controlsColorPrimaryDefaultDisabled),
-                )
-                val fillDp = with(density) { (usablePx * fraction).toDp() }
-                val thumbX = (usablePx * fraction).roundToInt()
-                Box(
-                    modifier = Modifier
-                        .padding(start = thumbSizeDp / 2)
-                        .width(fillDp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.controlsColorPrimaryDefaultEnabled),
-                )
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(thumbX, 0) }
-                        .size(thumbSizeDp)
-                        .clip(CircleShape)
-                        .background(colors.controlsColorPrimaryDefaultEnabled)
-                        .border(2.dp, Color.White, CircleShape),
-                )
-            }
-        }
+            },
+            enabled = enabled && maxIndex > 0,
+            pointerInputKey = maxIndex,
+        )
 
         if (options.size > 1) {
             Row(
@@ -2851,9 +2728,6 @@ internal fun PulseSharpnessSlider(
     maxValue: Int = 100,
 ) {
     val colors = YaWaveTheme.colors
-    val density = LocalDensity.current
-    val thumbSizeDp = 16.dp
-    val thumbPx = with(density) { thumbSizeDp.toPx() }
     val clamped = value.coerceIn(minValue, maxValue)
     val fraction = if (maxValue > minValue) {
         (clamped - minValue).toFloat() / (maxValue - minValue).toFloat()
@@ -2885,70 +2759,16 @@ internal fun PulseSharpnessSlider(
             )
         }
 
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val trackWidthPx = with(density) { maxWidth.toPx() }
-            val usablePx = (trackWidthPx - thumbPx).coerceAtLeast(1f)
-            val currentUsablePx by rememberUpdatedState(usablePx)
-
-            fun pickFromX(xPx: Float) {
-                val frac = ((xPx - thumbPx / 2f) / currentUsablePx).coerceIn(0f, 1f)
+        SettingsSliderTrack(
+            fraction = fraction,
+            onFractionChange = { frac ->
                 val picked = (minValue + frac * (maxValue - minValue)).roundToInt().coerceIn(minValue, maxValue)
                 if (picked != currentValue) {
                     currentOnChange(picked)
                 }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .pointerInput(minValue, maxValue) {
-                        detectTapGestures { offset -> pickFromX(offset.x) }
-                    }
-                    .pointerInput(minValue, maxValue) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset -> pickFromX(offset.x) },
-                            onHorizontalDrag = { change, _ ->
-                                change.consume()
-                                pickFromX(change.position.x)
-                            },
-                        )
-                    },
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = thumbSizeDp / 2)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.controlsColorPrimaryDefaultDisabled),
-                )
-                val fillDp = with(density) { (usablePx * fraction).toDp() }
-                val thumbX = (usablePx * fraction).roundToInt()
-                Box(
-                    modifier = Modifier
-                        .padding(start = thumbSizeDp / 2)
-                        .width(fillDp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.controlsColorPrimaryDefaultEnabled),
-                )
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(thumbX, 0) }
-                        .size(thumbSizeDp)
-                        .clip(CircleShape)
-                        .background(colors.controlsColorPrimaryDefaultEnabled)
-                        .border(2.dp, Color.White, CircleShape),
-                )
-            }
-        }
+            },
+            pointerInputKey = minValue to maxValue,
+        )
     }
 }
 
@@ -2961,9 +2781,6 @@ internal fun CrossfadeSecondsSlider(
 ) {
     val strings = LocalStrings.current
     val colors = YaWaveTheme.colors
-    val density = LocalDensity.current
-    val thumbSizeDp = 16.dp
-    val thumbPx = with(density) { thumbSizeDp.toPx() }
     val clamped = value.coerceIn(minValue, maxValue)
     val fraction = if (maxValue > minValue) {
         (clamped - minValue).toFloat() / (maxValue - minValue).toFloat()
@@ -2979,70 +2796,18 @@ internal fun CrossfadeSecondsSlider(
             .height(24.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .weight(1f)
-                .height(24.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val trackWidthPx = with(density) { maxWidth.toPx() }
-            val usablePx = (trackWidthPx - thumbPx).coerceAtLeast(1f)
-            val currentUsablePx by rememberUpdatedState(usablePx)
-
-            fun pickFromX(xPx: Float) {
-                val frac = ((xPx - thumbPx / 2f) / currentUsablePx).coerceIn(0f, 1f)
+        SettingsSliderTrack(
+            fraction = fraction,
+            onFractionChange = { frac ->
                 val picked = (minValue + frac * (maxValue - minValue)).roundToInt().coerceIn(minValue, maxValue)
                 if (picked != currentValue) {
                     currentOnChange(picked)
                 }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .pointerInput(minValue, maxValue) {
-                        detectTapGestures { offset -> pickFromX(offset.x) }
-                    }
-                    .pointerInput(minValue, maxValue) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset -> pickFromX(offset.x) },
-                            onHorizontalDrag = { change, _ ->
-                                change.consume()
-                                pickFromX(change.position.x)
-                            },
-                        )
-                    },
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = thumbSizeDp / 2)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.controlsColorPrimaryDefaultDisabled),
-                )
-                val fillDp = with(density) { (usablePx * fraction).toDp() }
-                val thumbX = (usablePx * fraction).roundToInt()
-                Box(
-                    modifier = Modifier
-                        .padding(start = thumbSizeDp / 2)
-                        .width(fillDp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.controlsColorPrimaryDefaultEnabled),
-                )
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(thumbX, 0) }
-                        .size(thumbSizeDp)
-                        .clip(CircleShape)
-                        .background(colors.backgroundColorSecondaryEnabledBlur)
-                        .border(1.5.dp, colors.controlsColorPrimaryDefaultEnabled, CircleShape),
-                )
-            }
-        }
+            },
+            modifier = Modifier.weight(1f),
+            pointerInputKey = minValue to maxValue,
+            fillThumb = false,
+        )
         Text(
             text = strings.secondsShort(clamped),
             modifier = Modifier.width(48.dp),

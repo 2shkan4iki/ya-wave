@@ -43,35 +43,8 @@ internal fun windowsWheelDeltaToTrayScrollDelta(wheelDelta: Int): Int = -wheelDe
 internal fun packWinPoint(x: Int, y: Int): Long =
     (y.toLong() shl 32) or (x.toLong() and 0xFFFFFFFFL)
 
-internal interface TrayKernel32 : StdCallLibrary {
-    fun GetModuleHandleW(lpModuleName: WString?): Pointer?
-}
-
-internal interface TrayUser32 : StdCallLibrary {
-    fun RegisterClassExW(lpwcx: TrayWndClassExW): Short
-    fun UnregisterClassW(lpClassName: WString, hInstance: Pointer?): Boolean
+internal interface TrayUser32 : Win32MessageWindowUser32 {
     fun RegisterWindowMessageW(lpString: WString): Int
-    fun CreateWindowExW(
-        dwExStyle: Int,
-        lpClassName: WString,
-        lpWindowName: WString,
-        dwStyle: Int,
-        x: Int,
-        y: Int,
-        nWidth: Int,
-        nHeight: Int,
-        hWndParent: Pointer?,
-        hMenu: Pointer?,
-        hInstance: Pointer?,
-        lpParam: Pointer?,
-    ): Pointer?
-    fun DestroyWindow(hWnd: Pointer): Boolean
-    fun DefWindowProcW(hWnd: Pointer?, uMsg: Int, wParam: Pointer?, lParam: Pointer?): Pointer?
-    fun GetMessageW(lpMsg: WinMsg, hWnd: Pointer?, wMsgFilterMin: Int, wMsgFilterMax: Int): Int
-    fun TranslateMessage(lpMsg: WinMsg): Boolean
-    fun DispatchMessageW(lpMsg: WinMsg): Pointer?
-    fun PostMessageW(hWnd: Pointer, msg: Int, wParam: Pointer?, lParam: Pointer?): Boolean
-    fun PostQuitMessage(nExitCode: Int)
     fun SetForegroundWindow(hWnd: Pointer): Boolean
     fun GetCursorPos(lpPoint: WinPoint): Boolean
     fun CreatePopupMenu(): Pointer?
@@ -116,33 +89,10 @@ internal interface TrayShell32 : StdCallLibrary {
     fun Shell_NotifyIconGetRect(identifier: NotifyIconIdentifier, iconLocation: WinRect): Int
 }
 
-internal interface TrayWindowProc : StdCallLibrary.StdCallCallback {
-    fun invoke(hWnd: Pointer?, uMsg: Int, wParam: Pointer?, lParam: Pointer?): Pointer?
-}
+internal typealias TrayWndClassExW = WinWndClassExW
 
 internal interface LowLevelMouseProc : StdCallLibrary.StdCallCallback {
     fun invoke(nCode: Int, wParam: Pointer?, lParam: Pointer?): Pointer?
-}
-
-internal class TrayWndClassExW : Structure() {
-    @JvmField var cbSize: Int = 0
-    @JvmField var style: Int = 0
-    @JvmField var lpfnWndProc: TrayWindowProc? = null
-    @JvmField var cbClsExtra: Int = 0
-    @JvmField var cbWndExtra: Int = 0
-    @JvmField var hInstance: Pointer? = null
-    @JvmField var hIcon: Pointer? = null
-    @JvmField var hCursor: Pointer? = null
-    @JvmField var hbrBackground: Pointer? = null
-    @JvmField var lpszMenuName: WString? = null
-    @JvmField var lpszClassName: WString? = null
-    @JvmField var hIconSm: Pointer? = null
-
-    override fun getFieldOrder(): List<String> = listOf(
-        "cbSize", "style", "lpfnWndProc", "cbClsExtra", "cbWndExtra",
-        "hInstance", "hIcon", "hCursor", "hbrBackground",
-        "lpszMenuName", "lpszClassName", "hIconSm",
-    )
 }
 
 internal class WinGuid : Structure() {
@@ -221,7 +171,7 @@ internal class WindowsTray(
     @Volatile private var loopThread: Thread? = null
 
     // Keep strong references to JNA callbacks while native hooks/window classes hold pointers.
-    private var wndProcRef: TrayWindowProc? = null
+    private var wndProcRef: Win32WindowProc? = null
     private var mouseHookProcRef: LowLevelMouseProc? = null
 
     fun start(): Boolean {
@@ -282,7 +232,7 @@ internal class WindowsTray(
         var mouseHook: Pointer? = null
 
         try {
-            val k32 = Native.load("kernel32", TrayKernel32::class.java)
+            val k32 = Native.load("kernel32", Win32Kernel32::class.java)
             val user = Native.load("user32", TrayUser32::class.java)
             val gdi = Native.load("gdi32", TrayGdi32::class.java)
             val shell = Native.load("shell32", TrayShell32::class.java)
@@ -293,7 +243,6 @@ internal class WindowsTray(
 
             hInstance = k32.GetModuleHandleW(null)
             val uniqueClass = "YaWaveTrayWindow_${CLASS_COUNTER.incrementAndGet()}"
-            val classNameW = WString(uniqueClass)
             val taskbarCreatedMsg = user.RegisterWindowMessageW(WString("TaskbarCreated"))
 
             fun buildNotifyIconData(targetHwnd: Pointer, flags: Int, hIcon: Pointer?, tip: String?): NotifyIconDataW =
@@ -345,7 +294,7 @@ internal class WindowsTray(
                 }
             }
 
-            val wndProc = object : TrayWindowProc {
+            val wndProc = object : Win32WindowProc {
                 override fun invoke(hWnd: Pointer?, uMsg: Int, wParam: Pointer?, lParam: Pointer?): Pointer? {
                     if (hWnd == null) return user.DefWindowProcW(hWnd, uMsg, wParam, lParam)
                     return when {
@@ -411,29 +360,13 @@ internal class WindowsTray(
             }
             wndProcRef = wndProc
 
-            val wc = TrayWndClassExW().apply {
-                this.lpfnWndProc = wndProc
-                this.hInstance = hInstance
-                this.lpszClassName = classNameW
-                this.cbSize = size()
-            }
-            if (user.RegisterClassExW(wc).toInt() == 0) return
-            className = uniqueClass
-
-            // Top-level hidden HWND (not HWND_MESSAGE) so it receives TaskbarCreated broadcasts.
-            window = user.CreateWindowExW(
-                0,
-                classNameW,
-                WString("YaWave Tray"),
-                WS_OVERLAPPEDWINDOW,
-                0,
-                0,
-                0,
-                0,
-                null,
-                null,
-                hInstance,
-                null,
+            window = registerAndCreateHiddenWindow(
+                user = user,
+                hInstance = hInstance,
+                className = uniqueClass,
+                windowTitle = "YaWave Tray",
+                wndProc = wndProc,
+                onClassRegistered = { className = it },
             ) ?: return
             hwnd = window
 
@@ -497,13 +430,7 @@ internal class WindowsTray(
             initOk.set(true)
             initDone.countDown()
 
-            val msg = WinMsg()
-            while (true) {
-                val res = user.GetMessageW(msg, null, 0, 0)
-                if (res <= 0) break
-                user.TranslateMessage(msg)
-                user.DispatchMessageW(msg)
-            }
+            runWin32MessageLoop(user)
         } catch (_: Throwable) {
             // Fall back to AWT tray when Win32 tray initialization fails.
         } finally {
@@ -594,20 +521,15 @@ internal class WindowsTray(
         const val TRAY_ICON_ID = 1
 
         const val WM_NULL = 0x0000
-        const val WM_DESTROY = 0x0002
-        const val WM_CLOSE = 0x0010
         const val WM_CONTEXTMENU = 0x007B
         const val WM_LBUTTONUP = 0x0202
         const val WM_RBUTTONUP = 0x0205
         const val WM_MOUSEWHEEL = 0x020A
 
-        const val WM_APP = 0x8000
         const val WM_APP_TRAY_CALLBACK = WM_APP + 1
         const val WM_APP_TRAY_SCROLL = WM_APP + 2
         const val WM_APP_UPDATE_TIP = WM_APP + 3
         const val WM_APP_UPDATE_ICON = WM_APP + 4
-
-        const val WS_OVERLAPPEDWINDOW = 0x00CF0000
 
         const val NIM_ADD = 0x00000000
         const val NIM_MODIFY = 0x00000001

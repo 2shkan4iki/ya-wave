@@ -3,11 +3,9 @@ package com.yawave.app.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,9 +42,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerIcon
+import com.yawave.app.ui.components.DesktopDownloadActionButton
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -1536,10 +1533,11 @@ private fun DesktopEntityActionButtons(
                     actions = actions,
                     store = store,
                 )
-                DesktopCollectionDownloadButton(
+                DesktopDownloadActionButton(
                     isDownloading = downloadState.isDownloading,
                     isDownloaded = downloadState.isDownloaded,
                     progress = downloadState.progress,
+                    downloadContentDescription = strings.download,
                     onDownload = actions.onDownload,
                     onCancel = actions.onCancelDownload,
                 )
@@ -1570,10 +1568,11 @@ private fun DesktopEntityActionButtons(
                     actions = actions,
                     store = store,
                 )
-                DesktopCollectionDownloadButton(
+                DesktopDownloadActionButton(
                     isDownloading = downloadState.isDownloading,
                     isDownloaded = downloadState.isDownloaded,
                     progress = downloadState.progress,
+                    downloadContentDescription = strings.download,
                     onDownload = actions.onDownload,
                     onCancel = actions.onCancelDownload,
                 )
@@ -1601,10 +1600,11 @@ private fun DesktopEntityActionButtons(
                     actions = actions,
                     store = store,
                 )
-                DesktopCollectionDownloadButton(
+                DesktopDownloadActionButton(
                     isDownloading = downloadState.isDownloading,
                     isDownloaded = downloadState.isDownloaded,
                     progress = downloadState.progress,
+                    downloadContentDescription = strings.download,
                     onDownload = actions.onDownload,
                     onCancel = actions.onCancelDownload,
                 )
@@ -1931,91 +1931,4 @@ private fun downloadListPage(
         playlistMeta = playlistMeta,
         albumMeta = albumMeta,
     )
-}
-
-@Composable
-private fun DesktopCollectionDownloadButton(
-    isDownloading: Boolean,
-    isDownloaded: Boolean,
-    progress: Float,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    val colors = YaWaveTheme.colors
-    val strings = LocalStrings.current
-    if (isDownloading) {
-        val animatedProgress by animateFloatAsState(
-            targetValue = progress.coerceIn(0f, 1f),
-            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-            label = "desktopDownloadProgress",
-        )
-        val accentColor = colors.controlsColorPrimaryDefaultEnabled
-        val trackColor = colors.controlsColorPrimaryTextEnabled.copy(alpha = 0.22f)
-        val iconColor = colors.controlsColorPrimaryTextEnabledVariant
-        Row(
-            modifier = Modifier
-                .height(40.dp)
-                .clip(CircleShape)
-                .background(colors.controlsColorSecondaryDefaultEnabled)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(onClick = onCancel)
-                .padding(start = 8.dp, end = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = Modifier.size(26.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokePx = 2.5.dp.toPx()
-                    drawCircle(
-                        color = trackColor,
-                        style = Stroke(width = strokePx),
-                    )
-                    drawArc(
-                        color = accentColor,
-                        startAngle = -90f,
-                        sweepAngle = 360f * animatedProgress,
-                        useCenter = false,
-                        style = Stroke(width = strokePx, cap = StrokeCap.Round),
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(iconColor),
-                )
-            }
-            Text(
-                text = "${(animatedProgress * 100f).toInt()}%",
-                color = iconColor,
-                fontSize = YaWaveTheme.typography.fontSizeLabelM,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-    } else if (isDownloaded) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(colors.controlsColorSecondaryDefaultEnabled)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(onClick = onDownload),
-            contentAlignment = Alignment.Center,
-        ) {
-            YaIcon(
-                icon = YaIconId.DownloadSmall,
-                size = 18.dp,
-                tint = colors.messageColorSuccessfulTextEnabled,
-            )
-        }
-    } else {
-        YaCircleButton(
-            icon = YaIconId.DownloadSmall,
-            onClick = onDownload,
-            contentDescription = strings.download,
-        )
-    }
 }

@@ -50,6 +50,7 @@ import com.yawave.app.ui.components.rememberSloplessFilteredArtists
 import com.yawave.app.ui.components.CardTile
 import com.yawave.app.ui.components.CoverImage
 import com.yawave.app.ui.components.NavArrows
+import com.yawave.app.ui.components.TopArtistCardTile
 import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaSpinner
 import com.yawave.app.ui.i18n.LocalStrings
@@ -338,83 +339,16 @@ fun MyArtistsPage(
                 if (visibleTopArtists.isNotEmpty()) {
                     items(visibleTopArtists.size, key = { "top_${visibleTopArtists[it].artist.id}_$it" }) { idx ->
                         val top = visibleTopArtists[idx]
-                        ObserveSloplessArtist(top.artist.id)
                         val rank = if (top.position > 0) top.position else idx + 1
                         val isTopOne = idx == 0 || rank == 1
-
-                        val badgeIcon = when {
-                            isTopOne -> YaIconId.Crown
-                            top.progress == "up" -> YaIconId.ChartUp
-                            top.progress == "down" -> YaIconId.ChartDown
-                            top.progress == "new" -> YaIconId.ChartNew
-                            else -> YaIconId.ChartSame
-                        }
-                        val badgeTint = if (isTopOne) {
-                            colors.controlsColorPrimaryDefaultEnabled
-                        } else {
-                            colors.controlsColorPrimaryTextEnabled
-                        }
-                        val topInteraction = remember { MutableInteractionSource() }
-                        val topHovered by topInteraction.collectIsHoveredAsState()
-                        Column(
-                            modifier = Modifier
-                                .width(186.dp)
-                                .hoverable(topInteraction)
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable(interactionSource = topInteraction, indication = null) {
-                                    store.navigate(AppRoute.Artist(top.artist.id))
-                                },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(modifier = Modifier.size(186.dp), contentAlignment = Alignment.Center) {
-                                CoverImage(
-                                    url = top.artist.cover,
-                                    size = 186.dp,
-                                    round = true,
-                                    requestPx = 300,
-                                )
-                                ArtistAvatarHoverOverlay(
-                                    size = 186.dp,
-                                    visible = topHovered,
-                                    onPlay = { store.playArtist(top.artist.id, top.artist.name) },
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = rank.toString(),
-                                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                                    fontSize = typo.fontSizeLabelM,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                YaIcon(
-                                    icon = badgeIcon,
-                                    size = 20.dp,
-                                    tint = badgeTint,
-                                )
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = top.artist.name,
-                                color = colors.controlsColorPrimaryTextEnabledVariant,
-                                fontSize = typo.fontSizeLabelS,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (top.seconds > 0) {
-                                Text(
-                                    text = Fmt.listenTime(top.seconds),
-                                    color = colors.controlsColorPrimaryTextEnabled,
-                                    fontSize = typo.fontSizeLabelS,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
+                        TopArtistCardTile(
+                            top = top,
+                            rank = rank,
+                            isTopOne = isTopOne,
+                            size = 186.dp,
+                            onClick = { store.navigate(AppRoute.Artist(top.artist.id)) },
+                            onPlay = { store.playArtist(top.artist.id, top.artist.name) },
+                        )
                     }
                 }
                 val topIds = visibleTopArtists.mapTo(mutableSetOf()) { it.artist.id }

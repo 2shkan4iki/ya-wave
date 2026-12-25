@@ -49,6 +49,7 @@ import com.yawave.app.ui.components.NavArrows
 import com.yawave.app.ui.components.PillTabs
 import com.yawave.app.ui.components.PlaylistCardMenuItems
 import com.yawave.app.ui.components.Shelf
+import com.yawave.app.ui.components.TopArtistCardTile
 import com.yawave.app.ui.components.LocalSloplessAiArtistIds
 import com.yawave.app.ui.components.LocalSloplessHideFromLists
 import com.yawave.app.ui.components.ObserveSloplessArtist
@@ -782,84 +783,16 @@ internal fun FavoriteArtistsShelf(
         onMoreClick = { store.navigate(AppRoute.Artists) },
         modifier = modifier,
     ) { idx, top ->
-        ObserveSloplessArtist(top.artist.id)
         val rank = if (top.position > 0) top.position else idx + 1
         val isTopOne = idx == 0 || rank == 1
-
-        val badgeIcon = when {
-            isTopOne -> YaIconId.Crown
-            top.progress == "up" -> YaIconId.ChartUp
-            top.progress == "down" -> YaIconId.ChartDown
-            top.progress == "new" -> YaIconId.ChartNew
-            else -> YaIconId.ChartSame
-        }
-        val badgeTint = if (isTopOne) {
-            colors.controlsColorPrimaryDefaultEnabled
-        } else {
-            colors.controlsColorPrimaryTextEnabled
-        }
-        val artistInteraction = remember { MutableInteractionSource() }
-        val artistHovered by artistInteraction.collectIsHoveredAsState()
-        Column(
-            modifier = Modifier
-                .width(191.dp)
-                .hoverable(artistInteraction)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(interactionSource = artistInteraction, indication = null) {
-                    store.navigate(AppRoute.Artist(top.artist.id))
-                },
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(modifier = Modifier.size(191.dp), contentAlignment = Alignment.Center) {
-                CoverImage(
-                    url = top.artist.cover,
-                    size = 191.dp,
-                    round = true,
-                    requestPx = 300,
-                )
-                ArtistAvatarHoverOverlay(
-                    size = 191.dp,
-                    visible = artistHovered,
-                    onPlay = { store.playArtist(top.artist.id, top.artist.name) },
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = rank.toString(),
-                    color = colors.controlsColorPrimaryTextEnabledVariant,
-                    fontSize = typo.fontSizeLabelM,
-                    fontWeight = FontWeight.Bold,
-                )
-                YaIcon(
-                    icon = badgeIcon,
-                    size = 20.dp,
-                    tint = badgeTint,
-                )
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = top.artist.name,
-                color = colors.controlsColorPrimaryTextEnabledVariant,
-                fontSize = typo.fontSizeLabelS,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-            if (top.seconds > 0) {
-                Text(
-                    text = Fmt.listenTime(top.seconds),
-                    color = colors.controlsColorPrimaryTextEnabled,
-                    fontSize = typo.fontSizeLabelS,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
+        TopArtistCardTile(
+            top = top,
+            rank = rank,
+            isTopOne = isTopOne,
+            size = 191.dp,
+            centerText = true,
+            onClick = { store.navigate(AppRoute.Artist(top.artist.id)) },
+            onPlay = { store.playArtist(top.artist.id, top.artist.name) },
+        )
     }
 }
