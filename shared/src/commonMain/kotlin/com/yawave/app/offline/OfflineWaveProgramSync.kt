@@ -100,7 +100,12 @@ class OfflineWaveProgramSync(
             throw cancelled
         } catch (err: ApiProtectionException) {
             if (allowed()) {
-                failureCooldownUntilMs = maxOf(nowMs() + FAILURE_COOLDOWN_MS, err.retryAtEpochMs ?: 0L)
+                val nowAfter = nowMs()
+                failureCooldownUntilMs = if (err is ApiProtectionException.SubscriptionRequired) {
+                    maxOf(nowAfter + REFRESH_INTERVAL_MS, err.retryAtEpochMs ?: 0L)
+                } else {
+                    maxOf(nowAfter + FAILURE_COOLDOWN_MS, err.retryAtEpochMs ?: 0L)
+                }
             }
         } catch (_: Exception) {
             if (allowed()) failureCooldownUntilMs = nowMs() + FAILURE_COOLDOWN_MS

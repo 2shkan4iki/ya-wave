@@ -122,7 +122,6 @@ object IosOfflineReserveBackgroundBridge {
         val session = tokens.loadSession() ?: return null
         val uid = session.accountStatus?.account?.uid?.takeIf { it > 0L }?.toString() ?: return null
         if (session.accessToken.isBlank() ||
-            !session.hasVerifiedTruthfulPlus ||
             session.expiresAtEpochSec?.let { it <= currentEpochSeconds() } == true ||
             createAppSettingsStorage().load().offlineMode) return null
         val snapshot = createOfflineWaveStore().load(uid)
@@ -132,7 +131,6 @@ object IosOfflineReserveBackgroundBridge {
         val latest = tokens.loadSession() ?: return null
         if (latest.accessToken != session.accessToken ||
             latest.accountStatus?.account?.uid?.toString() != uid ||
-            !latest.hasVerifiedTruthfulPlus ||
             latest.expiresAtEpochSec?.let { it <= currentEpochSeconds() } == true ||
             createAppSettingsStorage().load().offlineMode) return null
         val nowMs = currentEpochMillis()

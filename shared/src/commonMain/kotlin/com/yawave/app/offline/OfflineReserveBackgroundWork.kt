@@ -7,7 +7,6 @@ import com.yawave.app.network.DownloadSpeedLimiter
 import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.ProtectionEventKind
-import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.AppSettingsStorage
@@ -55,14 +54,10 @@ internal suspend fun runOfflineReserveBackgroundWork(
     if (session.accessToken.isBlank() || (expectedUid != null && expectedUid != uid)) {
         return OfflineReserveRunResult(cancelled = true)
     }
-    if (!session.hasVerifiedTruthfulPlus) {
-        return OfflineReserveRunResult(cancelled = true)
-    }
     fun accountActive(): Boolean = runCatching {
         val latest = tokens.loadSession()
         latest?.accessToken == session.accessToken &&
-            latest.accountStatus?.account?.uid?.toString() == uid &&
-            latest.hasVerifiedTruthfulPlus
+            latest.accountStatus?.account?.uid?.toString() == uid
     }.getOrDefault(false)
     fun networkAllowed(): Boolean = runCatching {
         !HttpClientFactory.offlineMode && !settingsStorage.load().offlineMode
@@ -82,7 +77,7 @@ internal suspend fun runOfflineReserveBackgroundWork(
         // must never turn it off while restoring its own client.
         api.quality = settings.audioQuality
         api.setLang(settings.lang)
-        api.setSubscriptionTier(SubscriptionTier.Plus)
+        api.setSubscriptionTier(session.resolveTruthfulSubscriptionTier())
         val persistedKind = snapshot.apiCooldownKind.takeIf { it.isNotBlank() }?.let { raw ->
             runCatching { ProtectionEventKind.valueOf(raw) }.getOrNull()
         } ?: ProtectionEventKind.None

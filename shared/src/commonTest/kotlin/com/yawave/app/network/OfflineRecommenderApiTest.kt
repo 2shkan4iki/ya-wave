@@ -110,22 +110,41 @@ class OfflineRecommenderApiTest {
     }
 
     @Test
-    fun sourceRequiresConfirmedPlusBeforeSendingRequest() = runTest {
-        for (tier in listOf(SubscriptionTier.Unknown, SubscriptionTier.Free)) {
-            var requests = 0
-            val client = HttpClient(MockEngine {
-                requests++
-                respondJson("""{"result":{"offlineRecommenderSource":[1]}}""")
-            })
-            val api = YaMusicApi(client)
-            api.setSubscriptionTier(tier)
-            try {
-                val res = api.offlineRecommenderSource(listOf("1"), emptyList(), emptyList())
-                assertTrue(res.exceptionOrNull() is ApiProtectionException.SubscriptionRequired)
-                assertEquals(0, requests)
-            } finally {
-                api.close()
-            }
+    fun sourceAllowsFreeAccountAndMaps403SubscriptionToSubscriptionRequired() = runTest {
+        var successRequests = 0
+        val okClient = HttpClient(MockEngine {
+            successRequests++
+            respondJson("""{"result":{"offlineRecommenderSource":[1,2,3]}}""")
+        })
+        val okApi = YaMusicApi(okClient)
+        okApi.setSubscriptionTier(SubscriptionTier.Free)
+        try {
+            assertEquals(
+                listOf(1, 2, 3),
+                okApi.offlineRecommenderSource(listOf("1"), emptyList(), emptyList()).getOrThrow(),
+            )
+            assertEquals(1, successRequests)
+        } finally {
+            okApi.close()
+        }
+
+        var forbiddenRequests = 0
+        val forbiddenClient = HttpClient(MockEngine {
+            forbiddenRequests++
+            respond(
+                """{"error":{"name":"subscription-required","message":"no-plus"}}""",
+                HttpStatusCode.Forbidden,
+                headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        })
+        val forbiddenApi = YaMusicApi(forbiddenClient)
+        forbiddenApi.setSubscriptionTier(SubscriptionTier.Free)
+        try {
+            val res = forbiddenApi.offlineRecommenderSource(listOf("1"), emptyList(), emptyList())
+            assertTrue(res.exceptionOrNull() is ApiProtectionException.SubscriptionRequired)
+            assertEquals(1, forbiddenRequests)
+        } finally {
+            forbiddenApi.close()
         }
     }
 

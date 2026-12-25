@@ -174,6 +174,13 @@ fun Bypass451StartupDialog(
                             showValidationError = false
                         },
                     )
+                    Text(
+                        text = strings.settingsNetworkProxySharedIpWarning,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = typo.fontSizeLabelXs,
+                        lineHeight = typo.fontLineHeightLabelXs,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
                     Bypass451ModeOptionRow(
                         title = strings.bypass451PromptUseCustom,
                         description = strings.settingsNetworkProxyCustomDesc,

@@ -614,9 +614,12 @@ class SettingsPageRenderTest {
         store.setMaxParallelDownloads(4)
         assertEquals(4, store.state.value.maxParallelDownloads)
         store.setMaxParallelDownloads(99)
-        assertEquals(9, store.state.value.maxParallelDownloads)
+        assertEquals(4, store.state.value.maxParallelDownloads)
         store.setMaxParallelDownloads(-3)
-        assertEquals(0, store.state.value.maxParallelDownloads)
+        assertEquals(2, store.state.value.maxParallelDownloads)
+        assertEquals(0, resolveParallelDownloadsIndex(1))
+        assertEquals(1, resolveParallelDownloadsIndex(0))
+        assertEquals(3, resolveParallelDownloadsIndex(99))
 
         store.setCrossfade(true)
         assertTrue(store.state.value.crossfade)
@@ -1684,6 +1687,92 @@ class SettingsPageRenderTest {
         assertTrue(ruStrings.settingsPlayerBlurredBg in desktopTexts, "Desktop appearance must show blurred player background toggle")
         assertTrue(ruStrings.settingsPlayerCoverShake in desktopTexts, "Desktop appearance must show cover shake toggle")
         assertTrue(ruStrings.settingsWaveFps in desktopTexts, "Desktop appearance must show wave FPS selector")
+
+        store.release()
+        scope.cancel()
+        api.close()
+    }
+
+    @Test
+    fun storageSafeModeCardOptInAutoDownloadsAndNetworkSharedIpWarningRender() {
+        val sprite = loadRealSprite()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = dummyApi()
+        val store = AppStore(api = api, scope = scope)
+        val ruStrings = com.yawave.app.ui.i18n.stringsForLang("ru")
+
+        val storageScene = ImageComposeScene(width = 1024, height = 1800, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    SettingsDetailPage(
+                        section = SettingsSection.Storage,
+                        state = AppUiState(
+                            route = AppRoute.SettingsDetail(SettingsSection.Storage),
+                            lang = "ru",
+                            uid = "42",
+                            hasPlus = false,
+                            autoDownloadListened = store.state.value.autoDownloadListened,
+                        ),
+                        store = store,
+                        narrow = false,
+                    )
+                }
+            }
+        }
+        try {
+            storageScene.render()
+            val storageTexts = collectSemanticsTexts(storageScene)
+            assertTrue(ruStrings.settingsFreeAccountSafeModeTitle in storageTexts)
+            assertTrue(ruStrings.settingsFreeAccountSafeModeDesc in storageTexts)
+            assertTrue(ruStrings.autoDownloadsFreeAccountWarning in storageTexts)
+
+            val listenedNode = findSemanticsNodeByText(storageScene, ruStrings.settingsAutoDownloadListened)
+            assertTrue(listenedNode != null, "Expected autoDownloadListened toggle node")
+            assertFalse(store.state.value.autoDownloadListened)
+            storageScene.sendPointerEvent(PointerEventType.Press, listenedNode.boundsInRoot.center)
+            storageScene.sendPointerEvent(PointerEventType.Release, listenedNode.boundsInRoot.center)
+            storageScene.render()
+            assertTrue(store.state.value.autoDownloadListened, "Free account must be able to opt into autoDownloadListened")
+
+            val likesNode = findSemanticsNodeByText(storageScene, ruStrings.settingsAutoLikedDownloads)
+            assertTrue(likesNode != null, "Expected autoLikesEnabled toggle node")
+            storageScene.sendPointerEvent(PointerEventType.Press, likesNode.boundsInRoot.center)
+            storageScene.sendPointerEvent(PointerEventType.Release, likesNode.boundsInRoot.center)
+            storageScene.render()
+        } finally {
+            storageScene.close()
+        }
+
+        val networkScene = ImageComposeScene(width = 1024, height = 1200, density = Density(1f)) {
+            YaWaveTheme(dark = true) {
+                CompositionLocalProvider(
+                    LocalSpriteSheet provides sprite,
+                    com.yawave.app.ui.i18n.LocalStrings provides ruStrings,
+                ) {
+                    SettingsDetailPage(
+                        section = SettingsSection.Network,
+                        state = AppUiState(
+                            route = AppRoute.SettingsDetail(SettingsSection.Network),
+                            lang = "ru",
+                            bypass451 = true,
+                            bypass451Mode = com.yawave.app.ui.state.Bypass451Mode.BuiltIn,
+                        ),
+                        store = store,
+                        narrow = false,
+                    )
+                }
+            }
+        }
+        try {
+            networkScene.render()
+            val networkTexts = collectSemanticsTexts(networkScene)
+            assertTrue(ruStrings.settingsNetworkProxySharedIpWarning in networkTexts)
+        } finally {
+            networkScene.close()
+        }
 
         store.release()
         scope.cancel()

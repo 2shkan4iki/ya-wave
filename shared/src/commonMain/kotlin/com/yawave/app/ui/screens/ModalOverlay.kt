@@ -554,7 +554,11 @@ fun ModalOverlay(
                         Spacer(Modifier.height(4.dp))
                         QualityOptionRow(
                             title = strings.qualitySuperb,
-                            subtitle = strings.qualitySuperbDesc,
+                            subtitle = if (state.hasPlus) {
+                                strings.qualitySuperbDesc
+                            } else {
+                                "${strings.qualitySuperbDesc} · ${strings.qualityLosslessRequiresPlusHint}"
+                            },
                             selected = state.audioQuality == 0,
                             onClick = { store.setQuality(0) },
                         )

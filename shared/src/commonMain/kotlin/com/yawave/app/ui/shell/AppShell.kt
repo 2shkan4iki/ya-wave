@@ -78,7 +78,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.network.OfflineMusicStore
+import com.yawave.app.network.ProtectionEventKind
 import com.yawave.app.network.localArtistCoverUri
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.assets.YaIconId
@@ -92,6 +94,7 @@ import com.yawave.app.ui.components.YaIcon
 import com.yawave.app.ui.components.YaPillButton
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.screens.MobileTrailerSheet
+import com.yawave.app.ui.state.AccountProtectionBannerState
 import com.yawave.app.ui.state.ActiveModal
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppStore
@@ -110,6 +113,7 @@ import com.yawave.app.ui.theme.WinterSnowOverlay
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
+import kotlinx.coroutines.delay
 
 internal enum class MouseNavDirection { Back, Forward }
 
@@ -1117,11 +1121,47 @@ fun AppShell(
         } else {
             if (isWave) 24.dp else 96.dp
         }
-        val showOfflineBanner = state.showOfflineModePrompt &&
+        val protectionBanner = state.protectionBanner
+        val showProtectionBanner = protectionBanner != null &&
+            protectionBanner.kind != ProtectionEventKind.None &&
+            !state.offlineMode &&
             state.activeModal == null &&
             !state.player.fullscreenOpen &&
             !state.trailerSheet.open &&
             !(narrow && state.trackInfoPanel != null)
+        val showOfflineBanner = state.showOfflineModePrompt &&
+            !showProtectionBanner &&
+            state.activeModal == null &&
+            !state.player.fullscreenOpen &&
+            !state.trailerSheet.open &&
+            !(narrow && state.trackInfoPanel != null)
+        AnimatedVisibility(
+            visible = showProtectionBanner,
+            enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 2 },
+            exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = offlineBannerBottomPadding),
+        ) {
+            val activeBanner = protectionBanner
+            if (activeBanner != null && activeBanner.kind != ProtectionEventKind.None) {
+                AccountProtectionBanner(
+                    banner = activeBanner,
+                    hasDownloadedTracks = state.downloadedTracks.isNotEmpty(),
+                    onSwitchOfflineMode = { store.setOfflineMode(true) },
+                    onSwitchOfflineWave = {
+                        store.setOfflineMode(true)
+                        store.playWave()
+                    },
+                    onOpenCaptcha = store::openCaptchaVerification,
+                    onRetry = store::retryAfterProtectionCooldown,
+                )
+            }
+        }
         AnimatedVisibility(
             visible = showOfflineBanner,
             enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
@@ -1208,8 +1248,8 @@ fun AppShell(
         if (state.toast != null) {
             lastToast = state.toast
         }
-        val toastBottomPadding = if (showOfflineBanner) {
-            maxOf(if (narrow) 132.dp else 96.dp, offlineBannerBottomPadding + 76.dp)
+        val toastBottomPadding = if (showOfflineBanner || showProtectionBanner) {
+            maxOf(if (narrow) 132.dp else 96.dp, offlineBannerBottomPadding + 84.dp)
         } else {
             if (narrow) 132.dp else 96.dp
         }
@@ -1239,5 +1279,144 @@ fun AppShell(
         }
         }
     }
+    }
+}
+
+@Composable
+internal fun AccountProtectionBanner(
+    banner: AccountProtectionBannerState,
+    hasDownloadedTracks: Boolean,
+    onSwitchOfflineMode: () -> Unit,
+    onSwitchOfflineWave: () -> Unit,
+    onOpenCaptcha: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+    nowMs: () -> Long = ::currentEpochMillis,
+) {
+    if (banner.kind == ProtectionEventKind.None) return
+    val colors = YaWaveTheme.colors
+    val strings = LocalStrings.current
+    val typo = YaWaveTheme.typography
+    val bannerShape = RoundedCornerShape(16.dp)
+
+    var remainingSec by remember(banner.kind, banner.blockedUntilEpochMs) {
+        mutableStateOf(((banner.blockedUntilEpochMs - nowMs()).coerceAtLeast(0L) + 999L) / 1_000L)
+    }
+    LaunchedEffect(banner.kind, banner.blockedUntilEpochMs) {
+        if (banner.kind != ProtectionEventKind.RateLimited) return@LaunchedEffect
+        while (true) {
+            val next = ((banner.blockedUntilEpochMs - nowMs()).coerceAtLeast(0L) + 999L) / 1_000L
+            remainingSec = next
+            if (next <= 0L) break
+            delay(1_000L)
+        }
+    }
+
+    val title = when (banner.kind) {
+        ProtectionEventKind.RateLimited -> strings.protectionRateLimitTitle
+        ProtectionEventKind.CaptchaRequired -> strings.protectionCaptchaTitle
+        ProtectionEventKind.AccessRestricted -> strings.protectionRestrictedTitle
+        ProtectionEventKind.WaveShadowbanned -> strings.protectionWaveShadowbanTitle
+        ProtectionEventKind.None -> ""
+    }
+    val subtitle = when (banner.kind) {
+        ProtectionEventKind.RateLimited -> strings.protectionRateLimitSubtitle(remainingSec)
+        ProtectionEventKind.CaptchaRequired -> strings.protectionCaptchaSubtitle
+        ProtectionEventKind.AccessRestricted -> strings.protectionRestrictedSubtitle
+        ProtectionEventKind.WaveShadowbanned -> strings.protectionWaveShadowbanSubtitle
+        ProtectionEventKind.None -> ""
+    }
+
+    Column(
+        modifier = modifier
+            .widthIn(max = 520.dp)
+            .fillMaxWidth()
+            .shadow(elevation = 12.dp, shape = bannerShape)
+            .clip(bannerShape)
+            .background(colors.backgroundColorPrimaryEnabledPopover)
+            .border(1.dp, colors.outlineColorPrimaryDisabled, bannerShape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(colors.controlsColorSecondaryDefaultEnabled),
+                contentAlignment = Alignment.Center,
+            ) {
+                YaIcon(
+                    icon = YaIconId.Exclamation,
+                    size = 18.dp,
+                    tint = colors.controlsColorPrimaryTextEnabledVariant,
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = colors.controlsColorPrimaryTextEnabledVariant,
+                    fontSize = typo.fontSizeLabelM,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    color = colors.controlsColorPrimaryTextEnabled,
+                    fontSize = typo.fontSizeLabelXs,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            when (banner.kind) {
+                ProtectionEventKind.RateLimited,
+                ProtectionEventKind.AccessRestricted,
+                -> YaPillButton(
+                    text = strings.protectionSwitchOfflineMode,
+                    primary = true,
+                    height = 34.dp,
+                    onClick = onSwitchOfflineMode,
+                )
+                ProtectionEventKind.WaveShadowbanned -> if (hasDownloadedTracks) {
+                    YaPillButton(
+                        text = strings.protectionSwitchOfflineWave,
+                        primary = true,
+                        height = 34.dp,
+                        onClick = onSwitchOfflineWave,
+                    )
+                }
+                ProtectionEventKind.CaptchaRequired,
+                ProtectionEventKind.None,
+                -> Unit
+            }
+        }
+        if (banner.kind == ProtectionEventKind.CaptchaRequired) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                YaPillButton(
+                    text = strings.protectionRetry,
+                    primary = false,
+                    height = 34.dp,
+                    onClick = onRetry,
+                )
+                YaPillButton(
+                    text = strings.protectionOpenYandex,
+                    primary = true,
+                    height = 34.dp,
+                    onClick = onOpenCaptcha,
+                )
+            }
+        }
     }
 }

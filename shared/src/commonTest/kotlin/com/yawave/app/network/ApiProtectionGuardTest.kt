@@ -104,20 +104,33 @@ class ApiProtectionGuardTest {
     }
 
     @Test
-    fun backgroundAutoBlockedForFreeAndUnknownAllowedForPlus() = runTest {
-        val clock = FakeClock()
-        val guard = clock.guard()
+    fun backgroundAutoPacedForFreeAndUnknownAndBlockedOnCooldown() = runTest {
+        val unknownClock = FakeClock()
+        val unknownGuard = unknownClock.guard()
+        unknownGuard.acquire(RequestClass.BackgroundAuto)
+        unknownGuard.acquire(RequestClass.BackgroundAuto)
+        assertEquals(listOf(2_500L), unknownClock.sleeps)
 
-        assertFailsWith<ApiProtectionException.SubscriptionRequired> {
-            guard.acquire(RequestClass.BackgroundAuto)
+        val freeClock = FakeClock()
+        val freeGuard = freeClock.guard()
+        freeGuard.setSubscriptionTier(SubscriptionTier.Free)
+        freeGuard.acquire(RequestClass.BackgroundAuto)
+        freeGuard.acquire(RequestClass.BackgroundAuto)
+        assertEquals(listOf(2_500L), freeClock.sleeps)
+
+        // GlobalApi breaker still blocks BackgroundAuto immediately
+        freeGuard.classifyAndRecordHttpFailure(429, headersOf(HttpHeaders.RetryAfter, "60"), "", null)
+        assertTrue(freeGuard.isBlocked(RequestClass.BackgroundAuto))
+        assertFailsWith<ApiProtectionException.CooldownActive> {
+            freeGuard.acquire(RequestClass.BackgroundAuto)
         }
-        guard.setSubscriptionTier(SubscriptionTier.Free)
-        assertFailsWith<ApiProtectionException.SubscriptionRequired> {
-            guard.acquire(RequestClass.BackgroundAuto)
-        }
-        guard.setSubscriptionTier(SubscriptionTier.Plus)
-        guard.acquire(RequestClass.BackgroundAuto)
-        assertTrue(clock.sleeps.isEmpty())
+
+        val plusClock = FakeClock()
+        val plusGuard = plusClock.guard()
+        plusGuard.setSubscriptionTier(SubscriptionTier.Plus)
+        plusGuard.acquire(RequestClass.BackgroundAuto)
+        plusGuard.acquire(RequestClass.BackgroundAuto)
+        assertEquals(listOf(300L), plusClock.sleeps)
     }
 
     @Test

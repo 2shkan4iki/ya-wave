@@ -106,7 +106,6 @@ internal class WaveController(
                 state.uid == uid &&
                     state.networkAvailable &&
                     !state.offlineMode &&
-                    state.subscriptionTier == SubscriptionTier.Plus &&
                     !store.api.protectionGuard.isBlocked(RequestClass.BackgroundAuto)
             },
             executionDispatcher = store.offlineWaveDispatcher,

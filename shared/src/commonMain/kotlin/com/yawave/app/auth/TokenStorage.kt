@@ -16,6 +16,12 @@ data class AuthSession(
     val hasVerifiedTruthfulPlus: Boolean
         get() = sessionSchemaVersion >= CURRENT_SESSION_SCHEMA_VERSION &&
             accountStatus?.plus?.hasPlus == true
+
+    fun resolveTruthfulSubscriptionTier(): com.yawave.app.network.SubscriptionTier = when {
+        hasVerifiedTruthfulPlus -> com.yawave.app.network.SubscriptionTier.Plus
+        sessionSchemaVersion >= CURRENT_SESSION_SCHEMA_VERSION -> com.yawave.app.network.SubscriptionTier.Free
+        else -> com.yawave.app.network.SubscriptionTier.Unknown
+    }
 }
 
 interface TokenStorage {

@@ -250,6 +250,32 @@ class OfflineWaveProgramSyncTest {
         assertEquals(2, calls)
     }
 
+    @Test
+    fun subscriptionRequiredBacksOffForTwentyFourHours() = runTest {
+        val store = InMemoryOfflineWaveStore()
+        var now = 10_000L
+        var calls = 0
+        val sync = OfflineWaveProgramSync(
+            store,
+            "42",
+            executionDispatcher = StandardTestDispatcher(testScheduler),
+            fetchProgram = { _, _, _ ->
+                calls++
+                Result.failure(ApiProtectionException.SubscriptionRequired("no-plus"))
+            },
+            downloads = { emptyList() },
+            nowMs = { now },
+        )
+        sync.acceptBatch(batch(null))
+        assertEquals(1, calls)
+        now += 86_400_000L - 1L
+        sync.acceptBatch(batch(null))
+        assertEquals(1, calls, "Must back off for 24h on SubscriptionRequired")
+        now++
+        sync.acceptBatch(batch(null))
+        assertEquals(2, calls)
+    }
+
     private fun batch(data: List<Int>?) = Batch(
         tracks = listOf(Track(id = "10", title = "Song")), liked = emptyList(), batchId = "batch-1",
         session = "session-1", offlineRecommenderData = data,

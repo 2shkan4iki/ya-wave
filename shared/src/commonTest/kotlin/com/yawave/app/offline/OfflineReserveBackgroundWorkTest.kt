@@ -7,6 +7,7 @@ import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.OfflineTrackOwner
 import com.yawave.app.network.ProtectionEventKind
+import com.yawave.app.network.SubscriptionTier
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.AccountInfo
 import com.yawave.app.network.model.AccountStatusResult
@@ -66,6 +67,7 @@ class OfflineReserveBackgroundWorkTest {
         val catalog = Catalog()
         var clients = 0
         var downloads = 0
+        var lastApiTier: SubscriptionTier? = null
         var onDownload: suspend () -> Unit = {}
         suspend fun prepare() {
             val track = OfflineTrackMeta(id = "one", title = "One", sizeBytes = 1L)
@@ -74,23 +76,29 @@ class OfflineReserveBackgroundWorkTest {
                 downloadJobs = listOf(OfflineWaveDownloadJob("one", OfflineTrackOwner.AutoWave, track = track)),
             ))
         }
-        suspend fun run(expectedUid: String? = "42", nowMs: () -> Long = { 1_000L }) = runOfflineReserveBackgroundWork(
-            expectedUid, tokens, settings, store, catalog = { uid -> assertEquals("42", uid); catalog },
-            createApi = { token, deviceId ->
-                clients++
-                assertEquals("test-token", token)
-                assertEquals("test-device", deviceId())
-                YaMusicApi(HttpClient(MockEngine { error("Background fixture must not use network") }), initialToken = token)
-            },
-            downloader = { track: Track, owner ->
-                downloads++
-                onDownload()
-                OfflineReserveDownload(OfflineTrackMeta(
-                    id = track.id, title = track.title, sizeBytes = 1L, accountUid = "42", owners = setOf(owner),
-                ), "stage")
-            },
-            nowMs = nowMs,
-        )
+        suspend fun run(expectedUid: String? = "42", nowMs: () -> Long = { 1_000L }): OfflineReserveRunResult {
+            var createdApi: YaMusicApi? = null
+            val res = runOfflineReserveBackgroundWork(
+                expectedUid, tokens, settings, store, catalog = { uid -> assertEquals("42", uid); catalog },
+                createApi = { token, deviceId ->
+                    clients++
+                    assertEquals("test-token", token)
+                    assertEquals("test-device", deviceId())
+                    YaMusicApi(HttpClient(MockEngine { error("Background fixture must not use network") }), initialToken = token)
+                        .also { createdApi = it }
+                },
+                downloader = { track: Track, owner ->
+                    lastApiTier = createdApi?.subscriptionTier
+                    downloads++
+                    onDownload()
+                    OfflineReserveDownload(OfflineTrackMeta(
+                        id = track.id, title = track.title, sizeBytes = 1L, accountUid = "42", owners = setOf(owner),
+                    ), "stage")
+                },
+                nowMs = nowMs,
+            )
+            return res
+        }
     }
 
     @Test
@@ -164,7 +172,7 @@ class OfflineReserveBackgroundWorkTest {
     }
 
     @Test
-    fun nonPlusAndLegacyUnmigratedSessionsSkipBackgroundWorkWithoutCreatingClient() = runTest {
+    fun freeAndLegacyOptInSessionsRunWithTruthfulTierAndDefaultOptOutSkips() = runTest {
         val nonPlusFixture = Fixture()
         nonPlusFixture.prepare()
         nonPlusFixture.tokens.session = AuthSession(
@@ -172,9 +180,11 @@ class OfflineReserveBackgroundWorkTest {
             accountStatus = AccountStatusResult(AccountInfo(uid = 42), PlusInfo(hasPlus = false)),
             sessionSchemaVersion = CURRENT_SESSION_SCHEMA_VERSION,
         )
-        assertTrue(nonPlusFixture.run().cancelled)
-        assertEquals(0, nonPlusFixture.clients)
-        assertEquals(0, nonPlusFixture.downloads)
+        val nonPlusResult = nonPlusFixture.run()
+        assertFalse(nonPlusResult.cancelled)
+        assertEquals(1, nonPlusResult.completed)
+        assertEquals(1, nonPlusFixture.clients)
+        assertEquals(SubscriptionTier.Free, nonPlusFixture.lastApiTier)
 
         val legacyFixture = Fixture()
         legacyFixture.prepare()
@@ -183,9 +193,26 @@ class OfflineReserveBackgroundWorkTest {
             accountStatus = AccountStatusResult(AccountInfo(uid = 42), PlusInfo(hasPlus = true)),
             sessionSchemaVersion = 0,
         )
-        assertTrue(legacyFixture.run().cancelled)
-        assertEquals(0, legacyFixture.clients)
-        assertEquals(0, legacyFixture.downloads)
+        val legacyResult = legacyFixture.run()
+        assertFalse(legacyResult.cancelled)
+        assertEquals(1, legacyResult.completed)
+        assertEquals(1, legacyFixture.clients)
+        assertEquals(SubscriptionTier.Unknown, legacyFixture.lastApiTier)
+
+        val defaultOptOutFixture = Fixture()
+        defaultOptOutFixture.tokens.session = AuthSession(
+            "test-token",
+            accountStatus = AccountStatusResult(AccountInfo(uid = 42), PlusInfo(hasPlus = false)),
+            sessionSchemaVersion = CURRENT_SESSION_SCHEMA_VERSION,
+        )
+        defaultOptOutFixture.store.save("42", OfflineWaveSnapshot(
+            downloadJobs = listOf(
+                OfflineWaveDownloadJob("one", OfflineTrackOwner.AutoWave, track = OfflineTrackMeta(id = "one", title = "One", sizeBytes = 1L)),
+            ),
+        ))
+        assertEquals(0, defaultOptOutFixture.run().completed)
+        assertEquals(0, defaultOptOutFixture.clients)
+        assertEquals(0, defaultOptOutFixture.downloads)
     }
 
     @Test

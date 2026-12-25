@@ -85,11 +85,6 @@ class ApiProtectionGuard(
                 message = cooldownMessage(currentState, now),
             )
         }
-        if (requestClass == RequestClass.BackgroundAuto && currentState.tier != SubscriptionTier.Plus) {
-            throw ApiProtectionException.SubscriptionRequired(
-                message = "Фоновая синхронизация доступна только с подпиской Яндекс Плюс",
-            )
-        }
 
         val waitMs = pacerMutex.withLock {
             val currentReset = resetSignal.value
@@ -425,14 +420,15 @@ class ApiProtectionGuard(
         val streamResolveSpacingMs: Long,
         val waveSpacingMs: Long,
         val manualDownloadSpacingMs: Long,
+        val backgroundAutoSpacingMs: Long,
     ) {
         fun minSpacingMs(requestClass: RequestClass): Long = when (requestClass) {
             RequestClass.StreamResolve -> streamResolveSpacingMs
             RequestClass.Wave -> waveSpacingMs
             RequestClass.ManualDownload -> manualDownloadSpacingMs
+            RequestClass.BackgroundAuto -> backgroundAutoSpacingMs
             RequestClass.Interactive,
             RequestClass.Catalog,
-            RequestClass.BackgroundAuto,
             -> 0L
         }
     }
@@ -512,6 +508,7 @@ class ApiProtectionGuard(
             streamResolveSpacingMs = 200L,
             waveSpacingMs = 500L,
             manualDownloadSpacingMs = 300L,
+            backgroundAutoSpacingMs = 300L,
         )
 
         private val RESTRICTED_PROFILE = PacingProfile(
@@ -520,6 +517,7 @@ class ApiProtectionGuard(
             streamResolveSpacingMs = 1_200L,
             waveSpacingMs = 2_000L,
             manualDownloadSpacingMs = 1_500L,
+            backgroundAutoSpacingMs = 2_500L,
         )
 
         private val SUBSCRIPTION_KEYWORDS = listOf(

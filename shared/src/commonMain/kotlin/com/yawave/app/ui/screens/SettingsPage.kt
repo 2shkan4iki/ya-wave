@@ -129,7 +129,7 @@ internal val AccentColorPresets: List<Pair<String, Color>> = listOf(
 
 private val SloplessThresholdOptions = listOf(5, 10, 25, 50)
 private val DownloadSpeedLimitPresets = listOf(256, 512, 1024, 2048, 5120, 0)
-private val ParallelDownloadsPresets = listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 0)
+private val ParallelDownloadsPresets = listOf(1, 2, 3, 4)
 
 internal val LocalSettingsSectionNavigator = androidx.compose.runtime.compositionLocalOf<((SettingsSection) -> Unit)?> { null }
 internal val LocalInsideOnboarding = androidx.compose.runtime.compositionLocalOf { false }
@@ -729,6 +729,44 @@ internal fun StorageSettingsContent(
 
     // Section 2: Downloads, Auto-Save & Quota Controls
     SettingSectionGroup(title = strings.storageDownloadsSection) {
+        if (!state.hasPlus) {
+            val safeShape = RoundedCornerShape(14.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(safeShape)
+                    .background(colors.surfaceColorPrimaryEnabledList)
+                    .border(1.dp, colors.outlineColorPrimaryDisabled, safeShape)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                YaIcon(
+                    icon = YaIconId.Exclamation,
+                    size = 18.dp,
+                    tint = colors.controlsColorPrimaryTextEnabledVariant,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = strings.settingsFreeAccountSafeModeTitle,
+                        color = colors.controlsColorPrimaryTextEnabledVariant,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = strings.settingsFreeAccountSafeModeDesc,
+                        color = colors.controlsColorPrimaryTextEnabled,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        }
         SettingItemRow(
             title = strings.settingsAutoDownloadListened,
             description = strings.settingsAutoDownloadListenedDesc,
@@ -744,6 +782,15 @@ internal fun StorageSettingsContent(
             enabled = state.uid.isNotBlank(),
             onClick = { store.setAutoLikedDownloads(!state.offlineWaveSettings.autoLikesEnabled) },
         )
+        if (!state.hasPlus) {
+            Text(
+                text = strings.autoDownloadsFreeAccountWarning,
+                color = colors.controlsColorPrimaryTextEnabled,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
         val reserveQuotaPresets = listOf(
             250_000_000L,
             500_000_000L,
@@ -773,7 +820,8 @@ internal fun StorageSettingsContent(
             title = strings.settingsParallelDownloads,
             description = strings.settingsParallelDownloadsDesc,
             options = ParallelDownloadsPresets.map(strings::formatParallelDownloads),
-            selectedIndex = resolveParallelDownloadsIndex(state.maxParallelDownloads),
+            selectedIndex = if (state.hasPlus) resolveParallelDownloadsIndex(state.maxParallelDownloads) else 0,
+            enabled = state.hasPlus,
             onSelect = { idx ->
                 ParallelDownloadsPresets.getOrNull(idx)?.let(store::setMaxParallelDownloads)
             },
@@ -1515,6 +1563,7 @@ internal fun NetworkSettingsContent(
                             value = Bypass451Mode.BuiltIn,
                             title = strings.settingsNetworkProxyBuiltIn,
                             description = strings.settingsNetworkProxyBuiltInDesc,
+                            caption = strings.settingsNetworkProxySharedIpWarning,
                         ),
                         RadioOption(
                             value = Bypass451Mode.Custom,
@@ -2462,6 +2511,7 @@ private data class RadioOption<T>(
     val value: T,
     val title: String,
     val description: String,
+    val caption: String = "",
 )
 
 @Composable
@@ -2551,6 +2601,15 @@ private fun <T> SettingRadioGroup(
                             fontWeight = FontWeight.Medium,
                         )
                     }
+                    if (option.caption.isNotEmpty()) {
+                        Text(
+                            text = option.caption,
+                            color = colors.controlsColorPrimaryTextEnabled,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.Normal,
+                        )
+                    }
                 }
             }
         }
@@ -2608,12 +2667,10 @@ internal fun resolveParallelDownloadsIndex(
     presets: List<Int> = ParallelDownloadsPresets,
 ): Int {
     if (presets.isEmpty()) return 0
-    if (limit <= 0) {
-        return presets.indexOf(0).takeIf { it >= 0 } ?: presets.lastIndex
-    }
-    val exact = presets.indexOf(limit)
+    val effective = if (limit <= 0) 2 else limit
+    val exact = presets.indexOf(effective)
     if (exact >= 0) return exact
-    val clamped = limit.coerceIn(1, 9)
+    val clamped = effective.coerceIn(presets.first(), presets.last())
     return presets.indexOf(clamped).takeIf { it >= 0 } ?: 0
 }
 

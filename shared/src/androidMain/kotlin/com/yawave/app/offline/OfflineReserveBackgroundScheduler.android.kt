@@ -177,7 +177,6 @@ private fun currentBackgroundUid(): String? {
     val session = createTokenStorage().loadSession() ?: return null
     if (session.accessToken.isBlank()) return null
     if (session.expiresAtEpochSec?.let { it <= currentEpochSeconds() } == true) return null
-    if (!session.hasVerifiedTruthfulPlus) return null
     return session.accountStatus?.account?.uid?.takeIf { it > 0L }?.toString()
 }
 

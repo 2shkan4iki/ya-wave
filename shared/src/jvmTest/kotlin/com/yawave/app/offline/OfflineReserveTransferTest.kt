@@ -453,16 +453,57 @@ class OfflineReserveTransferTest {
     }
 
     @Test
-    fun rejectsTransferWithoutPlusBeforeMakingNetworkCalls() = runTest {
-        val api = YaMusicApi(HttpClient(MockEngine { req -> error("Must not call network: ${req.url}") })).apply {
+    fun freeAccountTransferRunsWithSafePacingAndDoesNotRequestLossless() = runTest {
+        val mp3Audio = byteArrayOf(0x49, 0x44, 0x33, 0x03, 0x01, 0x02, 0x03, 0x04)
+        val requestedCodecs = mutableListOf<String>()
+        val client = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/tracks/one/download-info" -> respond(
+                    """{"result":[{"codec":"mp3","bitrateInKbps":192,"direct":true,"downloadInfoUrl":"https://audio.example/info"}]}""",
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                "/info" -> respond(
+                    """<download-info><host>audio.example</host><path>/one.mp3</path><ts>1</ts><region>0</region><s>abc</s></download-info>""",
+                    headers = headersOf(HttpHeaders.ContentType, "application/xml"),
+                )
+                "/get-file-info" -> {
+                    requestedCodecs += request.url.parameters["codecs"].orEmpty()
+                    respond(
+                        """{"result":{"downloadInfo":{"trackId":"one","codec":"mp3","url":"https://audio.example/one.mp3"}}}""",
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+                else -> if (request.url.encodedPath.endsWith("/one.mp3")) {
+                    respond(
+                        mp3Audio,
+                        HttpStatusCode.OK,
+                        headersOf(HttpHeaders.ContentLength, mp3Audio.size.toString()),
+                    )
+                } else {
+                    respond("{}", HttpStatusCode.NotFound)
+                }
+            }
+        })
+        val api = YaMusicApi(client).apply {
+            quality = 0 // Lossless requested, must fall back to non-lossless for Free/Unknown
             offlineMode = false
-            setSubscriptionTier(SubscriptionTier.Unknown)
+            setSubscriptionTier(SubscriptionTier.Free)
         }
         val staging = Staging()
         try {
-            assertFailsWith<ApiProtectionException.SubscriptionRequired> {
-                downloadOfflineReserveTrack(api, "42", Track(id = "one", title = "One"), OfflineTrackOwner.AutoWave, { 0 }, DownloadSpeedLimiter(), {}, { staging }, uncensoredTracks = false)
-            }
+            val result = downloadOfflineReserveTrack(
+                api,
+                "42",
+                Track(id = "one", title = "One"),
+                OfflineTrackOwner.AutoWave,
+                { 0 },
+                DownloadSpeedLimiter(),
+                {},
+                { staging },
+                uncensoredTracks = false,
+            )
+            assertTrue(result.meta.fileName.endsWith(".mp3"))
+            assertTrue(requestedCodecs.none { "flac" in it.lowercase() }, "Must not request FLAC on Free tier: $requestedCodecs")
         } finally {
             staging.delete()
             api.client.close()

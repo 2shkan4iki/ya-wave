@@ -164,9 +164,6 @@ suspend fun YaMusicApi.offlineRecommenderSource(
     autoCachedRecommenderTracks: List<String>,
     userCachedTracks: List<String>,
 ): Result<List<Int>> = runCatching {
-    if (!isConfirmedPlus) {
-        throw ApiProtectionException.SubscriptionRequired("Офлайн-волна синхронизируется только с Яндекс Плюс")
-    }
     val body = buildJsonObject {
         put("autoCachedLikedTracks", JsonArray(autoCachedLikedTracks.map(::JsonPrimitive)))
         put("autoCachedRecommenderTracks", JsonArray(autoCachedRecommenderTracks.map(::JsonPrimitive)))
