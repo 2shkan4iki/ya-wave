@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yawave.app.network.OfflineMusicStore
 import com.yawave.app.network.localArtistCoverUri
@@ -128,6 +129,8 @@ internal val WINDOW_CONTROLS_HEIGHT = 32.dp
 internal val DESKTOP_LAYOUT_MIN_WIDTH = 680.dp
 internal val DESKTOP_NAVBAR_WIDTH = 204.dp
 internal val LocalWindowControlsHeight = staticCompositionLocalOf { 0.dp }
+
+internal fun desktopContentFrameTopPadding(windowTop: Dp): Dp = maxOf(8.dp, windowTop)
 
 internal fun isMobileSwipeBackEnabled(
     route: AppRoute,
@@ -775,7 +778,11 @@ fun AppShell(
                                 if (isWave) {
                                     Modifier.background(waveBaseBg)
                                 } else {
-                                    Modifier.padding(top = 8.dp, start = 12.dp, end = 12.dp)
+                                    Modifier.padding(
+                                        top = desktopContentFrameTopPadding(windowTop),
+                                        start = 12.dp,
+                                        end = 12.dp,
+                                    )
                                 },
                             ),
                     ) {
@@ -797,7 +804,6 @@ fun AppShell(
                                                 },
                                             )
                                             .border(1.dp, colors.outlineColorPrimaryDisabled, frameShape)
-                                            .padding(top = windowTop)
                                     },
                                 ),
                         ) {
@@ -818,7 +824,7 @@ fun AppShell(
                                     if (isWave) {
                                         Modifier.padding(top = 8.dp + windowTop, end = 12.dp, bottom = 12.dp)
                                     } else {
-                                        Modifier.padding(top = windowTop)
+                                        Modifier
                                     },
                                 )
                                 .width(if (shellWidth < 1100.dp) 310.dp else 356.dp),

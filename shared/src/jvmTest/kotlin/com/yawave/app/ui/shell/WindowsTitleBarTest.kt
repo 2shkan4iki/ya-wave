@@ -111,4 +111,10 @@ class WindowsTitleBarTest {
             }
         }
     }
+
+    @Test
+    fun desktopContentFrameStartsBelowWindowsTitleBarWithoutInnerInsetStrip() {
+        assertEquals(8.dp, desktopContentFrameTopPadding(0.dp))
+        assertEquals(WINDOW_CONTROLS_HEIGHT, desktopContentFrameTopPadding(WINDOW_CONTROLS_HEIGHT))
+    }
 }
