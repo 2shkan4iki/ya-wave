@@ -1,5 +1,6 @@
 package com.yawave.app.network.model
 
+import com.yawave.app.network.SubscriptionTier
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -12,6 +13,14 @@ data class AccountStatusResponse(
 data class AccountStatusResult(
     val account: AccountInfo? = null,
     val plus: PlusInfo? = null,
+    val permissions: AccountPermissions? = null,
+)
+
+@Serializable
+data class AccountPermissions(
+    val until: String? = null,
+    val values: List<String> = emptyList(),
+    val default: List<String> = emptyList(),
 )
 
 @Serializable
@@ -33,7 +42,13 @@ data class AccountInfo(
 @Serializable
 data class PlusInfo(
     val hasPlus: Boolean = false,
+    val isTutorialCompleted: Boolean = false,
 )
+
+fun AccountStatusResult?.resolveSubscriptionTier(verified: Boolean): SubscriptionTier {
+    if (!verified || this == null) return SubscriptionTier.Unknown
+    return if (plus?.hasPlus == true) SubscriptionTier.Plus else SubscriptionTier.Free
+}
 
 @Serializable
 data class DeviceCodeResponse(

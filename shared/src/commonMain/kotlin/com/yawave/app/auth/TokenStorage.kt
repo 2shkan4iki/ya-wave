@@ -2,13 +2,21 @@ package com.yawave.app.auth
 
 import kotlinx.serialization.Serializable
 
+const val CURRENT_SESSION_SCHEMA_VERSION: Int = 2
+
 @Serializable
 data class AuthSession(
     val accessToken: String,
     val refreshToken: String? = null,
     val expiresAtEpochSec: Long? = null,
     val accountStatus: com.yawave.app.network.model.AccountStatusResult? = null,
-)
+    val sessionSchemaVersion: Int = 0,
+    val statusVerifiedAtEpochSec: Long? = null,
+) {
+    val hasVerifiedTruthfulPlus: Boolean
+        get() = sessionSchemaVersion >= CURRENT_SESSION_SCHEMA_VERSION &&
+            accountStatus?.plus?.hasPlus == true
+}
 
 interface TokenStorage {
     fun getOrCreateDeviceId(): String
