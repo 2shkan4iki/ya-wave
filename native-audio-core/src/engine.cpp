@@ -1,0 +1,928 @@
+#include "engine.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <thread>
+
+namespace yw {
+
+AudioEngine::AudioEngine(const yw_http_callbacks_t* http_callbacks)
+    : master_params_tb_(MasterParams{}),
+      scratch_active_(static_cast<size_t>(kMaxBlockFrames) * 2, 0.0f),
+      scratch_outgoing_(static_cast<size_t>(kMaxBlockFrames) * 2, 0.0f),
+      scratch_retiring_(static_cast<size_t>(kMaxBlockFrames) * 2, 0.0f),
+      mix_buf_(static_cast<size_t>(kMaxBlockFrames) * 2, 0.0f) {
+    if (http_callbacks) {
+        http_cb_ = *http_callbacks;
+    }
+    yw_eq_settings_t default_eq{};
+    default_eq.enabled = false;
+    default_eq.preamp = 1.0f;
+    eq_settings_tb_.write(default_eq);
+}
+
+AudioEngine::~AudioEngine() {
+    stop();
+    for (int i = 0; i < kDeckSlotCount; ++i) {
+        decks_[i].close_and_join();
+    }
+}
+
+float AudioEngine::db_to_linear(float db) noexcept {
+    if (!std::isfinite(db)) return 1.0f;
+    return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0));
+}
+
+float AudioEngine::volume_to_gain(float volume_0_to_1) noexcept {
+    const float v = std::isfinite(volume_0_to_1) ? std::clamp(volume_0_to_1, 0.0f, 1.0f) : 0.0f;
+    return v * v;
+}
+
+void AudioEngine::wait_rt_idle() noexcept {
+    while (rt_in_render_.load(std::memory_order_seq_cst) != 0) {
+        std::this_thread::yield();
+    }
+}
+
+void AudioEngine::publish_master_params_locked() {
+    master_params_tb_.write(master_params_);
+    playing_requested_atomic_.store(master_params_.playing_requested, std::memory_order_release);
+    output_latency_ms_atomic_.store(master_params_.output_latency_ms, std::memory_order_release);
+}
+
+int AudioEngine::allocate_free_slot_locked() {
+    const int a = active_slot_.load(std::memory_order_acquire);
+    const int o = outgoing_slot_.load(std::memory_order_acquire);
+    const int p = preload_slot_.load(std::memory_order_acquire);
+    const int r = retiring_slot_.load(std::memory_order_acquire);
+
+    for (int i = 0; i < kDeckSlotCount; ++i) {
+        if (i != a && i != o && i != p && i != r) {
+            return i;
+        }
+    }
+
+    /* All 4 slots busy: reclaim retiring slot first */
+    if (r >= 0) {
+        retiring_slot_.store(-1, std::memory_order_release);
+        wait_rt_idle();
+        decks_[r].close_and_join();
+        return r;
+    }
+
+    /* Fallback: reclaim preload slot */
+    if (p >= 0) {
+        preload_slot_.store(-1, std::memory_order_release);
+        wait_rt_idle();
+        decks_[p].close_and_join();
+        return p;
+    }
+    return 0;
+}
+
+void AudioEngine::retire_or_close_slot_locked(int slot, float fade_ms) {
+    if (slot < 0 || slot >= kDeckSlotCount) return;
+
+    const bool can_fade = (fade_ms > 0.5f) &&
+                          (decks_[slot].state() == DeckState::Ready) &&
+                          has_audible_output_.load(std::memory_order_acquire);
+
+    if (can_fade) {
+        const int old_ret = retiring_slot_.exchange(-1, std::memory_order_acq_rel);
+        if (old_ret >= 0 && old_ret != slot) {
+            wait_rt_idle();
+            decks_[old_ret].close_and_join();
+        }
+        const int32_t fade_samples = std::max(
+            1,
+            static_cast<int32_t>(std::llround(
+                static_cast<double>(master_params_.sample_rate) * static_cast<double>(fade_ms) * 0.001
+            ))
+        );
+        decks_[slot].retire_fade().start(1.0f, fade_samples);
+        retiring_slot_.store(slot, std::memory_order_release);
+    } else {
+        wait_rt_idle();
+        decks_[slot].close_and_join();
+    }
+}
+
+void AudioEngine::set_output_format(int32_t sample_rate, int32_t channels) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    const int32_t sr = std::clamp(sample_rate, 8000, 192000);
+    output_channels_ = std::clamp(channels, 1, 2);
+    master_params_.sample_rate = sr;
+    publish_master_params_locked();
+    for (int i = 0; i < kDeckSlotCount; ++i) {
+        decks_[i].set_target_sample_rate(sr);
+    }
+}
+
+void AudioEngine::set_output_latency_ms(float latency_ms) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    master_params_.output_latency_ms = std::isfinite(latency_ms)
+                                           ? std::clamp(latency_ms, 0.0f, 2000.0f)
+                                           : 0.0f;
+    publish_master_params_locked();
+}
+
+void AudioEngine::load(
+    const std::string& url,
+    const std::string& user_agent,
+    bool auto_play,
+    bool expect_flac,
+    float normalization_db,
+    float start_position_sec,
+    int64_t gen_id,
+    float retire_fade_out_ms
+) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+
+    /* Cancel any active outgoing crossfade/sync deck */
+    const int old_out = outgoing_slot_.exchange(-1, std::memory_order_acq_rel);
+    if (old_out >= 0) {
+        wait_rt_idle();
+        decks_[old_out].close_and_join();
+    }
+
+    /* Smoothly retire or close current active deck */
+    const int old_active = active_slot_.exchange(-1, std::memory_order_acq_rel);
+    if (old_active >= 0) {
+        retire_or_close_slot_locked(old_active, retire_fade_out_ms);
+    }
+
+    const int32_t fade_in_samples = std::max(1, master_params_.sample_rate * 8 / 1000);
+
+    /* Check for preload hit! */
+    const int pre = preload_slot_.load(std::memory_order_acquire);
+    if (pre >= 0 && decks_[pre].matches_preload(url, user_agent, start_position_sec)) {
+        preload_slot_.store(-1, std::memory_order_release);
+        decks_[pre].set_normalization_db(normalization_db);
+        decks_[pre].set_dsp_frame(DjDspProcessor::neutral_frame());
+        decks_[pre].fade_ramp().reset(0.0f);
+        decks_[pre].fade_ramp().set_target(1.0f, fade_in_samples);
+
+        active_ended_.store(false, std::memory_order_release);
+        rt_buffering_.store(false, std::memory_order_release);
+        active_gen_id_.store(gen_id, std::memory_order_release);
+        active_slot_.store(pre, std::memory_order_release);
+    } else {
+        const int slot = allocate_free_slot_locked();
+        DeckLoadSpec spec;
+        spec.url = url;
+        spec.user_agent = user_agent;
+        spec.expect_flac = expect_flac;
+        spec.normalization_db = normalization_db;
+        spec.start_position_sec = start_position_sec;
+
+        decks_[slot].open_async(spec, http_cb_, master_params_.sample_rate);
+        decks_[slot].fade_ramp().reset(0.0f);
+        decks_[slot].fade_ramp().set_target(1.0f, fade_in_samples);
+
+        active_ended_.store(false, std::memory_order_release);
+        rt_buffering_.store(false, std::memory_order_release);
+        active_gen_id_.store(gen_id, std::memory_order_release);
+        active_slot_.store(slot, std::memory_order_release);
+    }
+
+    master_params_.playing_requested = auto_play;
+    publish_master_params_locked();
+}
+
+void AudioEngine::preload_next(
+    const std::string& url,
+    const std::string& user_agent,
+    bool expect_flac,
+    float normalization_db,
+    float start_position_sec
+) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+
+    const int pre = preload_slot_.load(std::memory_order_acquire);
+    if (pre >= 0 && decks_[pre].matches_preload(url, user_agent, start_position_sec)) {
+        decks_[pre].set_normalization_db(normalization_db);
+        return;
+    }
+
+    if (pre >= 0) {
+        preload_slot_.store(-1, std::memory_order_release);
+        decks_[pre].close_and_join();
+    }
+
+    const int slot = allocate_free_slot_locked();
+    DeckLoadSpec spec;
+    spec.url = url;
+    spec.user_agent = user_agent;
+    spec.expect_flac = expect_flac;
+    spec.normalization_db = normalization_db;
+    spec.start_position_sec = start_position_sec;
+
+    decks_[slot].open_async(spec, http_cb_, master_params_.sample_rate);
+    preload_slot_.store(slot, std::memory_order_release);
+}
+
+void AudioEngine::clear_preload() {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    const int pre = preload_slot_.exchange(-1, std::memory_order_acq_rel);
+    if (pre >= 0) {
+        decks_[pre].close_and_join();
+    }
+}
+
+void AudioEngine::prepare_crossfade(
+    const std::string& url,
+    const std::string& user_agent,
+    bool expect_flac,
+    float normalization_db,
+    float start_position_sec
+) {
+    preload_next(url, user_agent, expect_flac, normalization_db, start_position_sec);
+}
+
+bool AudioEngine::commit_crossfade_if_ready(int64_t new_gen_id) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+
+    const int pre = preload_slot_.load(std::memory_order_acquire);
+    if (pre < 0 || decks_[pre].state() != DeckState::Ready) {
+        return false;
+    }
+
+    /* Close any stale outgoing deck */
+    const int stale_out = outgoing_slot_.exchange(-1, std::memory_order_acq_rel);
+    if (stale_out >= 0) {
+        wait_rt_idle();
+        decks_[stale_out].close_and_join();
+    }
+
+    const int prev_active = active_slot_.load(std::memory_order_acquire);
+    preload_slot_.store(-1, std::memory_order_release);
+
+    const int32_t fade_in_samples = std::max(1, master_params_.sample_rate * 8 / 1000);
+    decks_[pre].fade_ramp().reset(0.0f);
+    decks_[pre].fade_ramp().set_target(1.0f, fade_in_samples);
+
+    /* Atomically swap roles: prev_active -> outgoing, pre -> active */
+    outgoing_slot_.store(prev_active, std::memory_order_release);
+    active_ended_.store(false, std::memory_order_release);
+    rt_buffering_.store(false, std::memory_order_release);
+    active_gen_id_.store(new_gen_id, std::memory_order_release);
+    active_slot_.store(pre, std::memory_order_release);
+
+    master_params_.playing_requested = true;
+    publish_master_params_locked();
+    return true;
+}
+
+void AudioEngine::finish_crossfade() {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    const int out = outgoing_slot_.exchange(-1, std::memory_order_acq_rel);
+    if (out >= 0) {
+        wait_rt_idle();
+        decks_[out].close_and_join();
+    }
+}
+
+void AudioEngine::prepare_sync_deck_b(
+    const std::string& url,
+    const std::string& user_agent,
+    bool expect_flac,
+    float normalization_db,
+    float cue_in_sec
+) {
+    preload_next(url, user_agent, expect_flac, normalization_db, cue_in_sec);
+}
+
+bool AudioEngine::start_sync_deck_b() {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+
+    const int pre = preload_slot_.load(std::memory_order_acquire);
+    if (pre < 0 || decks_[pre].state() != DeckState::Ready) {
+        return false;
+    }
+
+    const int stale_out = outgoing_slot_.exchange(-1, std::memory_order_acq_rel);
+    if (stale_out >= 0) {
+        wait_rt_idle();
+        decks_[stale_out].close_and_join();
+    }
+
+    preload_slot_.store(-1, std::memory_order_release);
+    const int32_t fade_in_samples = std::max(1, master_params_.sample_rate * 8 / 1000);
+    decks_[pre].fade_ramp().reset(0.0f);
+    decks_[pre].fade_ramp().set_target(1.0f, fade_in_samples);
+
+    /* Deck B enters outgoing_slot_ (audible secondary) while Deck A remains active_slot_ (clock owner) */
+    outgoing_slot_.store(pre, std::memory_order_release);
+    return true;
+}
+
+bool AudioEngine::complete_sync_transition(int64_t new_gen_id) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+
+    const int deck_b = outgoing_slot_.load(std::memory_order_acquire);
+    if (deck_b < 0) {
+        return false;
+    }
+
+    const int deck_a = active_slot_.load(std::memory_order_acquire);
+
+    /* Promote Deck B to Active (clock owner), detach from Outgoing */
+    outgoing_slot_.store(-1, std::memory_order_release);
+    active_ended_.store(false, std::memory_order_release);
+    rt_buffering_.store(false, std::memory_order_release);
+    active_gen_id_.store(new_gen_id, std::memory_order_release);
+    active_slot_.store(deck_b, std::memory_order_release);
+
+    /* Smoothly retire Deck A (12ms cosine ramp) */
+    if (deck_a >= 0 && deck_a != deck_b) {
+        retire_or_close_slot_locked(deck_a, 12.0f);
+    }
+    return true;
+}
+
+void AudioEngine::cancel_sync_transition(bool keep_incoming, int64_t gen_id) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+
+    const int deck_b = outgoing_slot_.exchange(-1, std::memory_order_acq_rel);
+    if (keep_incoming && deck_b >= 0) {
+        const int deck_a = active_slot_.load(std::memory_order_acquire);
+        active_ended_.store(false, std::memory_order_release);
+        rt_buffering_.store(false, std::memory_order_release);
+        active_gen_id_.store(gen_id, std::memory_order_release);
+        active_slot_.store(deck_b, std::memory_order_release);
+        if (deck_a >= 0 && deck_a != deck_b) {
+            retire_or_close_slot_locked(deck_a, 12.0f);
+        }
+    } else {
+        if (deck_b >= 0) {
+            retire_or_close_slot_locked(deck_b, 12.0f);
+        }
+    }
+
+    const int pre = preload_slot_.exchange(-1, std::memory_order_acq_rel);
+    if (pre >= 0) {
+        decks_[pre].close_and_join();
+    }
+}
+
+void AudioEngine::play() {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    if (active_ended_.load(std::memory_order_acquire)) {
+        const int a = active_slot_.load(std::memory_order_acquire);
+        if (a >= 0) {
+            decks_[a].request_seek(0.0f);
+            active_ended_.store(false, std::memory_order_release);
+        }
+    }
+    master_params_.playing_requested = true;
+    publish_master_params_locked();
+}
+
+void AudioEngine::pause() {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    master_params_.playing_requested = false;
+    publish_master_params_locked();
+}
+
+void AudioEngine::stop() {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    master_params_.playing_requested = false;
+    publish_master_params_locked();
+
+    const int a = active_slot_.exchange(-1, std::memory_order_acq_rel);
+    const int o = outgoing_slot_.exchange(-1, std::memory_order_acq_rel);
+    const int p = preload_slot_.exchange(-1, std::memory_order_acq_rel);
+    const int r = retiring_slot_.exchange(-1, std::memory_order_acq_rel);
+
+    wait_rt_idle();
+
+    if (a >= 0) decks_[a].close_and_join();
+    if (o >= 0) decks_[o].close_and_join();
+    if (p >= 0) decks_[p].close_and_join();
+    if (r >= 0) decks_[r].close_and_join();
+
+    active_ended_.store(false, std::memory_order_release);
+    rt_buffering_.store(false, std::memory_order_release);
+    has_audible_output_.store(false, std::memory_order_release);
+    eq_processor_.reset();
+    bass_tap_.reset();
+    bass_ring_.reset_unsafe();
+}
+
+void AudioEngine::seek_to(float position_sec) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    const int a = active_slot_.load(std::memory_order_acquire);
+    if (a >= 0) {
+        active_ended_.store(false, std::memory_order_release);
+        rt_buffering_.store(false, std::memory_order_release);
+        const int32_t fade_in_samples = std::max(1, master_params_.sample_rate * 8 / 1000);
+        decks_[a].fade_ramp().reset(0.0f);
+        decks_[a].fade_ramp().set_target(1.0f, fade_in_samples);
+        decks_[a].request_seek(position_sec);
+    }
+}
+
+void AudioEngine::set_volume(float volume_0_to_1) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    master_params_.volume_gain = volume_to_gain(volume_0_to_1);
+    publish_master_params_locked();
+}
+
+void AudioEngine::set_muted(bool muted) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    master_params_.muted = muted;
+    publish_master_params_locked();
+}
+
+void AudioEngine::set_duck_gain(float duck_gain) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    master_params_.duck_gain = std::isfinite(duck_gain) ? std::clamp(duck_gain, 0.0f, 1.0f) : 1.0f;
+    publish_master_params_locked();
+}
+
+void AudioEngine::set_normalize_enabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    master_params_.normalize_enabled = enabled;
+    publish_master_params_locked();
+}
+
+void AudioEngine::set_track_normalization_db(float gain_db) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    const int a = active_slot_.load(std::memory_order_acquire);
+    if (a >= 0) {
+        decks_[a].set_normalization_db(gain_db);
+    }
+}
+
+void AudioEngine::set_playback_rate(float rate, bool preserve_pitch) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    master_params_.playback_rate = std::isfinite(rate) ? std::clamp(rate, 0.5f, 2.0f) : 1.0f;
+    master_params_.preserve_pitch = preserve_pitch;
+    publish_master_params_locked();
+}
+
+void AudioEngine::set_equalizer(const yw_eq_settings_t* settings) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    yw_eq_settings_t s{};
+    if (settings) {
+        s = EqProcessor::normalize_settings(*settings);
+    } else {
+        s.enabled = false;
+        s.preamp = 1.0f;
+    }
+    eq_settings_tb_.write(s);
+}
+
+void AudioEngine::set_deck_dsp_frame(yw_deck_role_t role, const yw_deck_dsp_frame_t* frame) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    const yw_deck_dsp_frame_t f = frame ? *frame : DjDspProcessor::neutral_frame();
+
+    int slot = -1;
+    switch (role) {
+        case YW_DECK_ACTIVE:
+            slot = active_slot_.load(std::memory_order_acquire);
+            break;
+        case YW_DECK_OUTGOING:
+            slot = outgoing_slot_.load(std::memory_order_acquire);
+            break;
+        case YW_DECK_PRELOAD:
+            slot = preload_slot_.load(std::memory_order_acquire);
+            break;
+    }
+    if (slot >= 0 && slot < kDeckSlotCount) {
+        decks_[slot].set_dsp_frame(f);
+    }
+}
+
+void AudioEngine::set_pair_headroom(float headroom_linear) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    master_params_.pair_headroom = std::isfinite(headroom_linear)
+                                       ? std::clamp(headroom_linear, 0.1f, 1.0f)
+                                       : 1.0f;
+    publish_master_params_locked();
+}
+
+void AudioEngine::set_bass_tap_enabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    master_params_.bass_tap_enabled = enabled;
+    publish_master_params_locked();
+}
+
+/* ============================================================================
+ * REAL-TIME AUDIO RENDER (strictly lock-free, allocation-free, syscall-free)
+ * ============================================================================ */
+
+int32_t AudioEngine::render_interleaved_f32(float* out_interleaved, int32_t frame_count) noexcept {
+    if (!out_interleaved || frame_count <= 0) return 0;
+
+    rt_in_render_.store(1, std::memory_order_seq_cst);
+
+    int32_t rendered = 0;
+    while (rendered < frame_count) {
+        const int32_t chunk = std::min(frame_count - rendered, kMaxBlockFrames);
+        render_block_rt(
+            out_interleaved + static_cast<size_t>(rendered) * 2,
+            nullptr,
+            nullptr,
+            chunk
+        );
+        rendered += chunk;
+    }
+
+    rt_in_render_.store(0, std::memory_order_seq_cst);
+    return rendered;
+}
+
+int32_t AudioEngine::render_planar_f32(float* out_left, float* out_right, int32_t frame_count) noexcept {
+    if (!out_left || !out_right || frame_count <= 0) return 0;
+
+    rt_in_render_.store(1, std::memory_order_seq_cst);
+
+    int32_t rendered = 0;
+    while (rendered < frame_count) {
+        const int32_t chunk = std::min(frame_count - rendered, kMaxBlockFrames);
+        render_block_rt(
+            nullptr,
+            out_left + rendered,
+            out_right + rendered,
+            chunk
+        );
+        rendered += chunk;
+    }
+
+    rt_in_render_.store(0, std::memory_order_seq_cst);
+    return rendered;
+}
+
+void AudioEngine::render_block_rt(
+    float* out_interleaved,
+    float* out_left,
+    float* out_right,
+    int32_t frames
+) noexcept {
+    const MasterParams& mp = master_params_tb_.read();
+    const yw_eq_settings_t& eq = eq_settings_tb_.read();
+
+    if (mp.sample_rate != rt_sample_rate_ && mp.sample_rate >= 8000 && mp.sample_rate <= 192000) {
+        rt_sample_rate_ = mp.sample_rate;
+        eq_processor_.prepare(static_cast<float>(rt_sample_rate_));
+        bass_tap_.prepare(static_cast<double>(rt_sample_rate_));
+        for (int i = 0; i < kDeckSlotCount; ++i) {
+            decks_[i].dj_dsp().prepare(static_cast<double>(rt_sample_rate_));
+        }
+    }
+    eq_processor_.update(eq);
+
+    const int32_t ramp_10ms = std::max(1, rt_sample_rate_ * 10 / 1000);
+    const int32_t ramp_8ms = std::max(1, rt_sample_rate_ * 8 / 1000);
+
+    const float target_master = mp.muted ? 0.0f : (mp.volume_gain * mp.duck_gain);
+    master_gain_ramp_.set_target(target_master, ramp_10ms);
+
+    const int active_idx = active_slot_.load(std::memory_order_acquire);
+    const int outgoing_idx = outgoing_slot_.load(std::memory_order_acquire);
+    const int retiring_idx = retiring_slot_.load(std::memory_order_acquire);
+
+    const bool active_ready = (active_idx >= 0) &&
+                              (decks_[active_idx].state() == DeckState::Ready) &&
+                              !active_ended_.load(std::memory_order_acquire);
+
+    const bool want_audio = mp.playing_requested && active_ready;
+    transport_ramp_.set_target(want_audio ? 1.0f : 0.0f, ramp_10ms);
+
+    /* Clear mix buffer */
+    std::memset(mix_buf_.data(), 0, static_cast<size_t>(frames) * 2 * sizeof(float));
+
+    const bool dual_audible = (active_idx >= 0) &&
+                              (outgoing_idx >= 0) &&
+                              (outgoing_idx != active_idx) &&
+                              (decks_[outgoing_idx].state() == DeckState::Ready);
+    const float headroom = dual_audible ? mp.pair_headroom : 1.0f;
+
+    yw_limiter_mode_t master_limiter_mode = YW_LIMITER_OFF;
+    float master_limiter_ceiling = 1.0f;
+    bool block_audible = false;
+
+    const bool should_render_transport = want_audio || (transport_ramp_.value() > 1e-6f);
+
+    /* 1. Render Active Deck */
+    bool is_buffering = rt_buffering_.load(std::memory_order_acquire);
+    if (active_idx >= 0 && active_ready && should_render_transport) {
+        Deck& deck = decks_[active_idx];
+        const yw_deck_dsp_frame_t& dsp = deck.read_dsp_frame_rt();
+        if (dsp.enabled && dsp.limiter_mode != YW_LIMITER_OFF) {
+            master_limiter_mode = dsp.limiter_mode;
+            master_limiter_ceiling = dsp.limiter_ceiling_linear;
+        }
+
+        if (deck.try_begin_rt_read()) {
+            const size_t avail = deck.ring().available_read() +
+                                 static_cast<size_t>(deck.rate_processor().buffered_input_frames());
+            const bool eof = deck.eof_reached();
+            const size_t resume_frames = static_cast<size_t>(rt_sample_rate_) / 5; /* 200ms */
+
+            if (is_buffering) {
+                if (avail >= resume_frames || eof) {
+                    is_buffering = false;
+                    rt_buffering_.store(false, std::memory_order_release);
+                    buffer_ramp_.set_target(1.0f, ramp_8ms);
+                } else {
+                    buffer_ramp_.set_target(0.0f, ramp_8ms);
+                }
+            } else if (avail == 0) {
+                if (eof) {
+                    active_ended_.store(true, std::memory_order_release);
+                } else {
+                    is_buffering = true;
+                    rt_buffering_.store(true, std::memory_order_release);
+                    buffer_ramp_.set_target(0.0f, ramp_8ms);
+                }
+            } else {
+                buffer_ramp_.set_target(1.0f, ramp_8ms);
+            }
+
+            if (!is_buffering && !active_ended_.load(std::memory_order_acquire)) {
+                const float eff_rate = dsp.enabled ? dsp.playback_rate : mp.playback_rate;
+                const bool eff_preserve = dsp.enabled ? dsp.preserve_pitch : mp.preserve_pitch;
+                active_effective_rate_.store(
+                    std::isfinite(eff_rate) ? std::clamp(eff_rate, 0.5f, 2.0f) : 1.0f,
+                    std::memory_order_release
+                );
+
+                const RateRenderResult r = deck.rate_processor().render(
+                    deck.ring(),
+                    scratch_active_.data(),
+                    frames,
+                    eff_rate,
+                    eff_preserve,
+                    eof
+                );
+
+                if (r.frames_produced > 0) {
+                    deck.advance_played_source_frames(r.source_frames_consumed);
+                    deck.notify_space_available();
+                    block_audible = true;
+
+                    /* Feed BassTap from Active deck DRY signal (post-Rate, pre-DjDsp, pre-Master) */
+                    if (mp.bass_tap_enabled) {
+                        for (int32_t i = 0; i < r.frames_produced; ++i) {
+                            bass_tap_.process_stereo_sample(
+                                scratch_active_[static_cast<size_t>(i) * 2],
+                                scratch_active_[static_cast<size_t>(i) * 2 + 1],
+                                bass_ring_
+                            );
+                        }
+                    }
+
+                    /* Apply per-deck DJ DSP (without per-deck limiter; limiter runs once on Master Bus) */
+                    if (dsp.enabled) {
+                        deck.dj_dsp().process_interleaved(
+                            scratch_active_.data(),
+                            r.frames_produced,
+                            dsp,
+                            false
+                        );
+                    }
+
+                    const float norm_gain = mp.normalize_enabled ? db_to_linear(deck.normalization_db()) : 1.0f;
+                    for (int32_t i = 0; i < r.frames_produced; ++i) {
+                        const float env = norm_gain * headroom *
+                                          deck.fade_ramp().next() *
+                                          buffer_ramp_.next() *
+                                          transport_ramp_.next();
+                        mix_buf_[static_cast<size_t>(i) * 2] += scratch_active_[static_cast<size_t>(i) * 2] * env;
+                        mix_buf_[static_cast<size_t>(i) * 2 + 1] += scratch_active_[static_cast<size_t>(i) * 2 + 1] * env;
+                    }
+                    /* Advance ramps for any trailing zero frames */
+                    for (int32_t i = r.frames_produced; i < frames; ++i) {
+                        (void)deck.fade_ramp().next();
+                        (void)buffer_ramp_.next();
+                        (void)transport_ramp_.next();
+                    }
+
+                    if (r.frames_produced < frames) {
+                        if (eof && deck.ring().available_read() == 0) {
+                            active_ended_.store(true, std::memory_order_release);
+                        } else if (!eof) {
+                            is_buffering = true;
+                            rt_buffering_.store(true, std::memory_order_release);
+                            buffer_ramp_.set_target(0.0f, ramp_8ms);
+                        }
+                    }
+                } else {
+                    for (int32_t i = 0; i < frames; ++i) {
+                        (void)buffer_ramp_.next();
+                        (void)transport_ramp_.next();
+                    }
+                    if (eof) {
+                        active_ended_.store(true, std::memory_order_release);
+                    } else {
+                        is_buffering = true;
+                        rt_buffering_.store(true, std::memory_order_release);
+                        buffer_ramp_.set_target(0.0f, ramp_8ms);
+                    }
+                }
+            } else {
+                for (int32_t i = 0; i < frames; ++i) {
+                    (void)buffer_ramp_.next();
+                    (void)transport_ramp_.next();
+                }
+            }
+
+            deck.end_rt_read();
+        } else {
+            /* Flush in progress on Active deck: keep silent for this block */
+            for (int32_t i = 0; i < frames; ++i) {
+                (void)transport_ramp_.next();
+            }
+        }
+    } else {
+        for (int32_t i = 0; i < frames; ++i) {
+            (void)transport_ramp_.next();
+        }
+    }
+
+    /* 2. Render Outgoing Deck (Crossfade outgoing OR Sync Dual-Deck B) */
+    if (dual_audible && should_render_transport && !is_buffering) {
+        Deck& deck = decks_[outgoing_idx];
+        const yw_deck_dsp_frame_t& dsp = deck.read_dsp_frame_rt();
+        if (master_limiter_mode == YW_LIMITER_OFF && dsp.enabled && dsp.limiter_mode != YW_LIMITER_OFF) {
+            master_limiter_mode = dsp.limiter_mode;
+            master_limiter_ceiling = dsp.limiter_ceiling_linear;
+        }
+
+        if (deck.try_begin_rt_read()) {
+            const bool eof = deck.eof_reached();
+            const float eff_rate = dsp.enabled ? dsp.playback_rate : 1.0f;
+            const bool eff_preserve = dsp.enabled ? dsp.preserve_pitch : true;
+
+            const RateRenderResult r = deck.rate_processor().render(
+                deck.ring(),
+                scratch_outgoing_.data(),
+                frames,
+                eff_rate,
+                eff_preserve,
+                eof
+            );
+
+            if (r.frames_produced > 0) {
+                deck.advance_played_source_frames(r.source_frames_consumed);
+                deck.notify_space_available();
+                block_audible = true;
+
+                if (dsp.enabled) {
+                    deck.dj_dsp().process_interleaved(
+                        scratch_outgoing_.data(),
+                        r.frames_produced,
+                        dsp,
+                        false
+                    );
+                }
+
+                const float norm_gain = mp.normalize_enabled ? db_to_linear(deck.normalization_db()) : 1.0f;
+                const float trans_gain = transport_ramp_.value();
+                for (int32_t i = 0; i < r.frames_produced; ++i) {
+                    const float env = norm_gain * headroom * deck.fade_ramp().next() * trans_gain;
+                    mix_buf_[static_cast<size_t>(i) * 2] += scratch_outgoing_[static_cast<size_t>(i) * 2] * env;
+                    mix_buf_[static_cast<size_t>(i) * 2 + 1] += scratch_outgoing_[static_cast<size_t>(i) * 2 + 1] * env;
+                }
+            }
+            deck.end_rt_read();
+        }
+    }
+
+    /* 3. Render Retiring Deck (smooth cosine fade-out on manual switch / sync finish) */
+    if (retiring_idx >= 0 && retiring_idx != active_idx && retiring_idx != outgoing_idx) {
+        Deck& deck = decks_[retiring_idx];
+        if (deck.retire_fade().active() && deck.state() == DeckState::Ready) {
+            if (deck.try_begin_rt_read()) {
+                const bool eof = deck.eof_reached();
+                const RateRenderResult r = deck.rate_processor().render(
+                    deck.ring(),
+                    scratch_retiring_.data(),
+                    frames,
+                    1.0f,
+                    true,
+                    eof
+                );
+                if (r.frames_produced > 0) {
+                    deck.notify_space_available();
+                    block_audible = true;
+                    const float norm_gain = mp.normalize_enabled ? db_to_linear(deck.normalization_db()) : 1.0f;
+                    for (int32_t i = 0; i < r.frames_produced; ++i) {
+                        const float env = norm_gain * deck.retire_fade().next();
+                        mix_buf_[static_cast<size_t>(i) * 2] += scratch_retiring_[static_cast<size_t>(i) * 2] * env;
+                        mix_buf_[static_cast<size_t>(i) * 2 + 1] += scratch_retiring_[static_cast<size_t>(i) * 2 + 1] * env;
+                    }
+                } else {
+                    deck.retire_fade().reset();
+                }
+                deck.end_rt_read();
+            }
+        }
+    }
+
+    /* 4. Master Bus: Master gain ramp -> 10-band EQ -> Master Limiter (once!) */
+    for (int32_t i = 0; i < frames; ++i) {
+        const float mg = master_gain_ramp_.next();
+        float l = mix_buf_[static_cast<size_t>(i) * 2] * mg;
+        float r = mix_buf_[static_cast<size_t>(i) * 2 + 1] * mg;
+
+        eq_processor_.process_stereo_pair(l, r);
+
+        if (master_limiter_mode != YW_LIMITER_OFF) {
+            l = DjDspProcessor::apply_limiter(l, master_limiter_mode, master_limiter_ceiling);
+            r = DjDspProcessor::apply_limiter(r, master_limiter_mode, master_limiter_ceiling);
+        } else {
+            l = EqProcessor::soft_limit(l);
+            r = EqProcessor::soft_limit(r);
+        }
+
+        if (out_interleaved) {
+            out_interleaved[static_cast<size_t>(i) * 2] = l;
+            out_interleaved[static_cast<size_t>(i) * 2 + 1] = r;
+        } else {
+            out_left[i] = l;
+            out_right[i] = r;
+        }
+    }
+
+    has_audible_output_.store(block_audible, std::memory_order_release);
+}
+
+/* ============================================================================
+ * POLLING & TELEMETRY
+ * ============================================================================ */
+
+int64_t AudioEngine::exact_position_ms() const noexcept {
+    const int a = active_slot_.load(std::memory_order_acquire);
+    if (a < 0) return 0;
+
+    int64_t pos = decks_[a].position_ms();
+    if (playing_requested_atomic_.load(std::memory_order_acquire) &&
+        has_audible_output_.load(std::memory_order_acquire)) {
+        const float lat_ms = output_latency_ms_atomic_.load(std::memory_order_acquire);
+        if (lat_ms > 0.0f) {
+            pos = std::max<int64_t>(0, pos - static_cast<int64_t>(std::llround(lat_ms)));
+        }
+    }
+    return pos;
+}
+
+void AudioEngine::get_snapshot(yw_engine_snapshot_t* out_snapshot) const {
+    if (!out_snapshot) return;
+    std::memset(out_snapshot, 0, sizeof(*out_snapshot));
+
+    const int a = active_slot_.load(std::memory_order_acquire);
+    const int o = outgoing_slot_.load(std::memory_order_acquire);
+    const int p = preload_slot_.load(std::memory_order_acquire);
+    const bool playing_req = playing_requested_atomic_.load(std::memory_order_acquire);
+
+    out_snapshot->active_gen_id = active_gen_id_.load(std::memory_order_acquire);
+    out_snapshot->buffering = rt_buffering_.load(std::memory_order_acquire);
+    out_snapshot->has_audible_output = has_audible_output_.load(std::memory_order_acquire);
+    out_snapshot->outgoing_active = (o >= 0 && decks_[o].state() == DeckState::Ready);
+    out_snapshot->playback_rate = active_effective_rate_.load(std::memory_order_acquire);
+
+    if (a < 0) {
+        out_snapshot->status = YW_STATUS_IDLE;
+    } else {
+        const Deck& active = decks_[a];
+        const DeckState st = active.state();
+        active.copy_codec(out_snapshot->audio_codec);
+        active.copy_error(out_snapshot->error_message);
+        out_snapshot->duration_ms = active.duration_ms();
+        out_snapshot->position_ms = exact_position_ms();
+        out_snapshot->buffered_ms = active.buffered_ms();
+
+        if (st == DeckState::Failed) {
+            out_snapshot->status = YW_STATUS_ERROR;
+        } else if (st == DeckState::Opening) {
+            out_snapshot->status = YW_STATUS_LOADING;
+        } else if (st == DeckState::Idle) {
+            out_snapshot->status = YW_STATUS_IDLE;
+        } else if (active_ended_.load(std::memory_order_acquire)) {
+            out_snapshot->status = YW_STATUS_ENDED;
+        } else {
+            out_snapshot->status = playing_req ? YW_STATUS_PLAYING : YW_STATUS_PAUSED;
+        }
+    }
+
+    if (p >= 0) {
+        const Deck& pre = decks_[p];
+        const DeckState pst = pre.state();
+        out_snapshot->preload_ready = (pst == DeckState::Ready);
+        out_snapshot->preload_failed = (pst == DeckState::Failed);
+        out_snapshot->preload_duration_ms = pre.duration_ms();
+        pre.copy_codec(out_snapshot->preload_codec);
+        pre.copy_error(out_snapshot->preload_error);
+    }
+}
+
+int32_t AudioEngine::drain_bass_samples(yw_bass_sample_t* out_samples, int32_t max_count) noexcept {
+    if (!out_samples || max_count <= 0) return 0;
+    return static_cast<int32_t>(bass_ring_.drain(out_samples, static_cast<size_t>(max_count)));
+}
+
+}  // namespace yw
