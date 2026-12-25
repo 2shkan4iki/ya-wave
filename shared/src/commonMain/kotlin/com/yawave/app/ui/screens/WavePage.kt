@@ -165,7 +165,7 @@ import com.yawave.app.ui.theme.WinterPalette
 import com.yawave.app.ui.theme.WinterSnowOverlay
 import com.yawave.app.ui.theme.YaWaveTheme
 import com.yawave.app.ui.wave.OriginalVibeRenderer
-import com.yawave.app.ui.wave.VibeHsl
+import com.yawave.app.ui.wave.StaticWaveBitmapCache
 import com.yawave.app.ui.wave.VibePalette
 import com.yawave.app.ui.wave.VibeUniforms
 import com.yawave.app.ui.wave.VibeWorkerState
@@ -173,6 +173,7 @@ import com.yawave.app.ui.wave.WaveClipVideoSurface
 import com.yawave.app.ui.wave.createOriginalVibeGpuShader
 import com.yawave.app.ui.wave.createPremulRgbaBitmap
 import com.yawave.app.ui.wave.rememberWaveClipFrame
+import com.yawave.app.ui.wave.renderStaticWaveBitmap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -2579,29 +2580,6 @@ private fun WaveBackgroundLayers(
     }
 }
 
-private fun VibeHsl.toComposeColor(alpha: Float = 1f): Color {
-    val hue = ((h % 360.0) + 360.0) % 360.0
-    val sat = s.coerceIn(0.0, 1.0)
-    val lig = l.coerceIn(0.0, 1.0)
-    val c = (1.0 - abs(2.0 * lig - 1.0)) * sat
-    val x = c * (1.0 - abs((hue / 60.0) % 2.0 - 1.0))
-    val m = lig - c / 2.0
-    val (r1, g1, b1) = when {
-        hue < 60.0 -> Triple(c, x, 0.0)
-        hue < 120.0 -> Triple(x, c, 0.0)
-        hue < 180.0 -> Triple(0.0, c, x)
-        hue < 240.0 -> Triple(0.0, x, c)
-        hue < 300.0 -> Triple(x, 0.0, c)
-        else -> Triple(c, 0.0, x)
-    }
-    return Color(
-        red = (r1 + m).toFloat().coerceIn(0f, 1f),
-        green = (g1 + m).toFloat().coerceIn(0f, 1f),
-        blue = (b1 + m).toFloat().coerceIn(0f, 1f),
-        alpha = alpha.coerceIn(0f, 1f),
-    )
-}
-
 @Composable
 internal fun StaticAdaptiveWaveBackdrop(
     palette: VibePalette,
@@ -2609,70 +2587,36 @@ internal fun StaticAdaptiveWaveBackdrop(
     centerYFraction: Float,
     modifier: Modifier = Modifier,
 ) {
-    val topColor = remember(palette) { palette.top.toComposeColor() }
-    val midColor = remember(palette) { palette.middle.toComposeColor() }
-    val bottomColor = remember(palette) { palette.bottom.toComposeColor() }
+    val cached = StaticWaveBitmapCache.get(palette)
+    var renderedBitmap by remember { mutableStateOf(cached) }
+    val activeBitmap = cached ?: renderedBitmap
+
+    LaunchedEffect(palette) {
+        val hit = StaticWaveBitmapCache.get(palette)
+        if (hit != null) {
+            if (renderedBitmap !== hit) renderedBitmap = hit
+            return@LaunchedEffect
+        }
+        val rendered = withContext(Dispatchers.Default) {
+            renderStaticWaveBitmap(palette)
+        }
+        StaticWaveBitmapCache.put(palette, rendered)
+        renderedBitmap = rendered
+    }
 
     Canvas(modifier = modifier) {
+        val bmp = activeBitmap ?: return@Canvas
         if (size.width <= 0f || size.height <= 0f) return@Canvas
         val cx = size.width * centerXFraction
         val cy = size.height * centerYFraction
-        val baseRadius = (maxOf(size.width, size.height) * 0.56f).coerceAtLeast(1f)
-
-        val outerCenter = Offset(cx + baseRadius * 0.05f, cy + baseRadius * 0.06f)
-        val outerRadius = baseRadius * 1.12f
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.00f to bottomColor.copy(alpha = 0.42f),
-                0.50f to bottomColor.copy(alpha = 0.16f),
-                1.00f to Color.Transparent,
-                center = outerCenter,
-                radius = outerRadius,
-            ),
-            radius = outerRadius,
-            center = outerCenter,
-        )
-
-        val midCenter = Offset(cx - baseRadius * 0.06f, cy - baseRadius * 0.02f)
-        val midRadius = baseRadius * 0.84f
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.00f to midColor.copy(alpha = 0.56f),
-                0.52f to midColor.copy(alpha = 0.22f),
-                1.00f to Color.Transparent,
-                center = midCenter,
-                radius = midRadius,
-            ),
-            radius = midRadius,
-            center = midCenter,
-        )
-
-        val topCenter = Offset(cx + baseRadius * 0.04f, cy - baseRadius * 0.05f)
-        val topRadius = baseRadius * 0.56f
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.00f to topColor.copy(alpha = 0.52f),
-                0.54f to topColor.copy(alpha = 0.18f),
-                1.00f to Color.Transparent,
-                center = topCenter,
-                radius = topRadius,
-            ),
-            radius = topRadius,
-            center = topCenter,
-        )
-
-        val coreCenter = Offset(cx, cy)
-        val coreRadius = baseRadius * 0.34f
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.00f to topColor.copy(alpha = 0.28f),
-                0.60f to midColor.copy(alpha = 0.10f),
-                1.00f to Color.Transparent,
-                center = coreCenter,
-                radius = coreRadius,
-            ),
-            radius = coreRadius,
-            center = coreCenter,
+        val side = maxOf(size.width * 0.6f * 2.35f, size.height * 1.45f).roundToInt().coerceAtLeast(1)
+        val dstLeft = (cx - side / 2f).roundToInt()
+        val dstTop = (cy - side / 2f).roundToInt()
+        drawImage(
+            image = bmp,
+            dstOffset = IntOffset(dstLeft, dstTop),
+            dstSize = IntSize(side, side),
+            filterQuality = FilterQuality.High,
         )
     }
 }

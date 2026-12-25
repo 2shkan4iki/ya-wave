@@ -204,6 +204,68 @@ class VibeUniforms(
     val react: FloatArray = FloatArray(3),
 )
 
+private const val STATIC_VIBE_TIME = 123.6f
+private const val STATIC_WAVE_RES = 256
+
+/**
+ * Build settled [VibeUniforms] for a static (non-animated) Light Mode render of the real My Vibe shader.
+ */
+fun buildStaticVibeUniforms(palette: VibePalette): VibeUniforms {
+    val bottomRgb = hslToRgb(palette.bottom.h, palette.bottom.s, palette.bottom.l)
+    val middleRgb = hslToRgb(palette.middle.h, palette.middle.s, palette.middle.l)
+    val topRgb = hslToRgb(palette.top.h, palette.top.s, palette.top.l)
+    val colors = FloatArray(18)
+    fun fill(rgb: DoubleArray, offset: Int) {
+        colors[offset] = rgb[0].toFloat()
+        colors[offset + 1] = rgb[1].toFloat()
+        colors[offset + 2] = rgb[2].toFloat()
+    }
+    fill(bottomRgb, 0)
+    fill(middleRgb, 3)
+    fill(topRgb, 6)
+    fill(bottomRgb, 9)
+    fill(middleRgb, 12)
+    fill(topRgb, 15)
+    return VibeUniforms(
+        time = STATIC_VIBE_TIME,
+        colors = colors,
+        audio = floatArrayOf(0.24f, 0.20f, 0.16f),
+        react = floatArrayOf(0f, 0f, 0f),
+    )
+}
+
+/**
+ * Stateless, thread-safe render of a single static Wave frame for [palette].
+ */
+fun renderStaticWaveBitmap(palette: VibePalette): ImageBitmap {
+    val renderer = OriginalVibeRenderer(res = STATIC_WAVE_RES, grid = 2)
+    renderer.renderFrame(buildStaticVibeUniforms(palette))
+    return createPremulRgbaBitmap(renderer.res, renderer.res, renderer.rgbaBuffer)
+}
+
+/**
+ * Lightweight UI-thread LRU cache for static Light Mode Wave bitmaps keyed by [VibePalette].
+ */
+internal object StaticWaveBitmapCache {
+    private const val MAX_ENTRIES = 8
+    private val entries = LinkedHashMap<VibePalette, ImageBitmap>()
+
+    fun get(palette: VibePalette): ImageBitmap? {
+        val hit = entries.remove(palette) ?: return null
+        entries[palette] = hit
+        return hit
+    }
+
+    fun put(palette: VibePalette, bitmap: ImageBitmap) {
+        entries.remove(palette)
+        entries[palette] = bitmap
+        while (entries.size > MAX_ENTRIES) {
+            val oldestKey = entries.keys.firstOrNull() ?: break
+            entries.remove(oldestKey)
+        }
+    }
+}
+
 class VibeWorkerState(initialTime: Double = 123.0) {
     private val energy = VibeTween(0.2, 1000.0)
     private var time: Double = initialTime
