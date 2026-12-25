@@ -140,19 +140,19 @@ private fun deriveCoverFaithfulPalette(rgb: RgbColor): WaveAuraPalette {
     )
     if (hsl[1] < 0.08f) {
         return WaveAuraPalette(
-            top = auraColorFromHsl(220f, 0.06f, 0.54f),
-            middle = auraColorFromHsl(220f, 0.06f, 0.42f),
-            bottom = auraColorFromHsl(220f, 0.06f, 0.30f),
+            top = auraColorFromHsl(220f, 0.06f, 0.42f),
+            middle = auraColorFromHsl(220f, 0.06f, 0.34f),
+            bottom = auraColorFromHsl(220f, 0.06f, 0.24f),
         )
     }
     val hue = hsl[0]
-    val topS = hsl[1].coerceIn(0.62f, 0.94f)
-    val topL = hsl[2].coerceIn(0.46f, 0.58f)
+    val topS = hsl[1].coerceIn(0.10f, 0.72f)
+    val topL = hsl[2].coerceIn(0.32f, 0.48f)
     val midHue = (hue + 10f) % 360f
-    val midS = hsl[1].coerceIn(0.60f, 0.92f)
-    val midL = (topL + 0.04f).coerceIn(0.48f, 0.62f)
+    val midS = (hsl[1] * 0.94f).coerceIn(0.10f, 0.70f)
+    val midL = (topL + 0.05f).coerceIn(0.32f, 0.53f)
     val botHue = (hue - 8f + 360f) % 360f
-    val botL = (topL - 0.14f).coerceIn(0.28f, 0.40f)
+    val botL = (topL - 0.09f).coerceAtLeast(0.20f)
     return WaveAuraPalette(
         top = auraColorFromHsl(hue, topS, topL),
         middle = auraColorFromHsl(midHue, midS, midL),
@@ -167,10 +167,15 @@ internal fun resolveWaveAuraPalette(
     coverColors: CoverAuraColors? = null,
 ): WaveAuraPalette {
     if (coverColors != null) {
+        val blendedBottom = if (fallbackColor != null) {
+            lerp(coverColors.tertiary, fallbackColor, 0.18f)
+        } else {
+            coverColors.tertiary
+        }
         return WaveAuraPalette(
             top = coverColors.primary,
             middle = coverColors.secondary,
-            bottom = coverColors.tertiary,
+            bottom = blendedBottom,
         )
     }
     val effectiveRgb = baseColor ?: fallbackColor?.toRgbColor()

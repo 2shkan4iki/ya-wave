@@ -1,6 +1,7 @@
 package com.yawave.app.ui.components
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import com.yawave.app.network.model.RgbColor
 import com.yawave.app.ui.player.CoverAuraColors
 import com.yawave.app.ui.player.extractCoverAuraColors
@@ -83,7 +84,14 @@ class BeatAuraCanvasTest {
         )
         assertEquals(cover.primary, fromCover.top)
         assertEquals(cover.secondary, fromCover.middle)
-        assertEquals(cover.tertiary, fromCover.bottom)
+        assertEquals(lerp(cover.tertiary, fallback, 0.18f), fromCover.bottom)
+
+        val fromCoverNoFallback = resolveWaveAuraPalette(
+            baseColor = base,
+            fallbackColor = null,
+            coverColors = cover,
+        )
+        assertEquals(cover.tertiary, fromCoverNoFallback.bottom)
 
         val fromBase = resolveWaveAuraPalette(
             baseColor = base,
@@ -146,6 +154,55 @@ class BeatAuraCanvasTest {
         assertNotNull(bwAura)
         val bwHsl = rgbToHsl(bwAura.primary.red, bwAura.primary.green, bwAura.primary.blue)
         assertTrue(bwHsl[1] <= 0.10f, "Expected low-saturation neutral aura for B&W cover, got sat=${bwHsl[1]}")
+
+        // 4. 95% monochrome B&W cover with a tiny 5% bright-red patch must NOT turn neon red
+        val totalPixels = w * h
+        val redPatchCount = (totalPixels * 0.05f).toInt()
+        val mostlyBwPixels = IntArray(totalPixels) { idx ->
+            if (idx < redPatchCount) {
+                0xFFFF0000.toInt()
+            } else if ((idx / w) % 2 == 0) {
+                0xFF222222.toInt()
+            } else {
+                0xFFD0D0D0.toInt()
+            }
+        }
+        val mostlyBwAura = extractCoverAuraColors(intArrayToImageBitmap(mostlyBwPixels, w, h))
+        assertNotNull(mostlyBwAura)
+        val mostlyBwHsl = rgbToHsl(
+            mostlyBwAura.primary.red,
+            mostlyBwAura.primary.green,
+            mostlyBwAura.primary.blue,
+        )
+        assertTrue(
+            mostlyBwHsl[1] <= 0.25f,
+            "Expected restrained low-sat aura for 95% B&W cover with 5% red patch, got sat=${mostlyBwHsl[1]}",
+        )
+
+        // 5. Muted slate-gray cover must NOT be pumped up to neon saturation (0.55f+)
+        val slatePixels = IntArray(totalPixels) { 0xFF525866.toInt() }
+        val slateAura = extractCoverAuraColors(intArrayToImageBitmap(slatePixels, w, h))
+        assertNotNull(slateAura)
+        val slateHsl = rgbToHsl(slateAura.primary.red, slateAura.primary.green, slateAura.primary.blue)
+        assertTrue(
+            slateHsl[1] < 0.30f,
+            "Expected muted slate-gray aura without neon pumping, got sat=${slateHsl[1]}",
+        )
+
+        val slatePalette = resolveWaveAuraPalette(
+            baseColor = RgbColor(0x52, 0x58, 0x66),
+            fallbackColor = null,
+            coverColors = null,
+        )
+        val slatePaletteHsl = rgbToHsl(
+            slatePalette.top.red,
+            slatePalette.top.green,
+            slatePalette.top.blue,
+        )
+        assertTrue(
+            slatePaletteHsl[1] < 0.30f,
+            "Expected muted slate-gray fallback palette without neon pumping, got sat=${slatePaletteHsl[1]}",
+        )
     }
 
     @Test

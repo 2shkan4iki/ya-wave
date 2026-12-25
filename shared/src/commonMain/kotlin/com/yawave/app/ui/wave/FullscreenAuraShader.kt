@@ -140,86 +140,60 @@ half4 main(float2 fragCoord) {
         return half4(0.0);
     }
 
-    // 2D Simplex domain warping + asymmetric buoyant Lissajous drift
-    float flowT = uTime * 0.50;
-    float floatX = 0.15 * sin(flowT * 0.71) + 0.08 * cos(flowT * 1.19);
-    float floatY = 0.13 * cos(flowT * 0.59) + 0.07 * sin(flowT * 1.03);
-    float wx = snoise3(ux * 0.70 + 1.3, uy * 0.70 - 0.8, flowT * 0.68);
-    float wy = snoise3(ux * 0.70 + 5.7, uy * 0.70 + 3.1, flowT * 0.68 + 2.4);
-    float warpAmt = 0.38 + 0.16 * beat;
+    // Smooth organic domain-warped floating field
+    float flowT = uTime * 0.42;
+    float floatX = 0.18 * sin(flowT * 0.67) + 0.09 * cos(flowT * 1.13);
+    float floatY = 0.15 * cos(flowT * 0.55) + 0.08 * sin(flowT * 0.97);
+    float wx = snoise3(ux * 0.58 + 1.3, uy * 0.58 - 0.8, flowT * 0.55);
+    float wy = snoise3(ux * 0.58 + 5.7, uy * 0.58 + 3.1, flowT * 0.55 + 2.4);
+    float warpAmt = 0.42 + 0.14 * beat;
     float wux = ux + floatX + wx * warpAmt;
     float wuy = uy + floatY + wy * warpAmt;
-    float wlen = sqrt(wux * wux + wuy * wuy);
 
-    float n0 = snoise3(wux * 1.05, wuy * 1.05, flowT * 0.85);
+    // Wide atmospheric density modulation (gentle billowing clouds)
+    float billow0 = snoise3(wux * 0.68, wuy * 0.68, flowT * 0.62) * 0.5 + 0.5;
+    float billow1 = snoise3(wux * 0.85 + 3.1, wuy * 0.85 - 2.4, flowT * 0.52 + 1.9) * 0.5 + 0.5;
 
-    float3 rr = float3(0.0);
-    float alpha = 0.0;
+    // 2 counter-drifting ultra-soft Gaussian volumetric clouds
+    float ang0 = flowT * 0.48;
+    float2 c0 = float2(cos(ang0) * 0.34, sin(ang0 * 0.83) * 0.28);
+    float2 d0v = float2(wux, wuy) - c0;
+    float r0sq = dot(d0v, d0v);
+    float spread0 = 0.78 + 0.34 * beat + 0.22 * billow0;
+    float cloud0 = exp(-r0sq / (spread0 * spread0)) * (0.58 + 0.42 * billow0);
 
-    // Layer 0: outer velvet nebula (uColorTop <-> uColorMid)
-    // Layer 1: inner luminous caustic veil (uColorMid <-> uColorBot)
-    for (int i = 0; i < 2; i++) {
-        float3 c1 = (i == 0) ? uColorTop : uColorMid;
-        float3 c2 = (i == 0) ? uColorMid : uColorBot;
-        float3 rot = (i == 0) ? float3(-0.34, 0.30, 0.24) : float3(0.32, -0.34, -0.20);
+    float ang1 = -flowT * 0.39 + 1.9;
+    float2 c1 = float2(cos(ang1 * 0.91) * 0.32, sin(ang1) * 0.30);
+    float2 d1v = float2(wux, wuy) - c1;
+    float r1sq = dot(d1v, d1v);
+    float spread1 = 0.68 + 0.30 * beat + 0.20 * billow1;
+    float cloud1 = exp(-r1sq / (spread1 * spread1)) * (0.55 + 0.45 * billow1);
 
-        float outer = (i == 0)
-            ? (1.12 + 0.34 * beat + 0.36 * n0)
-            : (0.98 + 0.28 * beat + 0.32 * n0);
-        if (wlen >= outer) continue;
+    // Soft radiant beat-reactive core behind cover
+    float wlen2 = wux * wux + wuy * wuy;
+    float coreSpread = 0.56 + 0.28 * beat;
+    float core = exp(-wlen2 / (coreSpread * coreSpread)) * (0.28 + 0.52 * beat);
 
-        float offset = (i == 0) ? 0.0 : 1.75;
-        float ang = uTime * rot.z;
-        float s = sin(ang);
-        float c = cos(ang);
-        float scale = (i == 0) ? (1.0 - 0.10 * beat) : (1.0 - 0.22 * beat);
-        float shiftX = rot.x * c - rot.y * s;
-        float shiftY = rot.x * s + rot.y * c;
+    // Flowing color blend across the clouds (zero hard seams, faithful to cover)
+    float colorMix0 = clamp(0.25 + 0.55 * billow0 + 0.20 * wuy, 0.0, 1.0);
+    float colorMix1 = clamp(0.25 + 0.55 * billow1 - 0.20 * wux, 0.0, 1.0);
+    float3 col0 = mix(uColorTop, uColorMid, colorMix0);
+    float3 col1 = mix(uColorMid, uColorBot, colorMix1);
 
-        float lx = wux * scale + shiftX;
-        float ly = wuy * scale + shiftY;
-        float llen = sqrt(lx * lx + ly * ly);
+    // Weighted light accumulation + gentle beat lift along the cover color
+    float totalW = cloud0 + cloud1 + core + 1e-4;
+    float3 baseCol = (col0 * cloud0 + col1 * cloud1 + mix(uColorTop, uColorMid, 0.45) * core) / totalW;
+    float3 richLift = pow(max(baseCol, float3(0.001)), float3(0.80));
+    float3 col = clamp(mix(baseCol, richLift, 0.22 + 0.35 * beat), 0.0, 1.0);
 
-        float r0 = snoise3(lx * 1.15 + offset, ly * 1.15 + offset, uTime * 0.46 + offset) * 0.5 + 0.5;
-        float sinT = sin(uTime * 0.85 + offset);
-        float v0 = safeSmoothstep(r0 + 0.22 + 0.75 * (sinT + 1.0), r0, llen);
-        float a = v0 * safeSmoothstep(outer, 0.32, wlen);
-        if (a <= 0.0) continue;
-
-        float pulseBreath = 1.0 + 0.28 * sin(uTime * 1.5 + offset);
-        float strengthBase = (i == 0)
-            ? (0.10 * pulseBreath + 0.28 * beat)
-            : (0.14 * pulseBreath + 0.44 * beat);
-        float d0 = abs(llen - r0);
-        float glow = strengthBase / (1.0 + d0 * 1.3 + d0 * d0 * 8.5);
-
-        float m = clamp(0.5 + 0.45 * snoise3(lx * 0.85 - offset, ly * 0.85 + offset, flowT * 0.55) + 0.25 * ly, 0.0, 1.0);
-        float3 baseCol = mix(c1, c2, m);
-        float3 richLift = pow(max(baseCol, float3(0.001)), float3(0.72));
-        float3 glowTint = mix(baseCol, richLift, 0.60);
-        float3 col = clamp(baseCol + glowTint * glow + float3(0.08 * beat * glow), 0.0, 1.0);
-
-        rr += (col - rr) * a;
-        alpha = max(alpha, a);
-    }
-
-    // Saturated cover-tinted radiant core bloom on bass hits
-    float beatBloom = 0.34 * beat * (1.0 - safeSmoothstep(0.10, 1.40, wlen));
-    if (beatBloom > 0.001) {
-        float3 bloomCol = mix(uColorTop, uColorMid, 0.5);
-        rr = clamp(rr + bloomCol * beatBloom, 0.0, 1.0);
-        alpha = max(alpha, beatBloom * 0.85);
-    }
-
-    if (alpha <= 0.0) {
-        return half4(0.0);
-    }
-    float edgeGuard = 1.0 - safeSmoothstep(2.15, 2.58, len);
-    float outA = clamp(alpha, 0.0, 1.0) * edgeGuard * clamp(uOpacity, 0.0, 1.0);
+    // Soft feathered alpha: dissolves imperceptibly into the blurred backdrop
+    float rawAlpha = clamp(cloud0 * 0.52 + cloud1 * 0.48 + core * 0.42, 0.0, 1.0);
+    float edgeGuard = 1.0 - safeSmoothstep(1.95, 2.55, len);
+    float outA = rawAlpha * edgeGuard * clamp(uOpacity, 0.0, 1.0);
     if (outA < (0.5 / 255.0)) {
         return half4(0.0);
     }
-    float3 outRgb = clamp(rr, 0.0, 1.0) * outA;
+    float3 outRgb = clamp(col, 0.0, 1.0) * outA;
     return half4(outRgb, outA);
 }
 """

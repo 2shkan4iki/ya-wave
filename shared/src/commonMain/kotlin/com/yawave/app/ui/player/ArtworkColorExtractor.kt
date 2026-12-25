@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.lerp
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -32,15 +33,17 @@ private fun hslToComposeColor(h: Float, s: Float, l: Float): Color {
     return Color(rgb[0], rgb[1], rgb[2], 1f)
 }
 
-private fun normalizeCoverAuraColor(hsl: FloatArray): Color {
-    val s = hsl[1].coerceIn(0.55f, 0.94f)
-    val l = hsl[2].coerceIn(0.38f, 0.56f)
+private fun normalizeCoverAuraColor(hsl: FloatArray, coverageScale: Float): Color {
+    val clampedCoverage = coverageScale.coerceIn(0f, 1f)
+    val s = (hsl[1] * (0.88f + 0.14f * clampedCoverage)).coerceIn(0.08f, 0.72f)
+    val l = hsl[2].coerceIn(0.32f, 0.48f)
     return hslToComposeColor(hsl[0], s, l)
 }
 
 /**
- * Extracts a vivid, cover-faithful 3-color palette across the full [bitmap] by bucketing
- * chromatic pixels into 24 hue slices (15° each) weighted toward saturated midtones.
+ * Extracts an area-faithful, cover-harmonious 3-color palette across the full [bitmap] by
+ * bucketing chromatic pixels into 24 hue slices (15° each) without inflating muted borders or
+ * tiny accent patches into neon blobs.
  */
 fun extractCoverAuraColors(
     bitmap: ImageBitmap,
@@ -50,16 +53,7 @@ fun extractCoverAuraColors(
     val height = bitmap.height
     if (width <= 0 || height <= 0) return null
 
-    val buffer = IntArray(width * height)
-    bitmap.readPixels(
-        buffer = buffer,
-        startX = 0,
-        startY = 0,
-        width = width,
-        height = height,
-        bufferOffset = 0,
-        stride = width,
-    )
+    val rowBuffer = IntArray(width)
 
     val samples = targetSamplesPerAxis.coerceAtLeast(1)
     val stepX = (width / samples).coerceAtLeast(1)
@@ -70,32 +64,46 @@ fun extractCoverAuraColors(
     val bucketR = FloatArray(bucketCount)
     val bucketG = FloatArray(bucketCount)
     val bucketB = FloatArray(bucketCount)
-    var totalChromaticWeight = 0f
+    var chromaticPixels = 0
+    var avgR = 0f
+    var avgG = 0f
+    var avgB = 0f
     var totalSampled = 0
 
     var y = 0
     while (y < height) {
-        val rowOffset = y * width
+        bitmap.readPixels(
+            buffer = rowBuffer,
+            startX = 0,
+            startY = y,
+            width = width,
+            height = 1,
+            bufferOffset = 0,
+            stride = width,
+        )
         var x = 0
         while (x < width) {
-            val argb = buffer[rowOffset + x]
+            val argb = rowBuffer[x]
             val alpha = (argb ushr 24) and 0xFF
             if (alpha > 0) {
                 totalSampled++
                 val r = ((argb ushr 16) and 0xFF) / 255f
                 val g = ((argb ushr 8) and 0xFF) / 255f
                 val b = (argb and 0xFF) / 255f
+                avgR += r
+                avgG += g
+                avgB += b
                 val hsl = rgbToHsl(r, g, b)
                 val sat = hsl[1]
                 val lit = hsl[2]
-                if (sat >= 0.14f && lit in 0.08f..0.92f) {
+                if (sat >= 0.18f && lit in 0.08f..0.92f) {
+                    chromaticPixels++
                     val bucket = (hsl[0] / 15f).toInt().coerceIn(0, bucketCount - 1)
-                    val weight = (0.35f + sat * 1.4f) * (1f - abs(lit - 0.48f) * 1.15f).coerceAtLeast(0.15f)
+                    val weight = (0.65f + sat * 0.85f) * (1f - abs(lit - 0.46f) * 1.05f).coerceAtLeast(0.20f)
                     bucketWeight[bucket] += weight
                     bucketR[bucket] += r * weight
                     bucketG[bucket] += g * weight
                     bucketB[bucket] += b * weight
-                    totalChromaticWeight += weight
                 }
             }
             x += stepX
@@ -105,11 +113,19 @@ fun extractCoverAuraColors(
 
     if (totalSampled == 0) return null
 
-    if (totalChromaticWeight < totalSampled * 0.02f) {
+    val chromaticCoverage = chromaticPixels.toFloat() / totalSampled.toFloat()
+    if (chromaticCoverage < 0.10f) {
+        val avgHsl = rgbToHsl(
+            avgR / totalSampled.toFloat(),
+            avgG / totalSampled.toFloat(),
+            avgB / totalSampled.toFloat(),
+        )
+        val neutralHue = if (avgHsl[1] < 0.02f) DEFAULT_ACHROMATIC_HUE else avgHsl[0]
+        val neutralSat = if (avgHsl[1] < 0.02f) 0.04f else (avgHsl[1] * 0.85f).coerceAtMost(0.16f)
         return CoverAuraColors(
-            primary = hslToComposeColor(DEFAULT_ACHROMATIC_HUE, 0.06f, 0.54f),
-            secondary = hslToComposeColor(DEFAULT_ACHROMATIC_HUE, 0.06f, 0.42f),
-            tertiary = hslToComposeColor(DEFAULT_ACHROMATIC_HUE, 0.06f, 0.30f),
+            primary = hslToComposeColor(neutralHue, neutralSat, 0.42f),
+            secondary = hslToComposeColor(neutralHue, (neutralSat * 0.90f).coerceAtMost(0.16f), 0.34f),
+            tertiary = hslToComposeColor(neutralHue, (neutralSat * 0.80f).coerceAtMost(0.16f), 0.24f),
         )
     }
 
@@ -131,19 +147,19 @@ fun extractCoverAuraColors(
         }
     }
     val primaryHsl = bucketHsls[primaryIdx] ?: return null
-    val primaryColor = normalizeCoverAuraColor(primaryHsl)
-    val primaryNormS = primaryHsl[1].coerceIn(0.55f, 0.94f)
-    val primaryNormL = primaryHsl[2].coerceIn(0.38f, 0.56f)
+    val primaryColor = normalizeCoverAuraColor(primaryHsl, chromaticCoverage)
+    val primaryNormS = (primaryHsl[1] * (0.88f + 0.14f * chromaticCoverage)).coerceIn(0.08f, 0.72f)
+    val primaryNormL = primaryHsl[2].coerceIn(0.32f, 0.48f)
 
     var secondaryIdx = -1
     var secondaryWeight = 0f
-    val minSecondaryWeight = primaryWeight * 0.12f
+    val minSecondaryWeight = primaryWeight * 0.25f
     for (i in 0 until bucketCount) {
         val hsl = bucketHsls[i] ?: continue
         val w = bucketWeight[i]
         if (w >= minSecondaryWeight &&
             w > secondaryWeight &&
-            hueDistanceDegrees(hsl[0], primaryHsl[0]) >= 28f
+            hueDistanceDegrees(hsl[0], primaryHsl[0]) >= 32f
         ) {
             secondaryWeight = w
             secondaryIdx = i
@@ -155,26 +171,27 @@ fun extractCoverAuraColors(
     if (secondaryIdx >= 0) {
         val secHsl = bucketHsls[secondaryIdx]!!
         secondaryHue = secHsl[0]
-        secondaryColor = normalizeCoverAuraColor(secHsl)
+        val rawSec = normalizeCoverAuraColor(secHsl, chromaticCoverage)
+        secondaryColor = lerp(rawSec, primaryColor, 0.28f)
     } else {
         secondaryHue = (primaryHsl[0] + 10f) % 360f
         secondaryColor = hslToComposeColor(
             h = secondaryHue,
-            s = primaryNormS,
-            l = (primaryNormL + 0.06f).coerceIn(0.38f, 0.62f),
+            s = (primaryNormS * 0.94f).coerceIn(0.08f, 0.72f),
+            l = (primaryNormL + 0.05f).coerceIn(0.32f, 0.53f),
         )
     }
 
     var tertiaryIdx = -1
     var tertiaryWeight = 0f
-    val minTertiaryWeight = primaryWeight * 0.10f
+    val minTertiaryWeight = primaryWeight * 0.20f
     for (i in 0 until bucketCount) {
         val hsl = bucketHsls[i] ?: continue
         val w = bucketWeight[i]
         if (w >= minTertiaryWeight &&
             w > tertiaryWeight &&
-            hueDistanceDegrees(hsl[0], primaryHsl[0]) >= 28f &&
-            hueDistanceDegrees(hsl[0], secondaryHue) >= 28f
+            hueDistanceDegrees(hsl[0], primaryHsl[0]) >= 32f &&
+            hueDistanceDegrees(hsl[0], secondaryHue) >= 32f
         ) {
             tertiaryWeight = w
             tertiaryIdx = i
@@ -182,12 +199,13 @@ fun extractCoverAuraColors(
     }
 
     val tertiaryColor = if (tertiaryIdx >= 0) {
-        normalizeCoverAuraColor(bucketHsls[tertiaryIdx]!!)
+        val rawTert = normalizeCoverAuraColor(bucketHsls[tertiaryIdx]!!, chromaticCoverage)
+        lerp(rawTert, primaryColor, 0.22f)
     } else {
         hslToComposeColor(
             h = (primaryHsl[0] - 8f + 360f) % 360f,
             s = primaryNormS,
-            l = (primaryNormL - 0.10f).coerceAtLeast(0.24f),
+            l = (primaryNormL - 0.09f).coerceAtLeast(0.20f),
         )
     }
 
