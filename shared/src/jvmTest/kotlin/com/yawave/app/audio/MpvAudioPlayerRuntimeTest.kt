@@ -567,7 +567,7 @@ class MpvAudioPlayerRuntimeTest {
             assertTrue(proc1.isAlive)
 
             player.load(wavC.toAbsolutePath().toString(), autoPlay = true)
-            assertEquals(null, outgoingFadeField.get(player))
+            assertTrue(waitUntil(1_500L) { outgoingFadeField.get(player) == null })
             assertTrue(waitUntil(1_500L) { !proc1.isAlive }, "Outgoing mpv process should exit immediately on load()")
             assertTrue(waitUntil(6_000L) { player.state.value.status == PlaybackStatus.Playing })
             assertEquals(1f, fadeInFactorField.getFloat(player), 0.001f)

@@ -14,16 +14,20 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import com.yawave.app.ui.assets.PlatformAssetStorage
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,18 +47,34 @@ internal class AndroidAudioPlayer(
     override val supportsPlaybackRateControl: Boolean = true
     override val supportsSyncDualDeck: Boolean = true
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val audioExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "YaWave-AudioPlayer").apply { isDaemon = true }
+    }
+    private val audioDispatcher = audioExecutor.asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + audioDispatcher)
     private var positionJob: Job? = null
+    @Volatile
     private var mediaPlayer: MediaPlayer? = null
     private var outgoingPlayer: MediaPlayer? = null
     private var preloadedPlayer: MediaPlayer? = null
     private var preloadedUrl: String? = null
     private var preloadedPrepared: Boolean = false
+    private class RetiringPlayer(
+        val player: MediaPlayer,
+        val equalizer: CachedEqualizer?,
+        val loudnessEnhancer: LoudnessEnhancer?,
+        var job: Job? = null,
+    ) {
+        val cleanedUp = AtomicBoolean(false)
+    }
+    private val retiringPlayers = mutableListOf<RetiringPlayer>()
     private var fadeJob: Job? = null
     private var fadeDurationMs = 0L
     private var fadeElapsedMs = 0L
     private var fadeDjMode = false
+    @Volatile
     private var djMixEnabled = false
+    @Volatile
     private var activeDjSettings: DjMixSettings = DjMixSettings()
     private var fadeDjSettings: DjMixSettings = DjMixSettings()
     private var fadeQuantizedSwapPoint: Float? = null
@@ -79,9 +99,16 @@ internal class AndroidAudioPlayer(
         val untilMonoMs: Long,
     )
 
-    @Volatile
-    private var pendingSeek: PendingSeekState? = null
+    private val pendingSeekRef = AtomicReference<PendingSeekState?>(null)
     private val pendingSeekSeqGen = AtomicLong(0L)
+
+    private fun clearPendingSeek(seq: Long) {
+        while (true) {
+            val cur = pendingSeekRef.get() ?: return
+            if (cur.seq != seq) return
+            if (pendingSeekRef.compareAndSet(cur, null)) return
+        }
+    }
     private var incomingGain = 1f
     private var outgoingGain = 1f
     private var activeEqualizer: CachedEqualizer? = null
@@ -101,10 +128,15 @@ internal class AndroidAudioPlayer(
     private var lastVisualizerRetryMs: Long = 0L
     private var visualizerRetryFailures: Int = 0
     private var visualizerPermanentlyDisabled: Boolean = false
+    @Volatile
     private var prepared = false
+    @Volatile
     private var desiredPlaying = false
+    private val playbackInstanceGen = AtomicLong(0L)
     private var playbackInstanceId = 0L
+    @Volatile
     private var volume = 0.8f
+    @Volatile
     private var normalizeVolume = false
     private var activeNormGainDb = 0f
     private var outgoingNormGainDb = 0f
@@ -113,11 +145,13 @@ internal class AndroidAudioPlayer(
     private var activeLoudnessEnhancer: LoudnessEnhancer? = null
     private var outgoingLoudnessEnhancer: LoudnessEnhancer? = null
     private var syncDeckBLoudnessEnhancer: LoudnessEnhancer? = null
+    @Volatile
     private var muted = false
     private var duckGain = 1f
     private var hasAudioFocus = false
     private var resumeOnFocusGain = false
     private var audioFocusRequest: AudioFocusRequest? = null
+    @Volatile
     private var released = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private val audioAttributes: AudioAttributes = AudioAttributes.Builder()
@@ -126,10 +160,8 @@ internal class AndroidAudioPlayer(
         .build()
 
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            handleAudioFocusChange(focusChange)
-        } else {
-            mainHandler.post { handleAudioFocusChange(focusChange) }
+        if (!released) {
+            scope.launch { handleAudioFocusChange(focusChange) }
         }
     }
 
@@ -223,12 +255,24 @@ internal class AndroidAudioPlayer(
     }
 
     override fun setDjSettings(settings: DjMixSettings, enabled: Boolean) {
-        activeDjSettings = settings.sanitized()
-        djMixEnabled = enabled
+        if (released) return
+        val sanitized = settings.sanitized()
+        scope.launch {
+            if (released) return@launch
+            activeDjSettings = sanitized
+            djMixEnabled = enabled
+        }
     }
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
-        load(url = url, userAgent = userAgent, autoPlay = autoPlay, expectFlac = expectFlac, normalizationGainDb = 0f)
+        load(
+            url = url,
+            userAgent = userAgent,
+            autoPlay = autoPlay,
+            expectFlac = expectFlac,
+            normalizationGainDb = 0f,
+            startPositionSec = 0f,
+        )
     }
 
     override fun load(
@@ -238,23 +282,56 @@ internal class AndroidAudioPlayer(
         expectFlac: Boolean,
         normalizationGainDb: Float,
     ) {
-        pendingCueInSec = 0f
-        pendingSeekSeqGen.incrementAndGet()
-        pendingSeek = null
-        syncPlaybackRate = 1f
-        syncPreservePitch = true
-        restorePlaybackParams(mediaPlayer)
-        lastIncomingRate = 1f
-        lastIncomingPreservePitch = true
-        lastIncomingPlaybackParamsMs = 0L
-        lastOutgoingRate = 1f
-        lastOutgoingPreservePitch = true
-        lastOutgoingPlaybackParamsMs = 0L
-        releaseSyncDeckBOnly()
-        syncTransitionActive = false
-        releasePlayerOnly()
-        activeNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
-        preparePlayer(url, autoPlay)
+        load(
+            url = url,
+            userAgent = userAgent,
+            autoPlay = autoPlay,
+            expectFlac = expectFlac,
+            normalizationGainDb = normalizationGainDb,
+            startPositionSec = 0f,
+        )
+    }
+
+    override fun load(
+        url: String,
+        userAgent: String,
+        autoPlay: Boolean,
+        expectFlac: Boolean,
+        normalizationGainDb: Float,
+        startPositionSec: Float,
+    ) {
+        if (released) return
+        val cleanStartSec = if (startPositionSec.isFinite() && startPositionSec > 0f) startPositionSec else 0f
+        val instanceId = playbackInstanceGen.incrementAndGet()
+        _state.value = AudioPlaybackState(
+            status = PlaybackStatus.Loading,
+            positionSec = cleanStartSec,
+            buffering = autoPlay,
+            playbackInstanceId = instanceId,
+            playbackRate = 1f,
+        )
+        scope.launch {
+            if (released || playbackInstanceGen.get() != instanceId) return@launch
+            pendingCueInSec = cleanStartSec
+            pendingSeekSeqGen.incrementAndGet()
+            pendingSeekRef.set(null)
+            syncPlaybackRate = 1f
+            syncPreservePitch = true
+            restorePlaybackParams(mediaPlayer)
+            lastIncomingRate = 1f
+            lastIncomingPreservePitch = true
+            lastIncomingPlaybackParamsMs = 0L
+            lastOutgoingRate = 1f
+            lastOutgoingPreservePitch = true
+            lastOutgoingPlaybackParamsMs = 0L
+            releaseSyncDeckBOnly()
+            syncTransitionActive = false
+            val shouldFadeOut = !muted && prepared &&
+                runCatching { mediaPlayer?.isPlaying == true }.getOrDefault(false)
+            releasePlayerOnly(smoothFadeOut = shouldFadeOut)
+            activeNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
+            preparePlayer(url, autoPlay, instanceId)
+        }
     }
 
     override fun crossfadeTo(
@@ -362,66 +439,127 @@ internal class AndroidAudioPlayer(
         incomingGainTrim: Float?,
         normalizationGainDb: Float,
     ) {
-        val current = mediaPlayer
-        if (!prepared || current == null || !runCatching { current.isPlaying }.getOrDefault(false) ||
-            !durationSec.isFinite() || durationSec <= 0f
-        ) {
-            load(url, userAgent, autoPlay = true, expectFlac = expectFlac, normalizationGainDb = normalizationGainDb)
-            return
+        if (released) return
+        val cleanCueIn = if (seekToSec.isFinite() && seekToSec > 0f) seekToSec else 0f
+        val instanceId = playbackInstanceGen.incrementAndGet()
+        scope.launch {
+            if (released || playbackInstanceGen.get() != instanceId) return@launch
+            val current = mediaPlayer
+            val validDuration = durationSec.isFinite() && durationSec > 0f
+            val canPreserveOutgoing = validDuration &&
+                _state.value.status == PlaybackStatus.Loading &&
+                outgoingPlayer != null
+            val canStartFreshCrossfade = validDuration &&
+                prepared &&
+                current != null &&
+                runCatching { current.isPlaying }.getOrDefault(false)
+
+            if (!canPreserveOutgoing && !canStartFreshCrossfade) {
+                pendingCueInSec = cleanCueIn
+                pendingSeekSeqGen.incrementAndGet()
+                pendingSeekRef.set(null)
+                syncPlaybackRate = 1f
+                syncPreservePitch = true
+                restorePlaybackParams(mediaPlayer)
+                lastIncomingRate = 1f
+                lastIncomingPreservePitch = true
+                lastIncomingPlaybackParamsMs = 0L
+                lastOutgoingRate = 1f
+                lastOutgoingPreservePitch = true
+                lastOutgoingPlaybackParamsMs = 0L
+                releaseSyncDeckBOnly()
+                syncTransitionActive = false
+                releasePlayerOnly(smoothFadeOut = false)
+                activeNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
+                preparePlayer(url, autoPlay = true, instanceId = instanceId)
+                return@launch
+            }
+
+            if (canPreserveOutgoing) {
+                fadeJob?.cancel()
+                fadeJob = null
+                positionJob?.cancel()
+                positionJob = null
+                incomingEqualizer?.release()
+                incomingEqualizer = null
+                activeEqualizer?.release()
+                activeEqualizer = null
+                releaseLoudnessEnhancer(activeLoudnessEnhancer)
+                activeLoudnessEnhancer = null
+                releaseSyncDeckBOnly()
+                syncTransitionActive = false
+                prepared = false
+                pendingCueSeekInstanceId = -1L
+                pendingSeekSeqGen.incrementAndGet()
+                pendingSeekRef.set(null)
+                releaseVisualizer()
+                resetVisualizerRetryState()
+                val oldIncoming = mediaPlayer
+                mediaPlayer = null
+                oldIncoming?.let(::releaseMediaPlayer)
+                activeNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
+            } else {
+                finishCrossfade(smoothFadeOutOutgoing = true)
+                releaseSyncDeckBOnly()
+                syncTransitionActive = false
+                positionJob?.cancel()
+                positionJob = null
+                releaseVisualizer()
+                resetVisualizerRetryState()
+                DjTelemetryBus.snapshotOutgoingTelemetry()
+                val outgoing = current!!
+                outgoingPlayer = outgoing
+                outgoingEqualizer = activeEqualizer
+                activeEqualizer = null
+                outgoingNormGainDb = activeNormGainDb
+                activeNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
+                outgoingLoudnessEnhancer = activeLoudnessEnhancer
+                activeLoudnessEnhancer = null
+                outgoing.setOnCompletionListener { player ->
+                    scope.launch {
+                        if (outgoingPlayer === player) finishCrossfade()
+                    }
+                }
+                outgoing.setOnErrorListener { player, _, _ ->
+                    scope.launch {
+                        if (outgoingPlayer === player) finishCrossfade()
+                    }
+                    true
+                }
+            }
+
+            val cleanSettings = djSettings.sanitized()
+            fadeDjSettings = cleanSettings
+            fadeOutgoingBpm = outgoingBpm?.takeIf { it.isFinite() && it > 20f } ?: DjTelemetryBus.lastOutgoingBpm
+            fadeIncomingBpm = incomingBpm?.takeIf { it.isFinite() && it > 20f }
+            fadeQuantizedSwapPoint = DjMixEvaluator.resolveQuantizedSwapPoint(
+                settings = cleanSettings,
+                beatPhase01 = DjTelemetryBus.beatPhase01,
+                beatConfidence = DjTelemetryBus.bpmConfidence,
+            )
+            if (!normalizeVolume && incomingGainTrim != null && incomingGainTrim.isFinite()) {
+                fadeIncomingGainTrim = incomingGainTrim.coerceIn(0.5f, 2.0f)
+                incomingTrimLatched = true
+            } else {
+                fadeIncomingGainTrim = 1f
+                incomingTrimLatched = normalizeVolume
+            }
+            pendingCueInSec = cleanCueIn
+            lastIncomingRate = 1f
+            lastIncomingPreservePitch = true
+            lastIncomingPlaybackParamsMs = 0L
+            lastOutgoingRate = 1f
+            lastOutgoingPreservePitch = true
+            lastOutgoingPlaybackParamsMs = 0L
+            BassMeterBus.reset()
+            DjTelemetryBus.resetTrack()
+            fadeDurationMs = (durationSec.coerceIn(0.5f, 35f) * 1000f).toLong()
+            fadeElapsedMs = 0L
+            fadeDjMode = djMode
+            incomingGain = 0f
+            outgoingGain = 1f
+            preparePlayer(url, autoPlay = true, instanceId = instanceId)
         }
-        finishCrossfade()
-        releaseSyncDeckBOnly()
-        syncTransitionActive = false
-        positionJob?.cancel()
-        positionJob = null
-        releaseVisualizer()
-        resetVisualizerRetryState()
-        DjTelemetryBus.snapshotOutgoingTelemetry()
-        val cleanSettings = djSettings.sanitized()
-        fadeDjSettings = cleanSettings
-        fadeOutgoingBpm = outgoingBpm?.takeIf { it.isFinite() && it > 20f } ?: DjTelemetryBus.lastOutgoingBpm
-        fadeIncomingBpm = incomingBpm?.takeIf { it.isFinite() && it > 20f }
-        fadeQuantizedSwapPoint = DjMixEvaluator.resolveQuantizedSwapPoint(
-            settings = cleanSettings,
-            beatPhase01 = DjTelemetryBus.beatPhase01,
-            beatConfidence = DjTelemetryBus.bpmConfidence,
-        )
-        if (incomingGainTrim != null && incomingGainTrim.isFinite()) {
-            fadeIncomingGainTrim = incomingGainTrim.coerceIn(0.5f, 2.0f)
-            incomingTrimLatched = true
-        } else {
-            fadeIncomingGainTrim = 1f
-            incomingTrimLatched = false
-        }
-        pendingCueInSec = if (seekToSec.isFinite() && seekToSec > 0f) seekToSec else 0f
-        lastIncomingRate = 1f
-        lastIncomingPreservePitch = true
-        lastIncomingPlaybackParamsMs = 0L
-        lastOutgoingRate = 1f
-        lastOutgoingPreservePitch = true
-        lastOutgoingPlaybackParamsMs = 0L
-        BassMeterBus.reset()
-        DjTelemetryBus.resetTrack()
-        outgoingPlayer = current
-        outgoingEqualizer = activeEqualizer
-        activeEqualizer = null
-        outgoingNormGainDb = activeNormGainDb
-        activeNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
-        outgoingLoudnessEnhancer = activeLoudnessEnhancer
-        activeLoudnessEnhancer = null
-        current.setOnCompletionListener { player ->
-            if (outgoingPlayer === player) finishCrossfade()
-        }
-        current.setOnErrorListener { player, _, _ ->
-            if (outgoingPlayer === player) finishCrossfade()
-            true
-        }
-        fadeDurationMs = (durationSec.coerceIn(0.5f, 35f) * 1000f).toLong()
-        fadeElapsedMs = 0L
-        fadeDjMode = djMode
-        incomingGain = 0f
-        outgoingGain = 1f
-        preparePlayer(url, autoPlay = true)
     }
 
     override fun preloadNext(url: String, userAgent: String, expectFlac: Boolean) {
@@ -429,39 +567,53 @@ internal class AndroidAudioPlayer(
     }
 
     override fun preloadNext(url: String, userAgent: String, expectFlac: Boolean, normalizationGainDb: Float) {
-        if (released || url.isBlank() || url == preloadedUrl) return
-        clearPreload()
-        preloadedNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
-        val mp = mediaPlayerFactory()
-        preloadedPlayer = mp
-        preloadedUrl = url
-        preloadedPrepared = false
-        try {
-            mp.setAudioAttributes(audioAttributes)
-            mp.setDataSource(url)
-            mp.setVolume(0f, 0f)
-            mp.setOnPreparedListener { player ->
-                if (preloadedPlayer === player) {
-                    preloadedPrepared = true
+        if (released || url.isBlank()) return
+        scope.launch {
+            if (released || url.isBlank() || url == preloadedUrl) return@launch
+            clearPreloadInternal()
+            preloadedNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
+            val mp = mediaPlayerFactory()
+            preloadedPlayer = mp
+            preloadedUrl = url
+            preloadedPrepared = false
+            try {
+                mp.setAudioAttributes(audioAttributes)
+                mp.setDataSource(url)
+                mp.setVolume(0f, 0f)
+                mp.setOnPreparedListener { player ->
+                    scope.launch {
+                        if (preloadedPlayer === player) {
+                            preloadedPrepared = true
+                        }
+                    }
                 }
-            }
-            mp.setOnErrorListener { player, _, _ ->
-                if (preloadedPlayer === player) {
-                    clearPreload()
+                mp.setOnErrorListener { player, _, _ ->
+                    scope.launch {
+                        if (preloadedPlayer === player) {
+                            clearPreloadInternal()
+                        }
+                    }
+                    true
                 }
-                true
-            }
-            mp.prepareAsync()
-        } catch (_: Exception) {
-            if (preloadedPlayer === mp) {
-                clearPreload()
-            } else {
-                releaseMediaPlayer(mp)
+                mp.prepareAsync()
+            } catch (_: Exception) {
+                if (preloadedPlayer === mp) {
+                    clearPreloadInternal()
+                } else {
+                    releaseMediaPlayer(mp)
+                }
             }
         }
     }
 
     override fun clearPreload() {
+        if (released) return
+        scope.launch {
+            clearPreloadInternal()
+        }
+    }
+
+    private fun clearPreloadInternal() {
         val old = preloadedPlayer
         preloadedPlayer = null
         preloadedUrl = null
@@ -469,16 +621,18 @@ internal class AndroidAudioPlayer(
         old?.let(::releaseMediaPlayer)
     }
 
-    private fun preparePlayer(url: String, autoPlay: Boolean) {
-        val instanceId = ++playbackInstanceId
+    private fun preparePlayer(url: String, autoPlay: Boolean, instanceId: Long) {
+        playbackInstanceId = instanceId
         prepared = false
         pendingCueSeekInstanceId = -1L
         desiredPlaying = autoPlay
         resumeOnFocusGain = false
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
+            positionSec = pendingCueInSec.coerceAtLeast(0f),
             buffering = autoPlay,
             playbackInstanceId = instanceId,
+            playbackRate = 1f,
         )
 
         val preloaded = preloadedPlayer
@@ -499,7 +653,7 @@ internal class AndroidAudioPlayer(
                     onPlayerPrepared(preloaded, instanceId)
                 } else {
                     preloaded.setOnPreparedListener { player ->
-                        onPlayerPrepared(player, instanceId)
+                        scope.launch { onPlayerPrepared(player, instanceId) }
                     }
                 }
             } catch (e: Exception) {
@@ -508,7 +662,7 @@ internal class AndroidAudioPlayer(
             return
         }
 
-        clearPreload()
+        clearPreloadInternal()
         val mp = mediaPlayerFactory()
         mediaPlayer = mp
         try {
@@ -519,7 +673,7 @@ internal class AndroidAudioPlayer(
             mp.setDataSource(url)
             applyVolume(mp)
             mp.setOnPreparedListener { player ->
-                onPlayerPrepared(player, instanceId)
+                scope.launch { onPlayerPrepared(player, instanceId) }
             }
             installPlayerListeners(mp)
             mp.prepareAsync()
@@ -536,7 +690,7 @@ internal class AndroidAudioPlayer(
         pendingCueInSec = 0f
         val clampedCue = if (cueIn > 0.05f) {
             if (dur > 0f) {
-                val fadeDurSec = fadeDurationMs / 1000f
+                val fadeDurSec = if (outgoingPlayer != null) fadeDurationMs / 1000f else 0f
                 val maxCue = (dur - fadeDurSec - 2f).coerceAtLeast(0f)
                 cueIn.coerceIn(0f, maxCue)
             } else {
@@ -569,11 +723,7 @@ internal class AndroidAudioPlayer(
                 completePlayerPreparedStart(player, instanceId, dur, initialPosSec)
             }
             player.setOnSeekCompleteListener {
-                if (Looper.myLooper() == Looper.getMainLooper()) {
-                    completeSeekStart()
-                } else {
-                    mainHandler.post { completeSeekStart() }
-                }
+                scope.launch { completeSeekStart() }
             }
             scope.launch {
                 delay(1_500L)
@@ -647,6 +797,7 @@ internal class AndroidAudioPlayer(
                         positionSec = initialPosSec,
                         durationSec = dur,
                         playbackInstanceId = instanceId,
+                        playbackRate = lastIncomingRate,
                     )
                     startPositionPolling()
                 }
@@ -693,48 +844,54 @@ internal class AndroidAudioPlayer(
 
     private fun installPlayerListeners(mp: MediaPlayer) {
         mp.setOnInfoListener { player, what, _ ->
-            if (mediaPlayer !== player) return@setOnInfoListener false
-            when (what) {
-                MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
-                    _state.update { it.copy(buffering = desiredPlaying) }
-                    true
-                }
-                MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
-                    _state.update {
-                        it.copy(
-                            buffering = false,
-                            status = if (prepared && desiredPlaying) PlaybackStatus.Playing else it.status,
-                        )
+            scope.launch {
+                if (released || mediaPlayer !== player) return@launch
+                when (what) {
+                    MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                        _state.update { it.copy(buffering = desiredPlaying) }
                     }
-                    true
+                    MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                        _state.update {
+                            it.copy(
+                                buffering = false,
+                                status = if (prepared && desiredPlaying) PlaybackStatus.Playing else it.status,
+                            )
+                        }
+                    }
                 }
-                else -> false
             }
+            what == MediaPlayer.MEDIA_INFO_BUFFERING_START || what == MediaPlayer.MEDIA_INFO_BUFFERING_END
         }
         mp.setOnBufferingUpdateListener { player, percent ->
-            if (mediaPlayer !== player) return@setOnBufferingUpdateListener
-            _state.update { it.copy(bufferedPositionSec = it.durationSec * percent.coerceIn(0, 100) / 100f) }
+            scope.launch {
+                if (released || mediaPlayer !== player) return@launch
+                _state.update { it.copy(bufferedPositionSec = it.durationSec * percent.coerceIn(0, 100) / 100f) }
+            }
         }
         mp.setOnCompletionListener { player ->
-            if (mediaPlayer !== player) return@setOnCompletionListener
-            desiredPlaying = false
-            positionJob?.cancel()
-            finishCrossfade()
-            setVisualizerEnabled(false)
-            BassMeterBus.reset()
-            val dur = (player.duration.coerceAtLeast(0)) / 1000f
-            _state.update {
-                it.copy(
-                    status = PlaybackStatus.Ended,
-                    positionSec = if (dur > 0f) dur else it.positionSec,
-                    durationSec = if (dur > 0f) dur else it.durationSec,
-                    buffering = false,
-                )
+            scope.launch {
+                if (released || mediaPlayer !== player) return@launch
+                desiredPlaying = false
+                positionJob?.cancel()
+                finishCrossfade()
+                setVisualizerEnabled(false)
+                BassMeterBus.reset()
+                val dur = (player.duration.coerceAtLeast(0)) / 1000f
+                _state.update {
+                    it.copy(
+                        status = PlaybackStatus.Ended,
+                        positionSec = if (dur > 0f) dur else it.positionSec,
+                        durationSec = if (dur > 0f) dur else it.durationSec,
+                        buffering = false,
+                    )
+                }
             }
         }
         mp.setOnErrorListener { player, what, extra ->
-            if (mediaPlayer !== player) return@setOnErrorListener true
-            handleCurrentPlayerFailure(player, "Ошибка MediaPlayer: $what/$extra")
+            scope.launch {
+                if (released || mediaPlayer !== player) return@launch
+                handleCurrentPlayerFailure(player, "Ошибка MediaPlayer: $what/$extra")
+            }
             true
         }
     }
@@ -749,6 +906,14 @@ internal class AndroidAudioPlayer(
     }
 
     override fun play() {
+        if (released) return
+        scope.launch {
+            if (released) return@launch
+            playInternal()
+        }
+    }
+
+    private fun playInternal() {
         resumeOnFocusGain = false
         val mp = mediaPlayer ?: run {
             desiredPlaying = true
@@ -788,6 +953,7 @@ internal class AndroidAudioPlayer(
                         needsPlaybackParamsReset = false
                         lastIncomingRate = 1f
                         lastIncomingPreservePitch = true
+                        _state.update { it.copy(playbackRate = 1f) }
                     }
                     applyVolume(mp)
                     outgoingPlayer?.let(::applyVolume)
@@ -801,7 +967,7 @@ internal class AndroidAudioPlayer(
                     } else if (visualizer != null) {
                         releaseVisualizer()
                     }
-                    _state.update { it.copy(status = PlaybackStatus.Playing) }
+                    _state.update { it.copy(status = PlaybackStatus.Playing, playbackRate = lastIncomingRate) }
                     startPositionPolling()
                 }
             }
@@ -818,15 +984,20 @@ internal class AndroidAudioPlayer(
     }
 
     override fun pause() {
-        resumeOnFocusGain = false
-        pauseInternal()
-        abandonAudioFocus()
+        if (released) return
+        scope.launch {
+            if (released) return@launch
+            resumeOnFocusGain = false
+            pauseInternal()
+            abandonAudioFocus()
+        }
     }
 
     private fun pauseInternal() {
         desiredPlaying = false
         fadeJob?.cancel()
         fadeJob = null
+        flushRetiringPlayers()
         outgoingPlayer?.let { player -> runCatching { if (player.isPlaying) player.pause() } }
         if (syncTransitionActive && syncDeckBPrepared) {
             syncDeckBPlayer?.let { deckB -> runCatching { if (deckB.isPlaying) deckB.pause() } }
@@ -848,151 +1019,189 @@ internal class AndroidAudioPlayer(
     }
 
     override fun stop() {
-        desiredPlaying = false
-        resumeOnFocusGain = false
-        pendingCueInSec = 0f
-        pendingSeekSeqGen.incrementAndGet()
-        pendingSeek = null
-        syncPlaybackRate = 1f
-        syncPreservePitch = true
-        clearPreload()
-        releaseSyncDeckBOnly()
-        syncTransitionActive = false
-        releasePlayerOnly()
-        DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
-        abandonAudioFocus()
-        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = playbackInstanceId)
+        if (released) return
+        val instanceId = playbackInstanceGen.incrementAndGet()
+        _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = instanceId, playbackRate = 1f)
+        scope.launch {
+            if (released) return@launch
+            desiredPlaying = false
+            resumeOnFocusGain = false
+            pendingCueInSec = 0f
+            pendingSeekSeqGen.incrementAndGet()
+            pendingSeekRef.set(null)
+            syncPlaybackRate = 1f
+            syncPreservePitch = true
+            flushRetiringPlayers()
+            clearPreloadInternal()
+            releaseSyncDeckBOnly()
+            syncTransitionActive = false
+            releasePlayerOnly(smoothFadeOut = false)
+            DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
+            abandonAudioFocus()
+            if (playbackInstanceGen.get() == instanceId) {
+                playbackInstanceId = instanceId
+                _state.value = AudioPlaybackState(status = PlaybackStatus.Idle, playbackInstanceId = instanceId, playbackRate = 1f)
+            }
+        }
     }
 
     override fun seekTo(positionSec: Float) {
-        finishCrossfade()
+        if (released || !positionSec.isFinite()) return
         val clamped = positionSec.coerceAtLeast(0f)
         val targetMs = (clamped * 1000f).toLong()
-        _state.update { it.copy(positionSec = clamped) }
-        val mp = mediaPlayer ?: run {
-            pendingSeekSeqGen.incrementAndGet()
-            pendingSeek = null
-            return
-        }
-        val cancellingCueSeek = pendingCueSeekInstanceId == playbackInstanceId
-        if (cancellingCueSeek) {
-            pendingCueSeekInstanceId = -1L
-            runCatching { mp.setOnSeekCompleteListener(null) }
-        }
-        if (!prepared) {
-            if (cancellingCueSeek) {
-                val dur = runCatching { (mp.duration.coerceAtLeast(0)) / 1000f }.getOrDefault(0f)
-                val seq = pendingSeekSeqGen.incrementAndGet()
-                pendingSeek = PendingSeekState(seq, targetMs, SystemClock.elapsedRealtime() + 600L)
-                runCatching {
-                    mp.setOnSeekCompleteListener {
-                        if (pendingSeek?.seq == seq) {
-                            pendingSeek = null
-                        }
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        mp.seekTo(targetMs, MediaPlayer.SEEK_CLOSEST)
-                    } else {
-                        mp.seekTo(targetMs.toInt())
-                    }
-                }.onFailure {
-                    if (pendingSeek?.seq == seq) {
-                        pendingSeek = null
-                    }
-                }
-                completePlayerPreparedStart(mp, playbackInstanceId, dur, clamped)
-            }
-            return
-        }
         val seq = pendingSeekSeqGen.incrementAndGet()
-        pendingSeek = PendingSeekState(seq, targetMs, SystemClock.elapsedRealtime() + 600L)
-        runCatching {
-            mp.setOnSeekCompleteListener {
-                if (pendingSeek?.seq == seq) {
-                    pendingSeek = null
+        pendingSeekRef.set(PendingSeekState(seq, targetMs, SystemClock.elapsedRealtime() + 600L))
+        _state.update { it.copy(positionSec = clamped) }
+        scope.launch {
+            if (released) return@launch
+            if (pendingSeekRef.get()?.seq != seq) return@launch
+            finishCrossfade()
+            val mp = mediaPlayer ?: run {
+                clearPendingSeek(seq)
+                return@launch
+            }
+            val cancellingCueSeek = pendingCueSeekInstanceId == playbackInstanceId
+            if (cancellingCueSeek) {
+                pendingCueSeekInstanceId = -1L
+                runCatching { mp.setOnSeekCompleteListener(null) }
+            }
+            if (!prepared) {
+                if (cancellingCueSeek) {
+                    val dur = runCatching { (mp.duration.coerceAtLeast(0)) / 1000f }.getOrDefault(0f)
+                    val cur = pendingSeekRef.get()
+                    if (cur != null && cur.seq == seq) {
+                        pendingSeekRef.compareAndSet(cur, cur.copy(untilMonoMs = SystemClock.elapsedRealtime() + 600L))
+                    }
+                    runCatching {
+                        mp.setOnSeekCompleteListener {
+                            clearPendingSeek(seq)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            mp.seekTo(targetMs, MediaPlayer.SEEK_CLOSEST)
+                        } else {
+                            mp.seekTo(targetMs.toInt())
+                        }
+                    }.onFailure {
+                        clearPendingSeek(seq)
+                    }
+                    completePlayerPreparedStart(mp, playbackInstanceId, dur, clamped)
+                } else {
+                    pendingCueInSec = clamped
                 }
+                return@launch
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                mp.seekTo(targetMs, MediaPlayer.SEEK_CLOSEST)
-            } else {
-                mp.seekTo(targetMs.toInt())
+            val cur = pendingSeekRef.get()
+            if (cur != null && cur.seq == seq) {
+                pendingSeekRef.compareAndSet(cur, cur.copy(untilMonoMs = SystemClock.elapsedRealtime() + 600L))
             }
-        }.onFailure {
-            if (pendingSeek?.seq == seq) {
-                pendingSeek = null
+            runCatching {
+                mp.setOnSeekCompleteListener {
+                    clearPendingSeek(seq)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    mp.seekTo(targetMs, MediaPlayer.SEEK_CLOSEST)
+                } else {
+                    mp.seekTo(targetMs.toInt())
+                }
+            }.onFailure {
+                clearPendingSeek(seq)
             }
         }
     }
 
     override fun setVolume(volume: Float) {
-        this.volume = volume.coerceIn(0f, 1f)
-        if (!syncTransitionActive) {
-            mediaPlayer?.let(::applyVolume)
-            outgoingPlayer?.let(::applyVolume)
+        val clamped = volume.coerceIn(0f, 1f)
+        this.volume = clamped
+        if (released) return
+        scope.launch {
+            if (released) return@launch
+            if (!syncTransitionActive) {
+                mediaPlayer?.let(::applyVolume)
+                outgoingPlayer?.let(::applyVolume)
+            }
         }
     }
 
     override fun setNormalizeVolume(enabled: Boolean) {
         this.normalizeVolume = enabled
-        if (!syncTransitionActive) {
-            mediaPlayer?.let(::applyVolume)
-            outgoingPlayer?.let(::applyVolume)
+        if (released) return
+        scope.launch {
+            if (released) return@launch
+            if (!syncTransitionActive) {
+                mediaPlayer?.let(::applyVolume)
+                outgoingPlayer?.let(::applyVolume)
+            }
         }
     }
 
     override fun setTrackNormalizationGainDb(gainDb: Float) {
-        this.activeNormGainDb = if (gainDb.isFinite()) gainDb else 0f
-        if (!syncTransitionActive) {
-            mediaPlayer?.let(::applyVolume)
+        if (released) return
+        val cleanDb = if (gainDb.isFinite()) gainDb else 0f
+        scope.launch {
+            if (released) return@launch
+            activeNormGainDb = cleanDb
+            if (!syncTransitionActive) {
+                mediaPlayer?.let(::applyVolume)
+            }
         }
     }
 
     override fun setMuted(muted: Boolean) {
         this.muted = muted
-        if (syncTransitionActive) {
+        if (released) return
+        scope.launch {
+            if (released) return@launch
             if (muted) {
-                mediaPlayer?.let { runCatching { it.setVolume(0f, 0f) } }
-                syncDeckBPlayer?.let { runCatching { it.setVolume(0f, 0f) } }
-                disableLoudnessEnhancer(activeLoudnessEnhancer)
-                disableLoudnessEnhancer(syncDeckBLoudnessEnhancer)
+                flushRetiringPlayers()
             }
-        } else {
-            mediaPlayer?.let(::applyVolume)
-            outgoingPlayer?.let(::applyVolume)
+            if (syncTransitionActive) {
+                if (muted) {
+                    mediaPlayer?.let { runCatching { it.setVolume(0f, 0f) } }
+                    syncDeckBPlayer?.let { runCatching { it.setVolume(0f, 0f) } }
+                    disableLoudnessEnhancer(activeLoudnessEnhancer)
+                    disableLoudnessEnhancer(syncDeckBLoudnessEnhancer)
+                }
+            } else {
+                mediaPlayer?.let(::applyVolume)
+                outgoingPlayer?.let(::applyVolume)
+            }
         }
     }
 
     override fun setPlaybackRate(rate: Float, preservePitch: Boolean) {
         if (released) return
         val clamped = if (rate.isFinite()) rate.coerceIn(0.5f, 2.0f) else 1f
-        syncPlaybackRate = clamped
-        syncPreservePitch = preservePitch
-        if (outgoingPlayer != null || fadeJob?.isActive == true) return
-        val mp = mediaPlayer ?: return
-        if (!prepared) return
-        val isPlaying = runCatching { mp.isPlaying }.getOrDefault(false)
-        if (!isPlaying) return
-        val isResetToNormal = abs(clamped - 1.0f) < 0.0005f
-        val effectiveMinDelta = if (isResetToNormal) 0.0005f else 0.002f
-        val targetPitch = if (preservePitch) 1f else clamped
-        val prevPitch = if (lastIncomingPreservePitch) 1f else lastIncomingRate
-        if (abs(clamped - lastIncomingRate) < effectiveMinDelta && abs(targetPitch - prevPitch) < effectiveMinDelta) {
-            lastIncomingPreservePitch = preservePitch
-            return
+        scope.launch {
+            if (released) return@launch
+            syncPlaybackRate = clamped
+            syncPreservePitch = preservePitch
+            if (outgoingPlayer != null || fadeJob?.isActive == true) return@launch
+            val mp = mediaPlayer ?: return@launch
+            if (!prepared) return@launch
+            val isPlaying = runCatching { mp.isPlaying }.getOrDefault(false)
+            if (!isPlaying) return@launch
+            val isResetToNormal = abs(clamped - 1.0f) < 0.0005f
+            val effectiveMinDelta = if (isResetToNormal) 0.0005f else 0.002f
+            val targetPitch = if (preservePitch) 1f else clamped
+            val prevPitch = if (lastIncomingPreservePitch) 1f else lastIncomingRate
+            if (abs(clamped - lastIncomingRate) < effectiveMinDelta && abs(targetPitch - prevPitch) < effectiveMinDelta) {
+                lastIncomingPreservePitch = preservePitch
+                return@launch
+            }
+            applyPlaybackParams(
+                mp = mp,
+                rate = clamped,
+                preservePitch = preservePitch,
+                isIncoming = true,
+                beforeStart = false,
+                minDelta = effectiveMinDelta,
+                minIntervalMs = if (isResetToNormal) 0L else 250L,
+            )
         }
-        applyPlaybackParams(
-            mp = mp,
-            rate = clamped,
-            preservePitch = preservePitch,
-            isIncoming = true,
-            beforeStart = false,
-            minDelta = effectiveMinDelta,
-            minIntervalMs = if (isResetToNormal) 0L else 250L,
-        )
     }
 
     override fun exactPositionMs(): Long {
-        val pending = pendingSeek
+        val pending = pendingSeekRef.get()
         if (pending != null && SystemClock.elapsedRealtime() < pending.untilMonoMs) {
             return pending.targetMs
         }
@@ -1005,16 +1214,24 @@ internal class AndroidAudioPlayer(
     }
 
     override fun release() {
+        if (released) return
         released = true
         desiredPlaying = false
         resumeOnFocusGain = false
-        clearPreload()
-        releaseSyncDeckBOnly()
-        syncTransitionActive = false
-        releasePlayerOnly()
-        abandonAudioFocus()
+        playbackInstanceGen.incrementAndGet()
         mainHandler.removeCallbacksAndMessages(null)
-        scope.cancel()
+        runCatching {
+            audioExecutor.execute {
+                flushRetiringPlayers()
+                clearPreloadInternal()
+                releaseSyncDeckBOnly()
+                syncTransitionActive = false
+                releasePlayerOnly(smoothFadeOut = false)
+                abandonAudioFocus()
+                scope.cancel()
+                audioDispatcher.close()
+            }
+        }
     }
 
     private fun applyVolumeToPlayers() {
@@ -1145,7 +1362,7 @@ internal class AndroidAudioPlayer(
                 applyVolumeToPlayers()
                 if (resumeOnFocusGain) {
                     resumeOnFocusGain = false
-                    play()
+                    playInternal()
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
@@ -1223,7 +1440,7 @@ internal class AndroidAudioPlayer(
             quantizedSwapPoint = fadeQuantizedSwapPoint,
             incomingGainTrim = fadeIncomingGainTrim,
         )
-        if (!incomingTrimLatched && fadeDjSettings.autoGainMatch &&
+        if (!normalizeVolume && !incomingTrimLatched && fadeDjSettings.autoGainMatch &&
             progress >= 0.35f && pair.incoming.volume >= 0.65f && DjTelemetryBus.recentRms > 0.005f
         ) {
             val outRms = DjTelemetryBus.lastOutgoingRms
@@ -1390,6 +1607,7 @@ internal class AndroidAudioPlayer(
                 lastIncomingPreservePitch = preservePitch
                 lastIncomingPlaybackParamsMs = nowMs
                 needsPlaybackParamsReset = abs(speed - 1f) >= 0.001f || abs(pitch - 1f) >= 0.001f
+                _state.update { it.copy(playbackRate = speed) }
             } else {
                 lastOutgoingRate = speed
                 lastOutgoingPreservePitch = preservePitch
@@ -1408,6 +1626,7 @@ internal class AndroidAudioPlayer(
                 needsPlaybackParamsReset = false
                 lastIncomingRate = 1f
                 lastIncomingPreservePitch = true
+                _state.update { it.copy(playbackRate = 1f) }
             }
         } else {
             needsPlaybackParamsReset = true
@@ -1425,14 +1644,15 @@ internal class AndroidAudioPlayer(
         }
     }
 
-    private fun finishCrossfade() {
+    private fun finishCrossfade(smoothFadeOutOutgoing: Boolean = false) {
         fadeJob?.cancel()
         fadeJob = null
         val outgoing = outgoingPlayer
+        val outStartVol = if (outgoing != null) currentPlayerVolume(isOutgoing = true) else 0f
         outgoingPlayer = null
-        outgoingEqualizer?.release()
+        val oldOutgoingEq = outgoingEqualizer
         outgoingEqualizer = null
-        releaseLoudnessEnhancer(outgoingLoudnessEnhancer)
+        val oldOutgoingEnhancer = outgoingLoudnessEnhancer
         outgoingLoudnessEnhancer = null
         outgoingNormGainDb = 0f
         val keptIncoming = incomingEqualizer
@@ -1444,7 +1664,24 @@ internal class AndroidAudioPlayer(
         } else {
             keptIncoming?.release()
         }
-        outgoing?.let(::releaseMediaPlayer)
+        if (outgoing != null) {
+            if (smoothFadeOutOutgoing) {
+                retirePlayerWithFadeOut(
+                    player = outgoing,
+                    equalizer = oldOutgoingEq,
+                    loudnessEnhancer = oldOutgoingEnhancer,
+                    startVolume = outStartVol,
+                    durationMs = 100L,
+                )
+            } else {
+                oldOutgoingEq?.release()
+                releaseLoudnessEnhancer(oldOutgoingEnhancer)
+                releaseMediaPlayer(outgoing)
+            }
+        } else {
+            oldOutgoingEq?.release()
+            releaseLoudnessEnhancer(oldOutgoingEnhancer)
+        }
         lastIncomingRate = 1f
         lastIncomingPreservePitch = true
         lastIncomingPlaybackParamsMs = 0L
@@ -1466,6 +1703,7 @@ internal class AndroidAudioPlayer(
             }
         } else {
             restorePlaybackParams(current)
+            _state.update { it.copy(playbackRate = 1f) }
         }
         fadeIncomingBpm = null
         incomingGain = 1f
@@ -1630,58 +1868,58 @@ internal class AndroidAudioPlayer(
         normalizationGainDb: Float,
     ) {
         if (released || url.isBlank()) return
-        releaseSyncDeckBOnly()
-        syncDeckBNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
-        syncTransitionActive = false
-        val deckBGen = ++syncDeckBGen
-        syncDeckBPrepared = false
-        syncDeckBPendingStart = false
-        lastIncomingRate = 1f
-        lastIncomingPreservePitch = true
-        lastIncomingPlaybackParamsMs = 0L
-        lastOutgoingRate = 1f
-        lastOutgoingPreservePitch = true
-        lastOutgoingPlaybackParamsMs = 0L
+        scope.launch {
+            if (released || url.isBlank()) return@launch
+            releaseSyncDeckBOnly()
+            syncDeckBNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
+            syncTransitionActive = false
+            val deckBGen = ++syncDeckBGen
+            syncDeckBPrepared = false
+            syncDeckBPendingStart = false
+            lastIncomingRate = 1f
+            lastIncomingPreservePitch = true
+            lastIncomingPlaybackParamsMs = 0L
+            lastOutgoingRate = 1f
+            lastOutgoingPreservePitch = true
+            lastOutgoingPlaybackParamsMs = 0L
 
-        if (activeEqualizer == null) {
-            mediaPlayer?.let { deckA ->
-                activeEqualizer = createTransitionEqualizer(deckA)
-            }
-        }
-
-        val mp = mediaPlayerFactory()
-        syncDeckBPlayer = mp
-        try {
-            PlatformAssetStorage.contextOrNull()?.let { ctx ->
-                runCatching { mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK) }
-            }
-            mp.setAudioAttributes(audioAttributes)
-            mp.setDataSource(url)
-            mp.setVolume(0f, 0f)
-            mp.setOnErrorListener { player, _, _ ->
-                if (syncDeckBPlayer === player && syncDeckBGen == deckBGen) {
-                    releaseSyncDeckBOnly()
+            if (activeEqualizer == null) {
+                mediaPlayer?.let { deckA ->
+                    activeEqualizer = createTransitionEqualizer(deckA)
                 }
-                true
             }
-            mp.setOnPreparedListener { player ->
-                val handlePrepared = {
-                    if (!released && syncDeckBPlayer === player && syncDeckBGen == deckBGen) {
-                        onSyncDeckBPrepared(player, deckBGen, cueInSec)
+
+            val mp = mediaPlayerFactory()
+            syncDeckBPlayer = mp
+            try {
+                PlatformAssetStorage.contextOrNull()?.let { ctx ->
+                    runCatching { mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK) }
+                }
+                mp.setAudioAttributes(audioAttributes)
+                mp.setDataSource(url)
+                mp.setVolume(0f, 0f)
+                mp.setOnErrorListener { player, _, _ ->
+                    scope.launch {
+                        if (syncDeckBPlayer === player && syncDeckBGen == deckBGen) {
+                            releaseSyncDeckBOnly()
+                        }
+                    }
+                    true
+                }
+                mp.setOnPreparedListener { player ->
+                    scope.launch {
+                        if (!released && syncDeckBPlayer === player && syncDeckBGen == deckBGen) {
+                            onSyncDeckBPrepared(player, deckBGen, cueInSec)
+                        }
                     }
                 }
-                if (Looper.myLooper() == Looper.getMainLooper()) {
-                    handlePrepared()
+                mp.prepareAsync()
+            } catch (_: Exception) {
+                if (syncDeckBPlayer === mp) {
+                    releaseSyncDeckBOnly()
                 } else {
-                    mainHandler.post(handlePrepared)
+                    releaseMediaPlayer(mp)
                 }
-            }
-            mp.prepareAsync()
-        } catch (_: Exception) {
-            if (syncDeckBPlayer === mp) {
-                releaseSyncDeckBOnly()
-            } else {
-                releaseMediaPlayer(mp)
             }
         }
     }
@@ -1719,11 +1957,7 @@ internal class AndroidAudioPlayer(
                 }
             }
             player.setOnSeekCompleteListener {
-                if (Looper.myLooper() == Looper.getMainLooper()) {
-                    completeSeek()
-                } else {
-                    mainHandler.post { completeSeek() }
-                }
+                scope.launch { completeSeek() }
             }
             scope.launch {
                 delay(1_500L)
@@ -1750,11 +1984,14 @@ internal class AndroidAudioPlayer(
 
     override fun startSyncDeckB() {
         if (released) return
-        val deckB = syncDeckBPlayer ?: return
-        syncDeckBPendingStart = true
-        syncTransitionActive = true
-        if (syncDeckBPrepared) {
-            startSyncDeckBNow(deckB, syncDeckBGen)
+        scope.launch {
+            if (released) return@launch
+            val deckB = syncDeckBPlayer ?: return@launch
+            syncDeckBPendingStart = true
+            syncTransitionActive = true
+            if (syncDeckBPrepared) {
+                startSyncDeckBNow(deckB, syncDeckBGen)
+            }
         }
     }
 
@@ -1778,6 +2015,25 @@ internal class AndroidAudioPlayer(
         incomingGainTrim: Float,
     ) {
         if (released) return
+        scope.launch {
+            if (released) return@launch
+            applySyncTransitionFrameInternal(
+                outgoing = outgoing,
+                incoming = incoming,
+                outgoingRateMultiplier = outgoingRateMultiplier,
+                incomingRateMultiplier = incomingRateMultiplier,
+                incomingGainTrim = incomingGainTrim,
+            )
+        }
+    }
+
+    private fun applySyncTransitionFrameInternal(
+        outgoing: DjDeckDspFrame,
+        incoming: DjDeckDspFrame,
+        outgoingRateMultiplier: Float,
+        incomingRateMultiplier: Float,
+        incomingGainTrim: Float,
+    ) {
         syncTransitionActive = true
         val safeTrim = if (incomingGainTrim.isFinite()) incomingGainTrim.coerceIn(0.5f, 2.0f) else 1f
         val headroom = crossfadePairHeadroom(outgoing.weightedScalarGain(), incoming.weightedScalarGain() * safeTrim)
@@ -1842,6 +2098,13 @@ internal class AndroidAudioPlayer(
 
     override fun completeSyncTransition() {
         if (released) return
+        scope.launch {
+            if (released) return@launch
+            completeSyncTransitionInternal()
+        }
+    }
+
+    private fun completeSyncTransitionInternal() {
         syncTransitionActive = false
         syncDeckBPendingStart = false
         val newDeckA = syncDeckBPlayer
@@ -1878,7 +2141,8 @@ internal class AndroidAudioPlayer(
             releaseMediaPlayer(old)
         }
 
-        val instanceId = ++playbackInstanceId
+        val instanceId = playbackInstanceGen.incrementAndGet()
+        playbackInstanceId = instanceId
         mediaPlayer = newDeckA
         prepared = newPrepared
         newEqA?.resetFlat()
@@ -1933,25 +2197,29 @@ internal class AndroidAudioPlayer(
             applyVolume(newDeckA)
             installPlayerListeners(newDeckA)
             newDeckA.setOnPreparedListener { player ->
-                onPlayerPrepared(player, instanceId)
+                scope.launch { onPlayerPrepared(player, instanceId) }
             }
             _state.value = AudioPlaybackState(
                 status = PlaybackStatus.Loading,
                 buffering = desiredPlaying,
                 playbackInstanceId = instanceId,
+                playbackRate = 1f,
             )
         }
     }
 
     override fun cancelSyncTransition(keepIncoming: Boolean) {
         if (released) return
-        if (keepIncoming) {
-            completeSyncTransition()
-            return
+        scope.launch {
+            if (released) return@launch
+            if (keepIncoming) {
+                completeSyncTransitionInternal()
+                return@launch
+            }
+            syncTransitionActive = false
+            releaseSyncDeckBOnly()
+            restoreDeckAAfterSyncCancel()
         }
-        syncTransitionActive = false
-        releaseSyncDeckBOnly()
-        restoreDeckAAfterSyncCancel()
     }
 
     private fun restoreDeckAAfterSyncCancel() {
@@ -1966,6 +2234,7 @@ internal class AndroidAudioPlayer(
         lastOutgoingPlaybackParamsMs = 0L
         incomingGain = 1f
         outgoingGain = 1f
+        _state.update { it.copy(playbackRate = 1f) }
         mediaPlayer?.let { deckA ->
             val isPlayingNow = prepared && runCatching { deckA.isPlaying }.getOrDefault(false)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && isPlayingNow) {
@@ -1996,27 +2265,116 @@ internal class AndroidAudioPlayer(
         oldDeckB?.let(::releaseMediaPlayer)
     }
 
-    private fun releasePlayerOnly() {
+    private fun currentPlayerVolume(isOutgoing: Boolean): Float {
+        if (muted) return 0f
+        val factor = if (isOutgoing) outgoingGain else incomingGain
+        val normGainDb = if (isOutgoing) outgoingNormGainDb else activeNormGainDb
+        val normLinear = if (normalizeVolume) dbToLinearGain(normGainDb) else 1f
+        return (volumeToGain(volume) * factor * duckGain * normLinear).coerceIn(0f, 1f)
+    }
+
+    private fun RetiringPlayer.cleanupOnce() {
+        if (!cleanedUp.compareAndSet(false, true)) return
+        runCatching { player.setVolume(0f, 0f) }
+        equalizer?.release()
+        releaseLoudnessEnhancer(loudnessEnhancer)
+        releaseMediaPlayer(player)
+    }
+
+    private fun retirePlayerWithFadeOut(
+        player: MediaPlayer,
+        equalizer: CachedEqualizer?,
+        loudnessEnhancer: LoudnessEnhancer?,
+        startVolume: Float,
+        durationMs: Long = 120L,
+    ) {
+        runCatching { player.setOnPreparedListener(null) }
+        runCatching { player.setOnSeekCompleteListener(null) }
+        runCatching { player.setOnCompletionListener(null) }
+        runCatching { player.setOnInfoListener(null) }
+        runCatching { player.setOnBufferingUpdateListener(null) }
+        runCatching { player.setOnErrorListener { _, _, _ -> true } }
+        disableLoudnessEnhancer(loudnessEnhancer)
+        val isPlaying = runCatching { player.isPlaying }.getOrDefault(false)
+        if (!isPlaying || startVolume <= 0.001f || durationMs <= 0L || released) {
+            equalizer?.release()
+            releaseLoudnessEnhancer(loudnessEnhancer)
+            releaseMediaPlayer(player)
+            return
+        }
+        val entry = RetiringPlayer(player, equalizer, loudnessEnhancer)
+        synchronized(retiringPlayers) {
+            retiringPlayers.add(entry)
+        }
+        entry.job = scope.launch {
+            try {
+                val steps = (durationMs / 20L).toInt().coerceIn(3, 12)
+                val stepMs = (durationMs / steps).coerceAtLeast(15L)
+                for (step in 1..steps) {
+                    if (!isActive || released || muted) break
+                    val ratio = 1f - (step.toFloat() / steps.toFloat())
+                    val v = (startVolume * ratio).coerceIn(0f, 1f)
+                    runCatching { player.setVolume(v, v) }
+                    delay(stepMs)
+                }
+            } finally {
+                if (!released) {
+                    synchronized(retiringPlayers) {
+                        retiringPlayers.remove(entry)
+                    }
+                }
+                entry.cleanupOnce()
+            }
+        }
+    }
+
+    private fun flushRetiringPlayers() {
+        val snapshot = synchronized(retiringPlayers) {
+            retiringPlayers.toList().also { retiringPlayers.clear() }
+        }
+        for (entry in snapshot) {
+            entry.job?.cancel()
+            entry.cleanupOnce()
+        }
+    }
+
+    private fun releasePlayerOnly(smoothFadeOut: Boolean = false) {
         positionJob?.cancel()
         positionJob = null
-        finishCrossfade()
-        activeEqualizer?.release()
+        finishCrossfade(smoothFadeOutOutgoing = smoothFadeOut)
+        val startVol = if (smoothFadeOut) currentPlayerVolume(isOutgoing = false) else 0f
+        val oldEq = activeEqualizer
         activeEqualizer = null
-        releaseLoudnessEnhancer(activeLoudnessEnhancer)
+        val oldEnhancer = activeLoudnessEnhancer
         activeLoudnessEnhancer = null
         prepared = false
         pendingCueSeekInstanceId = -1L
         pendingSeekSeqGen.incrementAndGet()
-        pendingSeek = null
+        pendingSeekRef.set(null)
         releaseVisualizer()
         resetVisualizerRetryState()
         BassMeterBus.reset()
         val current = mediaPlayer
         mediaPlayer = null
         needsPlaybackParamsReset = false
-        current?.let { player ->
-            runCatching { player.setOnSeekCompleteListener(null) }
-            releaseMediaPlayer(player)
+        if (current != null) {
+            if (smoothFadeOut) {
+                retirePlayerWithFadeOut(
+                    player = current,
+                    equalizer = oldEq,
+                    loudnessEnhancer = oldEnhancer,
+                    startVolume = startVol,
+                    durationMs = 120L,
+                )
+            } else {
+                oldEq?.release()
+                releaseLoudnessEnhancer(oldEnhancer)
+                runCatching { current.setOnSeekCompleteListener(null) }
+                releaseMediaPlayer(current)
+            }
+        } else {
+            oldEq?.release()
+            releaseLoudnessEnhancer(oldEnhancer)
         }
     }
 
@@ -2027,6 +2385,7 @@ internal class AndroidAudioPlayer(
         runCatching { player.setOnErrorListener(null) }
         runCatching { player.setOnInfoListener(null) }
         runCatching { player.setOnBufferingUpdateListener(null) }
+        runCatching { if (player.isPlaying) player.stop() }
         runCatching { player.reset() }
         runCatching { player.release() }
     }

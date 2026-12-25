@@ -131,6 +131,9 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
     private var pausedForCache = false
 
     @Volatile
+    private var pendingStartSec: Float = 0f
+
+    @Volatile
     private var currentProcessSessionId: Long = 0L
 
     @Volatile
@@ -179,6 +182,9 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
 
         @Volatile
         var cancelled: Boolean = false
+
+        @Volatile
+        var fadeAborted: Boolean = false
 
         @Volatile
         var paused: Boolean = false
@@ -400,7 +406,14 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
     }
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
-        load(url = url, userAgent = userAgent, autoPlay = autoPlay, expectFlac = expectFlac, normalizationGainDb = 0f)
+        load(
+            url = url,
+            userAgent = userAgent,
+            autoPlay = autoPlay,
+            expectFlac = expectFlac,
+            normalizationGainDb = 0f,
+            startPositionSec = 0f,
+        )
     }
 
     override fun load(
@@ -410,19 +423,36 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         expectFlac: Boolean,
         normalizationGainDb: Float,
     ) {
+        load(
+            url = url,
+            userAgent = userAgent,
+            autoPlay = autoPlay,
+            expectFlac = expectFlac,
+            normalizationGainDb = normalizationGainDb,
+            startPositionSec = 0f,
+        )
+    }
+
+    override fun load(
+        url: String,
+        userAgent: String,
+        autoPlay: Boolean,
+        expectFlac: Boolean,
+        normalizationGainDb: Float,
+        startPositionSec: Float,
+    ) {
         if (released.get()) return
-        clearPreload()
+        val wasPlaying = _state.value.status == PlaybackStatus.Playing && !mpvPaused
+        val cleanStartSec = if (startPositionSec.isFinite() && startPositionSec > 0.05f) startPositionSec else 0f
         activeNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
         val myLoadSeq = loadSeq.incrementAndGet()
         syncTransitionActive = false
-        cancelSyncDeckB()
-        finishOutgoingCrossfade()
-        cancelFadeIn()
         incomingReadyLatch?.countDown()
         incomingReadyLatch = null
         syncPlaybackRate = 1f
         syncPreservePitch = true
-        posSnapshot = PosSnapshot(0.0, 0L)
+        pendingStartSec = cleanStartSec
+        posSnapshot = PosSnapshot(cleanStartSec.toDouble(), 0L)
         pausedForCache = false
         desiredPlaying = autoPlay
         awaitingFileLoaded = true
@@ -433,16 +463,69 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         BassMeterBus.reset()
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
-            positionSec = 0f,
+            positionSec = cleanStartSec,
             durationSec = 0f,
             audioCodec = "",
             buffering = autoPlay,
             playbackInstanceId = myLoadSeq,
+            playbackRate = 1f,
         )
         commandExecutor.execute {
             if (released.get() || loadSeq.get() != myLoadSeq) return@execute
+            if (wasPlaying && !muted && writer != null && process?.isAlive == true) {
+                val activeFadeInThread = synchronized(fadeInLock) {
+                    fadeInGen++
+                    fadeInPaused = false
+                    fadeInThread
+                }
+                activeFadeInThread?.interrupt()
+                val outSession = synchronized(outgoingFadeLock) {
+                    outgoingFade?.takeIf { !it.cancelled }?.also { session ->
+                        session.fadeAborted = true
+                        session.fadeThread?.interrupt()
+                    }
+                }
+                activeFadeInThread?.let { t ->
+                    runCatching { t.join(50L) }
+                }
+                outSession?.fadeThread?.let { t ->
+                    runCatching { t.join(50L) }
+                }
+                val startGain = fadeInGainFactor.coerceIn(0f, 2f)
+                val startOutGain = outSession?.currentGainFactor ?: 0f
+                val fadeOutSteps = 5
+                for (step in 1..fadeOutSteps) {
+                    if (released.get() || loadSeq.get() != myLoadSeq) {
+                        if (outSession != null && !outSession.cancelled) {
+                            synchronized(outgoingFadeLock) {
+                                if (outgoingFade === outSession) {
+                                    outgoingFade = null
+                                }
+                            }
+                            outSession.cancelled = true
+                            if (outSession.process.isAlive) {
+                                sendOutgoingCommand(outSession, """{"command":["quit"]}""", allowWhenCancelled = true)
+                            }
+                            cleanupOutgoingSession(outSession)
+                        }
+                        return@execute
+                    }
+                    val ratio = 1f - (step.toFloat() / fadeOutSteps.toFloat())
+                    fadeInGainFactor = startGain * ratio
+                    applyGainLocked()
+                    if (outSession != null && !outSession.cancelled) {
+                        outSession.currentGainFactor = startOutGain * ratio
+                        applyOutgoingGain(outSession)
+                    }
+                    runCatching { Thread.sleep(15L) }
+                }
+            }
+            if (released.get() || loadSeq.get() != myLoadSeq) return@execute
+            clearPreload()
+            cancelSyncDeckB()
             finishOutgoingCrossfade()
             cancelFadeIn()
+            if (released.get() || loadSeq.get() != myLoadSeq) return@execute
             if (!ensureStarted()) {
                 if (released.get() || loadSeq.get() != myLoadSeq) return@execute
                 _state.value = AudioPlaybackState(
@@ -456,10 +539,23 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             if (userAgent.isNotEmpty()) {
                 sendCommand("set_property", "user-agent", userAgent)
             }
-            fadeInGainFactor = 1f
+            val useDeClickRamp = autoPlay && !muted
+            val deClickLatch = if (useDeClickRamp) {
+                CountDownLatch(1).also { latch ->
+                    incomingReadyLatch?.countDown()
+                    incomingReadyLatch = latch
+                }
+            } else {
+                null
+            }
+            fadeInGainFactor = if (useDeClickRamp) 0.05f else 1f
             applyGainLocked()
             applyEqLocked()
-            sendCommand("set_property", "start", "none")
+            if (cleanStartSec > 0.05f) {
+                sendCommand("set_property", "start", String.format(Locale.US, "%.3f", cleanStartSec))
+            } else {
+                sendCommand("set_property", "start", "none")
+            }
             applyPitchCorrectionForCurrentRateLocked()
             sendCommand("set_property", "speed", syncPlaybackRate.toDouble())
             sendCommand("set_property", "replaygain", "no")
@@ -467,6 +563,40 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             sendCommand("set_property", "pause", if (expectFlac) true else !autoPlay)
             sendCommand("playlist-clear")
             sendCommand("loadfile", url, "replace")
+            if (useDeClickRamp && deClickLatch != null) {
+                val myFadeGen = synchronized(fadeInLock) { ++fadeInGen }
+                val rampThread = Thread({
+                    try {
+                        awaitIncomingReady(deClickLatch) { fadeInGen != myFadeGen || loadSeq.get() != myLoadSeq }
+                        if (released.get() || fadeInGen != myFadeGen || loadSeq.get() != myLoadSeq) return@Thread
+                        val rampSteps = 4
+                        for (step in 1..rampSteps) {
+                            if (released.get() || fadeInGen != myFadeGen || loadSeq.get() != myLoadSeq) return@Thread
+                            val targetGain = 0.05f + 0.95f * (step.toFloat() / rampSteps.toFloat())
+                            commandExecutor.execute {
+                                if (released.get() || writer == null || fadeInGen != myFadeGen || loadSeq.get() != myLoadSeq) return@execute
+                                fadeInGainFactor = targetGain
+                                applyGainLocked()
+                            }
+                            if (step < rampSteps) {
+                                runCatching { Thread.sleep(5L) }
+                            }
+                        }
+                    } finally {
+                        synchronized(fadeInLock) {
+                            if (fadeInThread === Thread.currentThread()) {
+                                fadeInThread = null
+                            }
+                        }
+                    }
+                }, "yawave-mpv-declick-$myFadeGen").apply { isDaemon = true }
+                synchronized(fadeInLock) {
+                    if (!released.get() && fadeInGen == myFadeGen && loadSeq.get() == myLoadSeq) {
+                        fadeInThread = rampThread
+                        rampThread.start()
+                    }
+                }
+            }
         }
     }
 
@@ -608,7 +738,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             null
         }
         val preIncomingBpm = if (isV2) incomingBpm?.takeIf { it.isFinite() && it > 20f } else null
-        val preIncomingGainTrim = if (isV2) {
+        val preIncomingGainTrim = if (isV2 && !normalizeVolume) {
             incomingGainTrim?.takeIf { it.isFinite() }?.coerceIn(0.5f, 2.0f)
         } else {
             null
@@ -631,6 +761,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         val readyLatch = CountDownLatch(1)
         incomingReadyLatch?.countDown()
         incomingReadyLatch = readyLatch
+        pendingStartSec = cleanStartSec
         posSnapshot = PosSnapshot(cleanStartSec.toDouble(), 0L)
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
@@ -639,6 +770,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             audioCodec = "",
             buffering = true,
             playbackInstanceId = myLoadSeq,
+            playbackRate = 1f,
         )
 
         commandExecutor.execute {
@@ -746,10 +878,12 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     sendCommand("set_property", "audio-pitch-correction", lastPreservePitch)
                     pitchCorrectionApplied = lastPreservePitch
                     sendCommand("set_property", "speed", lastRate.toDouble())
+                    _state.update { it.copy(playbackRate = lastRate) }
                 } else {
                     sendCommand("set_property", "audio-pitch-correction", false)
                     pitchCorrectionApplied = false
                     sendCommand("set_property", "speed", 1.0)
+                    _state.update { it.copy(playbackRate = 1f) }
                 }
                 if (cleanStartSec > 0.05f) {
                     sendCommand("set_property", "start", String.format(Locale.US, "%.3f", cleanStartSec))
@@ -795,7 +929,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                             }
                             if (released.get() || fadeInGen != myFadeGen) return@Thread
                             val p = step.toFloat() / steps.toFloat()
-                            if (!incomingTrimLatched && cleanDj.autoGainMatch &&
+                            if (!incomingTrimLatched && cleanDj.autoGainMatch && !normalizeVolume &&
                                 outgoingRms != null && outgoingRms > 1e-4f && p >= 0.15f
                             ) {
                                 val inRms = DjTelemetryBus.recentRms
@@ -858,6 +992,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                                     sendCommand("set_property", "audio-pitch-correction", preservePitchToSend)
                                     pitchCorrectionApplied = preservePitchToSend
                                     sendCommand("set_property", "speed", speedToSend.toDouble())
+                                    _state.update { it.copy(playbackRate = speedToSend) }
                                 }
                             }
                         }
@@ -874,6 +1009,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                                 sendCommand("set_property", "start", "none")
                                 applyPitchCorrectionForCurrentRateLocked()
                                 sendCommand("set_property", "speed", syncPlaybackRate.toDouble())
+                                _state.update { it.copy(playbackRate = syncPlaybackRate) }
                             }
                         }
                     } finally {
@@ -1146,8 +1282,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         }
         val thread = Thread({
             try {
-                awaitIncomingReady(readyLatch) { session.cancelled || !oldProc.isAlive }
-                if (session.cancelled || released.get() || !oldProc.isAlive) return@Thread
+                awaitIncomingReady(readyLatch) { session.cancelled || session.fadeAborted || !oldProc.isAlive }
+                if (session.cancelled || session.fadeAborted || released.get() || !oldProc.isAlive) return@Thread
                 val steps = (fadeSec * 20f).toInt().coerceIn(10, 700)
                 val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
                 val filterSession = if (djMode) {
@@ -1161,10 +1297,10 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 }
                 var lastFilterUpdateMs = 0L
                 for (step in 1..steps) {
-                    while (session.paused && !session.cancelled && !released.get()) {
+                    while (session.paused && !session.cancelled && !session.fadeAborted && !released.get()) {
                         runCatching { Thread.sleep(40L) }
                     }
-                    if (session.cancelled || released.get() || !oldProc.isAlive) break
+                    if (session.cancelled || session.fadeAborted || released.get() || !oldProc.isAlive) break
                     val p = step.toFloat() / steps.toFloat()
                     val factor = if (djMode) {
                         val (lo, mid, hi) = DjCrossover.outgoingGains(p)
@@ -1182,10 +1318,11 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     } else {
                         (1f - p).coerceIn(0f, 1f)
                     }
+                    if (session.cancelled || session.fadeAborted || released.get()) break
                     session.currentGainFactor = factor
                     applyOutgoingGain(session)
                     var sleptMs = 0L
-                    while (sleptMs < stepMs && !session.cancelled && !released.get()) {
+                    while (sleptMs < stepMs && !session.cancelled && !session.fadeAborted && !released.get()) {
                         if (session.paused) {
                             runCatching { Thread.sleep(40L) }
                             continue
@@ -1194,28 +1331,30 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                         runCatching { Thread.sleep(chunk) }
                         sleptMs += chunk
                     }
-                    if (session.cancelled || released.get()) break
+                    if (session.cancelled || session.fadeAborted || released.get()) break
                 }
-                while (session.paused && !session.cancelled && !released.get()) {
+                while (session.paused && !session.cancelled && !session.fadeAborted && !released.get()) {
                     runCatching { Thread.sleep(40L) }
                 }
-                if (!session.cancelled && !released.get() && oldProc.isAlive) {
+                if (!session.cancelled && !session.fadeAborted && !released.get() && oldProc.isAlive) {
                     sendOutgoingCommand(session, """{"command":["quit"]}""")
                 }
             } finally {
-                synchronized(outgoingFadeLock) {
-                    if (outgoingFade === session) {
-                        outgoingFade = null
-                    }
-                }
-                if (!released.get()) {
-                    runCatching {
-                        commandExecutor.execute {
-                            if (!released.get() && writer != null) applyGainLocked()
+                if (!session.fadeAborted) {
+                    synchronized(outgoingFadeLock) {
+                        if (outgoingFade === session) {
+                            outgoingFade = null
                         }
                     }
+                    if (!released.get()) {
+                        runCatching {
+                            commandExecutor.execute {
+                                if (!released.get() && writer != null) applyGainLocked()
+                            }
+                        }
+                    }
+                    cleanupOutgoingSession(session)
                 }
-                cleanupOutgoingSession(session)
             }
         }, "yawave-mpv-fadeout")
         session.fadeThread = thread
@@ -1264,8 +1403,8 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         }
         val thread = Thread({
             try {
-                awaitIncomingReady(readyLatch) { session.cancelled || !oldProc.isAlive }
-                if (session.cancelled || released.get() || !oldProc.isAlive) return@Thread
+                awaitIncomingReady(readyLatch) { session.cancelled || session.fadeAborted || !oldProc.isAlive }
+                if (session.cancelled || session.fadeAborted || released.get() || !oldProc.isAlive) return@Thread
                 val steps = (fadeSec * 20f).toInt().coerceIn(10, 700)
                 val stepMs = ((fadeSec * 1000f) / steps).toLong().coerceAtLeast(25L)
                 val initPair = DjMixEvaluator.evaluate(
@@ -1288,10 +1427,10 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 var currentPreservePitch = true
                 var lastSpeedUpdateMs = 0L
                 for (step in 1..steps) {
-                    while (session.paused && !session.cancelled && !released.get()) {
+                    while (session.paused && !session.cancelled && !session.fadeAborted && !released.get()) {
                         runCatching { Thread.sleep(40L) }
                     }
-                    if (session.cancelled || released.get() || !oldProc.isAlive) break
+                    if (session.cancelled || session.fadeAborted || released.get() || !oldProc.isAlive) break
                     val p = step.toFloat() / steps.toFloat()
                     val pair = DjMixEvaluator.evaluate(
                         settings = dj,
@@ -1302,6 +1441,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                         incomingGainTrim = incomingGainTrim,
                     )
                     val outFrame = pair.outgoing
+                    if (session.cancelled || session.fadeAborted || released.get()) break
                     session.currentGainFactor = outFrame.volume.coerceIn(0f, 1.6f)
                     applyOutgoingGain(session)
 
@@ -1337,7 +1477,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     }
 
                     var sleptMs = 0L
-                    while (sleptMs < stepMs && !session.cancelled && !released.get()) {
+                    while (sleptMs < stepMs && !session.cancelled && !session.fadeAborted && !released.get()) {
                         if (session.paused) {
                             runCatching { Thread.sleep(40L) }
                             continue
@@ -1346,28 +1486,30 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                         runCatching { Thread.sleep(chunk) }
                         sleptMs += chunk
                     }
-                    if (session.cancelled || released.get()) break
+                    if (session.cancelled || session.fadeAborted || released.get()) break
                 }
-                while (session.paused && !session.cancelled && !released.get()) {
+                while (session.paused && !session.cancelled && !session.fadeAborted && !released.get()) {
                     runCatching { Thread.sleep(40L) }
                 }
-                if (!session.cancelled && !released.get() && oldProc.isAlive) {
+                if (!session.cancelled && !session.fadeAborted && !released.get() && oldProc.isAlive) {
                     sendOutgoingCommand(session, """{"command":["quit"]}""")
                 }
             } finally {
-                synchronized(outgoingFadeLock) {
-                    if (outgoingFade === session) {
-                        outgoingFade = null
-                    }
-                }
-                if (!released.get()) {
-                    runCatching {
-                        commandExecutor.execute {
-                            if (!released.get() && writer != null) applyGainLocked()
+                if (!session.fadeAborted) {
+                    synchronized(outgoingFadeLock) {
+                        if (outgoingFade === session) {
+                            outgoingFade = null
                         }
                     }
+                    if (!released.get()) {
+                        runCatching {
+                            commandExecutor.execute {
+                                if (!released.get() && writer != null) applyGainLocked()
+                            }
+                        }
+                    }
+                    cleanupOutgoingSession(session)
                 }
-                cleanupOutgoingSession(session)
             }
         }, "yawave-mpv-fadeout-v2")
         session.fadeThread = thread
@@ -1474,6 +1616,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         fadeInGainFactor = 1f
         syncPlaybackRate = 1f
         syncPreservePitch = true
+        pendingStartSec = 0f
         posSnapshot = PosSnapshot(0.0, 0L)
         desiredPlaying = false
         awaitingFileLoaded = true
@@ -1485,7 +1628,9 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             if (released.get() || loadSeq.get() != myLoadSeq) return@execute
             finishOutgoingCrossfade()
             cancelFadeIn()
+            fadeInGainFactor = 1f
             if (writer != null) {
+                applyGainLocked()
                 sendCommand("stop")
                 sendCommand("playlist-clear")
                 sendCommand("set_property", "start", "none")
@@ -1502,6 +1647,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         if (released.get()) return
         val clamped = positionSec.coerceAtLeast(0f)
         lastSeekAtMs = System.currentTimeMillis()
+        pendingStartSec = 0f
         posSnapshot = PosSnapshot(
             clamped.toDouble(),
             if (desiredPlaying && !mpvPaused && !pausedForCache && !awaitingFileLoaded) System.nanoTime() else 0L,
@@ -1509,7 +1655,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         beatResetPending.set(true)
         beatTimeline.reset()
         BassMeterBus.reset()
-        _state.update { it.copy(positionSec = clamped) }
+        _state.update { it.copy(positionSec = clamped, playbackRate = syncPlaybackRate) }
         finishOutgoingCrossfade()
         val wasFadingIn = fadeInThread != null || fadeInGainFactor < 0.999f || activeDjFilterSession != null
         cancelFadeIn()
@@ -1614,6 +1760,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         syncPlaybackRate = clamped
         syncPreservePitch = preservePitch
         if (fadeInThread != null) return
+        _state.update { it.copy(playbackRate = clamped) }
         commandExecutor.execute {
             if (released.get() || writer == null || fadeInThread != null) return@execute
             applyPitchCorrectionForCurrentRateLocked()
@@ -1641,7 +1788,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             snap.nanoTime > 0L
         ) {
             val elapsedMs = ((System.nanoTime() - snap.nanoTime) / 1_000_000L).coerceAtLeast(0L)
-            val rate = if (fadeInThread != null) 1f else syncPlaybackRate
+            val rate = st.playbackRate.takeIf { it.isFinite() && it > 0f } ?: 1f
             posMs += (elapsedMs.coerceAtMost(2_000L) * rate.toDouble()).toLong()
         }
         if (st.durationSec > 0f) {
@@ -2103,6 +2250,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                     pitchCorrectionApplied = wantPitch
                 }
                 sendCommand("set_property", "speed", targetRate.toDouble())
+                _state.update { it.copy(playbackRate = targetRate) }
             }
         }
 
@@ -2252,6 +2400,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
         lastSyncASpeedUpdateMs = 0L
         lastSyncAFilterMode = DjDeckFilterMode.Bypass
         lastSyncAFilterUpdateMs = 0L
+        _state.update { it.copy(playbackRate = 1f) }
         commandExecutor.execute {
             if (released.get() || writer == null) return@execute
             applyEqLocked(djFilterSession = null)
@@ -2516,7 +2665,15 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
             "start-file" -> {
                 if (_state.value.status == PlaybackStatus.Idle) return
                 awaitingFileLoaded = true
-                _state.update { it.copy(status = PlaybackStatus.Loading, positionSec = 0f, error = null, buffering = desiredPlaying) }
+                val preservedPos = pendingStartSec.coerceAtLeast(0f)
+                _state.update {
+                    it.copy(
+                        status = PlaybackStatus.Loading,
+                        positionSec = preservedPos,
+                        error = null,
+                        buffering = desiredPlaying,
+                    )
+                }
             }
 
             "file-loaded" -> {
@@ -2525,10 +2682,18 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                 if (!expectFlacForCurrent || flacVerified) {
                     signalIncomingReady()
                     val nextStatus = if (desiredPlaying && !mpvPaused) PlaybackStatus.Playing else if (desiredPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused
+                    val startPos = if (pendingStartSec > 0f) pendingStartSec else _state.value.positionSec
                     if (nextStatus == PlaybackStatus.Playing && !pausedForCache) {
-                        posSnapshot = PosSnapshot(_state.value.positionSec.toDouble(), System.nanoTime())
+                        posSnapshot = PosSnapshot(startPos.toDouble(), System.nanoTime())
                     }
-                    _state.update { it.copy(status = nextStatus, error = null, buffering = desiredPlaying && pausedForCache) }
+                    _state.update {
+                        it.copy(
+                            status = nextStatus,
+                            positionSec = startPos,
+                            error = null,
+                            buffering = desiredPlaying && pausedForCache,
+                        )
+                    }
                 }
             }
 
@@ -2614,6 +2779,7 @@ internal class MpvAudioPlayer(private val executable: String = "mpv") : AudioPla
                         if (System.currentTimeMillis() - lastSeekAtMs < 180L) return
                         val sec = data?.jsonPrimitive?.doubleOrNull?.toFloat() ?: return
                         if (sec >= 0f) {
+                            pendingStartSec = 0f
                             posSnapshot = PosSnapshot(
                                 positionSec = sec.toDouble(),
                                 nanoTime = if (!mpvPaused && !pausedForCache && desiredPlaying) System.nanoTime() else 0L,
@@ -2918,7 +3084,14 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
     }
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
-        load(url = url, userAgent = userAgent, autoPlay = autoPlay, expectFlac = expectFlac, normalizationGainDb = 0f)
+        load(
+            url = url,
+            userAgent = userAgent,
+            autoPlay = autoPlay,
+            expectFlac = expectFlac,
+            normalizationGainDb = 0f,
+            startPositionSec = 0f,
+        )
     }
 
     override fun load(
@@ -2928,14 +3101,33 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
         expectFlac: Boolean,
         normalizationGainDb: Float,
     ) {
+        load(
+            url = url,
+            userAgent = userAgent,
+            autoPlay = autoPlay,
+            expectFlac = expectFlac,
+            normalizationGainDb = normalizationGainDb,
+            startPositionSec = 0f,
+        )
+    }
+
+    override fun load(
+        url: String,
+        userAgent: String,
+        autoPlay: Boolean,
+        expectFlac: Boolean,
+        normalizationGainDb: Float,
+        startPositionSec: Float,
+    ) {
         if (released.get()) return
         activeNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
         currentUrl = url
         currentUserAgent = userAgent
         paused = !autoPlay
         val instanceId = playbackInstance.incrementAndGet()
+        val cleanStartSec = if (startPositionSec.isFinite() && startPositionSec > 0.05f) startPositionSec else 0f
         DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
-        startStream(url, userAgent, startSec = 0f, autoPlay = autoPlay, instanceId = instanceId)
+        startStream(url, userAgent, startSec = cleanStartSec, autoPlay = autoPlay, instanceId = instanceId)
     }
 
     override fun crossfadeTo(
@@ -3071,7 +3263,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
             null
         }
         val preIncomingBpm = if (isV2) incomingBpm?.takeIf { it.isFinite() && it > 20f } else null
-        val preIncomingGainTrim = if (isV2) {
+        val preIncomingGainTrim = if (isV2 && !normalizeVolume) {
             incomingGainTrim?.takeIf { it.isFinite() }?.coerceIn(0.5f, 2.0f)
         } else {
             null
@@ -3640,7 +3832,7 @@ internal class FfmpegAudioPlayer(private val executable: String) : AudioPlayer {
 
                         val p = (totalFramesWritten.toFloat() / fadeInFrames.toFloat()).coerceIn(0f, 1f)
                         if (djMode) {
-                            if (isV2 && !incomingTrimLatched && activeDjSettings.autoGainMatch &&
+                            if (isV2 && !incomingTrimLatched && activeDjSettings.autoGainMatch && !normalizeVolume &&
                                 outgoingRms != null && outgoingRms > 1e-4f && p >= 0.15f
                             ) {
                                 val inRms = DjTelemetryBus.recentRms

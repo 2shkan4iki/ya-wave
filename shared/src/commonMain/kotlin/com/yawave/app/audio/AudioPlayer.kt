@@ -1,6 +1,7 @@
 package com.yawave.app.audio
 
 import kotlin.math.hypot
+import kotlin.math.log10
 import kotlin.math.pow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -37,6 +38,43 @@ fun computeTrackNormalizationGainDb(r128I: Float?, r128Tp: Float? = null): Float
     }
 }
 
+/**
+ * Conservative fallback normalization attenuation (dB) when a track has neither API `r128`
+ * metadata nor an analyzed audio profile. Commercial masters cluster around `-8..-10 LUFS`,
+ * so `-4.0 dB` avoids sudden `+6..+8 dB` loudness jumps next to `-14 LUFS`-normalized tracks.
+ */
+const val DEFAULT_MISSING_R128_FALLBACK_DB = -4.0f
+
+/**
+ * Resolves the effective normalization gain in dB for a track:
+ * 1. Exact EBU R128 metadata (`r128I`, `r128Tp`) when present;
+ * 2. Analyzed loudness (`analyzedLoudnessDb`) when finite;
+ * 3. Approximate integrated loudness from `meanRms` (`20 * log10(rms) - 0.691`);
+ * 4. Conservative fallback [missingMetadataFallbackDb] instead of `0 dB` so tracks lacking
+ *    metadata do not blast louder than `-14 LUFS`-normalized tracks.
+ */
+fun resolveEffectiveNormalizationGainDb(
+    r128I: Float?,
+    r128Tp: Float? = null,
+    analyzedLoudnessDb: Float? = null,
+    meanRms: Float? = null,
+    missingMetadataFallbackDb: Float = DEFAULT_MISSING_R128_FALLBACK_DB,
+): Float {
+    if (r128I != null && r128I.isFinite()) {
+        return computeTrackNormalizationGainDb(r128I, r128Tp)
+    }
+    if (analyzedLoudnessDb != null && analyzedLoudnessDb.isFinite() && analyzedLoudnessDb < 0f) {
+        return computeTrackNormalizationGainDb(analyzedLoudnessDb, r128Tp)
+    }
+    if (meanRms != null && meanRms.isFinite() && meanRms > 1e-4f) {
+        val approxLufs = (20.0 * log10(meanRms.toDouble()) - 0.691).toFloat()
+        if (approxLufs.isFinite()) {
+            return computeTrackNormalizationGainDb(approxLufs, r128Tp)
+        }
+    }
+    return if (missingMetadataFallbackDb.isFinite()) missingMetadataFallbackDb.coerceIn(-12f, 6f) else 0f
+}
+
 /** Converts a gain in decibels to a linear amplitude multiplier. */
 fun dbToLinearGain(db: Float): Float {
     if (!db.isFinite()) return 1f
@@ -52,6 +90,7 @@ data class AudioPlaybackState(
     val buffering: Boolean = false,
     val playbackInstanceId: Long = 0L,
     val bufferedPositionSec: Float = 0f,
+    val playbackRate: Float = 1f,
 )
 
 /**
@@ -78,6 +117,30 @@ interface AudioPlayer {
     ) {
         setTrackNormalizationGainDb(normalizationGainDb)
         load(url = url, userAgent = userAgent, autoPlay = autoPlay, expectFlac = expectFlac)
+    }
+
+    /**
+     * Load an audio stream with explicit EBU R128 normalization gain in dB and an optional
+     * [startPositionSec] that implementations should seek to BEFORE starting audible playback.
+     */
+    fun load(
+        url: String,
+        userAgent: String = "",
+        autoPlay: Boolean = true,
+        expectFlac: Boolean = false,
+        normalizationGainDb: Float,
+        startPositionSec: Float,
+    ) {
+        load(
+            url = url,
+            userAgent = userAgent,
+            autoPlay = autoPlay,
+            expectFlac = expectFlac,
+            normalizationGainDb = normalizationGainDb,
+        )
+        if (startPositionSec.isFinite() && startPositionSec > 0f) {
+            seekTo(startPositionSec)
+        }
     }
 
     /**
