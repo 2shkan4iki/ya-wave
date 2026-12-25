@@ -1,11 +1,15 @@
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "io/file_stream.h"
@@ -102,6 +106,7 @@ void verify_analyze_fixture(const std::string& path, double expected_dur_sec, do
         nullptr,
         &capture_cb,
         &st,
+        nullptr,
         err,
         sizeof(err)
     );
@@ -149,6 +154,7 @@ void verify_early_cancel(const std::string& path) {
         nullptr,
         &capture_cb,
         &st,
+        nullptr,
         err,
         sizeof(err)
     );
@@ -169,6 +175,7 @@ void verify_error_paths() {
         nullptr,
         &capture_cb,
         &st,
+        nullptr,
         err,
         sizeof(err)
     );
@@ -183,6 +190,7 @@ void verify_error_paths() {
         nullptr,
         nullptr,
         nullptr,
+        nullptr,
         err,
         sizeof(err)
     );
@@ -191,11 +199,107 @@ void verify_error_paths() {
     std::printf("[PASS] analyze error_paths\n");
 }
 
+struct StalledHttpState {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool read_entered{false};
+    bool cancelled{false};
+    uint64_t active_token_id{0};
+    std::atomic<bool> cancel_cb_invoked{false};
+};
+
+yw_http_response_t stalled_read_range(
+    void* user_data,
+    uint64_t cancel_token_id,
+    const char* /*url*/,
+    const char* /*user_agent*/,
+    int64_t /*offset*/,
+    int64_t /*length*/,
+    uint8_t* /*dst_buf*/
+) {
+    auto* st = static_cast<StalledHttpState*>(user_data);
+    std::unique_lock<std::mutex> lock(st->mutex);
+    st->active_token_id = cancel_token_id;
+    st->read_entered = true;
+    st->cv.notify_all();
+    st->cv.wait_for(lock, std::chrono::seconds(5), [st]() { return st->cancelled; });
+
+    yw_http_response_t resp{};
+    resp.http_status = 0;
+    resp.total_length = -1;
+    resp.bytes_read = 0;
+    resp.accept_ranges = false;
+    resp.error_code = st->cancelled ? YW_HTTP_CANCELLED : YW_HTTP_TRANSIENT_IO;
+    return resp;
+}
+
+void stalled_cancel_request(void* user_data, uint64_t cancel_token_id) {
+    auto* st = static_cast<StalledHttpState*>(user_data);
+    std::lock_guard<std::mutex> lock(st->mutex);
+    if (st->active_token_id == cancel_token_id) {
+        st->cancelled = true;
+        st->cancel_cb_invoked.store(true, std::memory_order_release);
+        st->cv.notify_all();
+    }
+}
+
+void verify_external_cancel_stalled_http() {
+    StalledHttpState http_state;
+    yw_http_callbacks_t http_cb{};
+    http_cb.user_data = &http_state;
+    http_cb.read_range = &stalled_read_range;
+    http_cb.cancel_request = &stalled_cancel_request;
+
+    yw_cancel_token_t* token = yw_cancel_token_create();
+    assert(token != nullptr);
+
+    std::chrono::steady_clock::time_point cancel_ts;
+    std::thread canceller([&]() {
+        std::unique_lock<std::mutex> lock(http_state.mutex);
+        const bool entered = http_state.cv.wait_for(
+            lock,
+            std::chrono::seconds(2),
+            [&]() { return http_state.read_entered; }
+        );
+        assert(entered);
+        lock.unlock();
+        cancel_ts = std::chrono::steady_clock::now();
+        yw_cancel_token_cancel(token);
+    });
+
+    CaptureState capture;
+    char err[256]{};
+    const int32_t rc = yw_analyze_audio_mono_s16le(
+        "https://example.invalid/stalled_track.mp3",
+        "YaWaveTest/1.0",
+        8000,
+        &http_cb,
+        &capture_cb,
+        &capture,
+        token,
+        err,
+        sizeof(err)
+    );
+    const auto finish_ts = std::chrono::steady_clock::now();
+
+    canceller.join();
+    yw_cancel_token_destroy(token);
+
+    const auto elapsed_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(finish_ts - cancel_ts).count();
+    assert(rc == 1);
+    assert(http_state.cancel_cb_invoked.load(std::memory_order_acquire));
+    assert(elapsed_ms < 100);
+    std::printf("[PASS] analyze external_cancel_stalled_http elapsed=%lldms\n",
+                static_cast<long long>(elapsed_ms));
+}
+
 }  // namespace
 
 int main() {
     test_windows_and_posix_url_detection();
     verify_error_paths();
+    verify_external_cancel_stalled_http();
 
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path tmp = fs::temp_directory_path() / ("yawave_analyzer_test_" + std::to_string(stamp));

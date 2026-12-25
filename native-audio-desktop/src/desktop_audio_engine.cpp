@@ -1,5 +1,6 @@
 #include "desktop_audio_engine.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -9,6 +10,23 @@ namespace {
 constexpr int32_t kDefaultSampleRate = 48000;
 constexpr int32_t kOutputChannels = 2;
 constexpr ma_uint32 kPeriodSizeMs = 10;
+constexpr int kMaxReopenRetries = 3;
+constexpr auto kReopenRetryBackoff = std::chrono::milliseconds(200);
+
+struct ScopedIgnoreNotifications final {
+    std::atomic<bool>& flag;
+    bool prev;
+
+    explicit ScopedIgnoreNotifications(std::atomic<bool>& f)
+        : flag(f), prev(f.exchange(true, std::memory_order_acq_rel)) {}
+
+    ~ScopedIgnoreNotifications() {
+        flag.store(prev, std::memory_order_release);
+    }
+
+    ScopedIgnoreNotifications(const ScopedIgnoreNotifications&) = delete;
+    ScopedIgnoreNotifications& operator=(const ScopedIgnoreNotifications&) = delete;
+};
 }  // namespace
 
 DesktopAudioEngine::DesktopAudioEngine(const yw_http_callbacks_t* http_callbacks)
@@ -83,6 +101,7 @@ void DesktopAudioEngine::uninitContextLocked() {
 }
 
 bool DesktopAudioEngine::openDeviceLocked() {
+    ScopedIgnoreNotifications ignore(ignoring_notifications_);
     closeDeviceLocked();
 
     if (!context_initialized_) {
@@ -129,6 +148,7 @@ void DesktopAudioEngine::closeDeviceLocked() {
     if (!device_initialized_) {
         return;
     }
+    ScopedIgnoreNotifications ignore(ignoring_notifications_);
     ma_device_uninit(&device_);
     device_initialized_ = false;
 }
@@ -174,6 +194,7 @@ void DesktopAudioEngine::ensureStarted() {
     }
 
     if (!ma_device_is_started(&device_)) {
+        ScopedIgnoreNotifications ignore(ignoring_notifications_);
         if (ma_device_start(&device_) != MA_SUCCESS) {
             if (openDeviceLocked()) {
                 ma_device_start(&device_);
@@ -191,6 +212,7 @@ void DesktopAudioEngine::allowIdleSleep() {
         return;
     }
     if (ma_device_is_started(&device_)) {
+        ScopedIgnoreNotifications ignore(ignoring_notifications_);
         ma_device_stop(&device_);
     }
 }
@@ -252,49 +274,126 @@ void DesktopAudioEngine::onNotificationCallback(const ma_device_notification* pN
 }
 
 void DesktopAudioEngine::handleNotification(ma_device_notification_type type) {
-    if (type != ma_device_notification_type_rerouted &&
-        type != ma_device_notification_type_stopped) {
-        return;
-    }
     if (shutting_down_.load(std::memory_order_acquire) ||
-        !desired_running_.load(std::memory_order_acquire)) {
+        ignoring_notifications_.load(std::memory_order_acquire)) {
         return;
     }
-    {
-        std::lock_guard<std::mutex> lock(reopen_mutex_);
-        reopen_requested_ = true;
+
+    if (type == ma_device_notification_type_rerouted) {
+        // miniaudio's WASAPI and CoreAudio backends handle default-device rerouting internally.
+        // Only refresh sample rate and output latency without tearing down the device.
+        {
+            std::lock_guard<std::mutex> lock(reopen_mutex_);
+            refresh_requested_ = true;
+        }
+        reopen_cv_.notify_one();
+        return;
     }
-    reopen_cv_.notify_one();
+
+    if (type == ma_device_notification_type_stopped) {
+        if (!desired_running_.load(std::memory_order_acquire)) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(reopen_mutex_);
+            reopen_requested_ = true;
+        }
+        reopen_cv_.notify_one();
+    }
 }
 
 void DesktopAudioEngine::reopenWorkerLoop() {
+    int consecutive_failures = 0;
+
     while (true) {
+        bool do_reopen = false;
+        bool do_refresh = false;
         {
             std::unique_lock<std::mutex> lock(reopen_mutex_);
             reopen_cv_.wait(lock, [this]() {
-                return reopen_thread_stop_ || reopen_requested_;
+                return reopen_thread_stop_ || reopen_requested_ || refresh_requested_;
             });
             if (reopen_thread_stop_) {
                 return;
             }
+            do_reopen = reopen_requested_;
+            do_refresh = refresh_requested_;
             reopen_requested_ = false;
+            refresh_requested_ = false;
         }
 
         if (shutting_down_.load(std::memory_order_acquire)) {
             return;
         }
 
-        std::lock_guard<std::mutex> lock(device_mutex_);
-        if (shutting_down_.load(std::memory_order_acquire)) {
-            return;
-        }
-        if (!desired_running_.load(std::memory_order_acquire)) {
-            closeDeviceLocked();
+        if (!do_reopen && do_refresh) {
+            std::lock_guard<std::mutex> lock(device_mutex_);
+            if (shutting_down_.load(std::memory_order_acquire)) {
+                return;
+            }
+            if (device_initialized_) {
+                const int32_t sample_rate =
+                    device_.sampleRate > 0 ? static_cast<int32_t>(device_.sampleRate)
+                                           : kDefaultSampleRate;
+                if (engine_) {
+                    yw_engine_set_output_format(engine_, sample_rate, kOutputChannels);
+                }
+                refreshLatencyLocked();
+            }
             continue;
         }
-        if (openDeviceLocked() && device_initialized_) {
-            if (ma_device_start(&device_) == MA_SUCCESS) {
-                refreshLatencyLocked();
+
+        bool reopen_ok = false;
+        bool should_retry = false;
+        {
+            std::lock_guard<std::mutex> lock(device_mutex_);
+            if (shutting_down_.load(std::memory_order_acquire)) {
+                return;
+            }
+            if (!desired_running_.load(std::memory_order_acquire)) {
+                closeDeviceLocked();
+                consecutive_failures = 0;
+                continue;
+            }
+
+            ScopedIgnoreNotifications ignore(ignoring_notifications_);
+            if (openDeviceLocked() && device_initialized_) {
+                if (ma_device_start(&device_) == MA_SUCCESS) {
+                    refreshLatencyLocked();
+                    reopen_ok = true;
+                }
+            }
+            should_retry = !reopen_ok;
+        }
+
+        if (reopen_ok) {
+            consecutive_failures = 0;
+            std::lock_guard<std::mutex> lock(reopen_mutex_);
+            reopen_requested_ = false;
+            continue;
+        }
+
+        if (should_retry) {
+            ++consecutive_failures;
+            if (consecutive_failures < kMaxReopenRetries) {
+                std::unique_lock<std::mutex> lock(reopen_mutex_);
+                reopen_cv_.wait_for(lock, kReopenRetryBackoff, [this]() {
+                    return reopen_thread_stop_;
+                });
+                if (reopen_thread_stop_) {
+                    return;
+                }
+                if (desired_running_.load(std::memory_order_acquire) &&
+                    !shutting_down_.load(std::memory_order_acquire)) {
+                    reopen_requested_ = true;
+                } else {
+                    consecutive_failures = 0;
+                }
+            } else {
+                // Give up until next explicit ensureStarted() or future device event.
+                consecutive_failures = 0;
+                std::lock_guard<std::mutex> lock(reopen_mutex_);
+                reopen_requested_ = false;
             }
         }
     }

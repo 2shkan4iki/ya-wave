@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 typedef struct yw_engine yw_engine_t;
+typedef struct yw_cancel_token yw_cancel_token_t;
 
 typedef enum yw_status {
     YW_STATUS_IDLE = 0,
@@ -227,8 +228,14 @@ typedef bool (*yw_analyze_pcm_cb_t)(
     int32_t sample_count
 );
 
+/* Cancellation token for interrupting long-running operations (e.g. track analysis). */
+yw_cancel_token_t* yw_cancel_token_create(void);
+void yw_cancel_token_cancel(yw_cancel_token_t* token);
+void yw_cancel_token_destroy(yw_cancel_token_t* token);
+
 /* Decodes url (local file or HTTP via http_callbacks) to mono S16LE at target_sample_rate
    (e.g. 8000 Hz) and streams chunks to on_pcm.
+   cancel_token is optional (may be NULL) and allows immediate cancellation from another thread.
    Returns 0 on complete decode, 1 if cancelled, negative on open/decode error. */
 int32_t yw_analyze_audio_mono_s16le(
     const char* url,
@@ -237,6 +244,7 @@ int32_t yw_analyze_audio_mono_s16le(
     const yw_http_callbacks_t* http_callbacks,
     yw_analyze_pcm_cb_t on_pcm,
     void* on_pcm_user_data,
+    yw_cancel_token_t* cancel_token,
     char* out_error,
     size_t out_error_size
 );

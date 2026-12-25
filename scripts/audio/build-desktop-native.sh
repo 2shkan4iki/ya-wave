@@ -146,6 +146,9 @@ if ! RESOLVED_JAVA_HOME="$(resolve_java_home)"; then
     echo "Error: could not locate a JDK with include/jni.h. Please export JAVA_HOME." >&2
     exit 1
 fi
+if [[ "${TARGET}" == "windows-x86_64" ]] && command -v cygpath >/dev/null 2>&1; then
+    RESOLVED_JAVA_HOME="$(cygpath -m "${RESOLVED_JAVA_HOME}")"
+fi
 export JAVA_HOME="${RESOLVED_JAVA_HOME}"
 echo "Using JAVA_HOME: ${JAVA_HOME}"
 

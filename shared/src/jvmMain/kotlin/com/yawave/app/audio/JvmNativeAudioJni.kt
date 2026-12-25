@@ -373,15 +373,42 @@ class JvmNativeAudioJni {
 
         fun loadedLibraryPath(): String? = loadState.loadedPath
 
+        fun createCancelToken(): Long {
+            if (!isAvailable()) return 0L
+            return nativeCreateCancelToken()
+        }
+
+        fun cancelToken(token: Long) {
+            if (token != 0L && isAvailable()) {
+                nativeCancelToken(token)
+            }
+        }
+
+        fun destroyCancelToken(token: Long) {
+            if (token != 0L && isAvailable()) {
+                nativeDestroyCancelToken(token)
+            }
+        }
+
         fun analyzeTrackMono8k(
             url: String,
             userAgent: String,
             targetSampleRate: Int,
             callback: JvmNativePcmCallback,
+            cancelToken: Long = 0L,
         ): Int {
             if (!isAvailable()) return -1
-            return nativeAnalyzeTrackMono8k(url, userAgent, targetSampleRate, callback)
+            return nativeAnalyzeTrackMono8k(url, userAgent, targetSampleRate, callback, cancelToken)
         }
+
+        @JvmStatic
+        private external fun nativeCreateCancelToken(): Long
+
+        @JvmStatic
+        private external fun nativeCancelToken(token: Long)
+
+        @JvmStatic
+        private external fun nativeDestroyCancelToken(token: Long)
 
         @JvmStatic
         private external fun nativeAnalyzeTrackMono8k(
@@ -389,6 +416,7 @@ class JvmNativeAudioJni {
             userAgent: String,
             targetSampleRate: Int,
             callback: JvmNativePcmCallback,
+            cancelToken: Long,
         ): Int
 
         private fun loadNativeLibraryOnce(): LoadState {

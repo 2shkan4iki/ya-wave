@@ -102,13 +102,16 @@ if(WIN32)
         target_link_options(yawave_audio PRIVATE
             -static-libgcc
             -static-libstdc++
+        )
+        set(YW_MINGW_STATIC_LIBS -lwinpthread)
+        if(YAWAVE_FFMPEG_LINK_ZLIB)
+            list(APPEND YW_MINGW_STATIC_LIBS -lz)
+        endif()
+        target_link_libraries(yawave_audio PRIVATE
             -Wl,-Bstatic
-            -lwinpthread
+            ${YW_MINGW_STATIC_LIBS}
             -Wl,-Bdynamic
         )
-        if(YAWAVE_FFMPEG_LINK_ZLIB)
-            target_link_libraries(yawave_audio PRIVATE z)
-        endif()
     endif()
 elseif(APPLE)
     target_link_libraries(yawave_audio PRIVATE

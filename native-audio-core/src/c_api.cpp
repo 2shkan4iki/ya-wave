@@ -11,6 +11,10 @@ struct yw_engine {
     explicit yw_engine(const yw_http_callbacks_t* cb) : impl(cb) {}
 };
 
+struct yw_cancel_token {
+    yw::CancelToken impl;
+};
+
 namespace {
 std::string safe_str(const char* s) {
     return s ? std::string(s) : std::string();
@@ -261,6 +265,19 @@ int32_t yw_engine_drain_bass_samples(
     return engine->impl.drain_bass_samples(out_samples, max_count);
 }
 
+yw_cancel_token_t* yw_cancel_token_create(void) {
+    return new yw_cancel_token();
+}
+
+void yw_cancel_token_cancel(yw_cancel_token_t* token) {
+    if (!token) return;
+    token->impl.cancel();
+}
+
+void yw_cancel_token_destroy(yw_cancel_token_t* token) {
+    delete token;
+}
+
 int32_t yw_analyze_audio_mono_s16le(
     const char* url,
     const char* user_agent,
@@ -268,6 +285,7 @@ int32_t yw_analyze_audio_mono_s16le(
     const yw_http_callbacks_t* http_callbacks,
     yw_analyze_pcm_cb_t on_pcm,
     void* on_pcm_user_data,
+    yw_cancel_token_t* cancel_token,
     char* out_error,
     size_t out_error_size
 ) {
@@ -278,6 +296,7 @@ int32_t yw_analyze_audio_mono_s16le(
         http_callbacks,
         on_pcm,
         on_pcm_user_data,
+        cancel_token ? &cancel_token->impl : nullptr,
         out_error,
         out_error_size
     );

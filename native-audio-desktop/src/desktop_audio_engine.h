@@ -61,11 +61,13 @@ private:
 
     std::atomic<bool> desired_running_{false};
     std::atomic<bool> shutting_down_{false};
+    std::atomic<bool> ignoring_notifications_{false};
     std::atomic<int64_t> cached_latency_ms_{0};
 
     std::mutex reopen_mutex_;
     std::condition_variable reopen_cv_;
     bool reopen_requested_{false};
+    bool refresh_requested_{false};
     bool reopen_thread_stop_{false};
     std::thread reopen_thread_;
 };

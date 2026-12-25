@@ -24,9 +24,21 @@ namespace yw {
 
 namespace {
 
+struct AnalyzerInterruptCtx {
+    std::atomic<bool>* stop_flag;
+    const CancelToken* cancel_token;
+};
+
 int analyzer_interrupt_cb(void* opaque) {
-    auto* stop_flag = static_cast<std::atomic<bool>*>(opaque);
-    return (stop_flag && stop_flag->load(std::memory_order_acquire)) ? 1 : 0;
+    auto* ctx = static_cast<AnalyzerInterruptCtx*>(opaque);
+    if (!ctx) return 0;
+    if (ctx->stop_flag && ctx->stop_flag->load(std::memory_order_acquire)) {
+        return 1;
+    }
+    if (ctx->cancel_token && ctx->cancel_token->is_cancelled()) {
+        return 1;
+    }
+    return 0;
 }
 
 std::string ff_err_str(int errnum) {
@@ -44,34 +56,58 @@ void write_error(char* out_error, size_t out_error_size, const std::string& msg)
     out_error[n] = '\0';
 }
 
+void normalize_channel_layout(
+    AVChannelLayout& dst,
+    const AVChannelLayout* primary,
+    const AVChannelLayout* fallback
+) {
+    av_channel_layout_uninit(&dst);
+    if (primary && primary->order != AV_CHANNEL_ORDER_UNSPEC && primary->nb_channels > 0) {
+        if (av_channel_layout_copy(&dst, primary) >= 0) {
+            return;
+        }
+        av_channel_layout_uninit(&dst);
+    }
+    if (fallback && fallback->order != AV_CHANNEL_ORDER_UNSPEC && fallback->nb_channels > 0) {
+        if (av_channel_layout_copy(&dst, fallback) >= 0) {
+            return;
+        }
+        av_channel_layout_uninit(&dst);
+    }
+    int ch = 2;
+    if (primary && primary->nb_channels > 0) {
+        ch = primary->nb_channels;
+    } else if (fallback && fallback->nb_channels > 0) {
+        ch = fallback->nb_channels;
+    }
+    av_channel_layout_default(&dst, ch);
+}
+
 bool init_mono_s16_swr(
     SwrContext*& swr,
-    const AVCodecContext* codec_ctx,
+    int32_t in_sample_rate,
+    AVSampleFormat in_sample_fmt,
+    const AVChannelLayout& in_layout,
     int32_t out_sample_rate
 ) {
     swr_free(&swr);
 
-    AVChannelLayout out_layout = AV_CHANNEL_LAYOUT_MONO;
-    AVChannelLayout in_layout{};
-    int ret = av_channel_layout_copy(&in_layout, &codec_ctx->ch_layout);
-    if (ret < 0 || in_layout.order == AV_CHANNEL_ORDER_UNSPEC || in_layout.nb_channels <= 0) {
-        av_channel_layout_uninit(&in_layout);
-        const int ch = (codec_ctx->ch_layout.nb_channels > 0) ? codec_ctx->ch_layout.nb_channels : 2;
-        av_channel_layout_default(&in_layout, ch);
+    if (in_sample_fmt == AV_SAMPLE_FMT_NONE || in_sample_rate <= 0 || in_layout.nb_channels <= 0) {
+        return false;
     }
 
-    ret = swr_alloc_set_opts2(
+    AVChannelLayout out_layout = AV_CHANNEL_LAYOUT_MONO;
+    const int ret = swr_alloc_set_opts2(
         &swr,
         &out_layout,
         AV_SAMPLE_FMT_S16,
         out_sample_rate,
         &in_layout,
-        codec_ctx->sample_fmt,
-        codec_ctx->sample_rate > 0 ? codec_ctx->sample_rate : out_sample_rate,
+        in_sample_fmt,
+        in_sample_rate,
         0,
         nullptr
     );
-    av_channel_layout_uninit(&in_layout);
 
     if (ret < 0 || !swr) {
         swr_free(&swr);
@@ -93,6 +129,7 @@ int32_t analyze_audio_mono_s16le(
     const yw_http_callbacks_t* http_callbacks,
     yw_analyze_pcm_cb_t on_pcm,
     void* on_pcm_user_data,
+    CancelToken* cancel_token,
     char* out_error,
     size_t out_error_size
 ) {
@@ -113,15 +150,32 @@ int32_t analyze_audio_mono_s16le(
         : std::clamp(target_sample_rate, 4000, 48000);
 
     std::atomic<bool> stop_flag{false};
+    AnalyzerInterruptCtx interrupt_ctx{&stop_flag, cancel_token};
+    auto is_cancelled = [&]() -> bool {
+        return stop_flag.load(std::memory_order_acquire) ||
+               (cancel_token && cancel_token->is_cancelled());
+    };
+
+    if (is_cancelled()) {
+        return 1;
+    }
+
     std::shared_ptr<StreamSource> stream;
     AvioBridge avio_bridge;
     AVFormatContext* fmt_ctx = nullptr;
     AVCodecContext* codec_ctx = nullptr;
     SwrContext* swr_ctx = nullptr;
+    int32_t swr_in_sr = 0;
+    AVSampleFormat swr_in_fmt = AV_SAMPLE_FMT_NONE;
+    AVChannelLayout swr_in_ch_layout{};
     AVPacket* pkt = nullptr;
     AVFrame* frame = nullptr;
 
     auto cleanup = [&]() {
+        if (cancel_token) {
+            cancel_token->detach();
+        }
+        av_channel_layout_uninit(&swr_in_ch_layout);
         if (frame) av_frame_free(&frame);
         if (pkt) av_packet_free(&pkt);
         if (swr_ctx) swr_free(&swr_ctx);
@@ -137,19 +191,40 @@ int32_t analyze_audio_mono_s16le(
     /* 1. Open StreamSource (local file or paged HTTP) */
     if (PosixFileStream::is_local_url(url)) {
         auto fs = std::make_shared<PosixFileStream>();
+        if (cancel_token) {
+            cancel_token->attach(fs);
+        }
+        if (is_cancelled()) {
+            cleanup();
+            return 1;
+        }
         if (!fs->open(url)) {
             write_error(out_error, out_error_size, fs->error_message());
+            cleanup();
             return -3;
         }
         stream = std::move(fs);
     } else {
         if (!http_callbacks || !http_callbacks->read_range) {
             write_error(out_error, out_error_size, "HTTP callbacks not provided for remote URL");
+            cleanup();
             return -4;
         }
         auto hs = std::make_shared<PagedHttpStream>(*http_callbacks);
+        if (cancel_token) {
+            cancel_token->attach(hs);
+        }
+        if (is_cancelled()) {
+            cleanup();
+            return 1;
+        }
         if (!hs->open(url, user_agent, false)) {
+            if (is_cancelled() || hs->is_cancelled()) {
+                cleanup();
+                return 1;
+            }
             write_error(out_error, out_error_size, hs->error_message());
+            cleanup();
             return -5;
         }
         stream = std::move(hs);
@@ -173,10 +248,14 @@ int32_t analyze_audio_mono_s16le(
     fmt_ctx->probesize = 262144;
     fmt_ctx->max_analyze_duration = 500000;
     fmt_ctx->interrupt_callback.callback = &analyzer_interrupt_cb;
-    fmt_ctx->interrupt_callback.opaque = &stop_flag;
+    fmt_ctx->interrupt_callback.opaque = &interrupt_ctx;
 
     int ret = avformat_open_input(&fmt_ctx, nullptr, nullptr, nullptr);
     if (ret < 0) {
+        if (is_cancelled() || ret == AVERROR_EXIT) {
+            cleanup();
+            return 1;
+        }
         write_error(out_error, out_error_size, "avformat_open_input failed: " + ff_err_str(ret));
         cleanup();
         return -8;
@@ -184,6 +263,10 @@ int32_t analyze_audio_mono_s16le(
 
     ret = avformat_find_stream_info(fmt_ctx, nullptr);
     if (ret < 0) {
+        if (is_cancelled() || ret == AVERROR_EXIT) {
+            cleanup();
+            return 1;
+        }
         write_error(out_error, out_error_size, "avformat_find_stream_info failed: " + ff_err_str(ret));
         cleanup();
         return -9;
@@ -225,10 +308,16 @@ int32_t analyze_audio_mono_s16le(
         return -14;
     }
 
-    if (!init_mono_s16_swr(swr_ctx, codec_ctx, out_sr)) {
-        write_error(out_error, out_error_size, "Failed to initialize SwrContext");
-        cleanup();
-        return -15;
+    if (codec_ctx->sample_fmt != AV_SAMPLE_FMT_NONE) {
+        const int32_t init_sr = codec_ctx->sample_rate > 0 ? codec_ctx->sample_rate : out_sr;
+        normalize_channel_layout(swr_in_ch_layout, &codec_ctx->ch_layout, nullptr);
+        if (!init_mono_s16_swr(swr_ctx, init_sr, codec_ctx->sample_fmt, swr_in_ch_layout, out_sr)) {
+            write_error(out_error, out_error_size, "Failed to initialize SwrContext");
+            cleanup();
+            return -15;
+        }
+        swr_in_sr = init_sr;
+        swr_in_fmt = codec_ctx->sample_fmt;
     }
 
     pkt = av_packet_alloc();
@@ -239,14 +328,48 @@ int32_t analyze_audio_mono_s16le(
         return -16;
     }
 
-    const int in_sample_rate = codec_ctx->sample_rate > 0 ? codec_ctx->sample_rate : out_sr;
     std::vector<int16_t> out_buf(4096);
 
-    auto emit_converted = [&](const uint8_t* const* in_data, int in_samples, int src_sr) -> int32_t {
-        const int effective_sr = src_sr > 0 ? src_sr : in_sample_rate;
+    auto ensure_swr_for_frame = [&](const AVFrame* f) -> bool {
+        const int32_t f_sr = (f->sample_rate > 0)
+            ? f->sample_rate
+            : (codec_ctx->sample_rate > 0 ? codec_ctx->sample_rate : out_sr);
+        const AVSampleFormat f_fmt = (f->format != AV_SAMPLE_FMT_NONE)
+            ? static_cast<AVSampleFormat>(f->format)
+            : codec_ctx->sample_fmt;
+        AVChannelLayout f_layout{};
+        normalize_channel_layout(f_layout, &f->ch_layout, &codec_ctx->ch_layout);
+
+        const bool changed = (swr_ctx == nullptr) ||
+                             (f_sr != swr_in_sr) ||
+                             (f_fmt != swr_in_fmt) ||
+                             (av_channel_layout_compare(&f_layout, &swr_in_ch_layout) != 0);
+        if (!changed) {
+            av_channel_layout_uninit(&f_layout);
+            return true;
+        }
+
+        if (!init_mono_s16_swr(swr_ctx, f_sr, f_fmt, f_layout, out_sr)) {
+            av_channel_layout_uninit(&f_layout);
+            write_error(out_error, out_error_size, "Failed to reinitialize SwrContext for frame format");
+            return false;
+        }
+
+        swr_in_sr = f_sr;
+        swr_in_fmt = f_fmt;
+        av_channel_layout_uninit(&swr_in_ch_layout);
+        swr_in_ch_layout = f_layout;
+        return true;
+    };
+
+    auto emit_frame = [&](const AVFrame* f) -> int32_t {
+        if (!ensure_swr_for_frame(f)) {
+            return -15;
+        }
+        const int effective_sr = swr_in_sr > 0 ? swr_in_sr : out_sr;
         const int64_t delay = swr_get_delay(swr_ctx, effective_sr);
         const int64_t max_out =
-            av_rescale_rnd(delay + in_samples, out_sr, effective_sr, AV_ROUND_UP) + 32;
+            av_rescale_rnd(delay + f->nb_samples, out_sr, effective_sr, AV_ROUND_UP) + 32;
         if (max_out > 0 && static_cast<size_t>(max_out) > out_buf.size()) {
             out_buf.resize(static_cast<size_t>(max_out));
         }
@@ -256,8 +379,8 @@ int32_t analyze_audio_mono_s16le(
             swr_ctx,
             dst_planes,
             static_cast<int>(out_buf.size()),
-            in_data,
-            in_samples
+            const_cast<const uint8_t* const*>(f->extended_data),
+            f->nb_samples
         );
         if (converted < 0) {
             write_error(out_error, out_error_size, "swr_convert failed: " + ff_err_str(converted));
@@ -274,13 +397,13 @@ int32_t analyze_audio_mono_s16le(
     };
 
     /* 3. Demux & decode loop */
-    while (!stop_flag.load(std::memory_order_acquire)) {
+    while (!is_cancelled()) {
         ret = av_read_frame(fmt_ctx, pkt);
         if (ret == AVERROR_EOF) {
             break;
         }
         if (ret < 0) {
-            if (stop_flag.load(std::memory_order_acquire) || ret == AVERROR_EXIT) {
+            if (is_cancelled() || ret == AVERROR_EXIT) {
                 cleanup();
                 return 1;
             }
@@ -305,7 +428,7 @@ int32_t analyze_audio_mono_s16le(
             return -19;
         }
 
-        while (!stop_flag.load(std::memory_order_acquire)) {
+        while (!is_cancelled()) {
             ret = avcodec_receive_frame(codec_ctx, frame);
             if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) {
                 break;
@@ -319,11 +442,7 @@ int32_t analyze_audio_mono_s16le(
                 return -20;
             }
 
-            const int32_t emit_rc = emit_converted(
-                const_cast<const uint8_t* const*>(frame->extended_data),
-                frame->nb_samples,
-                frame->sample_rate
-            );
+            const int32_t emit_rc = emit_frame(frame);
             av_frame_unref(frame);
             if (emit_rc != 0) {
                 cleanup();
@@ -333,19 +452,15 @@ int32_t analyze_audio_mono_s16le(
     }
 
     /* 4. Flush decoder */
-    if (!stop_flag.load(std::memory_order_acquire)) {
+    if (!is_cancelled()) {
         ret = avcodec_send_packet(codec_ctx, nullptr);
         if (ret >= 0 || ret == AVERROR_EOF) {
-            while (!stop_flag.load(std::memory_order_acquire)) {
+            while (!is_cancelled()) {
                 ret = avcodec_receive_frame(codec_ctx, frame);
                 if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF || ret < 0) {
                     break;
                 }
-                const int32_t emit_rc = emit_converted(
-                    const_cast<const uint8_t* const*>(frame->extended_data),
-                    frame->nb_samples,
-                    frame->sample_rate
-                );
+                const int32_t emit_rc = emit_frame(frame);
                 av_frame_unref(frame);
                 if (emit_rc != 0) {
                     cleanup();
@@ -356,7 +471,7 @@ int32_t analyze_audio_mono_s16le(
     }
 
     /* 5. Flush SwrContext delay */
-    while (!stop_flag.load(std::memory_order_acquire)) {
+    while (swr_ctx && !is_cancelled()) {
         uint8_t* dst_planes[1] = {reinterpret_cast<uint8_t*>(out_buf.data())};
         const int converted = swr_convert(
             swr_ctx,
@@ -381,7 +496,7 @@ int32_t analyze_audio_mono_s16le(
         }
     }
 
-    const bool cancelled = stop_flag.load(std::memory_order_acquire);
+    const bool cancelled = is_cancelled();
     cleanup();
     return cancelled ? 1 : 0;
 }

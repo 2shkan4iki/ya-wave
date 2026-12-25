@@ -94,6 +94,8 @@ jobs:
           msystem: UCRT64
           update: false
           install: >-
+            make
+            diffutils
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
@@ -111,7 +113,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "${JAVA_HOME:-}" ]; then
-            export JAVA_HOME="$(cygpath -u "$JAVA_HOME")"
+            export JAVA_HOME="$(cygpath -m "$JAVA_HOME")"
           fi
           chmod +x scripts/audio/*.sh
           ./scripts/audio/build-desktop-native.sh --target windows-x86_64
@@ -119,7 +121,7 @@ jobs:
           test -s "$dll"
           deps="$(objdump -p "$dll" | grep -i "DLL Name:" || true)"
           echo "$deps"
-          if echo "$deps" | grep -Eiq "libgcc_s|libstdc\+\+|libwinpthread"; then
+          if echo "$deps" | grep -Eiq "libgcc_s|libstdc\+\+|libwinpthread|zlib1"; then
             echo "Error: yawave_audio.dll unexpectedly links MinGW runtime DLLs!" >&2
             exit 1
           fi

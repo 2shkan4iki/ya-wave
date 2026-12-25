@@ -15,7 +15,7 @@ import androidx.compose.ui.viewinterop.UIKitView
 import kotlinx.cinterop.readValue
 import kotlinx.coroutines.delay
 import platform.AVFoundation.AVLayerVideoGravityResizeAspectFill
-import platform.AVFoundation.AVPlayerActionAtItemEndNone
+import platform.AVFoundation.AVPlayerActionAtItemEndAdvance
 import platform.AVFoundation.AVPlayerItem
 import platform.AVFoundation.AVPlayerItemStatusFailed
 import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
@@ -73,7 +73,7 @@ private class IosWaveClipController(
         volume = 0f
         preventsDisplaySleepDuringVideoPlayback = false
         automaticallyWaitsToMinimizeStalling = false
-        actionAtItemEnd = AVPlayerActionAtItemEndNone
+        actionAtItemEnd = AVPlayerActionAtItemEndAdvance
     }
 
     private var looper: AVPlayerLooper? = null

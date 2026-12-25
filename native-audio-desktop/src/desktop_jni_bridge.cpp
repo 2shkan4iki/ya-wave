@@ -34,7 +34,7 @@ struct ThreadJniEnv final {
     bool attached = false;
 
     ~ThreadJniEnv() {
-        if (attached && vm != nullptr) {
+        if (attached && vm != nullptr && g_vm.load(std::memory_order_acquire) == vm) {
             vm->DetachCurrentThread();
         }
     }
@@ -55,7 +55,7 @@ JNIEnv* get_jni_env() {
         args.version = JNI_VERSION_1_6;
         args.name = const_cast<char*>("YaWave-NativeHttp");
         args.group = nullptr;
-        if (vm->AttachCurrentThread(reinterpret_cast<void**>(&env), &args) == JNI_OK &&
+        if (vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env), &args) == JNI_OK &&
             env != nullptr) {
             thread_local ThreadJniEnv tls_guard;
             tls_guard.vm = vm;
@@ -984,14 +984,43 @@ Java_com_yawave_app_audio_JvmNativeAudioJni_nativeEstimatedOutputLatencyMs(
     return static_cast<jlong>(eng->estimatedLatencyMs());
 }
 
+JNIEXPORT jlong JNICALL
+Java_com_yawave_app_audio_JvmNativeAudioJni_nativeCreateCancelToken(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/
+) {
+    return static_cast<jlong>(reinterpret_cast<intptr_t>(yw_cancel_token_create()));
+}
+
+JNIEXPORT void JNICALL
+Java_com_yawave_app_audio_JvmNativeAudioJni_nativeCancelToken(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/,
+    jlong token
+) {
+    if (token == 0) return;
+    yw_cancel_token_cancel(reinterpret_cast<yw_cancel_token_t*>(static_cast<intptr_t>(token)));
+}
+
+JNIEXPORT void JNICALL
+Java_com_yawave_app_audio_JvmNativeAudioJni_nativeDestroyCancelToken(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/,
+    jlong token
+) {
+    if (token == 0) return;
+    yw_cancel_token_destroy(reinterpret_cast<yw_cancel_token_t*>(static_cast<intptr_t>(token)));
+}
+
 JNIEXPORT jint JNICALL
 Java_com_yawave_app_audio_JvmNativeAudioJni_nativeAnalyzeTrackMono8k(
     JNIEnv* env,
-    jobject /*thiz*/,
+    jclass /*clazz*/,
     jstring url,
     jstring userAgent,
     jint targetSampleRate,
-    jobject callback
+    jobject callback,
+    jlong cancelToken
 ) {
     if (env == nullptr || url == nullptr || callback == nullptr || targetSampleRate <= 0 ||
         g_pcm_on_chunk_mid == nullptr) {
@@ -1014,6 +1043,10 @@ Java_com_yawave_app_audio_JvmNativeAudioJni_nativeAnalyzeTrackMono8k(
     ctx.callback = callback;
     ctx.on_pcm_mid = g_pcm_on_chunk_mid;
 
+    auto* token_ptr = cancelToken != 0
+        ? reinterpret_cast<yw_cancel_token_t*>(static_cast<intptr_t>(cancelToken))
+        : nullptr;
+
     char err_buf[256] = {};
     const int32_t rc = yw_analyze_audio_mono_s16le(
         url_str.c_str(),
@@ -1022,6 +1055,7 @@ Java_com_yawave_app_audio_JvmNativeAudioJni_nativeAnalyzeTrackMono8k(
         &cb,
         jni_analyze_pcm_callback,
         &ctx,
+        token_ptr,
         err_buf,
         sizeof(err_buf)
     );

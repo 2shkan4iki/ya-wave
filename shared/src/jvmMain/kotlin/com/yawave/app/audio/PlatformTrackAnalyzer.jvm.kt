@@ -51,7 +51,20 @@ actual object PlatformTrackAnalyzer {
     ): TrackAudioProfile? {
         return withContext(Dispatchers.IO) {
             withTimeoutOrNull(ANALYSIS_TIMEOUT_MS) {
+                val tokenLock = Any()
+                var activeToken = JvmNativeAudioJni.createCancelToken()
+                var cancelHandle: DisposableHandle? = null
                 try {
+                    if (activeToken != 0L) {
+                        cancelHandle = coroutineContext.job.invokeOnCompletion {
+                            synchronized(tokenLock) {
+                                if (activeToken != 0L) {
+                                    JvmNativeAudioJni.cancelToken(activeToken)
+                                }
+                            }
+                        }
+                    }
+
                     val analyzer = StreamingTrackAnalyzer(TARGET_SAMPLE_RATE)
                     val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ANALYSIS_TIMEOUT_MS)
                     val rc = JvmNativeAudioJni.analyzeTrackMono8k(
@@ -66,6 +79,7 @@ actual object PlatformTrackAnalyzer {
                                 true
                             }
                         },
+                        cancelToken = activeToken,
                     )
                     coroutineContext.ensureActive()
                     if (rc == 1) return@withTimeoutOrNull null
@@ -85,6 +99,16 @@ actual object PlatformTrackAnalyzer {
                     throw e
                 } catch (_: Throwable) {
                     null
+                } finally {
+                    cancelHandle?.dispose()
+                    val toDestroy = synchronized(tokenLock) {
+                        val t = activeToken
+                        activeToken = 0L
+                        t
+                    }
+                    if (toDestroy != 0L) {
+                        JvmNativeAudioJni.destroyCancelToken(toDestroy)
+                    }
                 }
             }
         }
