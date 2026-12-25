@@ -26,7 +26,8 @@ private const val DBUS_PROPERTIES_IFACE = "org.freedesktop.DBus.Properties"
 
 private const val ERROR_SUCCESS = 0
 private const val RRF_RT_REG_DWORD = 0x00000010
-private const val HKEY_CURRENT_USER_VAL = 0x80000001L
+// Win32 HKEY_CURRENT_USER is ((HKEY)(ULONG_PTR)((LONG)0x80000001)), which sign-extends on Win64.
+private const val HKEY_CURRENT_USER_VAL: Int = 0x80000001.toInt()
 private const val GAME_BAR_REG_KEY = "Software\\Microsoft\\GameBar"
 private const val AUTO_GAME_MODE_REG_VALUE = "AutoGameModeEnabled"
 
@@ -244,7 +245,14 @@ internal class DesktopGameModeMonitor(
         }
         val busPath = parseDbusSessionUnixPath() ?: return null
         val created = runCatching {
-            DbusConnection().apply { connect(busPath) }
+            val conn = DbusConnection()
+            try {
+                conn.connect(busPath)
+                conn
+            } catch (t: Throwable) {
+                runCatching { conn.close() }
+                throw t
+            }
         }.getOrNull() ?: return null
 
         synchronized(lock) {
