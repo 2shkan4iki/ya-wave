@@ -2597,7 +2597,7 @@ private fun WaveBackgroundLayers(
             ) {
                 val renderedNatively = WaveClipVideoSurface(
                     videoUrl = clipVideoUrl,
-                    playing = state.player.isPlaying && !state.player.fullscreenOpen,
+                    playing = state.player.isPlaying && waveBackdropActive,
                     modifier = Modifier.fillMaxSize(),
                     onReadyChanged = onNativeClipReadyChanged,
                 )
