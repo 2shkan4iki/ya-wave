@@ -502,4 +502,72 @@ class LandingPageRenderTest {
             scene.close()
         }
     }
+
+    @Test
+    fun newReleaseCardArtistNameIsNotClippedByCircleMask() {
+        val sprite = loadRealSprite()
+        val cases = listOf(
+            // (narrow, dark, subtitle)
+            Triple(true, true, "LXNER, quiizzzmeow"),
+            Triple(true, false, "LXNER, quiizzzmeow"),
+            Triple(false, true, "LXNER, quiizzzmeow, кто-то ещё"),
+        )
+        for ((narrow, dark, subtitle) in cases) {
+            val width = if (narrow) 296 else 360
+            val circleSize = if (narrow) 232 else 284
+            val height = circleSize + 68
+            val radius = circleSize / 2.0
+            val cx = width / 2.0
+            val cy = circleSize / 2.0
+            val barTopY = height - 84
+            val card = LCard(
+                title = "Новый сингл",
+                subtitle = subtitle,
+                sub2 = "сингл • 8 декабря",
+                bg = RgbColor(110, 92, 74),
+                target = "album:999",
+            )
+            val scene = ImageComposeScene(width = width, height = height, density = Density(1f)) {
+                YaWaveTheme(dark = dark) {
+                    CompositionLocalProvider(LocalSpriteSheet provides sprite) {
+                        NewReleaseCard(card = card, narrow = narrow, onClick = {}, onPlay = {})
+                    }
+                }
+            }
+            try {
+                val bmp = org.jetbrains.skia.Bitmap.makeFromImage(scene.render())
+                var leftOutsideWhite = 0
+                var rightOutsideWhite = 0
+                for (y in (barTopY - 34) until (barTopY - 6)) {
+                    val dy = y - cy
+                    if (dy * dy >= radius * radius) continue
+                    val halfChord = kotlin.math.sqrt(radius * radius - dy * dy)
+                    val leftEdge = (cx - halfChord - 2.0).toInt()
+                    val rightEdge = (cx + halfChord + 2.0).toInt()
+                    for (x in 12..leftEdge) {
+                        val argb = bmp.getColor(x, y)
+                        val a = (argb ushr 24) and 0xFF
+                        val r = (argb shr 16) and 0xFF
+                        val g = (argb shr 8) and 0xFF
+                        val b = argb and 0xFF
+                        if (a > 200 && r > 200 && g > 200 && b > 200) leftOutsideWhite++
+                    }
+                    for (x in rightEdge until (width - 12)) {
+                        val argb = bmp.getColor(x, y)
+                        val a = (argb ushr 24) and 0xFF
+                        val r = (argb shr 16) and 0xFF
+                        val g = (argb shr 8) and 0xFF
+                        val b = argb and 0xFF
+                        if (a > 200 && r > 200 && g > 200 && b > 200) rightOutsideWhite++
+                    }
+                }
+                assertTrue(
+                    leftOutsideWhite > 0 && rightOutsideWhite > 0,
+                    "Expected artist name '$subtitle' (narrow=$narrow, dark=$dark) to render unclipped outside CircleShape, got left=$leftOutsideWhite right=$rightOutsideWhite",
+                )
+            } finally {
+                scene.close()
+            }
+        }
+    }
 }

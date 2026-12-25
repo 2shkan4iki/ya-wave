@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,9 +36,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -519,7 +522,7 @@ internal fun NewReleaseCard(
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick),
     ) {
-        // Large circular artist photo on top with overlaid artist name
+        // Large circular artist photo on top
         Box(
             modifier = Modifier
                 .size(circleSize)
@@ -543,7 +546,18 @@ internal fun NewReleaseCard(
                         ),
                     ),
             )
-            if (card.subtitle.isNotEmpty()) {
+        }
+
+        // Artist name outside CircleShape so wider names are never sliced by the circular mask
+        if (card.subtitle.isNotEmpty()) {
+            val isDark = YaWaveTheme.isDark
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = if (isDark) 92.dp else 90.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
                     text = card.subtitle,
                     color = Color.White,
@@ -551,11 +565,23 @@ internal fun NewReleaseCard(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, bottom = 24.dp),
+                    style = LocalTextStyle.current.copy(
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.72f),
+                            offset = Offset(0f, 1.5f),
+                            blurRadius = 6f,
+                        ),
+                    ),
+                    modifier = if (isDark) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.Black.copy(alpha = 0.42f))
+                            .padding(horizontal = 10.dp, vertical = 2.dp)
+                    },
                 )
             }
         }
