@@ -442,12 +442,21 @@ internal class AndroidAudioPlayer(
         if (released) return
         val cleanCueIn = if (seekToSec.isFinite() && seekToSec > 0f) seekToSec else 0f
         val instanceId = playbackInstanceGen.incrementAndGet()
+        // Publish playbackInstanceId synchronously BEFORE launching on audioExecutor so
+        // AppStore reads the matching expectedAudioInstance immediately after crossfadeTo() returns.
+        _state.value = AudioPlaybackState(
+            status = PlaybackStatus.Loading,
+            positionSec = cleanCueIn,
+            buffering = true,
+            playbackInstanceId = instanceId,
+            playbackRate = 1f,
+        )
         scope.launch {
             if (released || playbackInstanceGen.get() != instanceId) return@launch
             val current = mediaPlayer
             val validDuration = durationSec.isFinite() && durationSec > 0f
             val canPreserveOutgoing = validDuration &&
-                _state.value.status == PlaybackStatus.Loading &&
+                !prepared &&
                 outgoingPlayer != null
             val canStartFreshCrossfade = validDuration &&
                 prepared &&

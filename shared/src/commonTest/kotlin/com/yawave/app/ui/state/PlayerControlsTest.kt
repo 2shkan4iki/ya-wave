@@ -867,4 +867,127 @@ class PlayerControlsTest {
         store.release()
         api.close()
     }
+
+    @Test
+    fun asyncPlayerWithSyncInstanceIdPublishesPositionAcrossTrackSwitchesAndCrossfades() = runTest {
+        val api = mockStreamApi(StandardTestDispatcher(testScheduler))
+        var nextInstanceId = 0L
+        var activeInstanceId = 0L
+        val asyncPlayer = object : AudioPlayer {
+            private val backingState = MutableStateFlow(AudioPlaybackState())
+            override val state: StateFlow<AudioPlaybackState> = backingState
+            val loadedUrls = mutableListOf<String>()
+
+            override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
+                load(url, userAgent, autoPlay, expectFlac, 0f, 0f)
+            }
+
+            override fun load(
+                url: String,
+                userAgent: String,
+                autoPlay: Boolean,
+                expectFlac: Boolean,
+                normalizationGainDb: Float,
+                startPositionSec: Float,
+            ) {
+                loadedUrls += url
+                val gen = ++nextInstanceId
+                activeInstanceId = gen
+                backingState.value = AudioPlaybackState(
+                    status = PlaybackStatus.Loading,
+                    positionSec = startPositionSec,
+                    buffering = autoPlay,
+                    playbackInstanceId = gen,
+                    playbackRate = 1f,
+                )
+            }
+
+            override fun crossfadeTo(
+                url: String,
+                userAgent: String,
+                expectFlac: Boolean,
+                durationSec: Float,
+                djMode: Boolean,
+                djSettings: com.yawave.app.audio.DjMixSettings,
+                seekToSec: Float,
+                outgoingBpm: Float?,
+                incomingBpm: Float?,
+                incomingGainTrim: Float?,
+                normalizationGainDb: Float,
+            ) {
+                loadedUrls += url
+                val gen = ++nextInstanceId
+                activeInstanceId = gen
+                backingState.value = AudioPlaybackState(
+                    status = PlaybackStatus.Loading,
+                    positionSec = seekToSec,
+                    buffering = true,
+                    playbackInstanceId = gen,
+                    playbackRate = 1f,
+                )
+            }
+
+            override fun play() {}
+            override fun pause() {}
+            override fun stop() {}
+            override fun seekTo(positionSec: Float) {}
+            override fun setVolume(volume: Float) {}
+            override fun setMuted(muted: Boolean) {}
+            override fun release() {}
+
+            fun emitAsyncTick(posSec: Float, rate: Float = 1f) {
+                backingState.value = AudioPlaybackState(
+                    status = PlaybackStatus.Playing,
+                    positionSec = posSec,
+                    durationSec = 180f,
+                    buffering = false,
+                    playbackInstanceId = activeInstanceId,
+                    playbackRate = rate,
+                )
+            }
+        }
+        val store = AppStore(api = api, scope = backgroundScope, audioPlayer = asyncPlayer)
+        val queue = listOf(sampleTrack("501"), sampleTrack("502"), sampleTrack("503"))
+
+        // Track 1 via load()
+        store.playQueue(queue, 0, "Тест")
+        runCurrent()
+        waitForCondition { asyncPlayer.loadedUrls.size == 1 }
+        asyncPlayer.emitAsyncTick(12.5f)
+        runCurrent()
+        assertEquals(12.5f, store.playbackPositionSec.value, 0.01f)
+        assertEquals(12.5f, store.mediaTimeline.value.positionSec, 0.01f)
+        assertFalse(store.mediaTimeline.value.isBuffering)
+
+        // Track 2 via load() -> must NOT drop ticks due to stale expectedAudioInstance
+        store.nextTrack()
+        runCurrent()
+        waitForCondition { asyncPlayer.loadedUrls.size == 2 }
+        asyncPlayer.emitAsyncTick(27.25f)
+        runCurrent()
+        assertEquals(27.25f, store.playbackPositionSec.value, 0.01f)
+        assertEquals(27.25f, store.mediaTimeline.value.positionSec, 0.01f)
+        assertFalse(store.mediaTimeline.value.isBuffering)
+
+        // Track 3 via manual DJ crossfadeTo() -> must sync position & playbackRate immediately
+        store.setDjMix(true)
+        store.updateDjSettings {
+            it.copy(
+                engineVersion = com.yawave.app.audio.DjEngineVersion.V2,
+                mixOnManualSkip = true,
+            )
+        }
+        store.nextTrack()
+        runCurrent()
+        waitForCondition { asyncPlayer.loadedUrls.size == 3 }
+        asyncPlayer.emitAsyncTick(8.75f, rate = 1.04f)
+        runCurrent()
+        assertEquals(8.75f, store.playbackPositionSec.value, 0.01f)
+        assertEquals(8.75f, store.mediaTimeline.value.positionSec, 0.01f)
+        assertEquals(1.04f, store.mediaTimeline.value.playbackRate, 0.001f)
+        assertFalse(store.mediaTimeline.value.isBuffering)
+
+        store.release()
+        api.close()
+    }
 }

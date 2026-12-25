@@ -269,7 +269,10 @@ internal class IosAudioPlayer : AudioPlayer {
     private var routeChangeObserver: NSObjectProtocol? = null
     private var positionJob: Job? = null
     private var prepareJob: Job? = null
-    private var loadGeneration: Long = 0L
+    private val loadGenerationAtomic = AtomicLong(0L)
+    private val loadGeneration: Long
+        get() = loadGenerationAtomic.load()
+    private var avQueueStatus: PlaybackStatus = PlaybackStatus.Idle
     private var playbackStartedGen: Long = -1L
     private var pendingSeekGen: Long = -1L
     private data class PendingSeekState(
@@ -434,52 +437,84 @@ internal class IosAudioPlayer : AudioPlayer {
         startPositionSec: Float,
     ) {
         if (released) return
+        val cue = if (startPositionSec.isFinite() && startPositionSec > 0f) startPositionSec else 0f
+        val gen = loadGenerationAtomic.incrementAndFetch()
+        // Publish the new playbackInstanceId synchronously BEFORE dispatching onto avQueue so
+        // AppStore reads the matching expectedAudioInstance immediately after load() returns.
+        _state.value = AudioPlaybackState(
+            status = PlaybackStatus.Loading,
+            positionSec = cue,
+            buffering = autoPlay,
+            playbackInstanceId = gen,
+            playbackRate = 1f,
+        )
         runOnAvQueue {
-            val cue = if (startPositionSec.isFinite() && startPositionSec > 0f) startPositionSec else 0f
-            pendingCueInSec = cue
-            cueInAppliedGen = -1L
-            syncPlaybackRate = 1f
-            syncPreservePitch = false
-            currentPlaybackRate = 1f
-            lastIncomingRate = 1f
-            lastIncomingPreservePitch = false
-            lastIncomingRateUpdateMark = null
-
-            val resolvedNormDb = when {
-                normalizationGainDb != null && normalizationGainDb.isFinite() -> normalizationGainDb
-                preloadedUrl == url -> preloadedNormGainDb
-                else -> 0f
-            }
-
-            // Smoothly fade out any currently audible deck(s) instead of abruptly cutting off
-            // on manual track switches or rapid skips.
-            if (outgoingPlayer != null) {
-                val outGain = volumeToGain(volume) * outgoingGain * normLinearFor(outgoingNormGainDb)
-                retireCurrentOutgoing(durationMs = INTERRUPTED_CROSSFADE_FADEOUT_MS, initialGain = outGain)
-            }
-            val activePlayer = player
-            if (activePlayer != null && activePlayer.currentItem != null && _state.value.status == PlaybackStatus.Playing) {
-                val activeEffectiveGain = volumeToGain(volume) * incomingGain * normLinearFor(activeNormGainDb)
-                val oldTap = activeTapState
-                val oldTemp = lastTempFilePath
-                clearItemObservers()
-                player = null
-                activeTapState = null
-                incomingTapState = null
-                lastTempFilePath = null
-                BassMeterBus.reset()
-                retireDeckSmoothly(
-                    deckPlayer = activePlayer,
-                    deckTapState = oldTap,
-                    deckTempPath = oldTemp,
-                    durationMs = MANUAL_SWITCH_FADEOUT_MS,
-                    initialGain = activeEffectiveGain,
-                )
-            }
-
-            activeNormGainDb = resolvedNormDb
-            beginLoad(url, userAgent, autoPlay, expectFlac, preserveOutgoing = false)
+            if (gen != loadGeneration) return@runOnAvQueue
+            executeLoadOnAvQueue(
+                gen = gen,
+                url = url,
+                userAgent = userAgent,
+                autoPlay = autoPlay,
+                expectFlac = expectFlac,
+                normalizationGainDb = normalizationGainDb,
+                cue = cue,
+            )
         }
+    }
+
+    private fun executeLoadOnAvQueue(
+        gen: Long,
+        url: String,
+        userAgent: String,
+        autoPlay: Boolean,
+        expectFlac: Boolean,
+        normalizationGainDb: Float?,
+        cue: Float,
+    ) {
+        if (gen != loadGeneration) return
+        pendingCueInSec = cue
+        cueInAppliedGen = -1L
+        syncPlaybackRate = 1f
+        syncPreservePitch = false
+        currentPlaybackRate = 1f
+        lastIncomingRate = 1f
+        lastIncomingPreservePitch = false
+        lastIncomingRateUpdateMark = null
+
+        val resolvedNormDb = when {
+            normalizationGainDb != null && normalizationGainDb.isFinite() -> normalizationGainDb
+            preloadedUrl == url -> preloadedNormGainDb
+            else -> 0f
+        }
+
+        // Smoothly fade out any currently audible deck(s) instead of abruptly cutting off
+        // on manual track switches or rapid skips.
+        if (outgoingPlayer != null) {
+            val outGain = volumeToGain(volume) * outgoingGain * normLinearFor(outgoingNormGainDb)
+            retireCurrentOutgoing(durationMs = INTERRUPTED_CROSSFADE_FADEOUT_MS, initialGain = outGain)
+        }
+        val activePlayer = player
+        if (activePlayer != null && activePlayer.currentItem != null && avQueueStatus == PlaybackStatus.Playing) {
+            val activeEffectiveGain = volumeToGain(volume) * incomingGain * normLinearFor(activeNormGainDb)
+            val oldTap = activeTapState
+            val oldTemp = lastTempFilePath
+            clearItemObservers()
+            player = null
+            activeTapState = null
+            incomingTapState = null
+            lastTempFilePath = null
+            BassMeterBus.reset()
+            retireDeckSmoothly(
+                deckPlayer = activePlayer,
+                deckTapState = oldTap,
+                deckTempPath = oldTemp,
+                durationMs = MANUAL_SWITCH_FADEOUT_MS,
+                initialGain = activeEffectiveGain,
+            )
+        }
+
+        activeNormGainDb = resolvedNormDb
+        beginLoad(gen = gen, url = url, userAgent = userAgent, autoPlay = autoPlay, expectFlac = expectFlac, preserveOutgoing = false)
     }
 
     override fun crossfadeTo(
@@ -621,8 +656,20 @@ internal class IosAudioPlayer : AudioPlayer {
         normalizationGainDb: Float?,
     ) {
         if (released) return
+        val cue = if (seekToSec.isFinite() && seekToSec > 0f) seekToSec else 0f
+        val gen = loadGenerationAtomic.incrementAndFetch()
+        // Publish the new playbackInstanceId synchronously BEFORE dispatching onto avQueue so
+        // AppStore reads the matching expectedAudioInstance immediately after crossfadeTo() returns.
+        _state.value = AudioPlaybackState(
+            status = PlaybackStatus.Loading,
+            positionSec = cue,
+            buffering = true,
+            playbackInstanceId = gen,
+            playbackRate = 1f,
+        )
         runOnAvQueue {
-            val status = _state.value.status
+            if (gen != loadGeneration) return@runOnAvQueue
+            val status = avQueueStatus
             val hasValidDuration = durationSec.isFinite() && durationSec > 0f
             val resolvedNormDb = when {
                 normalizationGainDb != null && normalizationGainDb.isFinite() -> normalizationGainDb
@@ -687,19 +734,20 @@ internal class IosAudioPlayer : AudioPlayer {
                 outgoingPlayer?.let { out ->
                     applyDeckGain(out, outgoingTapState, volumeToGain(volume) * normLinearFor(outgoingNormGainDb))
                 }
-                beginLoad(url, userAgent, autoPlay = true, expectFlac = expectFlac, preserveOutgoing = true)
+                beginLoad(gen = gen, url = url, userAgent = userAgent, autoPlay = true, expectFlac = expectFlac, preserveOutgoing = true)
                 return@runOnAvQueue
             }
 
             val current = player
             if (current == null || status != PlaybackStatus.Playing || !hasValidDuration) {
-                loadInternal(
+                executeLoadOnAvQueue(
+                    gen = gen,
                     url = url,
                     userAgent = userAgent,
                     autoPlay = true,
                     expectFlac = expectFlac,
                     normalizationGainDb = normalizationGainDb,
-                    startPositionSec = seekToSec,
+                    cue = cue,
                 )
                 return@runOnAvQueue
             }
@@ -759,23 +807,24 @@ internal class IosAudioPlayer : AudioPlayer {
             player = null
             // Never hot-swap outgoingItem.audioMix mid-playback; if outgoingTapState is null,
             // applyCrossfadeProgress falls back cleanly to scalar AVPlayer.volume fade.
-            beginLoad(url, userAgent, autoPlay = true, expectFlac = expectFlac, preserveOutgoing = true)
+            beginLoad(gen = gen, url = url, userAgent = userAgent, autoPlay = true, expectFlac = expectFlac, preserveOutgoing = true)
         }
     }
 
     private fun beginLoad(
+        gen: Long,
         url: String,
         userAgent: String,
         autoPlay: Boolean,
         expectFlac: Boolean,
         preserveOutgoing: Boolean,
     ) {
+        if (gen != loadGeneration) return
         if (!preserveOutgoing) {
             finishCrossfade()
             releaseSyncDeckBOnly()
             syncTransitionActive = false
         }
-        val gen = ++loadGeneration
         playbackStartedGen = -1L
         pendingSeekGen = -1L
         pendingSeekSeqGen.incrementAndFetch()
@@ -858,6 +907,7 @@ internal class IosAudioPlayer : AudioPlayer {
             rate = 1f,
             isPlaying = false,
         )
+        avQueueStatus = PlaybackStatus.Loading
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Loading,
             positionSec = loadingCuePositionSec,
@@ -1145,6 +1195,7 @@ internal class IosAudioPlayer : AudioPlayer {
         BassMeterBus.reset()
         player?.currentItem?.audioMix = null
         player?.pause()
+        avQueueStatus = PlaybackStatus.Loading
         _state.update {
             it.copy(
                 status = PlaybackStatus.Loading,
@@ -1506,6 +1557,7 @@ internal class IosAudioPlayer : AudioPlayer {
             }
             val snapRate = if (avPlayer.rate > 0f) avPlayer.rate else currentPlaybackRate
             updatePositionSnapshot(positionMs = snapMs, rate = snapRate, isPlaying = true)
+            avQueueStatus = PlaybackStatus.Playing
             _state.update {
                 if (it.playbackInstanceId != gen) it else it.copy(
                     status = PlaybackStatus.Playing,
@@ -1784,7 +1836,7 @@ internal class IosAudioPlayer : AudioPlayer {
             if (syncTransitionActive && syncDeckBPrepared) {
                 syncDeckBPlayer?.play()
             }
-            if (_state.value.status == PlaybackStatus.Ended) {
+            if (avQueueStatus == PlaybackStatus.Ended) {
                 avPlayer.seekToTime(
                     CMTimeMakeWithSeconds(0.0, 1000),
                     toleranceBefore = kCMTimeZero.readValue(),
@@ -1813,6 +1865,7 @@ internal class IosAudioPlayer : AudioPlayer {
             } else {
                 PlaybackStatus.Loading
             }
+            avQueueStatus = nextStatus
             _state.update {
                 it.copy(
                     status = nextStatus,
@@ -1862,7 +1915,8 @@ internal class IosAudioPlayer : AudioPlayer {
             positionJob?.cancel()
             activeTapState?.isActive = false
             BassMeterBus.reset()
-            if (_state.value.status != PlaybackStatus.Idle && _state.value.status != PlaybackStatus.Error) {
+            if (avQueueStatus != PlaybackStatus.Idle && avQueueStatus != PlaybackStatus.Error) {
+                avQueueStatus = PlaybackStatus.Paused
                 _state.update { it.copy(status = PlaybackStatus.Paused, buffering = false, playbackRate = 1f) }
             }
             val pauseSec = player?.let { CMTimeGetSeconds(it.currentTime()) }
@@ -1877,7 +1931,17 @@ internal class IosAudioPlayer : AudioPlayer {
 
     override fun stop() {
         if (released) return
+        val gen = loadGenerationAtomic.incrementAndFetch()
+        pendingSeekSeqGen.incrementAndFetch()
+        pendingSeek = null
+        positionSnapshot = null
+        _state.value = AudioPlaybackState(
+            status = PlaybackStatus.Idle,
+            playbackInstanceId = gen,
+            playbackRate = 1f,
+        )
         runOnAvQueue {
+            if (gen != loadGeneration) return@runOnAvQueue
             pendingCueInSec = 0f
             loadingCuePositionSec = 0f
             syncPlaybackRate = 1f
@@ -1888,7 +1952,6 @@ internal class IosAudioPlayer : AudioPlayer {
             releaseSyncDeckBOnly()
             syncTransitionActive = false
             clearPreloadInternal()
-            loadGeneration++
             playbackStartedGen = -1L
             pendingSeekGen = -1L
             pendingSeekSeqGen.incrementAndFetch()
@@ -1915,9 +1978,10 @@ internal class IosAudioPlayer : AudioPlayer {
             deleteTempFile(outgoingTempFilePath)
             outgoingTempFilePath = null
             positionSnapshot = null
+            avQueueStatus = PlaybackStatus.Idle
             _state.value = AudioPlaybackState(
                 status = PlaybackStatus.Idle,
-                playbackInstanceId = loadGeneration,
+                playbackInstanceId = gen,
                 playbackRate = 1f,
             )
         }
@@ -1941,6 +2005,7 @@ internal class IosAudioPlayer : AudioPlayer {
             cueInAppliedGen = loadGeneration
             _state.update { cur ->
                 val nextStatus = if (cur.status == PlaybackStatus.Ended && (cur.durationSec <= 0f || clamped < cur.durationSec)) {
+                    avQueueStatus = PlaybackStatus.Paused
                     PlaybackStatus.Paused
                 } else {
                     cur.status
@@ -2266,13 +2331,14 @@ internal class IosAudioPlayer : AudioPlayer {
     override fun release() {
         if (released) return
         released = true
+        loadGenerationAtomic.incrementAndFetch()
         dispatch_async(avQueue) {
             cancelAllRetiringDecks()
             finishCrossfade(immediate = true)
             releaseSyncDeckBOnly()
             syncTransitionActive = false
             clearPreloadInternal()
-            loadGeneration++
+            avQueueStatus = PlaybackStatus.Idle
             playbackStartedGen = -1L
             pendingSeekGen = -1L
             pendingSeekSeqGen.incrementAndFetch()
@@ -2427,7 +2493,7 @@ internal class IosAudioPlayer : AudioPlayer {
                     AVAudioSessionInterruptionTypeBegan -> {
                         audioSessionActive = false
                         audioSessionConfigured = false
-                        val wasActive = desiredPlaying || _state.value.status == PlaybackStatus.Playing
+                        val wasActive = desiredPlaying || avQueueStatus == PlaybackStatus.Playing
                         wasPlayingBeforeInterruption = wasActive
                         playbackStartedGen = -1L
                         if (wasActive) {
@@ -2444,6 +2510,7 @@ internal class IosAudioPlayer : AudioPlayer {
                             positionJob?.cancel()
                             activeTapState?.isActive = false
                             BassMeterBus.reset()
+                            avQueueStatus = PlaybackStatus.Paused
                             _state.update { it.copy(status = PlaybackStatus.Paused, playbackRate = 1f) }
                             updatePositionSnapshot(
                                 positionMs = (_state.value.positionSec * 1000f).toLong(),
@@ -2475,7 +2542,7 @@ internal class IosAudioPlayer : AudioPlayer {
             if (reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) {
                 runOnAvQueue {
                     wasPlayingBeforeInterruption = false
-                    if (desiredPlaying || _state.value.status == PlaybackStatus.Playing) {
+                    if (desiredPlaying || avQueueStatus == PlaybackStatus.Playing) {
                         pause()
                     }
                 }
@@ -2497,6 +2564,7 @@ internal class IosAudioPlayer : AudioPlayer {
         player?.currentItem?.audioMix = null
         player?.pause()
         activeTapState?.isActive = false
+        avQueueStatus = PlaybackStatus.Error
         _state.update {
             it.copy(
                 status = PlaybackStatus.Error,
@@ -2530,6 +2598,7 @@ internal class IosAudioPlayer : AudioPlayer {
                 positionJob?.cancel()
                 activeTapState?.isActive = false
                 BassMeterBus.reset()
+                avQueueStatus = PlaybackStatus.Ended
                 _state.update { cur ->
                     cur.copy(
                         status = PlaybackStatus.Ended,
@@ -2623,6 +2692,7 @@ internal class IosAudioPlayer : AudioPlayer {
                     } else {
                         1f
                     }
+                    avQueueStatus = nextStatus
                     _state.update {
                         it.copy(
                             status = nextStatus,
@@ -2949,7 +3019,7 @@ internal class IosAudioPlayer : AudioPlayer {
             deleteTempFile(lastTempFilePath)
             lastTempFilePath = null
 
-            val gen = ++loadGeneration
+            val gen = loadGenerationAtomic.incrementAndFetch()
             player = newDeck
             activeTapState = newTap
             newTap?.clearDjFrame(smooth = true)
@@ -2986,12 +3056,14 @@ internal class IosAudioPlayer : AudioPlayer {
             observePlayerItem(newItem, gen)
             val pos = CMTimeGetSeconds(newDeck.currentTime())
             val dur = CMTimeGetSeconds(newItem.duration)
+            val syncStatus = when {
+                !desiredPlaying -> PlaybackStatus.Paused
+                newPrepared -> PlaybackStatus.Playing
+                else -> PlaybackStatus.Loading
+            }
+            avQueueStatus = syncStatus
             _state.value = AudioPlaybackState(
-                status = when {
-                    !desiredPlaying -> PlaybackStatus.Paused
-                    newPrepared -> PlaybackStatus.Playing
-                    else -> PlaybackStatus.Loading
-                },
+                status = syncStatus,
                 positionSec = if (pos.isFinite() && pos >= 0.0) pos.toFloat() else 0f,
                 durationSec = if (dur.isFinite() && dur > 0.0) dur.toFloat() else 0f,
                 buffering = desiredPlaying && !newPrepared,
@@ -3247,6 +3319,7 @@ internal class IosAudioPlayer : AudioPlayer {
         BassMeterBus.reset()
         clearItemObservers()
         player?.pause()
+        avQueueStatus = PlaybackStatus.Loading
         _state.update {
             it.copy(
                 status = PlaybackStatus.Loading,
