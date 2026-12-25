@@ -288,7 +288,7 @@ for abi in "${ABI_LIST[@]}"; do
             --prefix="${prefix}" \
             --target-os=android \
             --arch="${arch}" \
-            "${cpu_flag[@]}" \
+            ${cpu_flag[@]+"${cpu_flag[@]}"} \
             --enable-cross-compile \
             --sysroot="${SYSROOT}" \
             --cc="${cc}" \
@@ -298,7 +298,7 @@ for abi in "${ABI_LIST[@]}"; do
             --ranlib="${TOOLCHAIN}/llvm-ranlib" \
             --strip="${TOOLCHAIN}/llvm-strip" \
             "${YAWAVE_FFMPEG_COMMON_FLAGS[@]}" \
-            "${abi_extra_flags[@]}" \
+            ${abi_extra_flags[@]+"${abi_extra_flags[@]}"} \
             --extra-cflags="${extra_cflags}" \
             --extra-ldflags="${extra_ldflags}"
         make -j"${JOBS}"

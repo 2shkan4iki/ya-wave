@@ -69,6 +69,7 @@ class NativeAudioPlayerTest {
         val prepareSyncCalls = mutableListOf<PrepareSyncCall>()
         val dspFrames = mutableMapOf<NativeDeckRole, DjDeckDspFrame?>()
         val dspFrameHistory = mutableListOf<Pair<NativeDeckRole, DjDeckDspFrame?>>()
+        val callLog = mutableListOf<String>()
         val headroomHistory = mutableListOf<Float>()
         val bassSamplesQueue = ArrayDeque<NativeBassSample>()
 
@@ -143,6 +144,7 @@ class NativeAudioPlayerTest {
 
         override fun clearPreload() {
             clearPreloadCount++
+            callLog += "clearPreload"
             currentSnapshot = currentSnapshot.copy(
                 preloadReady = false,
                 preloadFailed = false,
@@ -167,6 +169,7 @@ class NativeAudioPlayerTest {
 
         override fun commitCrossfadeIfReady(newGenId: Long): Boolean {
             commitCrossfadeCount++
+            callLog += "commitCrossfadeIfReady"
             if (!commitCrossfadeSucceeds || !currentSnapshot.preloadReady) return false
             currentSnapshot = currentSnapshot.copy(
                 status = PlaybackStatus.Playing,
@@ -186,6 +189,7 @@ class NativeAudioPlayerTest {
 
         override fun finishCrossfade() {
             finishCrossfadeCount++
+            callLog += "finishCrossfade"
             currentSnapshot = currentSnapshot.copy(outgoingActive = false)
         }
 
@@ -201,6 +205,7 @@ class NativeAudioPlayerTest {
 
         override fun startSyncDeckB(): Boolean {
             startSyncDeckBCount++
+            callLog += "startSyncDeckB"
             if (startSyncDeckBSucceeds) {
                 currentSnapshot = currentSnapshot.copy(outgoingActive = true, hasAudibleOutput = true)
             }
@@ -292,6 +297,7 @@ class NativeAudioPlayerTest {
         override fun setDeckDspFrame(role: NativeDeckRole, frame: DjDeckDspFrame?) {
             dspFrames[role] = frame
             dspFrameHistory += role to frame
+            callLog += "setDeckDspFrame:${role.name}:${frame?.volume}"
         }
 
         override fun setPairHeadroom(headroomLinear: Float) {
@@ -593,7 +599,8 @@ class NativeAudioPlayerTest {
             runCurrent()
 
             player.crossfadeTo("https://example.com/missing.mp3", durationSec = 2f, djMode = true)
-            assertNotEquals(outgoingGenId, player.state.value.playbackInstanceId)
+            val incomingGenId = player.state.value.playbackInstanceId
+            assertNotEquals(outgoingGenId, incomingGenId)
 
             backend.currentSnapshot = backend.currentSnapshot.copy(
                 status = PlaybackStatus.Playing,
@@ -606,13 +613,27 @@ class NativeAudioPlayerTest {
 
             assertEquals(PlaybackStatus.Playing, player.state.value.status)
             assertEquals("HTTP 404", player.state.value.error)
-            assertEquals(outgoingGenId, player.state.value.playbackInstanceId)
+            assertEquals(incomingGenId, player.state.value.playbackInstanceId)
             assertFalse(player.state.value.buffering)
             assertEquals(1, backend.clearPreloadCount)
             assertNull(backend.dspFrames[NativeDeckRole.Active])
             assertNull(backend.dspFrames[NativeDeckRole.Outgoing])
             assertEquals(1f, backend.headroomHistory.last())
             assertEquals(0, backend.stopCount)
+
+            // Subsequent snapshots from the still-playing outgoing deck (activeGenId == outgoingGenId)
+            // must continue propagating with playbackInstanceId pinned to incomingGenId.
+            backend.currentSnapshot = backend.currentSnapshot.copy(
+                status = PlaybackStatus.Ended,
+                hasAudibleOutput = false,
+                positionMs = 180_000L,
+                preloadFailed = false,
+                preloadError = null,
+            )
+            advanceTimeBy(60L)
+            runCurrent()
+            assertEquals(PlaybackStatus.Ended, player.state.value.status)
+            assertEquals(incomingGenId, player.state.value.playbackInstanceId)
         } finally {
             player.release()
         }
@@ -875,5 +896,139 @@ class NativeAudioPlayerTest {
         // Idempotent release
         player.release()
         assertEquals(1, backend.releaseCount)
+    }
+
+    @Test
+    fun pauseDuringCrossfadePreloadDefersCommitUntilPlay() = runTest {
+        val (player, backend) = createPlayer()
+        try {
+            player.load("https://example.com/out.mp3", autoPlay = true)
+            advanceTimeBy(60L)
+            runCurrent()
+
+            player.crossfadeTo("https://example.com/in.mp3", durationSec = 2.0f, djMode = false)
+            player.pause()
+            assertEquals(PlaybackStatus.Paused, player.state.value.status)
+
+            // Incoming becomes ready while userPaused == true -> must NOT commit crossfade
+            backend.currentSnapshot = backend.currentSnapshot.copy(
+                preloadReady = true,
+                preloadCodec = "MP3",
+                preloadDurationMs = 210_000L,
+            )
+            advanceTimeBy(500L)
+            runCurrent()
+            assertEquals(0, backend.commitCrossfadeCount)
+            assertEquals(PlaybackStatus.Paused, player.state.value.status)
+
+            // Resuming via play() commits the crossfade
+            player.play()
+            advanceTimeBy(32L)
+            runCurrent()
+            assertEquals(1, backend.commitCrossfadeCount)
+            assertEquals(PlaybackStatus.Playing, player.state.value.status)
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun crossfadeAndSyncDualDeckStageSilentPreloadFrameBeforeStart() = runTest {
+        val (player, backend) = createPlayer()
+        try {
+            player.load("https://example.com/out.mp3", autoPlay = true)
+            advanceTimeBy(60L)
+            runCurrent()
+
+            backend.callLog.clear()
+            player.crossfadeTo("https://example.com/in.mp3", durationSec = 1.0f, djMode = false)
+            backend.currentSnapshot = backend.currentSnapshot.copy(
+                preloadReady = true,
+                preloadCodec = "MP3",
+                preloadDurationMs = 200_000L,
+            )
+            advanceTimeBy(16L)
+            runCurrent()
+
+            val preloadStageIdx = backend.callLog.indexOf("setDeckDspFrame:Preload:0.0")
+            val commitIdx = backend.callLog.indexOf("commitCrossfadeIfReady")
+            assertTrue(preloadStageIdx >= 0, "Expected Preload t=0 silent frame before commit, log=${backend.callLog}")
+            assertTrue(commitIdx > preloadStageIdx, "Expected Preload frame staged BEFORE commitCrossfadeIfReady, log=${backend.callLog}")
+
+            // Sync Dual-Deck start must also stage a silent Preload frame before startSyncDeckB()
+            backend.callLog.clear()
+            player.prepareSyncDeckB("https://example.com/syncB.mp3", cueInSec = 2.0f)
+            player.startSyncDeckB()
+
+            val syncPreloadIdx = backend.callLog.indexOf("setDeckDspFrame:Preload:0.0")
+            val syncStartIdx = backend.callLog.indexOf("startSyncDeckB")
+            assertTrue(syncPreloadIdx >= 0, "Expected Preload t=0 silent frame before startSyncDeckB, log=${backend.callLog}")
+            assertTrue(syncStartIdx > syncPreloadIdx, "Expected Preload frame staged BEFORE startSyncDeckB, log=${backend.callLog}")
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun overlappingCrossfadeToCleanlyFinishesPreviousSession() = runTest {
+        val (player, backend) = createPlayer()
+        try {
+            player.load("https://example.com/a.mp3", autoPlay = true)
+            advanceTimeBy(60L)
+            runCurrent()
+
+            // Start crossfade A -> B and commit it
+            player.crossfadeTo("https://example.com/b.mp3", durationSec = 2.0f, djMode = false)
+            val genB = player.state.value.playbackInstanceId
+            backend.currentSnapshot = backend.currentSnapshot.copy(
+                preloadReady = true,
+                preloadCodec = "MP3",
+                preloadDurationMs = 200_000L,
+            )
+            advanceTimeBy(16L)
+            runCurrent()
+            assertEquals(1, backend.commitCrossfadeCount)
+            assertEquals(0, backend.finishCrossfadeCount)
+
+            // Overlapping crossfadeTo(C) while B crossfade is committed -> finishes previous crossfade
+            player.crossfadeTo("https://example.com/c.mp3", durationSec = 2.0f, djMode = false)
+            val genC = player.state.value.playbackInstanceId
+            assertTrue(genC > genB)
+            assertEquals(1, backend.finishCrossfadeCount)
+
+            // Overlapping crossfadeTo(D) while C is still preloading -> clears previous preload
+            player.crossfadeTo("https://example.com/d.mp3", durationSec = 2.0f, djMode = false)
+            val genD = player.state.value.playbackInstanceId
+            assertTrue(genD > genC)
+            assertEquals(1, backend.clearPreloadCount)
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun playAfterEndedTransitionsOutOfEndedImmediately() = runTest {
+        val (player, backend) = createPlayer()
+        try {
+            player.load("https://example.com/track.mp3", autoPlay = true)
+            advanceTimeBy(60L)
+            runCurrent()
+
+            backend.currentSnapshot = backend.currentSnapshot.copy(
+                status = PlaybackStatus.Ended,
+                hasAudibleOutput = false,
+                buffering = false,
+            )
+            advanceTimeBy(60L)
+            runCurrent()
+            assertEquals(PlaybackStatus.Ended, player.state.value.status)
+
+            player.play()
+            assertEquals(PlaybackStatus.Playing, player.state.value.status)
+            assertFalse(player.state.value.buffering)
+            assertEquals(1, backend.playCount)
+        } finally {
+            player.release()
+        }
     }
 }

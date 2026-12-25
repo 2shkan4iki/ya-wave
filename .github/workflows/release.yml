@@ -331,22 +331,38 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
 
-          if ! unzip -q -j "$APK_FILE" "lib/arm64-v8a/libyawave_audio.so" -d "$tmp"; then
+          mapfile -t SO_ENTRIES < <(unzip -Z1 "$APK_FILE" 'lib/*/libyawave_audio.so' 2>/dev/null || true)
+
+          has_arm64=0
+          for entry in "${SO_ENTRIES[@]}"; do
+            if [[ "$entry" == "lib/arm64-v8a/libyawave_audio.so" ]]; then
+              has_arm64=1
+              break
+            fi
+          done
+          if [[ "$has_arm64" -ne 1 ]]; then
             echo "::error::lib/arm64-v8a/libyawave_audio.so not found in $APK_FILE" >&2
             exit 1
           fi
 
-          SO_FILE="$tmp/libyawave_audio.so"
-          test -s "$SO_FILE"
+          for entry in "${SO_ENTRIES[@]}"; do
+            abi="$(echo "$entry" | cut -d/ -f2)"
+            out_dir="$tmp/$abi"
+            mkdir -p "$out_dir"
+            unzip -q -j "$APK_FILE" "$entry" -d "$out_dir"
+            so_file="$out_dir/libyawave_audio.so"
+            test -s "$so_file"
 
-          readelf -lW "$SO_FILE" | tee "$tmp/readelf.txt"
-          python3 - "$tmp/readelf.txt" <<'PY'
+            echo "=== Checking 16 KB ELF LOAD alignment for $entry ==="
+            readelf -lW "$so_file" | tee "$out_dir/readelf.txt"
+            python3 - "$out_dir/readelf.txt" "$entry" <<'PY'
           import sys
 
+          readelf_path, entry = sys.argv[1], sys.argv[2]
           min_align = 0x4000
           found = 0
           bad = []
-          with open(sys.argv[1], encoding="utf-8") as fh:
+          with open(readelf_path, encoding="utf-8") as fh:
               for line in fh:
                   parts = line.split()
                   if parts and parts[0] == "LOAD":
@@ -356,15 +372,16 @@ jobs:
                           bad.append((line.strip(), align))
 
           if found == 0:
-              print("::error::No ELF LOAD segments found in libyawave_audio.so", file=sys.stderr)
+              print(f"::error::No ELF LOAD segments found in {entry}", file=sys.stderr)
               sys.exit(1)
           if bad:
               for raw, align in bad:
-                  print(f"::error::LOAD segment alignment {hex(align)} < 0x4000: {raw}", file=sys.stderr)
+                  print(f"::error::{entry} LOAD segment alignment {hex(align)} < 0x4000: {raw}", file=sys.stderr)
               sys.exit(1)
 
-          print(f"Verified {found} LOAD segment(s) in libyawave_audio.so have alignment >= 0x4000 (16 KB).")
+          print(f"Verified {found} LOAD segment(s) in {entry} have alignment >= 0x4000 (16 KB).")
           PY
+          done
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

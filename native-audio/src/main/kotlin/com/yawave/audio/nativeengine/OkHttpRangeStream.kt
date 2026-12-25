@@ -97,6 +97,16 @@ object OkHttpRangeStream {
 
                 when (status) {
                     200, 206 -> {
+                        if (status == 200 && offset > 0L) {
+                            return RangeResult(
+                                httpStatus = 200,
+                                totalLength = totalLength,
+                                bytesRead = 0L,
+                                acceptRanges = false,
+                                errorCode = HTTP_FATAL_HTTP,
+                                data = ByteArray(0),
+                            )
+                        }
                         val body = response.body ?: return RangeResult(
                             httpStatus = status,
                             totalLength = totalLength,

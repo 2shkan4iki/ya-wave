@@ -3,6 +3,7 @@
 #include <android/log.h>
 
 #include <cmath>
+#include <cstring>
 
 namespace yw::android {
 
@@ -12,8 +13,39 @@ constexpr int32_t kDefaultSampleRate = 48000;
 constexpr int32_t kOutputChannels = 2;
 }  // namespace
 
+oboe::DataCallbackResult AndroidAudioEngine::CallbackProxy::onAudioReady(
+    oboe::AudioStream* audioStream,
+    void* audioData,
+    int32_t numFrames
+) {
+    AndroidAudioEngine* owner = rt_owner.load(std::memory_order_acquire);
+    if (!owner) {
+        if (audioData && numFrames > 0) {
+            std::memset(
+                audioData,
+                0,
+                static_cast<size_t>(numFrames) * static_cast<size_t>(kOutputChannels) * sizeof(float)
+            );
+        }
+        return oboe::DataCallbackResult::Stop;
+    }
+    return owner->onAudioReady(audioStream, audioData, numFrames);
+}
+
+void AndroidAudioEngine::CallbackProxy::onErrorAfterClose(
+    oboe::AudioStream* oldStream,
+    oboe::Result error
+) {
+    std::lock_guard<std::mutex> lock(error_mutex);
+    if (!error_owner) {
+        return;
+    }
+    error_owner->onErrorAfterClose(oldStream, error);
+}
+
 AndroidAudioEngine::AndroidAudioEngine(const yw_http_callbacks_t* http_callbacks)
-    : engine_(yw_engine_create(http_callbacks)) {
+    : engine_(yw_engine_create(http_callbacks)),
+      proxy_(std::make_shared<CallbackProxy>(this)) {
     if (engine_) {
         yw_engine_set_output_format(engine_, kDefaultSampleRate, kOutputChannels);
     }
@@ -33,9 +65,20 @@ AndroidAudioEngine::~AndroidAudioEngine() {
         reopen_thread_.join();
     }
 
+    // Detach error callback before closing Oboe stream so any concurrent or late
+    // onErrorAfterClose on Oboe's error thread is a safe no-op.
+    if (proxy_) {
+        std::lock_guard<std::mutex> lock(proxy_->error_mutex);
+        proxy_->error_owner = nullptr;
+    }
+
     {
         std::lock_guard<std::mutex> lock(stream_mutex_);
         closeStreamLocked();
+    }
+
+    if (proxy_) {
+        proxy_->rt_owner.store(nullptr, std::memory_order_release);
     }
 
     if (engine_) {
@@ -55,8 +98,8 @@ bool AndroidAudioEngine::openStreamLocked() {
         ->setChannelCount(oboe::ChannelCount::Stereo)
         ->setUsage(oboe::Usage::Media)
         ->setContentType(oboe::ContentType::Music)
-        ->setDataCallback(this)
-        ->setErrorCallback(this);
+        ->setDataCallback(proxy_)
+        ->setErrorCallback(proxy_);
 
     std::shared_ptr<oboe::AudioStream> new_stream;
     const oboe::Result res = builder.openStream(new_stream);
@@ -191,14 +234,26 @@ oboe::DataCallbackResult AndroidAudioEngine::onAudioReady(
     void* audioData,
     int32_t numFrames
 ) {
-    if (!engine_ || !audioData || numFrames <= 0) {
+    if (!audioData || numFrames <= 0) {
         return oboe::DataCallbackResult::Continue;
     }
-    yw_engine_render_interleaved_f32(
-        engine_,
-        static_cast<float*>(audioData),
-        numFrames
-    );
+    auto* out = static_cast<float*>(audioData);
+    const size_t total_bytes =
+        static_cast<size_t>(numFrames) * static_cast<size_t>(kOutputChannels) * sizeof(float);
+    if (!engine_) {
+        std::memset(out, 0, total_bytes);
+        return oboe::DataCallbackResult::Continue;
+    }
+    const int32_t rendered = yw_engine_render_interleaved_f32(engine_, out, numFrames);
+    if (rendered <= 0) {
+        std::memset(out, 0, total_bytes);
+    } else if (rendered < numFrames) {
+        const size_t offset_floats =
+            static_cast<size_t>(rendered) * static_cast<size_t>(kOutputChannels);
+        const size_t remaining_bytes =
+            static_cast<size_t>(numFrames - rendered) * static_cast<size_t>(kOutputChannels) * sizeof(float);
+        std::memset(out + offset_floats, 0, remaining_bytes);
+    }
     return oboe::DataCallbackResult::Continue;
 }
 
@@ -243,7 +298,11 @@ void AndroidAudioEngine::reopenWorkerLoop() {
         if (shutting_down_.load(std::memory_order_acquire)) {
             return;
         }
-        if (openStreamLocked() && stream_ && desired_running_.load(std::memory_order_acquire)) {
+        if (!desired_running_.load(std::memory_order_acquire)) {
+            closeStreamLocked();
+            continue;
+        }
+        if (openStreamLocked() && stream_) {
             const oboe::Result res = stream_->requestStart();
             if (res != oboe::Result::OK) {
                 __android_log_print(

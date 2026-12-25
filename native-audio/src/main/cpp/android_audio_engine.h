@@ -14,12 +14,10 @@
 
 namespace yw::android {
 
-class AndroidAudioEngine final
-    : public oboe::AudioStreamDataCallback,
-      public oboe::AudioStreamErrorCallback {
+class AndroidAudioEngine final {
 public:
     explicit AndroidAudioEngine(const yw_http_callbacks_t* http_callbacks);
-    ~AndroidAudioEngine() override;
+    ~AndroidAudioEngine();
 
     AndroidAudioEngine(const AndroidAudioEngine&) = delete;
     AndroidAudioEngine& operator=(const AndroidAudioEngine&) = delete;
@@ -30,23 +28,45 @@ public:
     void allowIdleSleep();
     int64_t estimatedLatencyMs() const noexcept;
 
-    // oboe::AudioStreamDataCallback (real-time audio thread: strictly lock-free, alloc-free, JNI-free)
+private:
+    struct CallbackProxy final
+        : public oboe::AudioStreamDataCallback,
+          public oboe::AudioStreamErrorCallback {
+        explicit CallbackProxy(AndroidAudioEngine* owner) noexcept
+            : rt_owner(owner), error_owner(owner) {}
+
+        std::atomic<AndroidAudioEngine*> rt_owner{nullptr};
+        std::mutex error_mutex;
+        AndroidAudioEngine* error_owner{nullptr};
+
+        oboe::DataCallbackResult onAudioReady(
+            oboe::AudioStream* audioStream,
+            void* audioData,
+            int32_t numFrames
+        ) override;
+
+        void onErrorAfterClose(
+            oboe::AudioStream* oldStream,
+            oboe::Result error
+        ) override;
+    };
+
+    // Real-time audio callback (strictly lock-free, alloc-free, JNI-free)
     oboe::DataCallbackResult onAudioReady(
         oboe::AudioStream* audioStream,
         void* audioData,
         int32_t numFrames
-    ) override;
+    );
 
-    // oboe::AudioStreamErrorCallback
-    void onErrorAfterClose(oboe::AudioStream* oldStream, oboe::Result error) override;
+    void onErrorAfterClose(oboe::AudioStream* oldStream, oboe::Result error);
 
-private:
     bool openStreamLocked();
     void closeStreamLocked();
     void refreshLatencyLocked();
     void reopenWorkerLoop();
 
     yw_engine_t* engine_{nullptr};
+    std::shared_ptr<CallbackProxy> proxy_;
 
     mutable std::mutex stream_mutex_;
     std::shared_ptr<oboe::AudioStream> stream_;

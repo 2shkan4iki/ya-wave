@@ -1,6 +1,7 @@
 package com.yawave.app.audio
 
 import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.math.PI
@@ -10,7 +11,6 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -52,6 +52,7 @@ class NativeAudioPlayer(
 
     private val genIdCounter = AtomicLong(0L)
     private val currentGenId = AtomicLong(0L)
+    private val fallbackBackendGenId = AtomicLong(0L)
 
     @Volatile
     private var released: Boolean = false
@@ -92,8 +93,7 @@ class NativeAudioPlayer(
     @Volatile
     private var lastBassTapEnabled: Boolean = false
 
-    @Volatile
-    private var pollJob: Job? = null
+    private val pollStarted = AtomicBoolean(false)
 
     private val bassMeter = BassMeter()
 
@@ -177,6 +177,7 @@ class NativeAudioPlayer(
             resetTransitionDsp()
         }
         DjTelemetryBus.resetTrack()
+        bassMeter.reset()
 
         val newGenId = allocateNextGenId()
         val effectiveAutoPlay = if (autoPlay) {
@@ -378,6 +379,10 @@ class NativeAudioPlayer(
             return
         }
 
+        if (crossfadeSession != null) {
+            clearCrossfadeState(resetDsp = true)
+        }
+
         DjTelemetryBus.snapshotOutgoingTelemetry()
         val sanitizedDj = djSettings.sanitized()
         val resolvedOutBpm = outgoingBpm?.takeIf { it.isFinite() && it > 20f }
@@ -496,9 +501,13 @@ class NativeAudioPlayer(
         backend.play()
 
         val cur = _state.value
-        val nextStatus = if (cur.status == PlaybackStatus.Paused) PlaybackStatus.Playing else cur.status
-        if (nextStatus != cur.status) {
-            _state.value = cur.copy(status = nextStatus)
+        val nextStatus = when (cur.status) {
+            PlaybackStatus.Paused, PlaybackStatus.Ended -> PlaybackStatus.Playing
+            else -> cur.status
+        }
+        val nextBuffering = if (cur.status == PlaybackStatus.Ended) false else cur.buffering
+        if (nextStatus != cur.status || nextBuffering != cur.buffering) {
+            _state.value = cur.copy(status = nextStatus, buffering = nextBuffering)
         }
         notifyLifecycleIfChanged(
             isPlaying = nextStatus == PlaybackStatus.Playing,
@@ -540,6 +549,8 @@ class NativeAudioPlayer(
         userPaused = true
         syncTransitionActive = false
         clearCrossfadeState(resetDsp = true)
+        DjTelemetryBus.resetTrack()
+        bassMeter.reset()
 
         val newGenId = allocateNextGenId()
         backend.stop()
@@ -686,6 +697,7 @@ class NativeAudioPlayer(
         idleSinceMs = -1L
         outputSleeping = false
         backend.ensureOutputStarted()
+        backend.setDeckDspFrame(NativeDeckRole.Preload, unityDspFrame(0f))
         if (backend.startSyncDeckB()) {
             syncTransitionActive = true
             wakePollLoop()
@@ -797,13 +809,14 @@ class NativeAudioPlayer(
     private fun allocateNextGenId(): Long {
         val id = genIdCounter.addAndFetch(1L)
         currentGenId.store(id)
+        fallbackBackendGenId.store(0L)
         return id
     }
 
     private fun wakePollLoop() {
         if (released) return
-        if (pollJob == null) {
-            pollJob = scope.launch { runPollLoop() }
+        if (pollStarted.compareAndSet(false, true)) {
+            scope.launch { runPollLoop() }
         }
         wakeSignal.trySend(Unit)
     }
@@ -855,7 +868,13 @@ class NativeAudioPlayer(
         }
 
         // Ignore snapshots belonging to an older generation while a new load is starting.
-        if (snap.activeGenId == expectedGen || expectedGen == 0L) {
+        // Also accept snapshots from a still-playing outgoing deck after a failed crossfade preload
+        // while keeping published playbackInstanceId pinned to expectedGen (session.genId).
+        val fallbackGen = fallbackBackendGenId.load()
+        if (snap.activeGenId == expectedGen ||
+            (fallbackGen > 0L && snap.activeGenId == fallbackGen) ||
+            expectedGen == 0L
+        ) {
             val nextState = snapshotToPlaybackState(snap, playbackInstanceId = expectedGen)
             if (_state.value != nextState) {
                 _state.value = nextState
@@ -893,19 +912,22 @@ class NativeAudioPlayer(
         if (!session.committed) {
             if (initialSnap.preloadFailed) {
                 // Incoming failed: abort crossfade cleanly and keep outgoing track playing.
+                // Keep currentGenId and published playbackInstanceId pinned to session.genId
+                // so AppStore (which cached expectedAudioInstance = session.genId) never drops
+                // subsequent ticks, errors, or Ended events from the outgoing deck.
                 crossfadeSession = null
                 backend.clearPreload()
                 resetTransitionDsp()
                 DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
                 syncBassTapEnabled()
 
-                currentGenId.compareAndSet(session.genId, session.outgoingGenId)
+                fallbackBackendGenId.store(session.outgoingGenId)
                 val outSnap = backend.getSnapshot()
                 val errMsg = initialSnap.preloadError?.takeIf { it.isNotBlank() }
                     ?: "Crossfade preload failed"
                 _state.value = snapshotToPlaybackState(
                     snapshot = outSnap,
-                    playbackInstanceId = session.outgoingGenId,
+                    playbackInstanceId = session.genId,
                     errorOverride = errMsg,
                 )
                 notifyLifecycleIfChanged(
@@ -916,9 +938,23 @@ class NativeAudioPlayer(
                 return
             }
 
-            if (initialSnap.preloadReady) {
+            if (!userPaused && initialSnap.preloadReady) {
+                val initialIncomingFrame = if (session.djMode) {
+                    DjMixEvaluator.evaluate(
+                        settings = session.djSettings,
+                        progress = 0f,
+                        outgoingBpm = session.outgoingBpm,
+                        incomingBpm = session.incomingBpm,
+                        quantizedSwapPoint = session.quantizedSwapPoint,
+                        incomingGainTrim = session.incomingGainTrim,
+                    ).incoming
+                } else {
+                    unityDspFrame(0f)
+                }
+                backend.setDeckDspFrame(NativeDeckRole.Preload, initialIncomingFrame)
                 val committed = backend.commitCrossfadeIfReady(session.genId)
                 if (committed) {
+                    fallbackBackendGenId.store(0L)
                     session.committed = true
                     session.fadeElapsedMs = 0L
                     session.lastTickMs = nowMs
@@ -1018,12 +1054,16 @@ class NativeAudioPlayer(
     }
 
     private fun clearCrossfadeState(resetDsp: Boolean) {
-        val hadSession = crossfadeSession != null
+        val prev = crossfadeSession
         crossfadeSession = null
-        if (hadSession) {
+        if (prev != null) {
             DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
             if (resetDsp && !released) {
-                backend.finishCrossfade()
+                if (prev.committed) {
+                    backend.finishCrossfade()
+                } else {
+                    backend.clearPreload()
+                }
                 resetTransitionDsp()
             }
         }

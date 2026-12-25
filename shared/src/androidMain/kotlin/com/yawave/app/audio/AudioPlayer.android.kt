@@ -356,10 +356,7 @@ private class AndroidAudioLifecycleController(
         if (hasAudioFocus) {
             return AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }
-        val manager = audioManager() ?: run {
-            hasAudioFocus = true
-            return AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        }
+        val manager = audioManager() ?: return AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val request = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(audioAttributes)
