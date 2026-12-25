@@ -383,18 +383,18 @@ class ApiProtectionGuardTest {
 
         // Unknown
         assertEquals(1, guard.maxConcurrentRequests())
-        assertEquals(1, guard.maxConcurrentDownloads(0))
+        assertEquals(2, guard.maxConcurrentDownloads(0))
         assertEquals(1, guard.maxConcurrentDownloads(1))
-        assertEquals(1, guard.maxConcurrentDownloads(2))
-        assertEquals(1, guard.maxConcurrentDownloads(9))
+        assertEquals(2, guard.maxConcurrentDownloads(2))
+        assertEquals(2, guard.maxConcurrentDownloads(9))
 
         // Free
         guard.setSubscriptionTier(SubscriptionTier.Free)
         assertEquals(1, guard.maxConcurrentRequests())
-        assertEquals(1, guard.maxConcurrentDownloads(0))
+        assertEquals(2, guard.maxConcurrentDownloads(0))
         assertEquals(1, guard.maxConcurrentDownloads(1))
-        assertEquals(1, guard.maxConcurrentDownloads(2))
-        assertEquals(1, guard.maxConcurrentDownloads(9))
+        assertEquals(2, guard.maxConcurrentDownloads(2))
+        assertEquals(2, guard.maxConcurrentDownloads(9))
 
         // Plus
         guard.setSubscriptionTier(SubscriptionTier.Plus)

@@ -816,14 +816,18 @@ internal fun StorageSettingsContent(
                 DownloadSpeedLimitPresets.getOrNull(idx)?.let(store::setDownloadSpeedLimitKbps)
             },
         )
+        val availableParallelPresets = if (state.hasPlus) {
+            ParallelDownloadsPresets
+        } else {
+            ParallelDownloadsPresets.filter { it <= 2 }
+        }
         SettingSteppedSlider(
             title = strings.settingsParallelDownloads,
             description = strings.settingsParallelDownloadsDesc,
-            options = ParallelDownloadsPresets.map(strings::formatParallelDownloads),
-            selectedIndex = if (state.hasPlus) resolveParallelDownloadsIndex(state.maxParallelDownloads) else 0,
-            enabled = state.hasPlus,
+            options = availableParallelPresets.map(strings::formatParallelDownloads),
+            selectedIndex = resolveParallelDownloadsIndex(state.maxParallelDownloads, availableParallelPresets),
             onSelect = { idx ->
-                ParallelDownloadsPresets.getOrNull(idx)?.let(store::setMaxParallelDownloads)
+                availableParallelPresets.getOrNull(idx)?.let(store::setMaxParallelDownloads)
             },
         )
     }

@@ -997,12 +997,12 @@ object EnStrings : AppStrings {
     override val adSubstitutedError: String = "Track is currently unavailable without Yandex Plus"
     override val settingsFreeAccountSafeModeTitle: String = "Safe mode without Yandex Plus"
     override val settingsFreeAccountSafeModeDesc: String =
-        "Lossless (FLAC), Yandex lyrics, and remote preloading are paused to protect your account. Local features, LRCLIB, manual downloads, and opt-in auto-downloads run in safe single-stream pacing."
+        "Lossless (FLAC), Yandex lyrics, and remote preloading are paused to protect your account. Local features, LRCLIB, manual downloads, and opt-in auto-downloads run in safe pacing (up to 2 parallel downloads)."
     override val settingsNetworkProxySharedIpWarning: String =
         "The built-in proxy uses a shared IP, which may trigger captcha or 429 more often on free accounts. Use direct connection (unless HTTP 451 occurs) or your own proxy."
     override val qualityLosslessRequiresPlus: String =
         "Lossless (FLAC) requires Yandex Plus. Keeping Optimal quality."
     override val qualityLosslessRequiresPlusHint: String = "Requires Yandex Plus"
     override val autoDownloadsFreeAccountWarning: String =
-        "Without Yandex Plus, automatic background downloads increase captcha/limit risk — safe single-stream pacing is active"
+        "Without Yandex Plus, automatic background downloads increase captcha/limit risk — safe pacing (up to 2 parallel downloads) is active"
 }

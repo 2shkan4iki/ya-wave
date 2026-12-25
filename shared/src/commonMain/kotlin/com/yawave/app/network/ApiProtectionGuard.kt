@@ -419,10 +419,13 @@ class ApiProtectionGuard(
     fun maxConcurrentRequests(): Int =
         if (_state.value.tier == SubscriptionTier.Plus) 2 else 1
 
-    fun maxConcurrentDownloads(configured: Int): Int = when {
-        _state.value.tier != SubscriptionTier.Plus -> 1
-        configured <= 0 -> 2
-        else -> configured.coerceIn(1, 4)
+    fun maxConcurrentDownloads(configured: Int): Int {
+        val normalized = (if (configured <= 0) 2 else configured).coerceIn(1, 4)
+        return if (_state.value.tier != SubscriptionTier.Plus) {
+            normalized.coerceAtMost(2)
+        } else {
+            normalized
+        }
     }
 
     private data class PacingProfile(

@@ -1008,12 +1008,12 @@ object RuStrings : AppStrings {
     override val adSubstitutedError: String = "Трек временно недоступен без подписки Яндекс Плюс"
     override val settingsFreeAccountSafeModeTitle: String = "Защитный режим без Яндекс Плюса"
     override val settingsFreeAccountSafeModeDesc: String =
-        "Lossless (FLAC), Яндекс-тексты и фоновый прелоад отключены для защиты аккаунта. Локальные функции, LRCLIB, ручные и opt-in автозагрузки работают в бережном режиме (1 поток с паузами)."
+        "Lossless (FLAC), Яндекс-тексты и фоновый прелоад отключены для защиты аккаунта. Локальные функции, LRCLIB, ручные и opt-in автозагрузки работают в бережном режиме (до 2 потоков с паузами)."
     override val settingsNetworkProxySharedIpWarning: String =
         "Встроенный прокси использует общий IP — для аккаунтов без Плюса это может чаще вызывать капчу и 429. Рекомендуется прямое подключение (кроме HTTP 451) или личный прокси."
     override val qualityLosslessRequiresPlus: String =
         "Lossless (FLAC) доступен только с подпиской Яндекс Плюс. Выбрано оптимальное качество."
     override val qualityLosslessRequiresPlusHint: String = "Нужен Яндекс Плюс"
     override val autoDownloadsFreeAccountWarning: String =
-        "Без Яндекс Плюса фоновые автозагрузки повышают риск капчи и ограничений — используется бережный режим (1 поток с паузами)"
+        "Без Яндекс Плюса фоновые автозагрузки повышают риск капчи и ограничений — используется бережный режим (до 2 потоков с паузами)"
 }
