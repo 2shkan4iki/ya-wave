@@ -86,6 +86,7 @@ int AudioEngine::allocate_free_slot_locked() {
     /* Fallback: reclaim preload slot */
     if (p >= 0) {
         preload_slot_.store(-1, std::memory_order_seq_cst);
+        preload_purpose_ = PreloadPurpose::None;
         wait_rt_idle();
         decks_[p].close_and_join();
         return p;
@@ -170,6 +171,7 @@ void AudioEngine::load(
     const int pre = preload_slot_.load(std::memory_order_acquire);
     if (pre >= 0 && decks_[pre].matches_preload(url, user_agent, start_position_sec)) {
         preload_slot_.store(-1, std::memory_order_release);
+        preload_purpose_ = PreloadPurpose::None;
         decks_[pre].set_normalization_db(normalization_db);
         decks_[pre].set_dsp_frame(DjDspProcessor::neutral_frame());
         decks_[pre].fade_ramp().reset(0.0f);
@@ -180,6 +182,11 @@ void AudioEngine::load(
         active_gen_id_.store(gen_id, std::memory_order_release);
         active_slot_.store(pre, std::memory_order_seq_cst);
     } else {
+        if (pre >= 0 && preload_purpose_ != PreloadPurpose::NextTrack) {
+            preload_slot_.store(-1, std::memory_order_release);
+            preload_purpose_ = PreloadPurpose::None;
+            decks_[pre].close_and_join();
+        }
         const int slot = allocate_free_slot_locked();
         DeckLoadSpec spec;
         spec.url = url;
@@ -202,23 +209,32 @@ void AudioEngine::load(
     publish_master_params_locked();
 }
 
-void AudioEngine::preload_next(
+void AudioEngine::open_preload_locked(
     const std::string& url,
     const std::string& user_agent,
     bool expect_flac,
     float normalization_db,
-    float start_position_sec
+    float start_position_sec,
+    PreloadPurpose purpose
 ) {
-    std::lock_guard<std::mutex> lock(control_mutex_);
-
     const int pre = preload_slot_.load(std::memory_order_acquire);
+
+    /* Never allow a background NextTrack preload to clobber a pending Crossfade or SyncDeckB! */
+    if (purpose == PreloadPurpose::NextTrack &&
+        pre >= 0 &&
+        (preload_purpose_ == PreloadPurpose::Crossfade || preload_purpose_ == PreloadPurpose::SyncDeckB)) {
+        return;
+    }
+
     if (pre >= 0 && decks_[pre].matches_preload(url, user_agent, start_position_sec)) {
         decks_[pre].set_normalization_db(normalization_db);
+        preload_purpose_ = purpose;
         return;
     }
 
     if (pre >= 0) {
         preload_slot_.store(-1, std::memory_order_release);
+        preload_purpose_ = PreloadPurpose::None;
         decks_[pre].close_and_join();
     }
 
@@ -231,12 +247,32 @@ void AudioEngine::preload_next(
     spec.start_position_sec = start_position_sec;
 
     decks_[slot].open_async(spec, http_cb_, master_params_.sample_rate);
+    preload_purpose_ = purpose;
     preload_slot_.store(slot, std::memory_order_release);
+}
+
+void AudioEngine::preload_next(
+    const std::string& url,
+    const std::string& user_agent,
+    bool expect_flac,
+    float normalization_db,
+    float start_position_sec
+) {
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    open_preload_locked(
+        url,
+        user_agent,
+        expect_flac,
+        normalization_db,
+        start_position_sec,
+        PreloadPurpose::NextTrack
+    );
 }
 
 void AudioEngine::clear_preload() {
     std::lock_guard<std::mutex> lock(control_mutex_);
     const int pre = preload_slot_.exchange(-1, std::memory_order_acq_rel);
+    preload_purpose_ = PreloadPurpose::None;
     if (pre >= 0) {
         decks_[pre].close_and_join();
     }
@@ -249,14 +285,22 @@ void AudioEngine::prepare_crossfade(
     float normalization_db,
     float start_position_sec
 ) {
-    preload_next(url, user_agent, expect_flac, normalization_db, start_position_sec);
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    open_preload_locked(
+        url,
+        user_agent,
+        expect_flac,
+        normalization_db,
+        start_position_sec,
+        PreloadPurpose::Crossfade
+    );
 }
 
 bool AudioEngine::commit_crossfade_if_ready(int64_t new_gen_id) {
     std::lock_guard<std::mutex> lock(control_mutex_);
 
     const int pre = preload_slot_.load(std::memory_order_acquire);
-    if (pre < 0 || decks_[pre].state() != DeckState::Ready) {
+    if (pre < 0 || preload_purpose_ != PreloadPurpose::Crossfade || decks_[pre].state() != DeckState::Ready) {
         return false;
     }
 
@@ -269,6 +313,7 @@ bool AudioEngine::commit_crossfade_if_ready(int64_t new_gen_id) {
 
     const int prev_active = active_slot_.load(std::memory_order_acquire);
     preload_slot_.store(-1, std::memory_order_release);
+    preload_purpose_ = PreloadPurpose::None;
 
     const int32_t fade_in_samples = std::max(1, master_params_.sample_rate * 8 / 1000);
     decks_[pre].fade_ramp().reset(0.0f);
@@ -303,7 +348,15 @@ void AudioEngine::prepare_sync_deck_b(
     float normalization_db,
     float cue_in_sec
 ) {
-    preload_next(url, user_agent, expect_flac, normalization_db, cue_in_sec);
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    open_preload_locked(
+        url,
+        user_agent,
+        expect_flac,
+        normalization_db,
+        cue_in_sec,
+        PreloadPurpose::SyncDeckB
+    );
 }
 
 bool AudioEngine::start_sync_deck_b() {
@@ -311,7 +364,7 @@ bool AudioEngine::start_sync_deck_b() {
     reap_finished_retiring_slot_locked();
 
     const int pre = preload_slot_.load(std::memory_order_acquire);
-    if (pre < 0 || decks_[pre].state() != DeckState::Ready) {
+    if (pre < 0 || preload_purpose_ != PreloadPurpose::SyncDeckB || decks_[pre].state() != DeckState::Ready) {
         return false;
     }
 
@@ -322,6 +375,7 @@ bool AudioEngine::start_sync_deck_b() {
     }
 
     preload_slot_.store(-1, std::memory_order_release);
+    preload_purpose_ = PreloadPurpose::None;
     const int32_t fade_in_samples = std::max(1, master_params_.sample_rate * 8 / 1000);
     decks_[pre].fade_ramp().reset(0.0f);
     decks_[pre].fade_ramp().set_target(1.0f, fade_in_samples);
@@ -377,6 +431,7 @@ void AudioEngine::cancel_sync_transition(bool keep_incoming, int64_t gen_id) {
     }
 
     const int pre = preload_slot_.exchange(-1, std::memory_order_acq_rel);
+    preload_purpose_ = PreloadPurpose::None;
     if (pre >= 0) {
         decks_[pre].close_and_join();
     }
@@ -410,6 +465,7 @@ void AudioEngine::stop() {
     const int o = outgoing_slot_.exchange(-1, std::memory_order_seq_cst);
     const int p = preload_slot_.exchange(-1, std::memory_order_seq_cst);
     const int r = retiring_slot_.exchange(-1, std::memory_order_seq_cst);
+    preload_purpose_ = PreloadPurpose::None;
 
     wait_rt_idle();
 

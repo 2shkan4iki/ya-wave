@@ -117,6 +117,22 @@ public:
     int32_t drain_bass_samples(yw_bass_sample_t* out_samples, int32_t max_count) noexcept;
 
 private:
+    enum class PreloadPurpose {
+        None = 0,
+        NextTrack = 1,
+        Crossfade = 2,
+        SyncDeckB = 3,
+    };
+
+    void open_preload_locked(
+        const std::string& url,
+        const std::string& user_agent,
+        bool expect_flac,
+        float normalization_db,
+        float start_position_sec,
+        PreloadPurpose purpose
+    );
+
     void render_block_rt(
         float* out_interleaved,
         float* out_left,
@@ -150,6 +166,7 @@ private:
     /* Control-side state (protected by control_mutex_) */
     mutable std::mutex control_mutex_;
     MasterParams master_params_{};
+    PreloadPurpose preload_purpose_{PreloadPurpose::None};
     int32_t output_channels_{2};
     std::atomic<int64_t> active_gen_id_{0};
     std::atomic<bool> active_ended_{false};

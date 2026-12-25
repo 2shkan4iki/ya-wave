@@ -346,6 +346,44 @@ void test_buffering_clock_freeze(const std::string& wav_path) {
                 static_cast<long long>(frozen_pos));
 }
 
+void test_preload_next_does_not_clobber_pending_crossfade(
+    const std::string& track_a,
+    const std::string& track_b,
+    const std::string& track_c
+) {
+    yw_engine_t* eng = yw_engine_create(nullptr);
+    yw_engine_set_output_format(eng, 48000, 2);
+
+    /* Track A (220 Hz) playing */
+    yw_engine_load(eng, track_a.c_str(), "", true, false, 0.0f, 0.0f, 1, 0.0f);
+    assert(wait_status(eng, YW_STATUS_PLAYING));
+
+    /* Prepare crossfade into Track B (660 Hz, 3s) */
+    yw_engine_prepare_crossfade(eng, track_b.c_str(), "", false, 0.0f, 0.0f);
+
+    /* Background preloadNext(Track C, 330 Hz, 6s) arrives before commit — MUST NOT overwrite Track B! */
+    yw_engine_preload_next(eng, track_c.c_str(), "", false, 0.0f, 0.0f);
+
+    assert(wait_preload_ready(eng));
+    assert(yw_engine_commit_crossfade_if_ready(eng, 2));
+
+    /* Verify committed Active deck is Track B (~3000 ms), NOT Track C (~6000 ms)! */
+    yw_engine_snapshot_t snap{};
+    yw_engine_get_snapshot(eng, &snap);
+    assert(snap.active_gen_id == 2);
+    assert(snap.duration_ms >= 2800 && snap.duration_ms <= 3200);
+
+    /* Plain preload_next alone must NEVER be committable as a crossfade! */
+    yw_engine_finish_crossfade(eng);
+    yw_engine_preload_next(eng, track_c.c_str(), "", false, 0.0f, 0.0f);
+    assert(wait_preload_ready(eng));
+    assert(!yw_engine_commit_crossfade_if_ready(eng, 3));
+
+    yw_engine_destroy(eng);
+    std::printf("[PASS] test_preload_next_does_not_clobber_pending_crossfade (dur=%lld ms)\n",
+                static_cast<long long>(snap.duration_ms));
+}
+
 }  // namespace
 
 int main() {
@@ -364,6 +402,7 @@ int main() {
     test_sync_dual_deck_lifecycle(track_a, track_b);
     test_volume_eq_norm_bass_and_planar(track_a);
     test_buffering_clock_freeze(track_long);
+    test_preload_next_does_not_clobber_pending_crossfade(track_a, track_b, track_long);
 
     fs::remove_all(tmp);
     return 0;

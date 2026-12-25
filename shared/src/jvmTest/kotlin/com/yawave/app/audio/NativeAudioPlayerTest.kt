@@ -1031,4 +1031,57 @@ class NativeAudioPlayerTest {
             player.release()
         }
     }
+
+    @Test
+    fun preloadNextDuringUncommittedCrossfadeIsDeferredUntilCommit() = runTest {
+        val (player, backend) = createPlayer()
+        try {
+            player.load("https://example.com/track1.mp3", autoPlay = true)
+            advanceTimeBy(60L)
+            runCurrent()
+
+            // Start crossfade to track 2 (uncommitted while buffering)
+            player.crossfadeTo("https://example.com/track2.mp3", durationSec = 2.0f, djMode = false)
+            assertEquals(1, backend.prepareCrossfadeCalls.size)
+            assertEquals("https://example.com/track2.mp3", backend.prepareCrossfadeCalls.single().url)
+
+            // AppStore immediately schedules preloadNext(track 3) after seeing Playing state!
+            player.preloadNext(
+                url = "https://example.com/track3.mp3",
+                userAgent = "UA",
+                expectFlac = false,
+                normalizationGainDb = -2.0f,
+            )
+            // Must NOT clobber track 2 in backend's preload slot before crossfade commits!
+            assertTrue(backend.preloadCalls.isEmpty())
+
+            // AppStore clearPreload() while crossfade is uncommitted must also NOT clear track 2
+            player.clearPreload()
+            assertEquals(0, backend.clearPreloadCount)
+
+            // Re-queue track 3 preload while still uncommitted
+            player.preloadNext(
+                url = "https://example.com/track3.mp3",
+                userAgent = "UA",
+                expectFlac = false,
+                normalizationGainDb = -2.0f,
+            )
+            assertTrue(backend.preloadCalls.isEmpty())
+
+            // Now track 2 finishes loading -> crossfade commits track 2 and ONLY THEN flushes track 3!
+            backend.currentSnapshot = backend.currentSnapshot.copy(
+                preloadReady = true,
+                preloadCodec = "mp3",
+                preloadDurationMs = 180_000L,
+            )
+            advanceTimeBy(16L)
+            runCurrent()
+
+            assertEquals(1, backend.commitCrossfadeCount)
+            assertEquals(1, backend.preloadCalls.size)
+            assertEquals("https://example.com/track3.mp3", backend.preloadCalls.single().url)
+        } finally {
+            player.release()
+        }
+    }
 }

@@ -88,7 +88,21 @@ class NativeAudioPlayer(
     private var syncTransitionActive: Boolean = false
 
     @Volatile
+    private var syncDeckBPending: Boolean = false
+
+    @Volatile
     private var crossfadeSession: CrossfadeSession? = null
+
+    @Volatile
+    private var deferredPreload: PendingPreload? = null
+
+    private data class PendingPreload(
+        val url: String,
+        val userAgent: String,
+        val expectFlac: Boolean,
+        val normalizationGainDb: Float,
+        val startPositionSec: Float,
+    )
 
     @Volatile
     private var lastBassTapEnabled: Boolean = false
@@ -172,6 +186,8 @@ class NativeAudioPlayer(
         lastUserAgent = userAgent
 
         clearCrossfadeState(resetDsp = true)
+        deferredPreload = null
+        syncDeckBPending = false
         if (syncTransitionActive) {
             syncTransitionActive = false
             resetTransitionDsp()
@@ -404,9 +420,28 @@ class NativeAudioPlayer(
         }
 
         val outgoingGenId = currentGenId.load()
-        val newGenId = allocateNextGenId()
         val nowMs = clockMs()
 
+        deferredPreload = null
+        syncDeckBPending = false
+        pendingStartOnResume = false
+        userPaused = false
+        idleSinceMs = -1L
+        outputSleeping = false
+
+        // IMPORTANT: Prepare incoming track in the backend's preload slot BEFORE publishing
+        // crossfadeSession / currentGenId so the background poll loop can never observe a stale
+        // preloadReady=true from an earlier preloadNext() call and commit the wrong track!
+        backend.ensureOutputStarted()
+        backend.prepareCrossfade(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            normalizationGainDb = safeNormDb,
+            startPositionSec = safeCueInSec,
+        )
+
+        val newGenId = allocateNextGenId()
         val session = CrossfadeSession(
             genId = newGenId,
             outgoingGenId = outgoingGenId,
@@ -423,20 +458,7 @@ class NativeAudioPlayer(
             lastTickMs = nowMs,
         )
         crossfadeSession = session
-        pendingStartOnResume = false
-        userPaused = false
-        idleSinceMs = -1L
-        outputSleeping = false
-
-        backend.ensureOutputStarted()
         syncBassTapEnabled()
-        backend.prepareCrossfade(
-            url = url,
-            userAgent = userAgent,
-            expectFlac = expectFlac,
-            normalizationGainDb = safeNormDb,
-            startPositionSec = safeCueInSec,
-        )
 
         DjTelemetryBus.onTransitionState(
             active = true,
@@ -548,6 +570,8 @@ class NativeAudioPlayer(
         wasPlayingBeforeSystemEvent = false
         userPaused = true
         syncTransitionActive = false
+        syncDeckBPending = false
+        deferredPreload = null
         clearCrossfadeState(resetDsp = true)
         DjTelemetryBus.resetTrack()
         bassMeter.reset()
@@ -625,17 +649,35 @@ class NativeAudioPlayer(
     ) {
         if (released) return
         lastUserAgent = userAgent.ifBlank { lastUserAgent }
+        val safeNormDb = normalizationGainDb.finiteOr(0f)
+        // Do not overwrite the backend's preload slot while an uncommitted crossfade or Sync Deck B
+        // is actively loading in it — defer and flush as soon as the transition commits or cancels.
+        if (crossfadeSession?.committed == false || syncDeckBPending) {
+            deferredPreload = PendingPreload(
+                url = url,
+                userAgent = userAgent,
+                expectFlac = expectFlac,
+                normalizationGainDb = safeNormDb,
+                startPositionSec = 0f,
+            )
+            return
+        }
+        deferredPreload = null
         backend.preloadNext(
             url = url,
             userAgent = userAgent,
             expectFlac = expectFlac,
-            normalizationGainDb = normalizationGainDb.finiteOr(0f),
+            normalizationGainDb = safeNormDb,
             startPositionSec = 0f,
         )
     }
 
     override fun clearPreload() {
         if (released) return
+        deferredPreload = null
+        if (crossfadeSession?.committed == false || syncDeckBPending) {
+            return
+        }
         backend.clearPreload()
     }
 
@@ -683,6 +725,8 @@ class NativeAudioPlayer(
         normalizationGainDb: Float,
     ) {
         if (released) return
+        deferredPreload = null
+        syncDeckBPending = true
         backend.prepareSyncDeckB(
             url = url,
             userAgent = lastUserAgent,
@@ -699,7 +743,9 @@ class NativeAudioPlayer(
         backend.ensureOutputStarted()
         backend.setDeckDspFrame(NativeDeckRole.Preload, unityDspFrame(0f))
         if (backend.startSyncDeckB()) {
+            syncDeckBPending = false
             syncTransitionActive = true
+            flushDeferredPreload()
             wakePollLoop()
         }
     }
@@ -752,9 +798,11 @@ class NativeAudioPlayer(
     override fun cancelSyncTransition(keepIncoming: Boolean) {
         if (released) return
         syncTransitionActive = false
+        syncDeckBPending = false
         val genId = if (keepIncoming) allocateNextGenId() else currentGenId.load()
         backend.cancelSyncTransition(keepIncoming, genId)
         resetTransitionDsp()
+        flushDeferredPreload()
         if (keepIncoming) {
             val snap = backend.getSnapshot()
             _state.value = snapshotToPlaybackState(snap, playbackInstanceId = genId)
@@ -799,6 +847,8 @@ class NativeAudioPlayer(
         if (released) return
         released = true
         syncTransitionActive = false
+        syncDeckBPending = false
+        deferredPreload = null
         clearCrossfadeState(resetDsp = false)
         scope.cancel()
         wakeSignal.close()
@@ -920,6 +970,7 @@ class NativeAudioPlayer(
                 resetTransitionDsp()
                 DjTelemetryBus.onTransitionState(active = false, progress = 0f, style = null)
                 syncBassTapEnabled()
+                flushDeferredPreload()
 
                 fallbackBackendGenId.store(session.outgoingGenId)
                 val outSnap = backend.getSnapshot()
@@ -959,6 +1010,7 @@ class NativeAudioPlayer(
                     session.fadeElapsedMs = 0L
                     session.lastTickMs = nowMs
                     applyCrossfadeFrame(session, progress = 0f)
+                    flushDeferredPreload()
                     val postSnap = backend.getSnapshot()
                     _state.value = snapshotToPlaybackState(postSnap, playbackInstanceId = session.genId)
                     notifyLifecycleIfChanged(
@@ -1067,6 +1119,19 @@ class NativeAudioPlayer(
                 resetTransitionDsp()
             }
         }
+    }
+
+    private fun flushDeferredPreload() {
+        if (released || crossfadeSession?.committed == false || syncDeckBPending) return
+        val pending = deferredPreload ?: return
+        deferredPreload = null
+        backend.preloadNext(
+            url = pending.url,
+            userAgent = pending.userAgent,
+            expectFlac = pending.expectFlac,
+            normalizationGainDb = pending.normalizationGainDb,
+            startPositionSec = pending.startPositionSec,
+        )
     }
 
     private fun resetTransitionDsp() {

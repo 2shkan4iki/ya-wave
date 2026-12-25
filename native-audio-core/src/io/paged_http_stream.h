@@ -119,7 +119,7 @@ private:
     std::atomic<bool> cancelled_{false};
     std::mutex cancel_mutex_;
     std::condition_variable cancel_cv_;
-    std::atomic<uint64_t> next_token_id_{1};
+    inline static std::atomic<uint64_t> next_token_id_{1};
     std::atomic<uint64_t> main_token_id_{0};
     std::atomic<uint64_t> prefetch_token_id_{0};
 
