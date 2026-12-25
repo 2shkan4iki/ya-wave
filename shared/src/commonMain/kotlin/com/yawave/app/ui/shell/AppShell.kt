@@ -212,6 +212,7 @@ fun AppShell(
         onSetShuffle = store::setShuffle,
         onSetRepeatMode = store::setRepeatMode,
         stateFlow = store.state,
+        timelineFlow = store.mediaTimeline,
         api = store.api,
     )
 

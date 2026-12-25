@@ -251,6 +251,20 @@ class MprisDbusClientTest {
                 // Get Volume reflects volumeProvider
                 assertEquals(0.8, decodeVariant(broker.getProp("org.mpris.MediaPlayer2.Player", "Volume")) as Double, 1e-4)
 
+                // DJ tempo matching: Rate reflects playbackRate (1.08), MinimumRate=0.5, MaximumRate=2.0
+                assertEquals(0.5, decodeVariant(broker.getProp("org.mpris.MediaPlayer2.Player", "MinimumRate")) as Double, 1e-4)
+                assertEquals(2.0, decodeVariant(broker.getProp("org.mpris.MediaPlayer2.Player", "MaximumRate")) as Double, 1e-4)
+
+                controller.updateMetadata(meta.copy(playbackRate = 1.08f, isBuffering = false))
+                val djRateChanged = broker.awaitPropertiesChanged()
+                assertEquals(1.08, djRateChanged["Rate"] as Double, 1e-3)
+                assertEquals(1.08, decodeVariant(broker.getProp("org.mpris.MediaPlayer2.Player", "Rate")) as Double, 1e-3)
+
+                // Buffering pauses MPRIS Rate to 0.0
+                controller.updateMetadata(meta.copy(playbackRate = 1.08f, isBuffering = true))
+                val bufferingChanged = broker.awaitPropertiesChanged()
+                assertEquals(0.0, bufferingChanged["Rate"] as Double, 1e-4)
+
                 // Introspect XML advertises Seek, SetPosition, Seeked, and readwrite props
                 val introspectReply = broker.call("org.freedesktop.DBus.Introspectable", "Introspect")
                 assertEquals(DbusMessage.TYPE_METHOD_RETURN, introspectReply.type)

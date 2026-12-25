@@ -74,6 +74,7 @@ internal class MprisMediaController(
         val canGoPrevious: Boolean,
         val isShuffled: Boolean,
         val repeatMode: RepeatMode,
+        val rateHundredths: Int,
     )
 
     private val snapshotLock = Any()
@@ -132,6 +133,7 @@ internal class MprisMediaController(
             canGoPrevious = metadata?.canGoPrevious ?: false,
             isShuffled = metadata?.isShuffled ?: false,
             repeatMode = metadata?.repeatMode ?: RepeatMode.Off,
+            rateHundredths = (effectiveRateDouble(metadata) * 100.0).toInt(),
         )
         synchronized(snapshotLock) {
             if (snap == lastSnapshot) return
@@ -482,13 +484,13 @@ internal class MprisMediaController(
             "org.mpris.MediaPlayer2.Player" -> when (prop) {
                 "PlaybackStatus" -> w.writeVariant("s") { writeString(playbackStatusString(meta)) }
                 "LoopStatus" -> w.writeVariant("s") { writeString(loopStatusString(meta)) }
-                "Rate" -> w.writeVariant("d") { writeDouble(1.0) }
+                "Rate" -> w.writeVariant("d") { writeDouble(effectiveRateDouble(meta)) }
                 "Shuffle" -> w.writeVariant("b") { writeBoolean(meta?.isShuffled ?: false) }
                 "Metadata" -> w.writeVariant("a{sv}") { writeTrackMetadataArray(meta, artOverride) }
                 "Volume" -> w.writeVariant("d") { writeDouble(currentVolumeDouble()) }
                 "Position" -> w.writeVariant("x") { writeInt64((meta?.positionMs ?: 0L) * 1000L) }
-                "MinimumRate" -> w.writeVariant("d") { writeDouble(1.0) }
-                "MaximumRate" -> w.writeVariant("d") { writeDouble(1.0) }
+                "MinimumRate" -> w.writeVariant("d") { writeDouble(0.5) }
+                "MaximumRate" -> w.writeVariant("d") { writeDouble(2.0) }
                 "CanGoNext" -> w.writeVariant("b") { writeBoolean(meta?.canGoNext ?: false) }
                 "CanGoPrevious" -> w.writeVariant("b") { writeBoolean(meta?.canGoPrevious ?: false) }
                 "CanPlay" -> w.writeVariant("b") { writeBoolean(true) }
@@ -506,6 +508,14 @@ internal class MprisMediaController(
         meta == null -> "Stopped"
         meta.isPlaying -> "Playing"
         else -> "Paused"
+    }
+
+    private fun effectiveRateDouble(meta: PlatformMediaMetadata?): Double = when {
+        meta == null || !meta.isPlaying || meta.isBuffering -> 0.0
+        else -> meta.playbackRate.toDouble()
+            .takeIf { it.isFinite() && it > 0.0 }
+            ?.coerceIn(0.5, 2.0)
+            ?: 1.0
     }
 
     private fun loopStatusString(meta: PlatformMediaMetadata?): String = when (meta?.repeatMode ?: RepeatMode.Off) {
@@ -550,13 +560,13 @@ internal class MprisMediaController(
     ) {
         writeDictEntry { writeString("PlaybackStatus"); writeVariant("s") { writeString(playbackStatusString(meta)) } }
         writeDictEntry { writeString("LoopStatus"); writeVariant("s") { writeString(loopStatusString(meta)) } }
-        writeDictEntry { writeString("Rate"); writeVariant("d") { writeDouble(1.0) } }
+        writeDictEntry { writeString("Rate"); writeVariant("d") { writeDouble(effectiveRateDouble(meta)) } }
         writeDictEntry { writeString("Shuffle"); writeVariant("b") { writeBoolean(meta?.isShuffled ?: false) } }
         writeDictEntry { writeString("Metadata"); writeVariant("a{sv}") { writeTrackMetadataArray(meta, artUrlOverride) } }
         writeDictEntry { writeString("Volume"); writeVariant("d") { writeDouble(currentVolumeDouble()) } }
         writeDictEntry { writeString("Position"); writeVariant("x") { writeInt64((meta?.positionMs ?: 0L) * 1000L) } }
-        writeDictEntry { writeString("MinimumRate"); writeVariant("d") { writeDouble(1.0) } }
-        writeDictEntry { writeString("MaximumRate"); writeVariant("d") { writeDouble(1.0) } }
+        writeDictEntry { writeString("MinimumRate"); writeVariant("d") { writeDouble(0.5) } }
+        writeDictEntry { writeString("MaximumRate"); writeVariant("d") { writeDouble(2.0) } }
         writeDictEntry { writeString("CanGoNext"); writeVariant("b") { writeBoolean(meta?.canGoNext ?: false) } }
         writeDictEntry { writeString("CanGoPrevious"); writeVariant("b") { writeBoolean(meta?.canGoPrevious ?: false) } }
         writeDictEntry { writeString("CanPlay"); writeVariant("b") { writeBoolean(true) } }

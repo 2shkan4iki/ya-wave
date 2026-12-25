@@ -5,11 +5,15 @@ import com.yawave.app.audio.AudioEqProcessor
 import com.yawave.app.audio.AudioEqSettings
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
+import com.yawave.app.audio.DEFAULT_MISSING_R128_FALLBACK_DB
 import com.yawave.app.audio.PlaybackStatus
 import com.yawave.app.audio.computeTrackNormalizationGainDb
 import com.yawave.app.audio.dbToLinearGain
+import com.yawave.app.audio.resolveEffectiveNormalizationGainDb
 import com.yawave.app.audio.volumeToGain
+import com.yawave.app.createMediaPlaybackControlHandler
 import com.yawave.app.network.JsonParsers
+import com.yawave.app.network.OfflinePendingTrack
 import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
@@ -522,6 +526,40 @@ class PlayerControlsTest {
         ).toTrack()
         assertEquals(-18.5f, restored.r128I)
         assertEquals(-1.25f, restored.r128Tp)
+
+        // OfflinePendingTrack also preserves r128I and r128Tp
+        val pendingRestored = OfflinePendingTrack.fromTrack(parsed).toTrack()
+        assertEquals(-18.5f, pendingRestored.r128I)
+        assertEquals(-1.25f, pendingRestored.r128Tp)
+
+        // resolveEffectiveNormalizationGainDb fallback chain:
+        // 1. Exact R128 metadata wins over analyzed/RMS
+        assertEquals(
+            -4.0f,
+            resolveEffectiveNormalizationGainDb(r128I = -10.0f, r128Tp = -1.0f, analyzedLoudnessDb = -8.0f, meanRms = 0.5f),
+            0.001f,
+        )
+        // 2. Analyzed loudness fallback when R128 missing
+        assertEquals(
+            -6.0f,
+            resolveEffectiveNormalizationGainDb(r128I = null, r128Tp = null, analyzedLoudnessDb = -8.0f, meanRms = 0.5f),
+            0.001f,
+        )
+        // 3. meanRms fallback when R128 & analyzed loudness missing
+        val expectedFromRms = computeTrackNormalizationGainDb(
+            (20.0 * kotlin.math.log10(0.25) - 0.691).toFloat(),
+        )
+        assertEquals(
+            expectedFromRms,
+            resolveEffectiveNormalizationGainDb(r128I = null, r128Tp = null, analyzedLoudnessDb = null, meanRms = 0.25f),
+            0.001f,
+        )
+        // 4. Conservative -4.0 dB fallback when all metadata missing
+        assertEquals(
+            DEFAULT_MISSING_R128_FALLBACK_DB,
+            resolveEffectiveNormalizationGainDb(r128I = null, r128Tp = null, analyzedLoudnessDb = null, meanRms = null),
+            0.001f,
+        )
     }
 
     @Test
@@ -799,6 +837,32 @@ class PlayerControlsTest {
         runCurrent()
         waitForCondition { store.state.value.player.isPlaying }
         assertTrue(store.state.value.player.isPlaying)
+
+        store.release()
+        api.close()
+    }
+
+    @Test
+    fun mediaBridgeOnSeekToSeeksInSecondsNotFraction() = runTest {
+        val api = mockStreamApi(StandardTestDispatcher(testScheduler))
+        val fake = FakeAudioPlayer()
+        val store = AppStore(api = api, scope = backgroundScope, audioPlayer = fake)
+
+        val t1 = sampleTrack("401", durationMs = 200_000L)
+        store.playQueue(listOf(t1), 0, "Трек")
+        runCurrent()
+        waitForCondition { fake.loadedUrls.size == 1 }
+        runCurrent()
+
+        var forceSyncCount = 0
+        val handler = createMediaPlaybackControlHandler(store, onSeekSync = { forceSyncCount++ })
+        handler.onSeekTo(45_000L)
+        runCurrent()
+
+        assertEquals(1, forceSyncCount)
+        assertEquals(45f, store.state.value.player.positionSec, 0.01f)
+        assertEquals(45f, store.mediaTimeline.value.positionSec, 0.01f)
+        assertEquals(45f, fake.seeks.last(), 0.01f)
 
         store.release()
         api.close()

@@ -196,6 +196,8 @@ data class OfflinePendingTrack(
     val durationMs: Long = 0L,
     val explicit: Boolean = false,
     val automatic: Boolean = false,
+    val r128I: Float? = null,
+    val r128Tp: Float? = null,
 ) {
     fun toTrack(): Track {
         val list = if (artistNames.isNotEmpty()) {
@@ -217,6 +219,8 @@ data class OfflinePendingTrack(
             cover = cover,
             durationMs = durationMs,
             explicit = explicit,
+            r128I = r128I,
+            r128Tp = r128Tp,
         )
     }
 
@@ -233,6 +237,8 @@ data class OfflinePendingTrack(
             durationMs = track.durationMs,
             explicit = track.explicit,
             automatic = automatic,
+            r128I = track.r128I,
+            r128Tp = track.r128Tp,
         )
     }
 }

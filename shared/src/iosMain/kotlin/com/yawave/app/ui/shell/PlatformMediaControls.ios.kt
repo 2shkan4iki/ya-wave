@@ -10,6 +10,7 @@ import com.yawave.app.network.ClipsApi
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.MediaTimelineState
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -21,6 +22,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import platform.CoreGraphics.CGRectMake
@@ -71,6 +74,7 @@ internal actual fun PlatformMediaControlsEffect(
     onSetShuffle: (Boolean) -> Unit,
     onSetRepeatMode: (RepeatMode) -> Unit,
     stateFlow: StateFlow<AppUiState>?,
+    timelineFlow: StateFlow<MediaTimelineState>?,
     api: YaMusicApi?,
 ) {
     val currentOnAction by rememberUpdatedState(onAction)
@@ -149,8 +153,8 @@ internal actual fun PlatformMediaControlsEffect(
 
     // Collect StateFlow directly on Dispatchers.Main so Now Playing updates even when
     // iOS pauses Compose recomposition (CADisplayLink) in the background.
-    DisposableEffect(stateFlow, api) {
-        controller.bind(stateFlow = stateFlow, api = api)
+    DisposableEffect(stateFlow, timelineFlow, api) {
+        controller.bind(stateFlow = stateFlow, timelineFlow = timelineFlow, api = api)
         onDispose {
             controller.unbind()
         }
@@ -320,7 +324,11 @@ private class IosNowPlayingController {
     private var activeVideoTrackId: String? = null
     private var resolvedVideo: Pair<String, String?>? = null
 
-    fun bind(stateFlow: StateFlow<AppUiState>?, api: YaMusicApi?) {
+    fun bind(
+        stateFlow: StateFlow<AppUiState>?,
+        timelineFlow: StateFlow<MediaTimelineState>?,
+        api: YaMusicApi?,
+    ) {
         unbind()
         val mediaScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         scope = mediaScope
@@ -332,12 +340,21 @@ private class IosNowPlayingController {
         }
 
         if (stateFlow != null) {
+            val combinedFlow = if (timelineFlow != null) {
+                combine(stateFlow, timelineFlow) { uiState, timeline -> uiState to timeline }
+            } else {
+                stateFlow.map { it to null }
+            }
             collectJob = mediaScope.launch {
-                stateFlow.collect { uiState ->
+                combinedFlow.collect { (uiState, timeline) ->
                     val track = uiState.player.currentTrack
                     val meta = buildPlatformMediaMetadata(
                         player = uiState.player,
                         isLiked = track?.id in uiState.likedTrackIds,
+                        positionSecOverride = timeline?.positionSec,
+                        playbackRate = timeline?.playbackRate ?: 1f,
+                        isBuffering = timeline?.isBuffering ?: false,
+                        syncEpoch = timeline?.syncEpoch ?: 0L,
                     )
                     handleUpdate(meta = meta, track = track, api = api, mediaScope = mediaScope)
                 }
@@ -491,13 +508,18 @@ private class IosNowPlayingController {
             return
         }
 
+        val effectiveRate = if (metadata.isPlaying && !metadata.isBuffering) {
+            metadata.playbackRate.toDouble().takeIf { it.isFinite() && it > 0.0 }?.coerceIn(0.25, 4.0) ?: 1.0
+        } else {
+            0.0
+        }
         val info = mutableMapOf<Any?, Any?>(
             MPMediaItemPropertyTitle to metadata.title,
             MPMediaItemPropertyArtist to metadata.artists.joinToString(", "),
             MPMediaItemPropertyAlbumTitle to metadata.album,
             MPMediaItemPropertyPlaybackDuration to (metadata.durationMs / 1000.0),
             MPNowPlayingInfoPropertyElapsedPlaybackTime to (metadata.positionMs / 1000.0),
-            MPNowPlayingInfoPropertyPlaybackRate to (if (metadata.isPlaying) 1.0 else 0.0),
+            MPNowPlayingInfoPropertyPlaybackRate to effectiveRate,
             MPNowPlayingInfoPropertyMediaType to MPNowPlayingInfoMediaTypeAudio.toLong(),
             MPNowPlayingInfoPropertyIsLiveStream to false,
         )

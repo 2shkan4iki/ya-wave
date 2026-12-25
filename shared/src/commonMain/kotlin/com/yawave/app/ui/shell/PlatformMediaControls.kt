@@ -4,11 +4,13 @@ import androidx.compose.runtime.Composable
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.pic
 import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.MediaTimelineState
 import com.yawave.app.ui.state.PlayerUiState
 import com.yawave.app.ui.state.RepeatMode
 import com.yawave.app.ui.state.SystemMediaAction
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.time.TimeSource
 import kotlinx.coroutines.flow.StateFlow
@@ -84,7 +86,17 @@ internal data class PlatformMediaMetadata(
     val isLiked: Boolean = false,
     val isShuffled: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.Off,
+    val playbackRate: Float = 1f,
+    val isBuffering: Boolean = false,
+    val syncEpoch: Long = 0L,
 )
+
+internal fun PlatformMediaMetadata.effectivePlaybackRate(): Float =
+    if (isPlaying && !isBuffering) {
+        playbackRate.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.25f, 4f) ?: 1f
+    } else {
+        0f
+    }
 
 internal data class ArtworkAspectFillRect(
     val left: Double,
@@ -119,6 +131,10 @@ internal fun calculateArtworkAspectFillRect(
 internal fun buildPlatformMediaMetadata(
     player: PlayerUiState,
     isLiked: Boolean = false,
+    positionSecOverride: Float? = null,
+    playbackRate: Float = 1f,
+    isBuffering: Boolean = false,
+    syncEpoch: Long = 0L,
 ): PlatformMediaMetadata? {
     val track = player.currentTrack ?: return null
 
@@ -144,6 +160,9 @@ internal fun buildPlatformMediaMetadata(
             player.index + 1 < player.queue.size
         )
     val canGoPrevious = hasQueue
+    val effectivePosSec = (positionSecOverride ?: player.positionSec)
+        .let { if (it.isFinite()) it.coerceAtLeast(0f) else 0f }
+    val safeRate = if (playbackRate.isFinite() && playbackRate > 0f) playbackRate else 1f
     return PlatformMediaMetadata(
         trackId = track.id,
         title = track.title,
@@ -151,13 +170,16 @@ internal fun buildPlatformMediaMetadata(
         album = track.albumTitle,
         coverUrl = coverUrl,
         durationMs = track.durationMs.coerceAtLeast(0L),
-        positionMs = (player.positionSec * 1000f).roundToLong().coerceAtLeast(0L),
+        positionMs = (effectivePosSec * 1000f).roundToLong().coerceAtLeast(0L),
         isPlaying = player.isPlaying,
         canGoNext = canGoNext,
         canGoPrevious = canGoPrevious,
         isLiked = isLiked,
         isShuffled = player.shuffle,
         repeatMode = player.repeatMode,
+        playbackRate = safeRate,
+        isBuffering = isBuffering,
+        syncEpoch = syncEpoch,
     )
 }
 
@@ -182,12 +204,16 @@ internal class NowPlayingSyncTracker(
         val isLiked: Boolean,
         val isShuffled: Boolean = false,
         val repeatMode: RepeatMode = RepeatMode.Off,
+        val rateHundredths: Int = 100,
+        val isBuffering: Boolean = false,
     )
 
     private var lastKey: PublishKey? = null
     private var lastPositionMs: Long = 0L
     private var lastMarkMs: Long = 0L
     private var wasPlaying: Boolean = false
+    private var lastEffectiveRate: Float = 0f
+    private var lastSyncEpoch: Long = 0L
     private var forceNextSync: Boolean = false
     private var hasPublishedNull: Boolean = false
 
@@ -200,6 +226,8 @@ internal class NowPlayingSyncTracker(
             val changed = lastKey != null || !hasPublishedNull
             lastKey = null
             wasPlaying = false
+            lastEffectiveRate = 0f
+            lastSyncEpoch = 0L
             forceNextSync = false
             hasPublishedNull = true
             return changed
@@ -208,22 +236,30 @@ internal class NowPlayingSyncTracker(
         hasPublishedNull = false
         val nowMs = clockMs()
         val key = metadata.toPublishKey()
+        val effectiveRate = metadata.effectivePlaybackRate()
 
         if (key != lastKey) {
             lastKey = key
             lastPositionMs = metadata.positionMs
             lastMarkMs = nowMs
             wasPlaying = metadata.isPlaying
+            lastEffectiveRate = effectiveRate
+            lastSyncEpoch = metadata.syncEpoch
             forceNextSync = false
             return true
         }
 
-        val elapsedSinceLastMs = if (wasPlaying) (nowMs - lastMarkMs).coerceAtLeast(0L) else 0L
-        val expectedMs = lastPositionMs + elapsedSinceLastMs
-        if (forceNextSync || abs(metadata.positionMs - expectedMs) > driftThresholdMs) {
+        val elapsedSinceLastMs = if (lastEffectiveRate > 0f) (nowMs - lastMarkMs).coerceAtLeast(0L) else 0L
+        val expectedMs = lastPositionMs + (elapsedSinceLastMs * lastEffectiveRate.toDouble()).roundToLong()
+        if (forceNextSync ||
+            metadata.syncEpoch != lastSyncEpoch ||
+            abs(metadata.positionMs - expectedMs) > driftThresholdMs
+        ) {
             forceNextSync = false
             lastPositionMs = metadata.positionMs
             lastMarkMs = nowMs
+            lastEffectiveRate = effectiveRate
+            lastSyncEpoch = metadata.syncEpoch
             return true
         }
 
@@ -234,6 +270,8 @@ internal class NowPlayingSyncTracker(
         if (metadata == null) {
             lastKey = null
             wasPlaying = false
+            lastEffectiveRate = 0f
+            lastSyncEpoch = 0L
             forceNextSync = false
             hasPublishedNull = true
         } else {
@@ -241,6 +279,8 @@ internal class NowPlayingSyncTracker(
             lastPositionMs = metadata.positionMs
             lastMarkMs = clockMs()
             wasPlaying = metadata.isPlaying
+            lastEffectiveRate = metadata.effectivePlaybackRate()
+            lastSyncEpoch = metadata.syncEpoch
             forceNextSync = false
             hasPublishedNull = false
         }
@@ -268,6 +308,8 @@ internal fun PlatformMediaMetadata.toPublishKey(): NowPlayingSyncTracker.Publish
         isLiked = isLiked,
         isShuffled = isShuffled,
         repeatMode = repeatMode,
+        rateHundredths = (effectivePlaybackRate() * 100f).roundToInt(),
+        isBuffering = isBuffering,
     )
 
 /**
@@ -282,6 +324,7 @@ internal expect fun PlatformMediaControlsEffect(
     onSetShuffle: (Boolean) -> Unit = {},
     onSetRepeatMode: (RepeatMode) -> Unit = {},
     stateFlow: StateFlow<AppUiState>? = null,
+    timelineFlow: StateFlow<MediaTimelineState>? = null,
     api: YaMusicApi? = null,
 )
 

@@ -16,6 +16,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,9 +91,11 @@ import com.yawave.app.ui.shell.LocalRouteScrollReadOnly
 import com.yawave.app.ui.shell.LocalRouteScrollRegistry
 import com.yawave.app.ui.shell.LocalRouteScrollScopeId
 import com.yawave.app.ui.shell.LocalWindowControlsHeight
+import com.yawave.app.ui.shell.NowPlayingSyncTracker
 import com.yawave.app.ui.shell.RouteScrollRegistry
 import com.yawave.app.ui.shell.SplashScreenHost
 import com.yawave.app.ui.shell.WINDOW_CONTROLS_HEIGHT
+import com.yawave.app.ui.shell.buildPlatformMediaMetadata
 import com.yawave.app.ui.state.AppRoute
 import com.yawave.app.ui.state.AppSettingsStorage
 import com.yawave.app.ui.state.AppStore
@@ -385,32 +388,34 @@ private object AndroidProcessRuntime {
     }
 
     private fun bindMediaBridge(store: AppStore) {
+        val syncTracker = NowPlayingSyncTracker(driftThresholdMs = 900L)
         MediaPlaybackBridge.bindControls(
-            object : MediaPlaybackControlHandler {
-                override fun onPlay() = store.play()
-                override fun onPause() = store.pause()
-                override fun onTogglePlayPause() = store.togglePlayPause()
-                override fun onNext() = store.nextTrack()
-                override fun onPrev() = store.prevTrack()
-                override fun onSeekTo(positionMs: Long) = store.seekTo(positionMs / 1000f)
-                override fun onToggleLike() {
-                    store.state.value.player.currentTrack?.let(store::toggleLike)
-                }
-            },
+            createMediaPlaybackControlHandler(store, onSeekSync = syncTracker::requestForceSync),
         )
         mediaBridgeJob = scope.launch {
-            store.state
-                .map { st ->
-                    val track = st.player.currentTrack
-                    if (track == null) {
-                        null
-                    } else {
-                        // Bucket position to 5s steps so MediaSession stays in sync without
-                        // flooding notification updates on every tick.
-                        val coarseSec = (st.player.positionSec.toLong() / 5L) * 5L
-                        val coverUrl = track.cover?.takeIf { it.isNotBlank() }?.let { pic(it, 300) }
-                        val isLiked = track.id in st.likedTrackIds ||
-                            track.id.substringBefore(':') in st.likedTrackIds
+            kotlinx.coroutines.flow.combine(store.state, store.mediaTimeline) { st, timeline ->
+                st to timeline
+            }.collect { (st, timeline) ->
+                val track = st.player.currentTrack
+                if (track == null) {
+                    if (syncTracker.shouldPublish(null)) {
+                        MediaPlaybackBridge.updatePlayback(null)
+                    }
+                    return@collect
+                }
+                val isLiked = track.id in st.likedTrackIds ||
+                    track.id.substringBefore(':') in st.likedTrackIds
+                val meta = buildPlatformMediaMetadata(
+                    player = st.player,
+                    isLiked = isLiked,
+                    positionSecOverride = timeline.positionSec,
+                    playbackRate = timeline.playbackRate,
+                    isBuffering = timeline.isBuffering,
+                    syncEpoch = timeline.syncEpoch,
+                )
+                if (syncTracker.shouldPublish(meta) && meta != null) {
+                    val coverUrl = track.cover?.takeIf { it.isNotBlank() }?.let { pic(it, 300) }
+                    MediaPlaybackBridge.updatePlayback(
                         MediaPlaybackSnapshot(
                             trackId = track.id,
                             title = track.title,
@@ -418,16 +423,15 @@ private object AndroidProcessRuntime {
                             album = track.albumTitle,
                             coverUrl = coverUrl,
                             durationMs = track.durationMs,
-                            positionMs = coarseSec * 1000L,
+                            positionMs = meta.positionMs,
                             isPlaying = st.player.isPlaying,
                             isLiked = isLiked,
-                        )
-                    }
+                            playbackRate = meta.playbackRate,
+                            isBuffering = meta.isBuffering,
+                        ),
+                    )
                 }
-                .distinctUntilChanged()
-                .collect { snapshot ->
-                    MediaPlaybackBridge.updatePlayback(snapshot)
-                }
+            }
         }
         widgetQuickItemsJob?.cancel()
         widgetQuickItemsJob = scope.launch {
@@ -1100,7 +1104,11 @@ fun App(
                                                 ) { route ->
                                                     val isCurrent = route == uiState.route
                                                     val routeState = if (isCurrent) uiState else uiState.stateForRoute(route)
-                                                    val scopeId = if (isCurrent) uiState.routeEntryId else (uiState.previousRouteEntryId ?: 0L)
+                                                    val slotScopeId = remember { mutableLongStateOf(uiState.routeEntryId) }
+                                                    if (isCurrent) {
+                                                        slotScopeId.longValue = uiState.routeEntryId
+                                                    }
+                                                    val scopeId = slotScopeId.longValue
                                                     CompositionLocalProvider(
                                                         LocalRouteScrollReadOnly provides !isCurrent,
                                                         LocalRouteScrollScopeId provides scopeId,
@@ -1404,5 +1412,23 @@ private fun RenderRoute(
         is AppRoute.Landing -> LandingPage(route.skeletonId, route.title.ifEmpty { strings.navSectionFallback }, uiState, appStore, narrow)
         is AppRoute.Offline -> MobileOfflineScreen(route.section, uiState, appStore, narrow = narrow)
         AppRoute.SyncRoom -> SyncRoomScreen(store = appStore, onBack = appStore::back)
+    }
+}
+
+internal fun createMediaPlaybackControlHandler(
+    store: AppStore,
+    onSeekSync: () -> Unit = {},
+): MediaPlaybackControlHandler = object : MediaPlaybackControlHandler {
+    override fun onPlay() = store.play()
+    override fun onPause() = store.pause()
+    override fun onTogglePlayPause() = store.togglePlayPause()
+    override fun onNext() = store.nextTrack()
+    override fun onPrev() = store.prevTrack()
+    override fun onSeekTo(positionMs: Long) {
+        onSeekSync()
+        store.seekToPosition((positionMs.coerceAtLeast(0L)) / 1000f)
+    }
+    override fun onToggleLike() {
+        store.state.value.player.currentTrack?.let(store::toggleLike)
     }
 }

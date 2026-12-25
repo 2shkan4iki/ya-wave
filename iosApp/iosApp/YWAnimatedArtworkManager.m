@@ -459,6 +459,16 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
 @property (nonatomic, assign) uint64_t previousTrackArtworkFingerprint;
 @property (nonatomic, assign) CFTimeInterval activeTrackChangedAt;
 @property (nonatomic, assign) BOOL staleCoverRefreshScheduled;
+
+@property (nonatomic, assign) NSUInteger resolveRequestGen;
+@property (nonatomic, copy, nullable) NSString *resolvedTrackId;
+@property (nonatomic, copy, nullable) NSString *resolvedTitle;
+@property (nonatomic, copy, nullable) NSString *resolvedNormalizedVideoURL;
+@property (nonatomic, assign) BOOL resolvedVideoResolved;
+@property (nonatomic, weak, nullable) UIImage *resolvedStaticImage;
+@property (nonatomic, assign) BOOL resolvedHasStaticImage;
+@property (nonatomic, strong, nullable) id resolvedAnimatedArtwork;
+@property (nonatomic, assign) NSUInteger resolvedArtworkGeneration;
 @end
 
 @implementation YWAnimatedArtworkManager
@@ -865,10 +875,69 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
 
     NSString *title = [nowPlayingInfo[MPMediaItemPropertyTitle] isKindOfClass:[NSString class]]
         ? nowPlayingInfo[MPMediaItemPropertyTitle] : nil;
+    NSString *normalizedVideo = YWNormalizeHTTPURL(videoURL);
+
+    id cachedReadyArtwork = nil;
+    BOOL hasMatchingResolvedEntry = NO;
+    NSUInteger requestGen = 0;
+
+    [self.lock lock];
+    BOOL sameTrack = [normalizedTrackId isEqualToString:self.resolvedTrackId ?: @""];
+    BOOL sameTitle = (title == self.resolvedTitle) || (title != nil && [title isEqualToString:self.resolvedTitle]);
+    BOOL sameVideo = (normalizedVideo == self.resolvedNormalizedVideoURL) ||
+        (normalizedVideo != nil && [normalizedVideo isEqualToString:self.resolvedNormalizedVideoURL]);
+    BOOL sameResolved = (self.resolvedVideoResolved == videoResolved);
+    BOOL sameImage = (self.resolvedHasStaticImage == (staticCoverImage != nil)) &&
+        (self.resolvedStaticImage == staticCoverImage);
+    BOOL sameGen = (self.resolvedArtworkGeneration == self.artworkGeneration);
+    if (sameTrack && sameTitle && sameVideo && sameResolved && sameImage && sameGen) {
+        hasMatchingResolvedEntry = YES;
+        cachedReadyArtwork = self.resolvedAnimatedArtwork;
+    } else {
+        requestGen = ++self.resolveRequestGen;
+    }
+    [self.lock unlock];
+
+    if (hasMatchingResolvedEntry) {
+        if (cachedReadyArtwork && gKey3x4AnimatedArtwork.length > 0) {
+            mutableInfo[gKey3x4AnimatedArtwork] = cachedReadyArtwork;
+        }
+        return mutableInfo;
+    }
+
+    __weak YWAnimatedArtworkManager *weakSelf = self;
+    NSString *capturedTrackId = [normalizedTrackId copy];
+    NSString *capturedTitle = [title copy];
+    NSString *capturedVideo = [normalizedVideo copy];
+    UIImage *capturedImage = staticCoverImage;
+    dispatch_async(self.cacheQueue, ^{
+        __strong YWAnimatedArtworkManager *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf resolveAnimatedArtworkOnCacheQueueForTrackId:capturedTrackId
+                                                           title:capturedTitle
+                                                 normalizedVideo:capturedVideo
+                                                   videoResolved:videoResolved
+                                                staticCoverImage:capturedImage
+                                                      requestGen:requestGen];
+    });
+    return mutableInfo;
+}
+
+- (void)resolveAnimatedArtworkOnCacheQueueForTrackId:(NSString *)normalizedTrackId
+                                               title:(nullable NSString *)title
+                                     normalizedVideo:(nullable NSString *)normalizedVideo
+                                       videoResolved:(BOOL)videoResolved
+                                    staticCoverImage:(nullable UIImage *)staticCoverImage
+                                          requestGen:(NSUInteger)requestGen {
+    [self.lock lock];
+    BOOL staleRequest = (self.resolveRequestGen != requestGen);
+    [self.lock unlock];
+    if (staleRequest) {
+        return;
+    }
 
     uint64_t currentArtHash = YWImageFingerprint(staticCoverImage);
     uint64_t trackHash = YWFNV1a64String(normalizedTrackId);
-    NSString *normalizedVideo = YWNormalizeHTTPURL(videoURL);
     NSString *canonicalVideo = normalizedVideo.length > 0 ? YWCanonicalVideoURLString(normalizedVideo) : nil;
 
     uint64_t prevArtHash = 0;
@@ -876,6 +945,10 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
     NSString *mappedFilename = nil;
 
     [self.lock lock];
+    if (self.resolveRequestGen != requestGen) {
+        [self.lock unlock];
+        return;
+    }
     BOOL idChanged = ![normalizedTrackId isEqualToString:self.activeTrackId ?: @""];
     BOOL titleChanged = (title.length > 0 && self.activeTitle.length > 0 && ![title isEqualToString:self.activeTitle]);
     BOOL trackChanged = idChanged || titleChanged;
@@ -933,12 +1006,36 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
         cacheFilename = mappedFilename;
         isCachedVideoHit = YES;
     } else if (!videoResolved) {
-        return mutableInfo;
+        [self.lock lock];
+        if (self.resolveRequestGen == requestGen) {
+            self.resolvedTrackId = normalizedTrackId;
+            self.resolvedTitle = title;
+            self.resolvedNormalizedVideoURL = normalizedVideo;
+            self.resolvedVideoResolved = videoResolved;
+            self.resolvedStaticImage = staticCoverImage;
+            self.resolvedHasStaticImage = (staticCoverImage != nil);
+            self.resolvedAnimatedArtwork = nil;
+            self.resolvedArtworkGeneration = self.artworkGeneration;
+        }
+        [self.lock unlock];
+        return;
     } else {
         isStaticEntry = YES;
         effectiveVideoURL = @"static://";
         if (currentArtHash == 0) {
-            return mutableInfo;
+            [self.lock lock];
+            if (self.resolveRequestGen == requestGen) {
+                self.resolvedTrackId = normalizedTrackId;
+                self.resolvedTitle = title;
+                self.resolvedNormalizedVideoURL = normalizedVideo;
+                self.resolvedVideoResolved = videoResolved;
+                self.resolvedStaticImage = staticCoverImage;
+                self.resolvedHasStaticImage = (staticCoverImage != nil);
+                self.resolvedAnimatedArtwork = nil;
+                self.resolvedArtworkGeneration = self.artworkGeneration;
+            }
+            [self.lock unlock];
+            return;
         }
         if (prevArtHash != 0 && currentArtHash == prevArtHash) {
             CFTimeInterval elapsed = CACurrentMediaTime() - trackChangedAt;
@@ -956,7 +1053,7 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
                         [weakSelf requestRefreshOnMainThread];
                     });
                 }
-                return mutableInfo;
+                return;
             }
         }
         cacheFilename = YWStaticCacheFilename(normalizedTrackId, trackHash, currentArtHash);
@@ -968,6 +1065,10 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
     NSUInteger startGeneration = 0;
 
     [self.lock lock];
+    if (self.resolveRequestGen != requestGen) {
+        [self.lock unlock];
+        return;
+    }
     if (![cacheFilename isEqualToString:self.activeCacheFilename ?: @""]) {
         self.activeCacheFilename = cacheFilename;
         self.cachedAnimatedKey = nil;
@@ -1216,7 +1317,8 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
 
         if (animatedArtwork) {
             [self.lock lock];
-            if ([self.activeTrackId isEqualToString:normalizedTrackId] &&
+            if (self.resolveRequestGen == requestGen &&
+                [self.activeTrackId isEqualToString:normalizedTrackId] &&
                 [self.activeCacheFilename isEqualToString:cacheFilename]) {
                 self.cachedAnimatedKey = artworkID;
                 self.cachedAnimatedArtwork = animatedArtwork;
@@ -1225,10 +1327,24 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
         }
     }
 
-    if (animatedArtwork && gKey3x4AnimatedArtwork.length > 0) {
-        mutableInfo[gKey3x4AnimatedArtwork] = animatedArtwork;
+    BOOL shouldRefreshMain = NO;
+    [self.lock lock];
+    if (self.resolveRequestGen == requestGen && self.artworkGeneration == startGeneration) {
+        self.resolvedTrackId = normalizedTrackId;
+        self.resolvedTitle = title;
+        self.resolvedNormalizedVideoURL = normalizedVideo;
+        self.resolvedVideoResolved = videoResolved;
+        self.resolvedStaticImage = staticCoverImage;
+        self.resolvedHasStaticImage = (staticCoverImage != nil);
+        self.resolvedAnimatedArtwork = animatedArtwork;
+        self.resolvedArtworkGeneration = startGeneration;
+        shouldRefreshMain = (animatedArtwork != nil);
     }
-    return mutableInfo;
+    [self.lock unlock];
+
+    if (shouldRefreshMain) {
+        [self requestRefreshOnMainThread];
+    }
 }
 
 - (void)clearActiveState {
@@ -1242,6 +1358,14 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
     self.cachedAnimatedArtwork = nil;
     self.activeArtworkFingerprint = 0;
     self.staleCoverRefreshScheduled = NO;
+    self.resolveRequestGen++;
+    self.resolvedTrackId = nil;
+    self.resolvedTitle = nil;
+    self.resolvedNormalizedVideoURL = nil;
+    self.resolvedVideoResolved = NO;
+    self.resolvedStaticImage = nil;
+    self.resolvedHasStaticImage = NO;
+    self.resolvedAnimatedArtwork = nil;
     [self.lock unlock];
 }
 
@@ -1252,6 +1376,14 @@ static void YWExportTo3x4MP4(NSURL *srcURL, NSURL *dstURL, void (^completion)(NS
     self.activeCacheFilename = nil;
     self.previousTrackArtworkFingerprint = 0;
     self.artworkGeneration++;
+    self.resolveRequestGen++;
+    self.resolvedTrackId = nil;
+    self.resolvedTitle = nil;
+    self.resolvedNormalizedVideoURL = nil;
+    self.resolvedVideoResolved = NO;
+    self.resolvedStaticImage = nil;
+    self.resolvedHasStaticImage = NO;
+    self.resolvedAnimatedArtwork = nil;
     [self.videoURLMap removeAllObjects];
     self.videoURLMapLoaded = YES;
     [self.lock unlock];

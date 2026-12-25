@@ -346,14 +346,19 @@ class MediaPlaybackService : Service() {
             PlaybackState.ACTION_SEEK_TO or
             PlaybackState.ACTION_STOP
 
-        val stateCode = if (snapshot.isPlaying) {
-            PlaybackState.STATE_PLAYING
+        val stateCode = when {
+            !snapshot.isPlaying -> PlaybackState.STATE_PAUSED
+            snapshot.isBuffering -> PlaybackState.STATE_BUFFERING
+            else -> PlaybackState.STATE_PLAYING
+        }
+        val speed = if (snapshot.isPlaying && !snapshot.isBuffering) {
+            snapshot.playbackRate.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.25f, 4f) ?: 1.0f
         } else {
-            PlaybackState.STATE_PAUSED
+            0.0f
         }
         val playbackState = PlaybackState.Builder()
             .setActions(actions)
-            .setState(stateCode, snapshot.positionMs.coerceAtLeast(0L), if (snapshot.isPlaying) 1.0f else 0.0f)
+            .setState(stateCode, snapshot.positionMs.coerceAtLeast(0L), speed)
             .build()
         session.setPlaybackState(playbackState)
     }

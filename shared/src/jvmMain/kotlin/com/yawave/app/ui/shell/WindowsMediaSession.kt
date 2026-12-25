@@ -125,9 +125,12 @@ internal class SmtcTimelineSyncCoordinator(
         }
     }
 
+    private fun metadataIdentityKey(metadata: PlatformMediaMetadata?): NowPlayingSyncTracker.PublishKey? =
+        metadata?.toPublishKey()?.copy(rateHundredths = 0, isBuffering = false)
+
     fun recordMetadataPublished(metadata: PlatformMediaMetadata?) {
         synchronized(lock) {
-            lastMetadataKey = metadata?.toPublishKey()
+            lastMetadataKey = metadataIdentityKey(metadata)
             tracker.recordPublished(metadata)
             lastPushMs = if (metadata != null) clockMs() else Long.MIN_VALUE
         }
@@ -135,7 +138,7 @@ internal class SmtcTimelineSyncCoordinator(
 
     fun shouldPushTimelineOnly(metadata: PlatformMediaMetadata): Boolean {
         synchronized(lock) {
-            val key = metadata.toPublishKey()
+            val key = metadataIdentityKey(metadata)
             // Metadata/play-state changes are published via updateMetadata() in LaunchedEffect.
             if (key != lastMetadataKey) return false
 
@@ -144,7 +147,7 @@ internal class SmtcTimelineSyncCoordinator(
                 lastPushMs = now
                 return true
             }
-            if (metadata.isPlaying && lastPushMs != Long.MIN_VALUE && (now - lastPushMs) >= periodicRefreshMs) {
+            if (metadata.isPlaying && !metadata.isBuffering && lastPushMs != Long.MIN_VALUE && (now - lastPushMs) >= periodicRefreshMs) {
                 tracker.recordPublished(metadata)
                 lastPushMs = now
                 return true
@@ -685,7 +688,7 @@ private class StaSmtcSession(
         }
 
         smtc2?.let { s2 ->
-            vtableCall(s2, SMTC2_PUT_PLAYBACK_RATE, 1.0)
+            vtableCall(s2, SMTC2_PUT_PLAYBACK_RATE, resolveSmtcPlaybackRate(metadata))
             vtableCall(s2, SMTC2_PUT_SHUFFLE_ENABLED, if (metadata.isShuffled) 1.toByte() else 0.toByte())
             vtableCall(s2, SMTC2_PUT_AUTO_REPEAT_MODE, mapRepeatModeToSmtcAutoRepeatMode(metadata.repeatMode))
         }
@@ -694,8 +697,19 @@ private class StaSmtcSession(
 
     fun applyTimeline(metadata: PlatformMediaMetadata) {
         val s2 = smtc2 ?: return
+        vtableCall(s2, SMTC2_PUT_PLAYBACK_RATE, resolveSmtcPlaybackRate(metadata))
         applyTimelineTicks(s2, computeSmtcTimelineTicks(metadata.durationMs, metadata.positionMs))
     }
+
+    private fun resolveSmtcPlaybackRate(metadata: PlatformMediaMetadata): Double =
+        if (metadata.isPlaying && !metadata.isBuffering) {
+            metadata.playbackRate.toDouble()
+                .takeIf { it.isFinite() && it > 0.0 }
+                ?.coerceIn(0.25, 4.0)
+                ?: 1.0
+        } else {
+            0.0
+        }
 
     private fun applyTimelineTicks(s2: Pointer, ticks: SmtcTimelineTicks) {
         val props = getOrCreateTimelineProperties() ?: return
