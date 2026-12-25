@@ -24,3 +24,9 @@
 # exist on Android, guarded by a catch (Throwable) returning false.
 -dontwarn java.lang.management.ManagementFactory
 -dontwarn java.lang.management.RuntimeMXBean
+
+# Keep home screen widget providers and action receiver instantiated by Android framework
+-keep class com.yawave.app.widget.YaWaveWidgetLargeProvider { *; }
+-keep class com.yawave.app.widget.YaWaveWidgetMediumProvider { *; }
+-keep class com.yawave.app.widget.YaWaveWidgetSmallProvider { *; }
+-keep class com.yawave.app.widget.WidgetActionReceiver { *; }

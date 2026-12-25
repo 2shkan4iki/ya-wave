@@ -27,6 +27,8 @@ import com.yawave.app.ui.state.ThemeMode
 import com.yawave.app.ui.state.createAppSettingsStorage
 import com.yawave.app.ui.theme.isNewYearSeasonNow
 import com.yawave.app.update.AppUpdateManager
+import com.yawave.app.widget.WidgetActionReceiver
+import com.yawave.app.widget.WidgetCommandBus
 
 class MainActivity : AppCompatActivity() {
 
@@ -192,6 +194,10 @@ class MainActivity : AppCompatActivity() {
         }
         if (intent?.action == Intent.ACTION_VIEW) {
             intent.dataString?.let { DeepLinkBus.emit(it) }
+        }
+        WidgetActionReceiver.commandFromIntent(intent)?.let { command ->
+            intent?.removeExtra(WidgetActionReceiver.EXTRA_WIDGET_ACTION)
+            WidgetCommandBus.emit(command)
         }
     }
 

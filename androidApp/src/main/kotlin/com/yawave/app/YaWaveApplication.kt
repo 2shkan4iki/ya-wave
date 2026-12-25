@@ -3,11 +3,14 @@ package com.yawave.app
 import android.app.Application
 import android.content.ComponentCallbacks2
 import com.yawave.app.applyPlatformTheme
+import com.yawave.app.audio.MediaPlaybackBridge
 import com.yawave.app.network.OfflineDownloadBridge
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import com.yawave.app.ui.assets.trimAndroidMemoryCaches
 import com.yawave.app.offline.OfflineReserveBackgroundScheduler
 import com.yawave.app.ui.state.createAppSettingsStorage
+import com.yawave.app.widget.WidgetBridge
+import com.yawave.app.widget.WidgetUpdater
 
 class YaWaveApplication : Application() {
     override fun onCreate() {
@@ -15,6 +18,12 @@ class YaWaveApplication : Application() {
         PlatformAssetStorage.init(this)
         applyPlatformTheme(createAppSettingsStorage().load().parsedThemeMode())
         val appCtx = applicationContext
+        MediaPlaybackBridge.registerWidgetListener { snapshot ->
+            WidgetUpdater.onPlaybackUpdated(appCtx, snapshot)
+        }
+        WidgetBridge.registerQuickItemsListener { items ->
+            WidgetUpdater.onQuickItemsUpdated(appCtx, items)
+        }
         OfflineDownloadBridge.registerServiceHooks(
             onUpdate = { snapshot ->
                 OfflineDownloadService.sync(appCtx, snapshot)

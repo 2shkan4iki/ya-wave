@@ -1,3 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">YaWave</string>
+    <string name="widget_large_label">Large widget 4×2</string>
+    <string name="widget_large_description">Player controls and 5 quick-launch tiles</string>
+    <string name="widget_medium_label">Medium widget 4×1</string>
+    <string name="widget_medium_description">Compact player controls with album cover</string>
+    <string name="widget_small_label">Small widget 2×2</string>
+    <string name="widget_small_description">Album cover and essential playback controls</string>
+    <string name="widget_default_title">YaWave</string>
+    <string name="widget_default_artist">Tap to play</string>
+    <string name="widget_quick_wave">My Vibe</string>
+    <string name="widget_quick_likes">Liked</string>
+    <string name="widget_cd_open_app">Open YaWave</string>
+    <string name="widget_cd_like">Like track</string>
+    <string name="widget_cd_play_pause">Play or pause</string>
+    <string name="widget_cd_next">Next track</string>
 </resources>

@@ -53,6 +53,11 @@ import com.yawave.app.ui.assets.createYaWaveImageLoader
 import com.yawave.app.ui.components.LocalAppIconVariant
 import com.yawave.app.ui.components.LocalSloplessAiTrackIds
 import com.yawave.app.ui.components.YaSpinner
+import com.yawave.app.ui.components.isLikesTarget
+import com.yawave.app.widget.WidgetBridge
+import com.yawave.app.widget.WidgetCommand
+import com.yawave.app.widget.WidgetCommandBus
+import com.yawave.app.widget.WidgetQuickItem
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.stringsForLang
 import com.yawave.app.ui.screens.ArtistPage
@@ -194,6 +199,8 @@ private object AndroidProcessRuntime {
     private var currentStoreKey: Pair<Long?, Int>? = null
     private var currentStore: AppStore? = null
     private var mediaBridgeJob: Job? = null
+    private var widgetQuickItemsJob: Job? = null
+    private var widgetCommandJob: Job? = null
     private var onReloadCallback: (() -> Unit)? = null
     private var initJob: Deferred<Unit>? = null
     private var onAutoBypass451Callback: (() -> Unit)? = null
@@ -331,6 +338,8 @@ private object AndroidProcessRuntime {
             return existing
         }
         mediaBridgeJob?.cancel()
+        widgetQuickItemsJob?.cancel()
+        widgetCommandJob?.cancel()
         existing?.release()
 
         val store = AppStore(
@@ -400,13 +409,163 @@ private object AndroidProcessRuntime {
                     MediaPlaybackBridge.updatePlayback(snapshot)
                 }
         }
+        widgetQuickItemsJob?.cancel()
+        widgetQuickItemsJob = scope.launch {
+            store.state
+                .map(::buildWidgetQuickItems)
+                .distinctUntilChanged()
+                .collect { items ->
+                    WidgetBridge.updateQuickItems(items)
+                }
+        }
+        widgetCommandJob?.cancel()
+        widgetCommandJob = scope.launch {
+            WidgetCommandBus.pendingCommand.collect { cmd ->
+                if (cmd != null && WidgetCommandBus.consume(cmd) != null) {
+                    executeWidgetCommand(store, cmd)
+                }
+            }
+        }
+    }
+
+    private fun executeWidgetCommand(store: AppStore, cmd: WidgetCommand) {
+        when (cmd) {
+            WidgetCommand.PlayPause -> {
+                if (store.state.value.player.currentTrack != null) {
+                    store.togglePlayPause()
+                } else {
+                    store.playWave()
+                }
+            }
+            WidgetCommand.Next -> {
+                if (store.state.value.player.currentTrack != null) {
+                    store.nextTrack()
+                } else {
+                    store.playWave()
+                }
+            }
+            WidgetCommand.ToggleLike -> {
+                store.state.value.player.currentTrack?.let(store::toggleLike)
+            }
+            is WidgetCommand.PlayTarget -> {
+                val target = cmd.target.trim()
+                if (target.isEmpty() || target == "wave") {
+                    store.playWave()
+                } else {
+                    store.playTarget(target, cmd.title)
+                }
+            }
+        }
+    }
+
+    private fun buildWidgetQuickItems(st: AppUiState): List<WidgetQuickItem> {
+        val result = ArrayList<WidgetQuickItem>(5)
+        val seenTargets = HashSet<String>(8)
+
+        fun normalizeTarget(raw: String): String = raw.trim().lowercase()
+        fun isPlayableTarget(raw: String): Boolean {
+            val t = raw.trim()
+            return t.startsWith("playlist:") ||
+                t.startsWith("playlist-uuid:") ||
+                t.startsWith("album:") ||
+                t.startsWith("wave:") ||
+                t.startsWith("station:") ||
+                t.startsWith("artist:")
+        }
+        fun addItem(target: String, title: String, rawCover: String?, kind: String) {
+            if (result.size >= 5) return
+            val t = target.trim()
+            if (t.isEmpty()) return
+            val norm = normalizeTarget(t)
+            if (norm == "wave" || norm == "likes" || isLikesTarget(t)) return
+            if (!seenTargets.add(norm)) return
+            val coverUrl = rawCover?.takeIf { it.isNotBlank() }?.let { pic(it, 200) }
+            result += WidgetQuickItem(
+                id = norm,
+                title = title.ifBlank { t },
+                target = t,
+                coverUrl = coverUrl,
+                kind = kind,
+            )
+        }
+
+        // Slot 0: My Wave
+        result += WidgetQuickItem(
+            id = "wave",
+            title = "Моя волна",
+            target = "wave",
+            coverUrl = null,
+            kind = "wave",
+        )
+        seenTargets.add("wave")
+
+        // Slot 1: Liked
+        val likesCoverUrl = st.resolvedLikesCover?.takeIf { it.isNotBlank() }?.let { pic(it, 200) }
+        result += WidgetQuickItem(
+            id = "likes",
+            title = "Мне нравится",
+            target = "likes",
+            coverUrl = likesCoverUrl,
+            kind = "likes",
+        )
+        seenTargets.add("likes")
+
+        // Slots 2..4: prioritize items with covers from pins, history, userPlaylists, collection, downloadedPlaylists
+        st.pins.filter { isPlayableTarget(it.target) && !it.cover.isNullOrBlank() }.forEach { pin ->
+            addItem(pin.target, pin.title, pin.cover, "pin")
+        }
+        st.history.days.asSequence()
+            .flatMap { it.groups.asSequence() }
+            .filter { isPlayableTarget(it.target) && !it.cover.isNullOrBlank() }
+            .forEach { group ->
+                addItem(group.target, group.title, group.cover, group.kind.name.lowercase())
+            }
+        st.userPlaylists.filter { it.uid.isNotBlank() && it.kind.isNotBlank() && it.covers.any { c -> c.isNotBlank() } }
+            .forEach { pl ->
+                addItem("playlist:${pl.uid}:${pl.kind}", pl.title, pl.covers.firstOrNull { it.isNotBlank() }, "playlist")
+            }
+        st.collection.data?.playlistTabs?.asSequence()
+            ?.flatMap { it.second.asSequence() }
+            ?.filter { it.uid.isNotBlank() && it.kind.isNotBlank() && it.covers.any { c -> c.isNotBlank() } }
+            ?.forEach { pl ->
+                addItem("playlist:${pl.uid}:${pl.kind}", pl.title, pl.covers.firstOrNull { it.isNotBlank() }, "playlist")
+            }
+        st.collection.data?.albumTabs?.asSequence()
+            ?.flatMap { it.second.asSequence() }
+            ?.filter { it.id.isNotBlank() && !it.cover.isNullOrBlank() }
+            ?.forEach { alb ->
+                addItem("album:${alb.id}", alb.title, alb.cover, "album")
+            }
+        st.downloadedPlaylists.filter { !it.isLikes && isPlayableTarget(it.target) && it.cover.isNotBlank() }
+            .forEach { pl ->
+                addItem(pl.target, pl.title, pl.cover, "playlist")
+            }
+
+        // Second pass: allow playable items without covers if still fewer than 5
+        if (result.size < 5) {
+            st.pins.filter { isPlayableTarget(it.target) }.forEach { pin ->
+                addItem(pin.target, pin.title, pin.cover, "pin")
+            }
+            st.userPlaylists.filter { it.uid.isNotBlank() && it.kind.isNotBlank() }.forEach { pl ->
+                addItem("playlist:${pl.uid}:${pl.kind}", pl.title, pl.covers.firstOrNull { it.isNotBlank() }, "playlist")
+            }
+            st.downloadedPlaylists.filter { !it.isLikes && isPlayableTarget(it.target) }.forEach { pl ->
+                addItem(pl.target, pl.title, pl.cover, "playlist")
+            }
+        }
+        return result
     }
 
     fun onLogout() {
         mediaBridgeJob?.cancel()
         mediaBridgeJob = null
+        widgetQuickItemsJob?.cancel()
+        widgetQuickItemsJob = null
+        widgetCommandJob?.cancel()
+        widgetCommandJob = null
         MediaPlaybackBridge.bindControls(null)
         MediaPlaybackBridge.stopService()
+        WidgetBridge.updateQuickItems(emptyList())
         currentStore?.pause()
         currentStore?.release()
         currentStore = null
