@@ -13,11 +13,13 @@ endif()
 
 option(YAWAVE_AUDIO_BUILD_TESTS "Build native-audio-core unit tests" ${YAWAVE_AUDIO_IS_TOP_LEVEL})
 option(YAWAVE_AUDIO_ENABLE_SANITIZERS "Enable ASan + UBSan for tests" OFF)
+option(YAWAVE_FFMPEG_LINK_ZLIB "Link zlib when using static YAWAVE_FFMPEG_ROOT" ON)
 
 set(YAWAVE_FFMPEG_ROOT "" CACHE PATH "Path to prebuilt static FFmpeg root (include/ and lib/)")
 
 add_library(yawave_audio_core STATIC
     src/c_api.cpp
+    src/analyzer.cpp
     src/engine.cpp
     src/deck.cpp
     src/io/file_stream.cpp
@@ -36,26 +38,56 @@ target_include_directories(yawave_audio_core
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-target_compile_options(yawave_audio_core PRIVATE
-    -Wall
-    -Wextra
-    -Wpedantic
-    -Wno-unused-parameter
-)
+if(MSVC)
+    target_compile_options(yawave_audio_core PRIVATE /W4 /wd4100)
+    target_compile_definitions(yawave_audio_core PRIVATE
+        _CRT_SECURE_NO_WARNINGS
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+    )
+else()
+    target_compile_options(yawave_audio_core PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+        -Wno-unused-parameter
+    )
+endif()
 
 find_package(Threads REQUIRED)
 target_link_libraries(yawave_audio_core PUBLIC Threads::Threads)
 
 if(YAWAVE_FFMPEG_ROOT)
     target_include_directories(yawave_audio_core PRIVATE "${YAWAVE_FFMPEG_ROOT}/include")
-    target_link_libraries(yawave_audio_core PRIVATE
-        "${YAWAVE_FFMPEG_ROOT}/lib/libavformat.a"
-        "${YAWAVE_FFMPEG_ROOT}/lib/libavcodec.a"
-        "${YAWAVE_FFMPEG_ROOT}/lib/libswresample.a"
-        "${YAWAVE_FFMPEG_ROOT}/lib/libavutil.a"
-    )
-    if(UNIX AND NOT APPLE)
-        target_link_libraries(yawave_audio_core PRIVATE z m)
+    set(YW_FFMPEG_LIBS "")
+    foreach(_ff_lib IN ITEMS avformat avcodec swresample avutil)
+        if(EXISTS "${YAWAVE_FFMPEG_ROOT}/lib/lib${_ff_lib}.a")
+            list(APPEND YW_FFMPEG_LIBS "${YAWAVE_FFMPEG_ROOT}/lib/lib${_ff_lib}.a")
+        elseif(EXISTS "${YAWAVE_FFMPEG_ROOT}/lib/${_ff_lib}.lib")
+            list(APPEND YW_FFMPEG_LIBS "${YAWAVE_FFMPEG_ROOT}/lib/${_ff_lib}.lib")
+        elseif(EXISTS "${YAWAVE_FFMPEG_ROOT}/lib/lib${_ff_lib}.lib")
+            list(APPEND YW_FFMPEG_LIBS "${YAWAVE_FFMPEG_ROOT}/lib/lib${_ff_lib}.lib")
+        else()
+            message(FATAL_ERROR "FFmpeg library ${_ff_lib} not found in ${YAWAVE_FFMPEG_ROOT}/lib")
+        endif()
+    endforeach()
+    target_link_libraries(yawave_audio_core PRIVATE ${YW_FFMPEG_LIBS})
+    if(YAWAVE_FFMPEG_LINK_ZLIB)
+        if(WIN32)
+            find_library(YW_ZLIB_LIB NAMES z zlib zlibstatic PATHS "${YAWAVE_FFMPEG_ROOT}/lib")
+            if(YW_ZLIB_LIB)
+                target_link_libraries(yawave_audio_core PRIVATE "${YW_ZLIB_LIB}")
+            elseif(MINGW)
+                target_link_libraries(yawave_audio_core PRIVATE z)
+            endif()
+        else()
+            target_link_libraries(yawave_audio_core PRIVATE z)
+        endif()
+    endif()
+    if(WIN32)
+        target_link_libraries(yawave_audio_core PRIVATE bcrypt)
+    elseif(UNIX AND NOT APPLE)
+        target_link_libraries(yawave_audio_core PRIVATE m)
     endif()
 else()
     find_package(PkgConfig REQUIRED)
@@ -69,9 +101,11 @@ else()
 endif()
 
 if(YAWAVE_AUDIO_ENABLE_SANITIZERS)
-    set(YW_SAN_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer -g)
-    target_compile_options(yawave_audio_core PUBLIC ${YW_SAN_FLAGS})
-    target_link_options(yawave_audio_core PUBLIC ${YW_SAN_FLAGS})
+    if(NOT MSVC)
+        set(YW_SAN_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+        target_compile_options(yawave_audio_core PUBLIC ${YW_SAN_FLAGS})
+        target_link_options(yawave_audio_core PUBLIC ${YW_SAN_FLAGS})
+    endif()
 endif()
 
 if(YAWAVE_AUDIO_BUILD_TESTS)
@@ -84,6 +118,7 @@ if(YAWAVE_AUDIO_BUILD_TESTS)
         test_paged_http_stream
         test_deck_ffmpeg
         test_engine_transitions
+        test_analyzer
     )
 
     foreach(test_name IN LISTS YW_TESTS)
@@ -93,7 +128,11 @@ if(YAWAVE_AUDIO_BUILD_TESTS)
             ${CMAKE_CURRENT_SOURCE_DIR}/include
             ${CMAKE_CURRENT_SOURCE_DIR}/src
         )
-        target_compile_options(${test_name} PRIVATE -Wall -Wextra -Wpedantic)
+        if(MSVC)
+            target_compile_options(${test_name} PRIVATE /W4)
+        else()
+            target_compile_options(${test_name} PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
         add_test(NAME ${test_name} COMMAND ${test_name})
     endforeach()
 endif()

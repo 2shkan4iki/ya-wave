@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "analyzer.h"
 #include "engine.h"
 
 struct yw_engine {
@@ -258,6 +259,28 @@ int32_t yw_engine_drain_bass_samples(
 ) {
     if (!engine) return 0;
     return engine->impl.drain_bass_samples(out_samples, max_count);
+}
+
+int32_t yw_analyze_audio_mono_s16le(
+    const char* url,
+    const char* user_agent,
+    int32_t target_sample_rate,
+    const yw_http_callbacks_t* http_callbacks,
+    yw_analyze_pcm_cb_t on_pcm,
+    void* on_pcm_user_data,
+    char* out_error,
+    size_t out_error_size
+) {
+    return yw::analyze_audio_mono_s16le(
+        safe_str(url),
+        safe_str(user_agent),
+        target_sample_rate,
+        http_callbacks,
+        on_pcm,
+        on_pcm_user_data,
+        out_error,
+        out_error_size
+    );
 }
 
 }  // extern "C"

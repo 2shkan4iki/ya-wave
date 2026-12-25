@@ -219,6 +219,28 @@ int32_t yw_engine_drain_bass_samples(
     int32_t max_count
 );
 
+/* Callback receiving decoded mono S16LE PCM chunks for track analysis.
+   Return true to continue decoding, false to cancel early. */
+typedef bool (*yw_analyze_pcm_cb_t)(
+    void* user_data,
+    const int16_t* samples,
+    int32_t sample_count
+);
+
+/* Decodes url (local file or HTTP via http_callbacks) to mono S16LE at target_sample_rate
+   (e.g. 8000 Hz) and streams chunks to on_pcm.
+   Returns 0 on complete decode, 1 if cancelled, negative on open/decode error. */
+int32_t yw_analyze_audio_mono_s16le(
+    const char* url,
+    const char* user_agent,
+    int32_t target_sample_rate,
+    const yw_http_callbacks_t* http_callbacks,
+    yw_analyze_pcm_cb_t on_pcm,
+    void* on_pcm_user_data,
+    char* out_error,
+    size_t out_error_size
+);
+
 #ifdef __cplusplus
 }
 #endif
