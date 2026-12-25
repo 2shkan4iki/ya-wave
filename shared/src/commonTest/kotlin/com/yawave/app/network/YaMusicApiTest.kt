@@ -312,40 +312,48 @@ class YaMusicApiTest {
     }
 
     @Test
-    fun networkErrorFallbackEnablesBypassOnlyAfterProxySucceeds() = runTest {
-        var failingCallbackCalled = false
-        lateinit var failingApi: YaMusicApi
-        failingApi = mockApi { req ->
-            val u = req.url.toString()
-            if (u.startsWith(YaMusicApi.BYPASS_451_PROXY_URL)) {
-                assertFalse(failingApi.bypass451)
-                assertEquals("OAuth test_oauth_token", req.headers[HttpHeaders.Authorization])
-            }
-            throw RuntimeException("network unreachable")
+    fun networkErrorDoesNotSilentlyFallbackToSharedProxy() = runTest {
+        val urls = mutableListOf<String>()
+        var bypassCallbackCalled = false
+        val api = mockApi { req ->
+            urls.add(req.url.toString())
+            throw RuntimeException("connection reset")
         }
-        failingApi.onAutoBypass451 = { failingCallbackCalled = true }
+        api.onAutoBypass451 = { bypassCallbackCalled = true }
 
-        assertTrue(failingApi.account().isFailure)
-        assertFalse(failingApi.bypass451)
-        assertFalse(failingCallbackCalled)
+        assertTrue(api.account().isFailure)
+        assertFalse(api.bypass451)
+        assertFalse(bypassCallbackCalled)
+        assertTrue(urls.isNotEmpty())
+        assertTrue(urls.all { it.startsWith(YaMusicApi.API_BASE) })
+        assertTrue(urls.none { it.startsWith(YaMusicApi.BYPASS_451_PROXY_URL) })
+    }
 
-        var successCallbackCalled = false
-        lateinit var recoveringApi: YaMusicApi
-        recoveringApi = mockApi { req ->
-            val u = req.url.toString()
-            if (u.startsWith(YaMusicApi.API_BASE)) {
-                throw RuntimeException("connection reset")
-            }
-            assertFalse(recoveringApi.bypass451)
-            assertEquals("OAuth test_oauth_token", req.headers[HttpHeaders.Authorization])
-            respondJson("""{"result":{"account":{"uid":9,"login":"ok"},"plus":{"hasPlus":true}}}""")
+    @Test
+    fun deviceHeaderSentForBothPlusAndFree() = runTest {
+        val desktopHeaders = mutableListOf<String?>()
+        val androidHeaders = mutableListOf<String?>()
+        val desktopApi = mockApi(isAndroid = false) { req ->
+            desktopHeaders.add(req.headers["X-Yandex-Music-Device"])
+            respondJson("""{"result":{}}""")
         }
-        recoveringApi.onAutoBypass451 = { successCallbackCalled = true }
+        desktopApi.setHasPlus(true)
+        desktopApi.getRaw("/landing/skeleton/main")
+        desktopApi.setHasPlus(false)
+        desktopApi.getRaw("/landing/skeleton/main")
+        assertEquals(2, desktopHeaders.size)
+        assertTrue(desktopHeaders.all { !it.isNullOrBlank() })
 
-        val acc = recoveringApi.account().getOrThrow()
-        assertEquals("9", acc.uid)
-        assertTrue(recoveringApi.bypass451)
-        assertTrue(successCallbackCalled)
+        val androidApi = mockApi(isAndroid = true) { req ->
+            androidHeaders.add(req.headers["X-Yandex-Music-Device"])
+            respondJson("""{"result":{}}""")
+        }
+        androidApi.setHasPlus(true)
+        androidApi.getRaw("/landing/skeleton/main")
+        androidApi.setHasPlus(false)
+        androidApi.getRaw("/landing/skeleton/main")
+        assertEquals(2, androidHeaders.size)
+        assertTrue(androidHeaders.all { !it.isNullOrBlank() && it.contains("os=Android") })
     }
 
     @Test
@@ -363,30 +371,33 @@ class YaMusicApiTest {
                 else -> respondJson("{}", HttpStatusCode.NotFound)
             }
         }
+        api.setHasPlus(true)
         val flac = api.streamUrl("100", quality = 0).getOrThrow()
         assertEquals("FLAC", flac.format)
         assertEquals("https://cdn.yandex.net/track.flac", flac.url)
         assertTrue(flac.expectsFlac())
 
-        // Without Plus: skips lossless get-file-info and uses download-info -> XML -> get-mp3
-        val apiNoPlus = mockApi { req ->
-            when {
-                req.url.encodedPath == "/tracks/200/download-info" -> respondJson(
-                    """{"result":[{"codec":"mp3","bitrateInKbps":320,"preview":false,"downloadInfoUrl":"https://storage.mds.yandex.net/info/200"}]}""",
-                )
-                req.url.toString() == "https://storage.mds.yandex.net/info/200" -> respond(
-                    "<download-info><host>s1.yandex.net</host><path>/a/200.mp3</path><ts>999</ts><s>sig</s></download-info>",
-                    HttpStatusCode.OK,
-                )
-                else -> error("unexpected request: ${req.url}")
+        // Without Plus (and on Unknown): skips lossless get-file-info and uses download-info -> XML -> get-mp3
+        for (tier in listOf(SubscriptionTier.Unknown, SubscriptionTier.Free)) {
+            val apiNoPlus = mockApi { req ->
+                when {
+                    req.url.encodedPath == "/tracks/200/download-info" -> respondJson(
+                        """{"result":[{"codec":"mp3","bitrateInKbps":320,"preview":false,"downloadInfoUrl":"https://storage.mds.yandex.net/info/200"}]}""",
+                    )
+                    req.url.toString() == "https://storage.mds.yandex.net/info/200" -> respond(
+                        "<download-info><host>s1.yandex.net</host><path>/a/200.mp3</path><ts>999</ts><s>sig</s></download-info>",
+                        HttpStatusCode.OK,
+                    )
+                    else -> error("unexpected request: ${req.url}")
+                }
             }
+            apiNoPlus.setSubscriptionTier(tier)
+            val mp3 = apiNoPlus.streamUrl("200", quality = 0).getOrThrow()
+            assertEquals("MP3 320", mp3.format)
+            assertTrue(mp3.url.startsWith("https://s1.yandex.net/get-mp3/"))
+            assertTrue(mp3.url.endsWith("/999/a/200.mp3"))
+            assertFalse(mp3.expectsFlac())
         }
-        apiNoPlus.setHasPlus(false)
-        val mp3 = apiNoPlus.streamUrl("200", quality = 0).getOrThrow()
-        assertEquals("MP3 320", mp3.format)
-        assertTrue(mp3.url.startsWith("https://s1.yandex.net/get-mp3/"))
-        assertTrue(mp3.url.endsWith("/999/a/200.mp3"))
-        assertFalse(mp3.expectsFlac())
     }
 
     @Test
@@ -515,6 +526,7 @@ class YaMusicApiTest {
             }
         }
 
+        api.setHasPlus(true)
         val lyrics = api.lyricsFor(Track(id = "77", title = "Test", artists = "Artist", durationMs = 180_000L)).getOrThrow()
         assertEquals("LRCLIB", lyrics.source)
         assertEquals("Hello world", lyrics.synced.single().text)
@@ -624,7 +636,7 @@ class YaMusicApiTest {
     }
 
     @Test
-    fun plusUnlockerPatchesAccountAndRedAlerts() = runTest {
+    fun accountStatusAndAboutRespectTruthfulHasPlusFalse() = runTest {
         val api = mockApi { req ->
             when (req.url.encodedPath) {
                 "/account/about" -> respondJson(
@@ -641,26 +653,23 @@ class YaMusicApiTest {
         }
 
         val aboutJson = api.get("/account/about")
-        assertEquals("true", aboutJson.toString().substringAfter("\"hasPlus\":").substringBefore(",").substringBefore("}"))
+        assertEquals("false", aboutJson.toString().substringAfter("\"hasPlus\":").substringBefore(",").substringBefore("}"))
 
         val acc = api.account().getOrThrow()
-        assertTrue(acc.hasPlus)
+        assertFalse(acc.hasPlus)
+        assertEquals(SubscriptionTier.Free, api.subscriptionTier)
 
         val status = api.getAccountStatus("test_oauth_token").getOrThrow()
-        assertTrue(status.plus?.hasPlus == true)
-        assertFalse(api.hasPlusKnownFalse)
+        assertFalse(status.plus?.hasPlus == true)
+        assertEquals(SubscriptionTier.Free, api.subscriptionTier)
+        assertTrue(api.hasPlusKnownFalse)
+
+        // Ensure about() can also flip tier truthfully to false when server says so
+        api.setHasPlus(true)
+        api.about().getOrThrow()
+        assertEquals(SubscriptionTier.Free, api.subscriptionTier)
 
         val alertsRaw = api.getRaw("/proxy/plus-red-alert/v1/alerts")
-        assertEquals("""{"alerts":[]}""", alertsRaw.toString())
-
-        try {
-            PlusUnlocker.enabled = false
-            val accDisabled = api.account().getOrThrow()
-            assertFalse(accDisabled.hasPlus)
-            val alertsDisabled = api.getRaw("/proxy/plus-red-alert/v1/alerts")
-            assertTrue(alertsDisabled.toString().contains("Renew Plus"))
-        } finally {
-            PlusUnlocker.enabled = true
-        }
+        assertTrue(alertsRaw.toString().contains("Renew Plus"))
     }
 }

@@ -70,12 +70,15 @@ private fun collectGenres(list: JsonElement?, out: MutableMap<String, String>) {
     }
 }
 
-internal suspend fun collectArtistTracks(fetch: suspend (Int) -> JsonElement): List<Track> {
+internal suspend fun collectArtistTracks(
+    maxPages: Int = 20,
+    fetch: suspend (Int) -> JsonElement,
+): List<Track> {
     val tracks = mutableListOf<Track>()
     var received = 0
     var previous: JsonArray? = null
     var page = 0
-    while (true) {
+    while (page < maxPages) {
         val data = fetch(page)
         val items = data.asObj()?.get("tracks").asArr() ?: break
         if (items.isEmpty() || previous == items) break
@@ -307,10 +310,11 @@ suspend fun YaMusicApi.newReleases(): Result<List<Card>> = runCatching {
             batch.asArr().orEmpty().mapNotNull(::parseAlbum).map(::albumCard)
         } else {
             coroutineScope {
-                val sem = Semaphore(3)
+                val sem = Semaphore(requestConcurrencyLimit())
                 chunks.map { chunk ->
                     async {
                         sem.withPermit {
+                            if (protectionGuard.isBlocked(RequestClass.Catalog)) return@withPermit emptyList()
                             val batch = get("/albums", listOf("album-ids" to chunk.joinToString(",")))
                             batch.asArr().orEmpty().mapNotNull(::parseAlbum).map(::albumCard)
                         }
@@ -356,10 +360,11 @@ suspend fun YaMusicApi.nonmusicCategory(id: String): Result<Pair<String, List<Ca
         }
     } else {
         coroutineScope {
-            val sem = Semaphore(3)
+            val sem = Semaphore(requestConcurrencyLimit())
             chunks.map { chunk ->
                 async {
                     sem.withPermit {
+                        if (protectionGuard.isBlocked(RequestClass.Catalog)) return@withPermit emptyList()
                         val batch = get("/albums", listOf("album-ids" to chunk.joinToString(",")))
                         batch.asArr().orEmpty().mapNotNull(::parseAlbum).map(::albumCard)
                     }
@@ -477,10 +482,11 @@ suspend fun YaMusicApi.tracks(
         list
     } else {
         coroutineScope {
-            val sem = Semaphore(3)
+            val sem = Semaphore(requestConcurrencyLimit())
             chunks.map { chunk ->
                 async {
                     sem.withPermit {
+                        if (protectionGuard.isBlocked(RequestClass.Catalog)) return@withPermit emptyList()
                         val v = send(HttpMethod.Post, "/tracks", form = listOf("track-ids" to chunk.joinToString(",")))
                         v.asArr().orEmpty().mapNotNull { parseTrack(it, includeUnavailable) }
                     }
@@ -738,7 +744,7 @@ suspend fun YaMusicApi.clipPlayerId(clipId: String): Result<String?> = runCatchi
 
 /** Fetch track lyrics with LRCLIB fallback. */
 suspend fun YaMusicApi.lyricsFor(track: Track): Result<Lyrics> = runCatching {
-    if (hasPlusKnownFalse) {
+    if (!isConfirmedPlus) {
         return@runCatching lrclib.fetch(track.id, track.title, track.artists, track.albumTitle, track.durationMs)
             ?: Lyrics()
     }

@@ -13,6 +13,8 @@ import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -54,10 +56,12 @@ data class YnisonNow(
  */
 class YnisonApi(
     private val client: HttpClient = HttpClientFactory.create(),
+    private val protectionGuard: ApiProtectionGuard? = null,
 ) {
     companion object {
         const val REDIRECT_URL = "wss://ynison.music.yandex.ru/redirector.YnisonRedirectService/GetRedirectToYnison"
         const val TIMEOUT_MS = 10_000L
+        private const val FAILURE_COOLDOWN_MS = 60_000L
         private val YNISON_HOST_REGEX = Regex("""^[A-Za-z0-9.-]+(:[0-9]{1,5})?$""")
 
         internal fun isValidYnisonHost(host: String): Boolean {
@@ -176,15 +180,39 @@ class YnisonApi(
         }
     }
 
+    private class YnisonCooldownException(message: String) : IllegalStateException(message)
+
+    @Volatile
+    private var lastFailureEpochMs: Long = 0L
+
+    private fun ensureAllowed() {
+        if (protectionGuard?.isBlocked(RequestClass.Catalog) == true) {
+            throw YnisonCooldownException("ynison: приостановлен защитной паузой API")
+        }
+        val lastFail = lastFailureEpochMs
+        if (lastFail > 0L && currentEpochMillis() - lastFail < FAILURE_COOLDOWN_MS) {
+            throw YnisonCooldownException("ynison: временная пауза после ошибки соединения")
+        }
+    }
+
     /** Fetch remote playback state in shadow mode. */
     suspend fun playing(token: String, deviceId: String): Result<YnisonPlaying> = runCatching {
+        ensureAllowed()
         val (ws, state) = connect(token, deviceId)
         try { ws.close() } catch (_: Throwable) {}
-        parseState(state) ?: error("ynison: пустое состояние")
+        val parsed = parseState(state) ?: error("ynison: пустое состояние")
+        lastFailureEpochMs = 0L
+        parsed
+    }.onFailure { err ->
+        if (err is CancellationException) throw err
+        if (err !is YnisonCooldownException) {
+            lastFailureEpochMs = currentEpochMillis()
+        }
     }
 
     /** Publish current playback state so other clients and future launches resume here. */
     suspend fun publish(token: String, deviceId: String, now: YnisonNow): Result<Unit> = runCatching {
+        ensureAllowed()
         val (ws, _) = connect(token, deviceId)
         try {
             val ts = currentEpochMillis()
@@ -294,8 +322,14 @@ class YnisonApi(
             }
             val reply = readJson(ws)
             reply.asObj()?.get("error")?.let { e -> error("ynison отклонил состояние: $e") }
+            lastFailureEpochMs = 0L
         } finally {
             try { ws.close() } catch (_: Throwable) {}
+        }
+    }.onFailure { err ->
+        if (err is CancellationException) throw err
+        if (err !is YnisonCooldownException) {
+            lastFailureEpochMs = currentEpochMillis()
         }
     }
 

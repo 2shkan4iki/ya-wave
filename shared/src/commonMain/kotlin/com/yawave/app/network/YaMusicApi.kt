@@ -1,5 +1,6 @@
 package com.yawave.app.network
 
+import com.yawave.app.auth.currentEpochMillis
 import com.yawave.app.auth.currentEpochSeconds
 import com.yawave.app.getPlatform
 import com.yawave.app.network.JsonParsers.asArr
@@ -35,6 +36,7 @@ import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -108,6 +110,7 @@ class YaMusicApi(
     private val deviceIdProvider: () -> String = { DEFAULT_DEVICE_ID },
     private val isAndroid: Boolean = runCatching { getPlatform().isAndroid }.getOrDefault(false),
     val lrclib: LrclibApi = LrclibApi(client),
+    val protectionGuard: ApiProtectionGuard = ApiProtectionGuard(),
 ) {
     companion object {
         const val API_BASE = "https://api.music.yandex.net"
@@ -124,7 +127,16 @@ class YaMusicApi(
         internal const val DOWNLOAD_MAX_RETRIES_PER_URL: Int = 3
         private const val DOWNLOAD_READ_CHUNK_SIZE: Int = 32 * 1024
         private const val MAX_PREALLOCATED_DOWNLOAD_BYTES: Long = 64L * 1024L * 1024L
+        private const val MAX_INLINE_503_RETRY_AFTER_MS: Long = 10_000L
         private const val DEFAULT_DEVICE_ID = "0123456789abcdef0123456789abcdef"
+        private val PROTECTION_HTTP_STATUSES = setOf(401, 403, 429, 451)
+
+        internal data class ExecuteTextResult(
+            val status: HttpStatusCode,
+            val text: String,
+            val headers: Headers,
+            val contentType: String?,
+        )
 
         internal data class ContentRange(
             val start: Long,
@@ -204,10 +216,6 @@ class YaMusicApi(
     @Volatile
     private var _lang: String = "ru"
 
-    /** Plus subscription state: 0 = unknown, 1 = none, 2 = active. */
-    @Volatile
-    private var _plusState: Int = 0
-
     var offlineMode: Boolean
         get() = HttpClientFactory.offlineMode
         set(value) {
@@ -255,7 +263,7 @@ class YaMusicApi(
 
     fun clearToken() {
         _token = ""
-        _plusState = 0
+        protectionGuard.resetForAccountChange()
     }
 
     fun setApiProxy(raw: String?) {
@@ -276,11 +284,21 @@ class YaMusicApi(
 
     val lang: String get() = _lang.ifEmpty { "ru" }
 
-    fun setHasPlus(hasPlus: Boolean) {
-        _plusState = if (hasPlus) 2 else 1
+    val subscriptionTier: SubscriptionTier get() = protectionGuard.state.value.tier
+
+    val isConfirmedPlus: Boolean get() = subscriptionTier == SubscriptionTier.Plus
+
+    val hasPlusKnownFalse: Boolean get() = subscriptionTier == SubscriptionTier.Free
+
+    fun setSubscriptionTier(tier: SubscriptionTier) {
+        protectionGuard.setSubscriptionTier(tier)
     }
 
-    val hasPlusKnownFalse: Boolean get() = _plusState == 1
+    fun setHasPlus(hasPlus: Boolean) {
+        setSubscriptionTier(if (hasPlus) SubscriptionTier.Plus else SubscriptionTier.Free)
+    }
+
+    fun requestConcurrencyLimit(): Int = protectionGuard.maxConcurrentRequests()
 
     fun userAgent(): String =
         if (isAndroid) {
@@ -386,24 +404,23 @@ class YaMusicApi(
     ) {
         applyBaseHeaders(targetUrl, DESKTOP_CLIENT, tokenOverride, allowBuiltInProxyToken)
         header("X-Yandex-Music-Without-Invocation-Info", "1")
-        if (!hasPlusKnownFalse) {
-            header("X-Yandex-Music-Device", deviceHeader())
-        }
+        header("X-Yandex-Music-Device", deviceHeader())
     }
 
     /**
-     * Execute a request and return `(status, text)` with automatic HTTP 451 proxy fallback.
+     * Execute a request and return full response metadata with explicit HTTP 451 proxy fallback.
      */
-    internal suspend fun executeText(
+    internal suspend fun executeResponse(
         httpMethod: HttpMethod,
         pathOrUrl: String,
         clientHeader: String = ANDROID_CLIENT,
         desktop: Boolean = false,
         androidRaw: Boolean = false,
         tokenOverride: String? = null,
+        requestClass: RequestClass = RequestClass.Catalog,
         configure: HttpRequestBuilder.() -> Unit = {},
-    ): Pair<HttpStatusCode, String> {
-        suspend fun sendOnce(url: String, allowBuiltInProxyToken: Boolean = false): Pair<HttpStatusCode, String> {
+    ): ExecuteTextResult {
+        suspend fun sendOnce(url: String, allowBuiltInProxyToken: Boolean = false): ExecuteTextResult {
             ensureNetworkAllowed()
             val resp = client.request(url) {
                 method = httpMethod
@@ -411,16 +428,19 @@ class YaMusicApi(
                     desktop -> applyDesktopHeaders(url, tokenOverride, allowBuiltInProxyToken)
                     androidRaw -> {
                         applyBaseHeaders(url, ANDROID_APP_CLIENT, tokenOverride, allowBuiltInProxyToken)
-                        if (!hasPlusKnownFalse) {
-                            header("X-Yandex-Music-Device", mobileDeviceHeader())
-                        }
+                        header("X-Yandex-Music-Device", mobileDeviceHeader())
                     }
                     else -> applyBaseHeaders(url, clientHeader, tokenOverride, allowBuiltInProxyToken)
                 }
                 configure()
             }
             val body = onParseDispatcher { resp.bodyAsText() }
-            return resp.status to body
+            return ExecuteTextResult(
+                status = resp.status,
+                text = body,
+                headers = resp.headers,
+                contentType = resp.contentType()?.toString(),
+            )
         }
 
         val targetUrl = resolveUrl(pathOrUrl)
@@ -434,6 +454,10 @@ class YaMusicApi(
         } else {
             null
         }
+        val shouldGuard = isYandexApi || isProxiedRequest
+        if (shouldGuard) {
+            protectionGuard.acquire(requestClass)
+        }
 
         fun yandexApiRest(url: String): String? = when {
             url.startsWith("https://api.music.yandex.net") -> url.removePrefix("https://api.music.yandex.net")
@@ -441,89 +465,163 @@ class YaMusicApi(
             else -> null
         }
 
+        fun transientRetryDelayMs(res: ExecuteTextResult, defaultDelayMs: Long): Long? {
+            if (res.status.value == 503) {
+                val retryAfterMs = protectionGuard.parseRetryAfterMs(res.headers["Retry-After"], currentEpochMillis())
+                if (retryAfterMs != null) {
+                    return if (retryAfterMs <= MAX_INLINE_503_RETRY_AFTER_MS) retryAfterMs else null
+                }
+            }
+            return defaultDelayMs
+        }
+
         suspend fun sendWithRetry(
             url: String,
             allowRetry: Boolean,
             allowBuiltInProxyToken: Boolean = false,
-        ): Pair<HttpStatusCode, String> {
-            val retryDelaysMs = if (allowRetry) longArrayOf(250L, 600L) else longArrayOf()
+        ): ExecuteTextResult {
+            val retryDelaysMs = if (allowRetry && httpMethod == HttpMethod.Get) {
+                if (isConfirmedPlus) longArrayOf(250L, 600L) else longArrayOf(250L)
+            } else {
+                longArrayOf()
+            }
             var lastError: Throwable? = null
-            var lastResponse: Pair<HttpStatusCode, String>? = null
+            var lastResponse: ExecuteTextResult? = null
             for (attempt in 0..retryDelaysMs.size) {
-                if (attempt > 0) {
-                    delay(retryDelaysMs[attempt - 1])
-                }
                 try {
                     val res = sendOnce(url, allowBuiltInProxyToken = allowBuiltInProxyToken)
+                    if (protectionGuard.isCaptchaResponse(res.status.value, res.headers, res.text, res.contentType)) {
+                        throw protectionGuard.classifyAndRecordHttpFailure(
+                            res.status.value,
+                            res.headers,
+                            res.text,
+                            res.contentType,
+                        )
+                    }
                     lastResponse = res
-                    if (!isTransientGatewayStatus(res.first.value) || attempt == retryDelaysMs.size) {
+                    if (res.status.value in PROTECTION_HTTP_STATUSES) {
                         return res
                     }
+                    if (!isTransientGatewayStatus(res.status.value) ||
+                        httpMethod != HttpMethod.Get ||
+                        attempt == retryDelaysMs.size
+                    ) {
+                        return res
+                    }
+                    val waitMs = transientRetryDelayMs(res, retryDelaysMs[attempt]) ?: return res
+                    delay(waitMs)
                 } catch (err: Throwable) {
-                    if (err is CancellationException) throw err
+                    if (err is CancellationException || err is ApiProtectionException) throw err
                     lastError = err
                     val canRetryException = allowRetry && httpMethod == HttpMethod.Get && attempt < retryDelaysMs.size
                     if (!canRetryException) throw err
+                    delay(retryDelaysMs[attempt])
                 }
             }
             if (lastResponse != null) return lastResponse
             throw lastError ?: error("Request failed")
         }
 
-        val (status, text) = try {
-            sendWithRetry(targetUrl, allowRetry = isProxiedRequest || httpMethod == HttpMethod.Get)
+        val res = try {
+            sendWithRetry(targetUrl, allowRetry = httpMethod == HttpMethod.Get)
         } catch (err: Throwable) {
-            if (err is CancellationException) throw err
-            // If proxy failed with a network error, try a direct fallback once
+            if (err is CancellationException || err is ApiProtectionException) throw err
+            // If an active proxy failed with a network error, try a direct fallback once
             if (proxiedRest != null) {
-                val direct = runCatching { sendOnce("$API_BASE$proxiedRest") }.getOrNull()
-                if (direct != null && direct.first.isSuccess()) {
-                    return direct
+                val direct = runCatching { sendOnce("$API_BASE$proxiedRest") }.getOrElse { dErr ->
+                    if (dErr is CancellationException || dErr is ApiProtectionException) throw dErr
+                    null
                 }
-            }
-            val rest = if (isYandexApi && !bypass451) yandexApiRest(targetUrl) else null
-            if (rest != null) {
-                val fallbackResult = runCatching {
-                    sendWithRetry(
-                        "$BYPASS_451_PROXY_URL$rest",
-                        allowRetry = true,
-                        allowBuiltInProxyToken = true,
-                    )
-                }
-                val fallbackError = fallbackResult.exceptionOrNull()
-                if (fallbackError is CancellationException) throw fallbackError
-                fallbackResult.onSuccess {
-                    triggerAutoBypass451()
-                    return it
+                if (direct != null) {
+                    if (protectionGuard.isCaptchaResponse(direct.status.value, direct.headers, direct.text, direct.contentType)) {
+                        throw protectionGuard.classifyAndRecordHttpFailure(
+                            direct.status.value,
+                            direct.headers,
+                            direct.text,
+                            direct.contentType,
+                        )
+                    }
+                    if (direct.status.isSuccess()) {
+                        if (shouldGuard) protectionGuard.recordSuccess()
+                        return direct
+                    }
                 }
             }
             throw err
         }
 
-        // If proxy still returned 502/503/504 after retries, try direct Yandex API once
-        if (isTransientGatewayStatus(status.value) && proxiedRest != null) {
-            val direct = runCatching { sendOnce("$API_BASE$proxiedRest") }.getOrNull()
-            if (direct != null && direct.first.isSuccess()) {
-                return direct
+        // If proxy still returned a transient gateway status after retries, try direct Yandex API once
+        if (isTransientGatewayStatus(res.status.value) && proxiedRest != null) {
+            val direct = runCatching { sendOnce("$API_BASE$proxiedRest") }.getOrElse { dErr ->
+                if (dErr is CancellationException || dErr is ApiProtectionException) throw dErr
+                null
+            }
+            if (direct != null) {
+                if (protectionGuard.isCaptchaResponse(direct.status.value, direct.headers, direct.text, direct.contentType)) {
+                    throw protectionGuard.classifyAndRecordHttpFailure(
+                        direct.status.value,
+                        direct.headers,
+                        direct.text,
+                        direct.contentType,
+                    )
+                }
+                if (direct.status.isSuccess()) {
+                    if (shouldGuard) protectionGuard.recordSuccess()
+                    return direct
+                }
             }
         }
 
-        if (status.value == 451 && isYandexApi) {
+        if (res.status.value == 451 && isYandexApi) {
             val error451Handler = onError451Detected
             if (error451Handler != null) {
                 if (!bypass451) {
                     error451Handler.invoke()
                 }
-                return status to text
+                return res
             }
             triggerAutoBypass451()
 
             val rest = yandexApiRest(targetUrl)
             if (rest != null) {
-                return sendWithRetry("$BYPASS_451_PROXY_URL$rest", allowRetry = true)
+                val proxiedRes = sendWithRetry("$BYPASS_451_PROXY_URL$rest", allowRetry = true, allowBuiltInProxyToken = true)
+                if (proxiedRes.status.isSuccess() && shouldGuard) {
+                    protectionGuard.recordSuccess()
+                }
+                return proxiedRes
             }
         }
-        return status to text
+
+        if (res.status.isSuccess() && shouldGuard) {
+            protectionGuard.recordSuccess()
+        }
+        return res
+    }
+
+    /**
+     * Execute a request and return `(status, text)` with explicit HTTP 451 proxy fallback.
+     */
+    internal suspend fun executeText(
+        httpMethod: HttpMethod,
+        pathOrUrl: String,
+        clientHeader: String = ANDROID_CLIENT,
+        desktop: Boolean = false,
+        androidRaw: Boolean = false,
+        tokenOverride: String? = null,
+        requestClass: RequestClass = RequestClass.Catalog,
+        configure: HttpRequestBuilder.() -> Unit = {},
+    ): Pair<HttpStatusCode, String> {
+        val res = executeResponse(
+            httpMethod = httpMethod,
+            pathOrUrl = pathOrUrl,
+            clientHeader = clientHeader,
+            desktop = desktop,
+            androidRaw = androidRaw,
+            tokenOverride = tokenOverride,
+            requestClass = requestClass,
+            configure = configure,
+        )
+        return res.status to res.text
     }
 
     /** Execute an API request and return the `result` JSON field. */
@@ -534,8 +632,9 @@ class YaMusicApi(
         form: List<Pair<String, String>>? = null,
         jsonBody: JsonElement? = null,
         extraHeaders: List<Pair<String, String>> = emptyList(),
+        requestClass: RequestClass = RequestClass.Catalog,
     ): JsonElement {
-        val (status, text) = executeText(method, pathOrUrl) {
+        val res = executeResponse(method, pathOrUrl, requestClass = requestClass) {
             for ((k, v) in query) parameter(k, v)
             for ((k, v) in extraHeaders) header(k, v)
             if (form != null) {
@@ -545,6 +644,11 @@ class YaMusicApi(
                 setBody(HttpClientFactory.json.encodeToString(JsonElement.serializer(), jsonBody))
             }
         }
+        val status = res.status
+        val text = res.text
+        if (!status.isSuccess() && status.value in PROTECTION_HTTP_STATUSES) {
+            throw protectionGuard.classifyAndRecordHttpFailure(status.value, res.headers, text, res.contentType)
+        }
         return onParseDispatcher {
             val parsed = runCatching { HttpClientFactory.json.parseToJsonElement(text) }
                 .getOrElse { error("HTTP ${status.value}: ${shortText(text)}") }
@@ -552,25 +656,27 @@ class YaMusicApi(
                 val msg = parsed.pointer("/error/message").asStr()
                     ?: parsed.pointer("/error/name").asStr()
                     ?: ""
-                if (status.value == 401 || status.value == 403) {
-                    error("нет доступа (HTTP ${status.value}) — токен не подошёл или истёк. $msg")
-                }
                 error("HTTP ${status.value}: $msg")
             }
-            val transformed = PlusUnlocker.transformResponse(pathOrUrl, parsed)
-            transformed.asObj()?.get("result") ?: JsonNull
+            parsed.asObj()?.get("result") ?: JsonNull
         }
     }
 
-    internal suspend fun get(path: String, query: List<Pair<String, String>> = emptyList()): JsonElement =
-        send(HttpMethod.Get, path, query = query)
+    internal suspend fun get(
+        path: String,
+        query: List<Pair<String, String>> = emptyList(),
+        requestClass: RequestClass = RequestClass.Catalog,
+    ): JsonElement = send(HttpMethod.Get, path, query = query, requestClass = requestClass)
 
     /** Fetch landing blocks using platform-appropriate client headers. */
-    suspend fun getRaw(path: String): JsonElement =
-        sendRaw(HttpMethod.Get, path, desktop = !isAndroid, androidRaw = isAndroid)
+    suspend fun getRaw(path: String, requestClass: RequestClass = RequestClass.Catalog): JsonElement =
+        sendRaw(HttpMethod.Get, path, desktop = !isAndroid, androidRaw = isAndroid, requestClass = requestClass)
 
-    suspend fun postRaw(path: String, body: JsonElement): JsonElement =
-        sendRaw(HttpMethod.Post, path, desktop = true, jsonBody = body)
+    suspend fun postRaw(
+        path: String,
+        body: JsonElement,
+        requestClass: RequestClass = RequestClass.Catalog,
+    ): JsonElement = sendRaw(HttpMethod.Post, path, desktop = true, jsonBody = body, requestClass = requestClass)
 
     internal suspend fun sendRaw(
         method: HttpMethod,
@@ -580,8 +686,15 @@ class YaMusicApi(
         query: List<Pair<String, String>> = emptyList(),
         jsonBody: JsonElement? = null,
         extraHeaders: List<Pair<String, String>> = emptyList(),
+        requestClass: RequestClass = RequestClass.Catalog,
     ): JsonElement {
-        val (status, text) = executeText(method, pathOrUrl, desktop = desktop, androidRaw = androidRaw) {
+        val res = executeResponse(
+            method,
+            pathOrUrl,
+            desktop = desktop,
+            androidRaw = androidRaw,
+            requestClass = requestClass,
+        ) {
             for ((k, v) in query) parameter(k, v)
             for ((k, v) in extraHeaders) header(k, v)
             if (jsonBody != null) {
@@ -589,13 +702,17 @@ class YaMusicApi(
                 setBody(HttpClientFactory.json.encodeToString(JsonElement.serializer(), jsonBody))
             }
         }
+        val status = res.status
+        val text = res.text
         if (!status.isSuccess()) {
+            if (status.value in PROTECTION_HTTP_STATUSES) {
+                throw protectionGuard.classifyAndRecordHttpFailure(status.value, res.headers, text, res.contentType)
+            }
             error("HTTP ${status.value}: ${shortText(text)}")
         }
         return onParseDispatcher {
             val parsed = HttpClientFactory.json.parseToJsonElement(text)
-            val transformed = PlusUnlocker.transformResponse(pathOrUrl, parsed)
-            transformed.asObj()?.get("result") ?: transformed
+            parsed.asObj()?.get("result") ?: parsed
         }
     }
 
@@ -610,38 +727,40 @@ class YaMusicApi(
             "Отправка OAuth-токена на недоверенный URL заблокирована: $targetUrl"
         }
 
-        val (status, text) = executeText(
+        val res = executeResponse(
             httpMethod = HttpMethod.Get,
             pathOrUrl = "/account/status",
             tokenOverride = cleanToken,
+            requestClass = RequestClass.Interactive,
         )
+        val status = res.status
+        val text = res.text
         if (!status.isSuccess()) {
-            if (status.value == 401 || status.value == 403) {
-                error("Ошибка API (${status.value}): токен недействителен или истёк")
+            if (status.value in PROTECTION_HTTP_STATUSES) {
+                throw protectionGuard.classifyAndRecordHttpFailure(status.value, res.headers, text, res.contentType)
             }
             error("Ошибка API (${status.value}): сервер временно недоступен")
         }
 
         val parsed = onParseDispatcher {
             val rawJson = HttpClientFactory.json.parseToJsonElement(text)
-            val transformed = PlusUnlocker.transformResponse("/account/status", rawJson)
-            HttpClientFactory.json.decodeFromJsonElement(AccountStatusResponse.serializer(), transformed)
+            HttpClientFactory.json.decodeFromJsonElement(AccountStatusResponse.serializer(), rawJson)
         }
         val result = parsed.result ?: error("Пустой ответ от /account/status")
         if (result.account?.uid == null) {
-            error("Токен недействителен или аккаунт не авторизован")
+            throw ApiProtectionException.Unauthorized("Токен недействителен или аккаунт не авторизован")
         }
         setToken(cleanToken)
-        setHasPlus(result.plus?.hasPlus == true)
+        setSubscriptionTier(if (result.plus?.hasPlus == true) SubscriptionTier.Plus else SubscriptionTier.Free)
         result
     }
 
     suspend fun account(): Result<Account> = runCatching {
-        val v = get("/account/status")
+        val v = get("/account/status", requestClass = RequestClass.Interactive)
         val acc = v.asObj()?.get("account") ?: error("в ответе нет account")
         val uid = s(acc.asObj()?.get("uid")) ?: error("Яндекс не узнал токен — нужно войти заново")
         val hasPlus = v.pointer("/plus/hasPlus").asBool() ?: false
-        setHasPlus(hasPlus)
+        setSubscriptionTier(if (hasPlus) SubscriptionTier.Plus else SubscriptionTier.Free)
         Account(
             uid = uid,
             login = strOf(acc, "login"),
@@ -651,10 +770,8 @@ class YaMusicApi(
 
     /** Display name and avatar URL from `/account/about`. */
     suspend fun about(): Result<Pair<String, String?>> = runCatching {
-        val v = get("/account/about")
-        if (v.asObj()?.get("hasPlus").asBool() == true) {
-            setHasPlus(true)
-        }
+        val v = get("/account/about", requestClass = RequestClass.Interactive)
+        v.asObj()?.get("hasPlus").asBool()?.let { setHasPlus(it) }
         val name = s(v.asObj()?.get("publicName"))?.takeIf { it.isNotEmpty() } ?: strOf(v, "login")
         val avatar = s(v.asObj()?.get("avatarId"))?.let { id ->
             "https://avatars.yandex.net/get-yapic/$id/islands-retina-50"
@@ -767,11 +884,13 @@ class YaMusicApi(
 
     // ---------- Audio Streams ----------
 
-    /** Resolve stream URL and format label. Uses lossless when `quality == 0` and Plus is active. */
+    /** Resolve stream URL and format label. Uses lossless when `quality == 0` and Plus is confirmed. */
     suspend fun streamUrl(trackId: String, quality: Int = this.quality): Result<StreamUrl> = runCatching {
-        if (quality == 0 && !hasPlusKnownFalse) {
+        if (quality == 0 && isConfirmedPlus) {
             val flac = runCatching { fileInfo(trackId, "lossless", "flac-mp4,flac") }
-                .onFailure { if (it is CancellationException) throw it }
+                .onFailure {
+                    if (it is CancellationException || it is ApiProtectionException) throw it
+                }
                 .getOrNull()
             if (flac != null && flac.first.startsWith("flac")) {
                 return@runCatching StreamUrl(
@@ -788,7 +907,7 @@ class YaMusicApi(
     suspend fun mp3Url(trackId: String, quality: Int = this.quality): Result<StreamUrl> = runCatching {
         val legacy = runCatching { streamUrlLegacy(trackId, quality) }
         legacy.getOrElse { e1 ->
-            if (e1 is CancellationException) throw e1
+            if (e1 is CancellationException || e1 is ApiProtectionException) throw e1
 
             val preferredQuality = when (quality) {
                 0 -> "hq"
@@ -798,10 +917,10 @@ class YaMusicApi(
             val preferredCodecs = if (quality == 2) "mp3,aac,he-aac" else "mp3,aac-mp4,aac"
             val primary = runCatching { fileInfo(trackId, preferredQuality, preferredCodecs) }
             val (usedQuality, pair) = primary.map { preferredQuality to it }.getOrElse { ePrimary ->
-                if (ePrimary is CancellationException) throw ePrimary
+                if (ePrimary is CancellationException || ePrimary is ApiProtectionException) throw ePrimary
                 val fallback = runCatching { fileInfo(trackId, "nq", "mp3,aac-mp4,aac,he-aac") }
                 "nq" to fallback.getOrElse { e2 ->
-                    if (e2 is CancellationException) throw e2
+                    if (e2 is CancellationException || e2 is ApiProtectionException) throw e2
                     error("download-info: ${e1.message}; get-file-info: ${e2.message}")
                 }
             }
@@ -844,7 +963,7 @@ class YaMusicApi(
 
     /** Resolve unencrypted FLAC-in-MP4 stream URL, or null if unavailable. */
     suspend fun flacUrl(trackId: String): Result<String?> = runCatching {
-        if (hasPlusKnownFalse) return@runCatching null
+        if (!isConfirmedPlus) return@runCatching null
         val (codec, url) = fileInfo(trackId, "lossless", "flac-mp4,flac")
         if (codec.startsWith("flac")) url else null
     }
@@ -874,7 +993,7 @@ class YaMusicApi(
     }
 
     private suspend fun streamUrlLegacy(trackId: String, quality: Int): StreamUrl {
-        val v = get("/tracks/$trackId/download-info")
+        val v = get("/tracks/$trackId/download-info", requestClass = RequestClass.StreamResolve)
         val arr = v.asArr() ?: error("пустой download-info")
         val pick = pickVariant(arr, quality) ?: error("нет вариантов загрузки")
         val key = variantKey(pick)
@@ -888,47 +1007,49 @@ class YaMusicApi(
         if (!tokenAllowed(infoUrl)) {
             error("download-info: адрес не на сервере Яндекса")
         }
-        val (status, xml) = executeText(HttpMethod.Get, infoUrl)
-        if (!status.isSuccess()) {
-            error("download-info HTTP ${status.value}")
+        val res = executeResponse(HttpMethod.Get, infoUrl, requestClass = RequestClass.StreamResolve)
+        if (!res.status.isSuccess()) {
+            if (res.status.value in PROTECTION_HTTP_STATUSES) {
+                throw protectionGuard.classifyAndRecordHttpFailure(
+                    res.status.value,
+                    res.headers,
+                    res.text,
+                    res.contentType,
+                )
+            }
+            error("download-info HTTP ${res.status.value}")
         }
-        return ApiCrypto.directMp3(xml)
+        return ApiCrypto.directMp3(res.text)
     }
 
-    /** Resolve codec and URL from `/get-file-info` while filtering out audio ads. */
+    /** Resolve codec and URL from `/get-file-info` without retrying ad substitutions. */
     internal suspend fun fileInfo(trackId: String, quality: String, codecs: String): Pair<String, String> {
         val transports = "raw"
-        for (attempt in 0 until 3) {
-            val ts = currentEpochSeconds().toString()
-            val payload = "$ts$trackId$quality$codecs$transports".replace(",", "")
-            val fullSign = ApiCrypto.sign(payload)
-            val sg = if (fullSign.isNotEmpty()) fullSign.dropLast(1) else fullSign
-            val v = get(
-                "/get-file-info",
-                listOf(
-                    "ts" to ts,
-                    "trackId" to trackId,
-                    "quality" to quality,
-                    "codecs" to codecs,
-                    "transports" to transports,
-                    "sign" to sg,
-                ),
-            )
-            val di = v.asObj()?.get("downloadInfo") ?: error("нет downloadInfo")
-            val gotId = s(di.asObj()?.get("trackId"))
-            if (!gotId.isNullOrEmpty() && gotId != trackId) {
-                if (attempt < 2) {
-                    delay(300L)
-                    continue
-                }
-                error("сервер подменил трек рекламой")
-            }
-            val url = di.asObj()?.get("url").asStr()
-                ?: di.pointer("/urls/0").asStr()
-                ?: error("нет url в downloadInfo")
-            return strOf(di, "codec") to url
+        val ts = currentEpochSeconds().toString()
+        val payload = "$ts$trackId$quality$codecs$transports".replace(",", "")
+        val fullSign = ApiCrypto.sign(payload)
+        val sg = if (fullSign.isNotEmpty()) fullSign.dropLast(1) else fullSign
+        val v = get(
+            "/get-file-info",
+            listOf(
+                "ts" to ts,
+                "trackId" to trackId,
+                "quality" to quality,
+                "codecs" to codecs,
+                "transports" to transports,
+                "sign" to sg,
+            ),
+            requestClass = RequestClass.StreamResolve,
+        )
+        val di = v.asObj()?.get("downloadInfo") ?: error("нет downloadInfo")
+        val gotId = s(di.asObj()?.get("trackId"))
+        if (!gotId.isNullOrEmpty() && gotId != trackId) {
+            throw ApiProtectionException.AdSubstituted(trackId, gotId)
         }
-        error("сервер подменил трек рекламой")
+        val url = di.asObj()?.get("url").asStr()
+            ?: di.pointer("/urls/0").asStr()
+            ?: error("нет url в downloadInfo")
+        return strOf(di, "codec") to url
     }
 
     /** Open an audio stream starting at byte offset `from`. */
@@ -985,6 +1106,7 @@ class YaMusicApi(
     ): Result<Long> = runCatching {
         ensureNetworkAllowed()
         require(urls.isNotEmpty()) { "No download URLs provided" }
+        protectionGuard.acquire(RequestClass.ManualDownload)
 
         var expectedTotalLength = -1L
         var totalRead = 0L
@@ -1034,7 +1156,15 @@ class YaMusicApi(
 
                         if (!resp.status.isSuccess()) {
                             val code = resp.status.value
-                            if (code in 400..499 && code != 408 && code != 429) {
+                            if (code == 429 || code == 403 || code == 401) {
+                                throw protectionGuard.classifyAndRecordHttpFailure(
+                                    code,
+                                    resp.headers,
+                                    "",
+                                    resp.contentType()?.toString(),
+                                )
+                            }
+                            if (code in 400..499 && code != 408) {
                                 throw NonRetryableDownloadUrlException("HTTP $code")
                             }
                             throw IllegalStateException("HTTP $code")
@@ -1095,7 +1225,7 @@ class YaMusicApi(
 
                     return@runCatching totalRead
                 } catch (err: Throwable) {
-                    if (err is CancellationException) throw err
+                    if (err is CancellationException || err is ApiProtectionException) throw err
                     if (offlineMode) throw err
                     lastError = err
                     if (err is NonRetryableDownloadUrlException) {

@@ -39,6 +39,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -118,19 +119,27 @@ private suspend fun YaMusicApi.enrichPlaylistOwners(
     val chunks = missingIds.chunked(50)
     val chunkResponses = if (chunks.size == 1) {
         listOf(
-            runCatching {
-                getRaw("/playlists?resumeStream=false&playlistIds=${chunks[0].joinToString(",")}")
-            }.getOrNull(),
+            try {
+                if (protectionGuard.isBlocked(RequestClass.Catalog)) null
+                else getRaw("/playlists?resumeStream=false&playlistIds=${chunks[0].joinToString(",")}")
+            } catch (err: Throwable) {
+                if (err is CancellationException || err is ApiProtectionException) throw err
+                null
+            },
         )
     } else {
         coroutineScope {
-            val sem = Semaphore(3)
+            val sem = Semaphore(requestConcurrencyLimit())
             chunks.map { chunk ->
                 async {
                     sem.withPermit {
-                        runCatching {
-                            getRaw("/playlists?resumeStream=false&playlistIds=${chunk.joinToString(",")}")
-                        }.getOrNull()
+                        try {
+                            if (protectionGuard.isBlocked(RequestClass.Catalog)) null
+                            else getRaw("/playlists?resumeStream=false&playlistIds=${chunk.joinToString(",")}")
+                        } catch (err: Throwable) {
+                            if (err is CancellationException || err is ApiProtectionException) throw err
+                            null
+                        }
                     }
                 }
             }.awaitAll()
@@ -365,19 +374,27 @@ suspend fun YaMusicApi.likedClips(uid: String): Result<List<Card>> = runCatching
         val chunks = missingIds.distinct().chunked(50)
         val chunkResponses = if (chunks.size == 1) {
             listOf(
-                runCatching {
-                    get("/clips", listOf("clip-ids" to chunks[0].joinToString(",")))
-                }.getOrNull(),
+                try {
+                    if (protectionGuard.isBlocked(RequestClass.Catalog)) null
+                    else get("/clips", listOf("clip-ids" to chunks[0].joinToString(",")))
+                } catch (err: Throwable) {
+                    if (err is CancellationException || err is ApiProtectionException) throw err
+                    null
+                },
             )
         } else {
             coroutineScope {
-                val sem = Semaphore(3)
+                val sem = Semaphore(requestConcurrencyLimit())
                 chunks.map { chunk ->
                     async {
                         sem.withPermit {
-                            runCatching {
-                                get("/clips", listOf("clip-ids" to chunk.joinToString(",")))
-                            }.getOrNull()
+                            try {
+                                if (protectionGuard.isBlocked(RequestClass.Catalog)) null
+                                else get("/clips", listOf("clip-ids" to chunk.joinToString(",")))
+                            } catch (err: Throwable) {
+                                if (err is CancellationException || err is ApiProtectionException) throw err
+                                null
+                            }
                         }
                     }
                 }.awaitAll()

@@ -41,6 +41,7 @@ class OfflineRecommenderApiTest {
             respondJson("""{"result":{"offlineRecommenderSource":[-2147483648,-1,0,2147483647]}}""")
         })
         val api = YaMusicApi(client, initialToken = "test-token", isAndroid = true)
+        api.setHasPlus(true)
         try {
             assertEquals(
                 listOf(Int.MIN_VALUE, -1, 0, Int.MAX_VALUE),
@@ -77,6 +78,7 @@ class OfflineRecommenderApiTest {
                 )
             })
             val api = YaMusicApi(client)
+            api.setHasPlus(true)
             try {
                 assertTrue(
                     api.offlineRecommenderSource(emptyList(), emptyList(), emptyList()).isFailure,
@@ -96,6 +98,7 @@ class OfflineRecommenderApiTest {
             respondJson("""{"result":{"offlineRecommenderSource":[1]}}""")
         })
         val api = YaMusicApi(client)
+        api.setHasPlus(true)
         api.offlineMode = true
         try {
             assertTrue(api.offlineRecommenderSource(emptyList(), emptyList(), emptyList()).isFailure)
@@ -103,6 +106,26 @@ class OfflineRecommenderApiTest {
         } finally {
             api.offlineMode = false
             api.close()
+        }
+    }
+
+    @Test
+    fun sourceRequiresConfirmedPlusBeforeSendingRequest() = runTest {
+        for (tier in listOf(SubscriptionTier.Unknown, SubscriptionTier.Free)) {
+            var requests = 0
+            val client = HttpClient(MockEngine {
+                requests++
+                respondJson("""{"result":{"offlineRecommenderSource":[1]}}""")
+            })
+            val api = YaMusicApi(client)
+            api.setSubscriptionTier(tier)
+            try {
+                val res = api.offlineRecommenderSource(listOf("1"), emptyList(), emptyList())
+                assertTrue(res.exceptionOrNull() is ApiProtectionException.SubscriptionRequired)
+                assertEquals(0, requests)
+            } finally {
+                api.close()
+            }
         }
     }
 
