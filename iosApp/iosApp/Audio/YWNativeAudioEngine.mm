@@ -294,6 +294,9 @@ didReceiveResponse:(NSURLResponse *)response
             const int64_t toCopy = std::min<int64_t>(static_cast<int64_t>(data.length), remaining);
             const uint8_t *bytes = static_cast<const uint8_t *>(data.bytes);
             if (bytes && toCopy > 0) {
+                if (state->buffer.capacity() < static_cast<size_t>(currentSize + toCopy)) {
+                    state->buffer.reserve(static_cast<size_t>(state->maxLen));
+                }
                 state->buffer.insert(state->buffer.end(), bytes, bytes + toCopy);
             }
         }
@@ -1166,10 +1169,18 @@ retireFadeOutMs:(float)retireFadeOutMs {
     yw_engine_snapshot_t snap{};
     yw_engine_get_snapshot(_engine, &snap);
 
-    NSString *audioCodec = nsStringFromFixedCString(snap.audio_codec, sizeof(snap.audio_codec));
-    NSString *errorMsg = nsStringFromFixedCString(snap.error_message, sizeof(snap.error_message));
-    NSString *preloadCodec = nsStringFromFixedCString(snap.preload_codec, sizeof(snap.preload_codec));
-    NSString *preloadErr = nsStringFromFixedCString(snap.preload_error, sizeof(snap.preload_error));
+    NSString *audioCodec = snap.audio_codec[0]
+        ? nsStringFromFixedCString(snap.audio_codec, sizeof(snap.audio_codec))
+        : @"";
+    NSString *errorMsg = snap.error_message[0]
+        ? nsStringFromFixedCString(snap.error_message, sizeof(snap.error_message))
+        : nil;
+    NSString *preloadCodec = snap.preload_codec[0]
+        ? nsStringFromFixedCString(snap.preload_codec, sizeof(snap.preload_codec))
+        : @"";
+    NSString *preloadErr = snap.preload_error[0]
+        ? nsStringFromFixedCString(snap.preload_error, sizeof(snap.preload_error))
+        : nil;
 
     return [[YWNativeSnapshot alloc]
         initWithStatusRaw:static_cast<int32_t>(snap.status)
@@ -1204,17 +1215,23 @@ retireFadeOutMs:(float)retireFadeOutMs {
         return @[];
     }
     const int32_t clamped = std::min<int32_t>(maxCount, 1024);
-    std::vector<yw_bass_sample_t> buf(static_cast<size_t>(clamped));
-    const int32_t count = yw_engine_drain_bass_samples(_engine, buf.data(), clamped);
+    yw_bass_sample_t stackBuf[64];
+    std::vector<yw_bass_sample_t> heapBuf;
+    yw_bass_sample_t *bufPtr = stackBuf;
+    if (clamped > 64) {
+        heapBuf.resize(static_cast<size_t>(clamped));
+        bufPtr = heapBuf.data();
+    }
+    const int32_t count = yw_engine_drain_bass_samples(_engine, bufPtr, clamped);
     if (count <= 0) {
         return @[];
     }
     NSMutableArray<YWNativeBassSample *> *result =
         [NSMutableArray arrayWithCapacity:static_cast<NSUInteger>(count)];
     for (int32_t i = 0; i < count; ++i) {
-        [result addObject:[[YWNativeBassSample alloc] initWithRmsLow:buf[i].rms_low
-                                                              rmsMid:buf[i].rms_mid
-                                                               dtSec:buf[i].dt_sec]];
+        [result addObject:[[YWNativeBassSample alloc] initWithRmsLow:bufPtr[i].rms_low
+                                                              rmsMid:bufPtr[i].rms_mid
+                                                               dtSec:bufPtr[i].dt_sec]];
     }
     return result;
 }

@@ -107,6 +107,12 @@ class NativeAudioPlayer(
     @Volatile
     private var lastBassTapEnabled: Boolean = false
 
+    @Volatile
+    private var lastPositionMs: Long = 0L
+
+    @Volatile
+    private var lastDurationMs: Long = 0L
+
     private val pollStarted = AtomicBoolean(false)
 
     private val bassMeter = BassMeter()
@@ -230,6 +236,8 @@ class NativeAudioPlayer(
         )
 
         val initialStatus = if (effectiveAutoPlay) PlaybackStatus.Loading else PlaybackStatus.Paused
+        lastPositionMs = (safeStartPos * 1000f).toLong()
+        lastDurationMs = 0L
         _state.value = AudioPlaybackState(
             status = initialStatus,
             positionSec = safeStartPos,
@@ -578,6 +586,8 @@ class NativeAudioPlayer(
 
         val newGenId = allocateNextGenId()
         backend.stop()
+        lastPositionMs = 0L
+        lastDurationMs = 0L
 
         _state.value = AudioPlaybackState(
             status = PlaybackStatus.Idle,
@@ -596,6 +606,7 @@ class NativeAudioPlayer(
         if (released) return
         val safePos = positionSec.finiteOr(0f).coerceAtLeast(0f)
         backend.seekTo(safePos)
+        lastPositionMs = (safePos * 1000f).toLong()
         _state.value = _state.value.copy(positionSec = safePos)
         wakePollLoop()
     }
@@ -849,6 +860,8 @@ class NativeAudioPlayer(
         syncTransitionActive = false
         syncDeckBPending = false
         deferredPreload = null
+        lastPositionMs = 0L
+        lastDurationMs = 0L
         clearCrossfadeState(resetDsp = false)
         DjTelemetryBus.resetTrack()
         BassMeterBus.reset()
@@ -886,10 +899,12 @@ class NativeAudioPlayer(
                 idleSinceMs = -1L
                 outputSleeping = false
             } else {
-                val intervalMs = if (crossfadeSession != null || syncTransitionActive) {
-                    CROSSFADE_POLL_INTERVAL_MS
-                } else {
-                    ACTIVE_POLL_INTERVAL_MS
+                val intervalMs = when {
+                    crossfadeSession != null || syncTransitionActive -> CROSSFADE_POLL_INTERVAL_MS
+                    BassMeterBus.uiVisible -> ACTIVE_POLL_INTERVAL_MS
+                    lastDurationMs > 0L && (lastDurationMs - lastPositionMs) in 0L..BACKGROUND_TRACK_END_GUARD_MS ->
+                        ACTIVE_POLL_INTERVAL_MS
+                    else -> BACKGROUND_POLL_INTERVAL_MS
                 }
                 val woke = withTimeoutOrNull(intervalMs) { wakeSignal.receiveCatching() }
                 if (woke != null && woke.isClosed) break
@@ -928,6 +943,8 @@ class NativeAudioPlayer(
             (fallbackGen > 0L && snap.activeGenId == fallbackGen) ||
             expectedGen == 0L
         ) {
+            lastPositionMs = snap.positionMs.coerceAtLeast(0L)
+            lastDurationMs = snap.durationMs.coerceAtLeast(0L)
             val nextState = snapshotToPlaybackState(snap, playbackInstanceId = expectedGen)
             if (_state.value != nextState) {
                 _state.value = nextState
@@ -1144,8 +1161,40 @@ class NativeAudioPlayer(
         backend.setPlaybackRate(basePlaybackRate, basePreservePitch)
     }
 
+    private fun backgroundDjBassWindowMs(durationMs: Long): Long {
+        val tailWindowMs =
+            ((djSettings.durationSec + djSettings.earlyOutroOffsetSec) * 1000f).toLong() +
+                BACKGROUND_DJ_BASS_LEAD_MS
+        var windowMs = maxOf(BACKGROUND_DJ_BASS_WINDOW_MS, tailWindowMs)
+        if (djSettings.engineVersion == DjEngineVersion.V2 && durationMs > 0L) {
+            if (djSettings.autoAllowMidTrackOut) {
+                val fromMinPct =
+                    ((1f - djSettings.autoMixOutMinPct).coerceIn(0f, 1f) * durationMs).toLong() +
+                        BACKGROUND_DJ_BASS_LEAD_MS
+                windowMs = maxOf(windowMs, fromMinPct)
+            }
+            if (djSettings.mixOutMode == DjMixOutMode.Percent) {
+                val fromPct =
+                    ((1f - djSettings.mixOutPercent).coerceIn(0f, 1f) * durationMs).toLong() +
+                        BACKGROUND_DJ_BASS_LEAD_MS
+                windowMs = maxOf(windowMs, fromPct)
+            }
+        }
+        return windowMs
+    }
+
+    private fun shouldEnableBassTap(): Boolean {
+        if (crossfadeSession != null || syncTransitionActive) return true
+        if (BassMeterBus.uiVisible) {
+            return BassMeterBus.isCaptureActive() || djEnabled
+        }
+        if (!djEnabled || lastDurationMs <= 0L) return false
+        val remainingMs = lastDurationMs - lastPositionMs
+        return remainingMs <= backgroundDjBassWindowMs(lastDurationMs)
+    }
+
     private fun syncBassTapEnabled() {
-        val shouldTap = BassMeterBus.isCaptureActive() || djEnabled || crossfadeSession != null
+        val shouldTap = shouldEnableBassTap()
         if (shouldTap != lastBassTapEnabled) {
             lastBassTapEnabled = shouldTap
             backend.setBassTapEnabled(shouldTap)
@@ -1157,7 +1206,7 @@ class NativeAudioPlayer(
         val samples = backend.drainBassSamples(MAX_BASS_DRAIN_SAMPLES)
         if (samples.isEmpty()) return
         val publishBus = BassMeterBus.isCaptureActive()
-        val updateDj = BassMeterBus.captureEnabled || djEnabled || crossfadeSession != null
+        val updateDj = shouldEnableBassTap()
         for (sample in samples) {
             bassMeter.processBandRms(
                 rmsLow = sample.rmsLow,
@@ -1237,7 +1286,11 @@ class NativeAudioPlayer(
         const val MANUAL_SWITCH_RETIRE_FADE_MS: Float = 150f
         internal const val CROSSFADE_POLL_INTERVAL_MS: Long = 16L
         internal const val ACTIVE_POLL_INTERVAL_MS: Long = 50L
+        internal const val BACKGROUND_POLL_INTERVAL_MS: Long = 250L
         internal const val IDLE_SLEEP_DELAY_MS: Long = 250L
+        private const val BACKGROUND_TRACK_END_GUARD_MS: Long = 2000L
+        private const val BACKGROUND_DJ_BASS_WINDOW_MS: Long = 15_000L
+        private const val BACKGROUND_DJ_BASS_LEAD_MS: Long = 10_000L
         private const val MAX_BASS_DRAIN_SAMPLES: Int = 32
     }
 }

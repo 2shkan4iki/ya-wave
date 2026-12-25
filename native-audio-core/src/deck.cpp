@@ -171,10 +171,26 @@ int64_t Deck::buffered_ms() const noexcept {
     return std::max(pos, buf);
 }
 
-void Deck::set_target_sample_rate(int32_t sample_rate) noexcept {
+void Deck::set_target_sample_rate(int32_t sample_rate) {
     const int32_t clamped = std::clamp(sample_rate, 8000, 192000);
-    target_sample_rate_.store(clamped, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(wake_mutex_);
+        target_sample_rate_.store(clamped, std::memory_order_release);
+    }
     wake_cv_.notify_one();
+}
+
+void Deck::set_consuming(bool consuming) {
+    if (consuming_.load(std::memory_order_relaxed) == consuming) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(wake_mutex_);
+        consuming_.store(consuming, std::memory_order_release);
+    }
+    if (consuming) {
+        wake_cv_.notify_one();
+    }
 }
 
 void Deck::set_normalization_db(float gain_db) noexcept {
@@ -221,13 +237,19 @@ void Deck::flush_ring_and_reset_rt(double new_pos_frames) {
 
 void Deck::request_seek(float target_sec) {
     const float clamped = std::isfinite(target_sec) ? std::max(0.0f, target_sec) : 0.0f;
-    seek_target_sec_.store(clamped, std::memory_order_release);
-    seek_pending_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(wake_mutex_);
+        seek_target_sec_.store(clamped, std::memory_order_release);
+        seek_pending_.store(true, std::memory_order_release);
+    }
     wake_cv_.notify_one();
 }
 
 void Deck::close_and_join() {
-    stop_requested_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(wake_mutex_);
+        stop_requested_.store(true, std::memory_order_release);
+    }
     {
         std::lock_guard<std::mutex> lock(stream_mutex_);
         if (active_stream_) {
@@ -252,6 +274,7 @@ void Deck::close_and_join() {
     state_.store(DeckState::Idle, std::memory_order_release);
     eof_reached_.store(false, std::memory_order_release);
     seek_pending_.store(false, std::memory_order_release);
+    consuming_.store(true, std::memory_order_release);
     duration_ms_.store(0, std::memory_order_release);
     {
         std::lock_guard<std::mutex> lock(meta_mutex_);
@@ -519,6 +542,9 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
             if (seek_pending_.load(std::memory_order_acquire)) {
                 return false;
             }
+            if (target_sample_rate_.load(std::memory_order_acquire) != out_sr) {
+                return false;
+            }
             const size_t n = ring_.write_frames(
                 data + static_cast<size_t>(written) * 2,
                 static_cast<size_t>(frames - written)
@@ -532,11 +558,22 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
 
             if (written < frames) {
                 std::unique_lock<std::mutex> lock(wake_mutex_);
-                wake_cv_.wait_for(lock, std::chrono::milliseconds(5), [&]() {
-                    return stop_requested_.load(std::memory_order_acquire) ||
-                           seek_pending_.load(std::memory_order_acquire) ||
-                           ring_.available_write() >= 1024;
-                });
+                if (!consuming_.load(std::memory_order_acquire)) {
+                    wake_cv_.wait(lock, [&]() {
+                        return stop_requested_.load(std::memory_order_acquire) ||
+                               seek_pending_.load(std::memory_order_acquire) ||
+                               target_sample_rate_.load(std::memory_order_acquire) != out_sr ||
+                               consuming_.load(std::memory_order_acquire) ||
+                               ring_.available_write() >= 4096;
+                    });
+                } else {
+                    wake_cv_.wait_for(lock, std::chrono::milliseconds(100), [&]() {
+                        return stop_requested_.load(std::memory_order_acquire) ||
+                               seek_pending_.load(std::memory_order_acquire) ||
+                               target_sample_rate_.load(std::memory_order_acquire) != out_sr ||
+                               ring_.available_write() >= 4096;
+                    });
+                }
             }
         }
         return true;
@@ -569,12 +606,13 @@ void Deck::decode_thread_main(DeckLoadSpec spec, yw_http_callbacks_t http_cb, in
             continue;
         }
 
-        /* If we already hit EOF and decoder drained, wait for seek or stop */
+        /* If we already hit EOF and decoder drained, wait for seek, rate change, or stop */
         if (demux_eof && eof_reached_.load(std::memory_order_acquire)) {
             std::unique_lock<std::mutex> lock(wake_mutex_);
-            wake_cv_.wait_for(lock, std::chrono::milliseconds(20), [&]() {
+            wake_cv_.wait(lock, [&]() {
                 return stop_requested_.load(std::memory_order_acquire) ||
-                       seek_pending_.load(std::memory_order_acquire);
+                       seek_pending_.load(std::memory_order_acquire) ||
+                       target_sample_rate_.load(std::memory_order_acquire) != out_sr;
             });
             continue;
         }

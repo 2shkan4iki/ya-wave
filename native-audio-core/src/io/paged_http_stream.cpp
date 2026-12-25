@@ -312,24 +312,19 @@ void PagedHttpStream::evict_if_needed_locked() {
 }
 
 void PagedHttpStream::prefetch_loop() {
+    if (!seekable_) {
+        return;
+    }
+
     int consecutive_errors = 0;
 
     while (true) {
         {
-            std::unique_lock<std::mutex> lock(prefetch_mutex_);
-            prefetch_cv_.wait_for(
-                lock,
-                std::chrono::milliseconds(25),
-                [this]() {
-                    return prefetch_stop_ || cancelled_.load(std::memory_order_acquire);
-                }
-            );
+            std::lock_guard<std::mutex> lock(prefetch_mutex_);
             if (prefetch_stop_ || cancelled_.load(std::memory_order_acquire)) {
                 return;
             }
         }
-
-        if (!seekable_) continue;
 
         const int64_t cur_page = cursor_.load(std::memory_order_acquire) / kPageSize;
         const int64_t total_len = total_length_.load(std::memory_order_acquire);
@@ -369,7 +364,21 @@ void PagedHttpStream::prefetch_loop() {
             pages_to_fetch = std::min(pages_to_fetch, total_pages - aligned_start);
         }
         if (pages_to_fetch > 0) {
-            const bool ok = fetch_and_store_pages(aligned_start, pages_to_fetch, prefetch_token_id_);
+            bool ok = fetch_and_store_pages(aligned_start, pages_to_fetch, prefetch_token_id_);
+            if (ok) {
+                /* Guard against short/truncated 206 responses that store earlier pages without
+                 * populating missing_page (which would otherwise spin immediately). */
+                const int64_t updated_len = total_length_.load(std::memory_order_acquire);
+                const int64_t updated_total_pages = (updated_len >= 0)
+                                                        ? ((updated_len + kPageSize - 1) / kPageSize)
+                                                        : -1;
+                if (updated_total_pages < 0 || missing_page < updated_total_pages) {
+                    std::lock_guard<std::mutex> lock(cache_mutex_);
+                    if (page_map_.find(missing_page) == page_map_.end()) {
+                        ok = false;
+                    }
+                }
+            }
             if (ok) {
                 consecutive_errors = 0;
             } else if (!cancelled_.load(std::memory_order_acquire)) {
@@ -385,6 +394,12 @@ void PagedHttpStream::prefetch_loop() {
                                prefetch_reset_seq_.load(std::memory_order_acquire) != seen_seq;
                     });
                     consecutive_errors = 0;
+                } else {
+                    /* Brief interruptible backoff before retrying a transient prefetch error */
+                    std::unique_lock<std::mutex> lock(prefetch_mutex_);
+                    prefetch_cv_.wait_for(lock, std::chrono::milliseconds(50), [this]() {
+                        return prefetch_stop_ || cancelled_.load(std::memory_order_acquire);
+                    });
                 }
             }
         }

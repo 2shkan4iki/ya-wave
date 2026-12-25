@@ -200,6 +200,7 @@ struct iOSApp: App {
                 }
         }
         .onChange(of: scenePhase) { phase in
+            BassMeterBus.shared.uiVisible = (phase == .active)
             if phase == .background {
                 IosOfflineReserveBackgroundBridge.shared.refresh()
             }

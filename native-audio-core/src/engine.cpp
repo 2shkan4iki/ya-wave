@@ -50,6 +50,16 @@ void AudioEngine::publish_master_params_locked() {
     master_params_tb_.write(master_params_);
     playing_requested_atomic_.store(master_params_.playing_requested, std::memory_order_release);
     output_latency_ms_atomic_.store(master_params_.output_latency_ms, std::memory_order_release);
+
+    const bool playing = master_params_.playing_requested;
+    const int a = active_slot_.load(std::memory_order_acquire);
+    const int o = outgoing_slot_.load(std::memory_order_acquire);
+    const int p = preload_slot_.load(std::memory_order_acquire);
+    const int r = retiring_slot_.load(std::memory_order_acquire);
+    if (a >= 0) decks_[a].set_consuming(playing);
+    if (o >= 0) decks_[o].set_consuming(playing);
+    if (p >= 0) decks_[p].set_consuming(false);
+    if (r >= 0) decks_[r].set_consuming(true);
 }
 
 void AudioEngine::reap_finished_retiring_slot_locked() {
@@ -114,6 +124,7 @@ void AudioEngine::retire_or_close_slot_locked(int slot, float fade_ms) {
             ))
         );
         decks_[slot].retire_fade().start(1.0f, fade_samples);
+        decks_[slot].set_consuming(true);
         retiring_slot_.store(slot, std::memory_order_seq_cst);
     } else {
         wait_rt_idle();
@@ -247,6 +258,7 @@ void AudioEngine::open_preload_locked(
     spec.start_position_sec = start_position_sec;
 
     decks_[slot].open_async(spec, http_cb_, master_params_.sample_rate);
+    decks_[slot].set_consuming(false);
     preload_purpose_ = purpose;
     preload_slot_.store(slot, std::memory_order_release);
 }
@@ -381,6 +393,7 @@ bool AudioEngine::start_sync_deck_b() {
     decks_[pre].fade_ramp().set_target(1.0f, fade_in_samples);
 
     /* Deck B enters outgoing_slot_ (audible secondary) while Deck A remains active_slot_ (clock owner) */
+    decks_[pre].set_consuming(master_params_.playing_requested);
     outgoing_slot_.store(pre, std::memory_order_seq_cst);
     return true;
 }
@@ -420,6 +433,7 @@ void AudioEngine::cancel_sync_transition(bool keep_incoming, int64_t gen_id) {
         active_ended_.store(false, std::memory_order_release);
         rt_buffering_.store(false, std::memory_order_release);
         active_gen_id_.store(gen_id, std::memory_order_release);
+        decks_[deck_b].set_consuming(master_params_.playing_requested);
         active_slot_.store(deck_b, std::memory_order_seq_cst);
         if (deck_a >= 0 && deck_a != deck_b) {
             retire_or_close_slot_locked(deck_a, 12.0f);

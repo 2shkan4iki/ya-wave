@@ -1084,4 +1084,91 @@ class NativeAudioPlayerTest {
             player.release()
         }
     }
+
+    @Test
+    fun backgroundPollIntervalThrottlesTo250msAndTightensNearTrackEnd() = runTest {
+        val (player, backend) = createPlayer()
+        try {
+            BassMeterBus.uiVisible = false
+            player.load("https://example.com/bg.mp3", autoPlay = true)
+            backend.currentSnapshot = backend.currentSnapshot.copy(
+                status = PlaybackStatus.Playing,
+                hasAudibleOutput = true,
+                positionMs = 30_000L,
+                durationMs = 180_000L,
+            )
+            // Initial tick observes 30s / 180s
+            advanceTimeBy(10L)
+            runCurrent()
+
+            val pollsMidStart = backend.currentSnapshotPollCount
+            advanceTimeBy(500L)
+            runCurrent()
+            val midDelta = backend.currentSnapshotPollCount - pollsMidStart
+            assertTrue(
+                midDelta in 1..3,
+                "Expected ~2 polls in 500ms at 250ms background interval, got $midDelta",
+            )
+
+            // Move within the 2s end-of-track guard window -> should tighten to 50ms
+            backend.currentSnapshot = backend.currentSnapshot.copy(positionMs = 179_000L)
+            advanceTimeBy(250L)
+            runCurrent()
+            val pollsNearEndStart = backend.currentSnapshotPollCount
+            advanceTimeBy(250L)
+            runCurrent()
+            val nearEndDelta = backend.currentSnapshotPollCount - pollsNearEndStart
+            assertTrue(
+                nearEndDelta >= 4,
+                "Expected >=4 polls in 250ms at 50ms near-end interval, got $nearEndDelta",
+            )
+        } finally {
+            BassMeterBus.uiVisible = true
+            player.release()
+        }
+    }
+
+    @Test
+    fun backgroundBassTapGatingDisablesMidTrackAndEnablesInDjWindowOrCrossfade() = runTest {
+        val (player, backend) = createPlayer()
+        try {
+            BassMeterBus.captureEnabled = true
+            BassMeterBus.uiVisible = false
+            player.setDjSettings(DjMixSettings(durationSec = 10f, earlyOutroOffsetSec = 2f), enabled = true)
+
+            player.load("https://example.com/dj-bg.mp3", autoPlay = true)
+            backend.currentSnapshot = backend.currentSnapshot.copy(
+                status = PlaybackStatus.Playing,
+                hasAudibleOutput = true,
+                positionMs = 30_000L,
+                durationMs = 180_000L,
+            )
+            advanceTimeBy(300L)
+            runCurrent()
+            assertFalse(
+                backend.bassTapEnabledHistory.lastOrNull() == true,
+                "BassTap should stay disabled mid-track while UI is backgrounded",
+            )
+
+            // Enter DJ telemetry window (duration 10s + outro 2s + 10s lead = 22s before end -> 160s/180s) -> BassTap enables
+            backend.currentSnapshot = backend.currentSnapshot.copy(positionMs = 160_000L)
+            advanceTimeBy(600L)
+            runCurrent()
+            assertEquals(true, backend.bassTapEnabledHistory.lastOrNull())
+
+            // Seek back to mid-track -> BassTap disables again
+            backend.currentSnapshot = backend.currentSnapshot.copy(positionMs = 30_000L)
+            advanceTimeBy(600L)
+            runCurrent()
+            assertEquals(false, backend.bassTapEnabledHistory.lastOrNull())
+
+            // Starting a crossfade enables BassTap even in background
+            player.crossfadeTo("https://example.com/dj-next.mp3", durationSec = 2.0f, djMode = true)
+            assertEquals(true, backend.bassTapEnabledHistory.lastOrNull())
+        } finally {
+            BassMeterBus.captureEnabled = false
+            BassMeterBus.uiVisible = true
+            player.release()
+        }
+    }
 }

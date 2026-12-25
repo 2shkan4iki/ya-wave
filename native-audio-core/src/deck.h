@@ -62,7 +62,8 @@ public:
     );
     void close_and_join();
     void request_seek(float target_sec);
-    void set_target_sample_rate(int32_t sample_rate) noexcept;
+    void set_target_sample_rate(int32_t sample_rate);
+    void set_consuming(bool consuming);
     void set_normalization_db(float gain_db) noexcept;
     void set_dsp_frame(const yw_deck_dsp_frame_t& frame) noexcept;
 
@@ -156,6 +157,7 @@ private:
     std::atomic<DeckState> state_{DeckState::Idle};
     std::atomic<bool> eof_reached_{false};
     std::atomic<bool> stop_requested_{false};
+    std::atomic<bool> consuming_{true};
     std::atomic<int64_t> duration_ms_{0};
     std::atomic<int32_t> target_sample_rate_{48000};
     std::atomic<int32_t> active_sample_rate_{48000};
