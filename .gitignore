@@ -38,3 +38,5 @@ dist/
 release-assets/
 RELEASING.md
 third_party/ffmpeg/
+third_party/miniaudio/
+third_party/native-audio-desktop/
