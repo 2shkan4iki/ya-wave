@@ -3,12 +3,9 @@ package com.yawave.app.sync.host
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writer
+import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.Paths
-import java.nio.file.StandardOpenOption
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlinx.coroutines.CoroutineScope
@@ -19,8 +16,8 @@ import kotlinx.coroutines.cancel
 private const val STREAM_CHUNK_SIZE = 32 * 1024
 
 @OptIn(ExperimentalAtomicApi::class)
-private class JvmLocalAudioFileSource(
-    private val path: Path,
+private class JavaLocalAudioFileSource(
+    private val file: File,
     override val fileSizeBytes: Long,
     override val contentType: String,
 ) : LocalAudioFileSource {
@@ -36,8 +33,9 @@ private class JvmLocalAudioFileSource(
         if (clampedStart > clampedEnd) return ByteReadChannel.Empty
 
         return streamScope.writer(autoFlush = false) {
-            val fileChannel = FileChannel.open(path, StandardOpenOption.READ)
+            val raf = RandomAccessFile(file, "r")
             try {
+                val fileChannel = raf.channel
                 var position = clampedStart
                 var remaining = clampedEnd - clampedStart + 1L
                 val buffer = ByteArray(STREAM_CHUNK_SIZE)
@@ -51,7 +49,7 @@ private class JvmLocalAudioFileSource(
                     remaining -= read
                 }
             } finally {
-                runCatching { fileChannel.close() }
+                runCatching { raf.close() }
             }
         }.channel
     }
@@ -64,11 +62,11 @@ private class JvmLocalAudioFileSource(
 }
 
 actual fun openLocalAudioFileSource(filePath: String, contentType: String): LocalAudioFileSource {
-    val path = Paths.get(filePath)
-    require(Files.isRegularFile(path)) { "Audio file does not exist: $filePath" }
-    return JvmLocalAudioFileSource(
-        path = path,
-        fileSizeBytes = Files.size(path),
+    val file = File(filePath)
+    require(file.isFile) { "Audio file does not exist: $filePath" }
+    return JavaLocalAudioFileSource(
+        file = file,
+        fileSizeBytes = file.length(),
         contentType = contentType,
     )
 }

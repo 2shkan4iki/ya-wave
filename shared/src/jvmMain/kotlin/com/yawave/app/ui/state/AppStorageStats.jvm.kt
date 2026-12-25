@@ -1,9 +1,9 @@
 package com.yawave.app.ui.state
 
+import com.yawave.app.desktopConfigDir
 import com.yawave.app.ui.shell.clearPlatformMediaCaches
 import java.io.File
 import java.nio.file.Files
-import java.nio.file.Paths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -17,13 +17,7 @@ private data class StorageMeasure(
     )
 }
 
-private fun defaultJvmConfigRoot(): File {
-    val home = System.getProperty("user.home") ?: "."
-    val configBase = System.getenv("XDG_CONFIG_HOME")
-        ?.takeIf { it.isNotBlank() }
-        ?: Paths.get(home, ".config").toString()
-    return File(configBase, "yawave")
-}
+private fun defaultJvmConfigRoot(): File = desktopConfigDir().toFile()
 
 private fun defaultJvmCacheRoot(): File {
     val home = System.getProperty("user.home").orEmpty()

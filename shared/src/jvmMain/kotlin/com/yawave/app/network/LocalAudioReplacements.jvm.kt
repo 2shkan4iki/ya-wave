@@ -1,5 +1,6 @@
 package com.yawave.app.network
 
+import com.yawave.app.desktopConfigDir
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.BufferedInputStream
@@ -28,13 +29,7 @@ actual object LocalAudioReplacements {
     @Volatile
     private var scanned = false
 
-    internal fun baseDir(): Path {
-        val home = System.getProperty("user.home") ?: "."
-        val configBase = System.getenv("XDG_CONFIG_HOME")
-            ?.takeIf { it.isNotBlank() }
-            ?: Paths.get(home, ".config").toString()
-        return Paths.get(configBase, "yawave", "fckcensor")
-    }
+    internal fun baseDir(): Path = desktopConfigDir().resolve("fckcensor")
 
     internal fun tracksDir(base: Path = baseDir()): Path = base.resolve("tracks")
 

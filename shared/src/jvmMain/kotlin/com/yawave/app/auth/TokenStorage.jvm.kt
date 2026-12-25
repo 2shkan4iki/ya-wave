@@ -6,6 +6,7 @@ import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.WString
 import com.sun.jna.win32.StdCallLibrary
+import com.yawave.app.desktopConfigDir
 import com.yawave.app.network.ApiCrypto
 import com.yawave.app.network.HttpClientFactory
 import com.yawave.app.sync.host.SessionTokenValidator
@@ -14,7 +15,6 @@ import java.net.URI
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Base64
@@ -130,13 +130,7 @@ private class DesktopTokenStorage : TokenStorage {
     private var cachedDeviceId: String? = null
     private val deviceIdLock = Any()
 
-    private val configDir: Path by lazy {
-        val home = System.getProperty("user.home") ?: "."
-        val configBase = System.getenv("XDG_CONFIG_HOME")
-            ?.takeIf { it.isNotBlank() }
-            ?: Paths.get(home, ".config").toString()
-        Paths.get(configBase, "yawave")
-    }
+    private val configDir: Path by lazy { desktopConfigDir() }
 
     private val deviceIdPath: Path by lazy { configDir.resolve("device") }
     private val sessionFallbackPath: Path by lazy { configDir.resolve("session.json") }

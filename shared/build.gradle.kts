@@ -65,6 +65,7 @@ kotlin {
     compilerOptions {
         freeCompilerArgs.add("-Xexpect-actual-classes")
     }
+    applyDefaultHierarchyTemplate()
     listOf(
         iosArm64(),
         iosSimulatorArm64()
@@ -100,13 +101,22 @@ kotlin {
         }
     }
     sourceSets {
-        androidMain.dependencies {
-            implementation(project(":native-audio"))
-            implementation(libs.androidx.activity.compose)
-            implementation(libs.androidx.appcompat)
-            implementation(libs.androidx.work.runtime)
-            implementation(libs.compose.uiToolingPreview)
-            implementation(libs.ktor.client.okhttp)
+        val skikoMain = create("skikoMain") {
+            dependsOn(commonMain.get())
+        }
+        val jvmAndAndroidMain = create("jvmAndAndroidMain") {
+            dependsOn(commonMain.get())
+        }
+        androidMain {
+            dependsOn(jvmAndAndroidMain)
+            dependencies {
+                implementation(project(":native-audio"))
+                implementation(libs.androidx.activity.compose)
+                implementation(libs.androidx.appcompat)
+                implementation(libs.androidx.work.runtime)
+                implementation(libs.compose.uiToolingPreview)
+                implementation(libs.ktor.client.okhttp)
+            }
         }
         commonMain {
             kotlin.srcDir(generateAppBuildInfo.map { it.outputDir })
@@ -134,13 +144,20 @@ kotlin {
             implementation(libs.coil.network.ktor3)
             implementation(libs.coil.svg)
         }
-        jvmMain.dependencies {
-            implementation(libs.ktor.client.okhttp)
-            implementation(libs.jna)
-            implementation(libs.jmdns)
+        jvmMain {
+            dependsOn(skikoMain)
+            dependsOn(jvmAndAndroidMain)
+            dependencies {
+                implementation(libs.ktor.client.okhttp)
+                implementation(libs.jna)
+                implementation(libs.jmdns)
+            }
         }
-        iosMain.dependencies {
-            implementation(libs.ktor.client.darwin)
+        iosMain {
+            dependsOn(skikoMain)
+            dependencies {
+                implementation(libs.ktor.client.darwin)
+            }
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

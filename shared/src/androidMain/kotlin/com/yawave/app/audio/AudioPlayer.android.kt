@@ -20,46 +20,30 @@ actual fun createAudioPlayer(): AudioPlayer = AndroidAudioPlayer()
  * via Oboe + FFmpeg + OkHttp Range streaming).
  */
 internal class AndroidNativeAudioBackend(
-    private val jni: NativeAudioJni = NativeAudioJni(),
-) : NativeAudioBackend {
+    jni: NativeAudioJni = NativeAudioJni(),
+) : NativeAudioBackend by JniNativeAudioBackend(AndroidNativeAudioJniBridge(jni))
 
+private class AndroidNativeAudioJniBridge(
+    private val jni: NativeAudioJni,
+) : NativeAudioJniBridge {
     override fun load(
         url: String,
         userAgent: String,
         autoPlay: Boolean,
         expectFlac: Boolean,
-        normalizationGainDb: Float,
+        normalizationDb: Float,
         startPositionSec: Float,
         genId: Long,
         retireFadeOutMs: Float,
-    ) {
-        jni.load(
-            url = url,
-            userAgent = userAgent,
-            autoPlay = autoPlay,
-            expectFlac = expectFlac,
-            normalizationDb = normalizationGainDb,
-            startPositionSec = startPositionSec,
-            genId = genId,
-            retireFadeOutMs = retireFadeOutMs,
-        )
-    }
+    ) = jni.load(url, userAgent, autoPlay, expectFlac, normalizationDb, startPositionSec, genId, retireFadeOutMs)
 
     override fun preloadNext(
         url: String,
         userAgent: String,
         expectFlac: Boolean,
-        normalizationGainDb: Float,
+        normalizationDb: Float,
         startPositionSec: Float,
-    ) {
-        jni.preloadNext(
-            url = url,
-            userAgent = userAgent,
-            expectFlac = expectFlac,
-            normalizationDb = normalizationGainDb,
-            startPositionSec = startPositionSec,
-        )
-    }
+    ) = jni.preloadNext(url, userAgent, expectFlac, normalizationDb, startPositionSec)
 
     override fun clearPreload() = jni.clearPreload()
 
@@ -67,105 +51,73 @@ internal class AndroidNativeAudioBackend(
         url: String,
         userAgent: String,
         expectFlac: Boolean,
-        normalizationGainDb: Float,
+        normalizationDb: Float,
         startPositionSec: Float,
-    ) {
-        jni.prepareCrossfade(
-            url = url,
-            userAgent = userAgent,
-            expectFlac = expectFlac,
-            normalizationDb = normalizationGainDb,
-            startPositionSec = startPositionSec,
-        )
-    }
+    ) = jni.prepareCrossfade(url, userAgent, expectFlac, normalizationDb, startPositionSec)
 
-    override fun commitCrossfadeIfReady(newGenId: Long): Boolean =
-        jni.commitCrossfadeIfReady(newGenId)
-
+    override fun commitCrossfadeIfReady(newGenId: Long): Boolean = jni.commitCrossfadeIfReady(newGenId)
     override fun finishCrossfade() = jni.finishCrossfade()
-
     override fun play() = jni.play()
-
     override fun pause() = jni.pause()
-
     override fun stop() = jni.stop()
-
     override fun seekTo(positionSec: Float) = jni.seekTo(positionSec)
-
     override fun setVolume(volume: Float) = jni.setVolume(volume)
-
     override fun setMuted(muted: Boolean) = jni.setMuted(muted)
-
     override fun setDuckGain(duckGain: Float) = jni.setDuckGain(duckGain)
+    override fun setNormalizeEnabled(enabled: Boolean) = jni.setNormalizeEnabled(enabled)
+    override fun setTrackNormalizationDb(gainDb: Float) = jni.setTrackNormalizationDb(gainDb)
+    override fun setPlaybackRate(rate: Float, preservePitch: Boolean) = jni.setPlaybackRate(rate, preservePitch)
+    override fun setEqualizer(enabled: Boolean, preamp: Float, gainsDb: FloatArray) = jni.setEqualizer(enabled, preamp, gainsDb)
+    override fun setDeckDspFrame(
+        role: Int,
+        enabled: Boolean,
+        volume: Float,
+        lowGain: Float,
+        midGain: Float,
+        highGain: Float,
+        lowCrossHz: Float,
+        highCrossHz: Float,
+        filterOrder24Db: Boolean,
+        filterMode: Int,
+        filterCutoffHz: Float,
+        filterQ: Float,
+        playbackRate: Float,
+        preservePitch: Boolean,
+        echoWet: Float,
+        echoFeedback: Float,
+        echoDelayMs: Float,
+        limiterMode: Int,
+        limiterCeilingLinear: Float,
+    ) = jni.setDeckDspFrame(
+        role = role,
+        enabled = enabled,
+        volume = volume,
+        lowGain = lowGain,
+        midGain = midGain,
+        highGain = highGain,
+        lowCrossHz = lowCrossHz,
+        highCrossHz = highCrossHz,
+        filterOrder24Db = filterOrder24Db,
+        filterMode = filterMode,
+        filterCutoffHz = filterCutoffHz,
+        filterQ = filterQ,
+        playbackRate = playbackRate,
+        preservePitch = preservePitch,
+        echoWet = echoWet,
+        echoFeedback = echoFeedback,
+        echoDelayMs = echoDelayMs,
+        limiterMode = limiterMode,
+        limiterCeilingLinear = limiterCeilingLinear,
+    )
 
-    override fun setNormalizeVolume(enabled: Boolean) = jni.setNormalizeEnabled(enabled)
-
-    override fun setTrackNormalizationGainDb(gainDb: Float) = jni.setTrackNormalizationDb(gainDb)
-
-    override fun setPlaybackRate(rate: Float, preservePitch: Boolean) =
-        jni.setPlaybackRate(rate, preservePitch)
-
-    override fun setEqualizer(settings: AudioEqSettings) {
-        val norm = settings.normalized()
-        val gains = FloatArray(10) { i -> norm.gains.getOrElse(i) { 0f } }
-        jni.setEqualizer(norm.enabled, norm.preamp, gains)
-    }
-
-    override fun setDeckDspFrame(role: NativeDeckRole, frame: DjDeckDspFrame?) {
-        if (frame == null) {
-            jni.clearDeckDspFrame(role.raw)
-            return
-        }
-        val filterModeRaw = when (frame.filterMode) {
-            DjDeckFilterMode.Bypass -> 0
-            DjDeckFilterMode.HighPass -> 1
-            DjDeckFilterMode.LowPass -> 2
-            DjDeckFilterMode.BandPass -> 3
-        }
-        val limiterModeRaw = when (frame.limiterMode) {
-            DjLimiterMode.Off -> 0
-            DjLimiterMode.SoftTanh -> 1
-            DjLimiterMode.ClubHard -> 2
-        }
-        jni.setDeckDspFrame(
-            role = role.raw,
-            enabled = true,
-            volume = frame.volume,
-            lowGain = frame.lowGain,
-            midGain = frame.midGain,
-            highGain = frame.highGain,
-            lowCrossHz = frame.lowCrossHz,
-            highCrossHz = frame.highCrossHz,
-            filterOrder24Db = frame.filterOrder24Db,
-            filterMode = filterModeRaw,
-            filterCutoffHz = frame.filterCutoffHz,
-            filterQ = frame.filterQ,
-            playbackRate = frame.playbackRate,
-            preservePitch = frame.preservePitch,
-            echoWet = frame.echoWet,
-            echoFeedback = frame.echoFeedback,
-            echoDelayMs = frame.echoDelayMs,
-            limiterMode = limiterModeRaw,
-            limiterCeilingLinear = frame.limiterCeilingLinear,
-        )
-    }
-
+    override fun clearDeckDspFrame(role: Int) = jni.clearDeckDspFrame(role)
     override fun setPairHeadroom(headroomLinear: Float) = jni.setPairHeadroom(headroomLinear)
-
     override fun setBassTapEnabled(enabled: Boolean) = jni.setBassTapEnabled(enabled)
 
-    override fun getSnapshot(): NativeEngineSnapshot {
+    override fun getSnapshot(): JniSnapshotRaw {
         val raw = jni.getSnapshot()
-        val status = when (raw.statusCode) {
-            1 -> PlaybackStatus.Loading
-            2 -> PlaybackStatus.Playing
-            3 -> PlaybackStatus.Paused
-            4 -> PlaybackStatus.Ended
-            5 -> PlaybackStatus.Error
-            else -> PlaybackStatus.Idle
-        }
-        return NativeEngineSnapshot(
-            status = status,
+        return JniSnapshotRaw(
+            statusCode = raw.statusCode,
             buffering = raw.buffering,
             hasAudibleOutput = raw.hasAudibleOutput,
             outgoingActive = raw.outgoingActive,
@@ -185,28 +137,10 @@ internal class AndroidNativeAudioBackend(
     }
 
     override fun exactPositionMs(): Long = jni.exactPositionMs()
-
-    override fun drainBassSamples(maxCount: Int): List<NativeBassSample> {
-        if (maxCount <= 0) return emptyList()
-        val triples = FloatArray(maxCount * 3)
-        val count = jni.drainBassSamples(triples, maxCount)
-        if (count <= 0) return emptyList()
-        return List(count) { i ->
-            val base = i * 3
-            NativeBassSample(
-                rmsLow = triples[base],
-                rmsMid = triples[base + 1],
-                dtSec = triples[base + 2],
-            )
-        }
-    }
-
+    override fun drainBassSamples(outTriples: FloatArray, maxCount: Int): Int = jni.drainBassSamples(outTriples, maxCount)
     override fun estimatedOutputLatencyMs(): Long = jni.estimatedOutputLatencyMs()
-
     override fun ensureOutputStarted() = jni.ensureOutputStarted()
-
     override fun allowOutputIdleSleep() = jni.allowOutputIdleSleep()
-
     override fun release() = jni.release()
 }
 

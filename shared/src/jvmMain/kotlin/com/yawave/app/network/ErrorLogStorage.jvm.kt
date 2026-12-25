@@ -1,11 +1,11 @@
 package com.yawave.app.network
 
+import com.yawave.app.desktopConfigDir
 import java.awt.Desktop
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
@@ -33,13 +33,7 @@ actual object ErrorLogStorage {
     private val OWNER_FILE_PERMS: Set<PosixFilePermission> =
         PosixFilePermissions.fromString("rw-------")
 
-    internal fun logPath(): Path {
-        val home = System.getProperty("user.home") ?: "."
-        val configBase = System.getenv("XDG_CONFIG_HOME")
-            ?.takeIf { it.isNotBlank() }
-            ?: Paths.get(home, ".config").toString()
-        return Paths.get(configBase, "yawave", "errors.log")
-    }
+    internal fun logPath(): Path = desktopConfigDir().resolve("errors.log")
 
     internal fun sanitize(text: String): String {
         var out = COOKIE_REGEX.replace(text) { match -> "${match.groupValues[1]}<redacted>" }

@@ -3,22 +3,13 @@ package com.yawave.app.ui.wave
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
-import kotlin.math.ceil
 import org.jetbrains.skia.Canvas
-import org.jetbrains.skia.IRect
-import org.jetbrains.skia.ImageFilter
-import org.jetbrains.skia.Matrix33
 import org.jetbrains.skia.Paint
-import org.jetbrains.skia.Rect
 import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
-import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Shader
 
-private const val DOWNSCALE_THRESHOLD_PX = 320f
-private const val DOWNSCALE_FACTOR = 0.45f
-private const val DOWNSCALE_MIN_PX = 128f
-private const val DOWNSCALE_MAX_PX = 512f
+private const val VIBE_DOWNSCALE_FACTOR = 0.45f
 
 internal class SkiaOriginalVibeGpuShader(
     effect: RuntimeEffect,
@@ -62,54 +53,26 @@ internal class SkiaOriginalVibeGpuShader(
         val bounds = computeVibeBoundingRect(canvasW, canvasH, centerX, centerY, side, uniforms)
         if (bounds.isEmpty) return
 
-        val dstRect = Rect.makeLTRB(bounds.left, bounds.top, bounds.right, bounds.bottom)
-        val maxDim = maxOf(bounds.width, bounds.height)
-        if (maxDim > DOWNSCALE_THRESHOLD_PX) {
-            val renderScale = minOf(DOWNSCALE_FACTOR, DOWNSCALE_MAX_PX / maxDim)
-                .coerceAtLeast(DOWNSCALE_MIN_PX / maxDim)
-            val offW = ceil(bounds.width * renderScale).toInt().coerceAtLeast(1)
-            val offH = ceil(bounds.height * renderScale).toInt().coerceAtLeast(1)
-            val skiaShader = buildSkiaShader(
-                uniforms = uniforms,
-                centerX = (centerX - bounds.left) * renderScale,
-                centerY = (centerY - bounds.top) * renderScale,
-                side = side * renderScale,
-                opacity = opacity,
-            )
-            var shaderFilter: ImageFilter? = null
-            var upscaleFilter: ImageFilter? = null
-            try {
-                shaderFilter = ImageFilter.makeShader(
-                    shader = skiaShader,
-                    dither = false,
-                    crop = IRect.makeWH(offW, offH),
+        drawSkiaShader(
+            canvas = canvas,
+            paint = paint,
+            boundsLeft = bounds.left,
+            boundsTop = bounds.top,
+            boundsWidth = bounds.width,
+            boundsHeight = bounds.height,
+            downscaleLargeCanvas = true,
+            downscaleFactor = VIBE_DOWNSCALE_FACTOR,
+        ) { downscaled, renderScale ->
+            if (downscaled) {
+                buildSkiaShader(
+                    uniforms = uniforms,
+                    centerX = (centerX - bounds.left) * renderScale,
+                    centerY = (centerY - bounds.top) * renderScale,
+                    side = side * renderScale,
+                    opacity = opacity,
                 )
-                val invScale = 1f / renderScale
-                val matrix = Matrix33.makeTranslate(bounds.left, bounds.top)
-                    .makePreScale(invScale, invScale)
-                upscaleFilter = ImageFilter.makeMatrixTransform(
-                    matrix = matrix,
-                    mode = SamplingMode.LINEAR,
-                    input = shaderFilter,
-                )
-                paint.shader = null
-                paint.imageFilter = upscaleFilter
-                canvas.drawRect(dstRect, paint)
-            } finally {
-                paint.imageFilter = null
-                upscaleFilter?.close()
-                shaderFilter?.close()
-                skiaShader.close()
-            }
-        } else {
-            val skiaShader = buildSkiaShader(uniforms, centerX, centerY, side, opacity)
-            try {
-                paint.imageFilter = null
-                paint.shader = skiaShader
-                canvas.drawRect(dstRect, paint)
-            } finally {
-                paint.shader = null
-                skiaShader.close()
+            } else {
+                buildSkiaShader(uniforms, centerX, centerY, side, opacity)
             }
         }
     }
