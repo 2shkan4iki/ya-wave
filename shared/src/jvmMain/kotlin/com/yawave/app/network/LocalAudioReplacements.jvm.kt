@@ -20,6 +20,8 @@ actual object LocalAudioReplacements {
     private const val LOCAL_JSON = "local.json"
     private const val MAX_TRACK_BYTES = 512L * 1024L * 1024L
     private const val MAX_JSON_BYTES = 8L * 1024L * 1024L
+    private const val MAX_ZIP_ENTRIES = 5_000
+    private const val MAX_ZIP_TOTAL_BYTES = 2L * 1024L * 1024L * 1024L
 
     private val localTracks = ConcurrentHashMap<String, Path>()
 
@@ -70,9 +72,13 @@ actual object LocalAudioReplacements {
 
     actual fun localAudioPath(trackId: String): String? {
         ensureScanned()
-        val p = localTracks[trackId] ?: return null
+        val key = when {
+            localTracks.containsKey(trackId) -> trackId
+            else -> sanitizeTrackId(trackId).takeIf { it.isNotEmpty() && localTracks.containsKey(it) } ?: return null
+        }
+        val p = localTracks[key] ?: return null
         return if (Files.isRegularFile(p)) p.toAbsolutePath().toString() else {
-            localTracks.remove(trackId)
+            localTracks.remove(key)
             null
         }
     }
@@ -193,10 +199,16 @@ actual object LocalAudioReplacements {
         val dir = tracksDir(base)
         val importedTrackIds = LinkedHashSet<String>()
         var importedJson = false
+        var entryCount = 0
+        var totalBytes = 0L
 
         ZipInputStream(BufferedInputStream(Files.newInputStream(src))).use { zis ->
             while (true) {
                 val entry = zis.nextEntry ?: break
+                entryCount++
+                if (entryCount > MAX_ZIP_ENTRIES) {
+                    throw IllegalStateException("Архив содержит слишком много файлов (максимум $MAX_ZIP_ENTRIES)")
+                }
                 if (entry.isDirectory) {
                     zis.closeEntry()
                     continue
@@ -215,9 +227,11 @@ actual object LocalAudioReplacements {
                     else -> null
                 }
 
+                val remainingBytes = MAX_ZIP_TOTAL_BYTES - totalBytes
                 if (effective == LOCAL_JSON) {
                     Files.createDirectories(base)
-                    val bytes = readBounded(zis, MAX_JSON_BYTES)
+                    val bytes = readBounded(zis, MAX_JSON_BYTES, remainingBytes)
+                    totalBytes += bytes.size.toLong()
                     Files.write(base.resolve(LOCAL_JSON), bytes)
                     importedJson = true
                 } else if (effective != null && effective.startsWith("tracks/")) {
@@ -231,7 +245,7 @@ actual object LocalAudioReplacements {
                                 Files.createDirectories(dir)
                                 removeTrackFilesIn(dir, trackId)
                                 val target = dir.resolve("$trackId.$ext")
-                                copyBounded(zis, target, MAX_TRACK_BYTES)
+                                totalBytes += copyBounded(zis, target, MAX_TRACK_BYTES, remainingBytes)
                                 importedTrackIds.add(trackId)
                             }
                         }
@@ -270,7 +284,9 @@ actual object LocalAudioReplacements {
     }
 
     private fun sanitizeTrackId(id: String): String =
-        id.trim().filter { it.isLetterOrDigit() || it == '_' || it == '-' || it == ':' }
+        id.trim()
+            .replace(':', '_')
+            .filter { it.isLetterOrDigit() || it == '_' || it == '-' }
 
     private fun normalizeZipEntryName(raw: String): String? {
         val cleaned = raw.replace('\\', '/').trimStart('/')
@@ -278,7 +294,7 @@ actual object LocalAudioReplacements {
         return cleaned
     }
 
-    private fun readBounded(input: ZipInputStream, maxBytes: Long): ByteArray {
+    private fun readBounded(input: ZipInputStream, maxEntryBytes: Long, maxTotalRemaining: Long): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         val buf = ByteArray(8192)
         var total = 0L
@@ -286,27 +302,30 @@ actual object LocalAudioReplacements {
             val n = input.read(buf)
             if (n < 0) break
             total += n
-            if (total > maxBytes) throw IllegalStateException("Файл в архиве превышает допустимый размер")
+            if (total > maxEntryBytes) throw IllegalStateException("Файл в архиве превышает допустимый размер")
+            if (total > maxTotalRemaining) throw IllegalStateException("Распакованный архив превышает допустимый размер")
             out.write(buf, 0, n)
         }
         return out.toByteArray()
     }
 
-    private fun copyBounded(input: ZipInputStream, dst: Path, maxBytes: Long) {
+    private fun copyBounded(input: ZipInputStream, dst: Path, maxEntryBytes: Long, maxTotalRemaining: Long): Long {
         val tmp = dst.resolveSibling("${dst.fileName}.tmp")
         try {
+            var total = 0L
             BufferedOutputStream(Files.newOutputStream(tmp)).use { out ->
                 val buf = ByteArray(16_384)
-                var total = 0L
                 while (true) {
                     val n = input.read(buf)
                     if (n < 0) break
                     total += n
-                    if (total > maxBytes) throw IllegalStateException("Аудиофайл в архиве превышает допустимый размер")
+                    if (total > maxEntryBytes) throw IllegalStateException("Аудиофайл в архиве превышает допустимый размер")
+                    if (total > maxTotalRemaining) throw IllegalStateException("Распакованный архив превышает допустимый размер")
                     out.write(buf, 0, n)
                 }
             }
             Files.move(tmp, dst, StandardCopyOption.REPLACE_EXISTING)
+            return total
         } catch (e: Throwable) {
             runCatching { Files.deleteIfExists(tmp) }
             throw e

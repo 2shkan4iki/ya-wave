@@ -58,6 +58,22 @@ class YnisonApi(
     companion object {
         const val REDIRECT_URL = "wss://ynison.music.yandex.ru/redirector.YnisonRedirectService/GetRedirectToYnison"
         const val TIMEOUT_MS = 10_000L
+        private val YNISON_HOST_REGEX = Regex("""^[A-Za-z0-9.-]+(:[0-9]{1,5})?$""")
+
+        internal fun isValidYnisonHost(host: String): Boolean {
+            val trimmed = host.trim()
+            if (trimmed.isEmpty()) return false
+            if (!YNISON_HOST_REGEX.matches(trimmed)) return false
+            val colonIdx = trimmed.indexOf(':')
+            val hostname = (if (colonIdx >= 0) trimmed.substring(0, colonIdx) else trimmed).lowercase()
+            if (colonIdx >= 0) {
+                val port = trimmed.substring(colonIdx + 1).toIntOrNull() ?: return false
+                if (port !in 1..65535) return false
+            }
+            if (hostname.startsWith('.') || hostname.endsWith('.') || hostname.contains("..")) return false
+            return hostname == "yandex.ru" || hostname.endsWith(".yandex.ru") ||
+                hostname == "yandex.net" || hostname.endsWith(".yandex.net")
+        }
 
         internal fun shadowHello(deviceId: String): JsonObject {
             val version = buildJsonObject {
@@ -301,7 +317,8 @@ class YnisonApi(
         } finally {
             try { redirectWs.close() } catch (_: Throwable) {}
         }
-        val host = to.asObj()?.get("host").asStr() ?: error("ynison: нет host")
+        val host = (to.asObj()?.get("host").asStr() ?: error("ynison: нет host")).trim()
+        require(isValidYnisonHost(host)) { "ynison: недопустимый host" }
         val fullProtocol = buildJsonObject {
             put("Ynison-Device-Id", deviceId)
             put("Ynison-Device-Info", info)

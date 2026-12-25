@@ -113,6 +113,53 @@ class YaMusicApiTest {
         assertFalse(api.tokenAllowed("https://evil.com/yandex.net"))
         assertFalse(api.tokenAllowed("https://yandex.net.evil.com/"))
         assertFalse(api.tokenAllowed("https://notyandex.ru/"))
+
+        assertNull(YaMusicApi.normalizeApiProxy("http://evil.example/api"))
+        assertNull(YaMusicApi.normalizeApiProxy("http://evil.example:8080/api"))
+        assertEquals("https://proxy.example/api", YaMusicApi.normalizeApiProxy("https://proxy.example/api/"))
+        assertEquals("http://127.0.0.1:8080/api", YaMusicApi.normalizeApiProxy("http://127.0.0.1:8080/api/"))
+        assertEquals("http://localhost:8080/api", YaMusicApi.normalizeApiProxy("http://localhost:8080/api"))
+        assertEquals("http://[::1]:8080/api", YaMusicApi.normalizeApiProxy("http://[::1]:8080/api"))
+
+        api.setApiProxy("http://evil.example/api")
+        assertFalse(api.bypass451)
+        assertFalse(api.tokenAllowed("http://evil.example/api/account/status"))
+
+        api.setApiProxy("https://proxy.example/api")
+        assertTrue(api.tokenAllowed("https://proxy.example/api/account/status"))
+        assertFalse(api.tokenAllowed("http://proxy.example/api/account/status"))
+
+        api.setApiProxy("http://127.0.0.1:8080/api")
+        assertTrue(api.tokenAllowed("http://127.0.0.1:8080/api/account/status"))
+        assertFalse(api.tokenAllowed("http://127.0.0.1:9090/api/account/status"))
+    }
+
+    @Test
+    fun ynisonHostValidationAllowsOnlyYandexHosts() {
+        assertTrue(YnisonApi.isValidYnisonHost("ynison.music.yandex.ru"))
+        assertTrue(YnisonApi.isValidYnisonHost("YNISON.MUSIC.YANDEX.RU"))
+        assertTrue(YnisonApi.isValidYnisonHost("yandex.ru"))
+        assertTrue(YnisonApi.isValidYnisonHost("yandex.net"))
+        assertTrue(YnisonApi.isValidYnisonHost("s1.music.yandex.net:443"))
+        assertTrue(YnisonApi.isValidYnisonHost("ynison.music.yandex.ru:8443"))
+        assertTrue(YnisonApi.isValidYnisonHost(" ynison.music.yandex.ru "))
+
+        assertFalse(YnisonApi.isValidYnisonHost(""))
+        assertFalse(YnisonApi.isValidYnisonHost("   "))
+        assertFalse(YnisonApi.isValidYnisonHost("evil.com"))
+        assertFalse(YnisonApi.isValidYnisonHost("yandex.ru.evil.com"))
+        assertFalse(YnisonApi.isValidYnisonHost("notyandex.ru"))
+        assertFalse(YnisonApi.isValidYnisonHost("yandex.ru@evil.com"))
+        assertFalse(YnisonApi.isValidYnisonHost("ynison.music.yandex.ru/path"))
+        assertFalse(YnisonApi.isValidYnisonHost("ynison.music.yandex.ru?q=1"))
+        assertFalse(YnisonApi.isValidYnisonHost("ynison.music.yandex.ru#frag"))
+        assertFalse(YnisonApi.isValidYnisonHost("ynison.music.yandex.ru\\evil"))
+        assertFalse(YnisonApi.isValidYnisonHost("ynison.music.yandex.ru:0"))
+        assertFalse(YnisonApi.isValidYnisonHost("ynison.music.yandex.ru:65536"))
+        assertFalse(YnisonApi.isValidYnisonHost("ynison.music.yandex.ru:abc"))
+        assertFalse(YnisonApi.isValidYnisonHost(".yandex.ru"))
+        assertFalse(YnisonApi.isValidYnisonHost("a..yandex.ru"))
+        assertFalse(YnisonApi.isValidYnisonHost("ynison.music.yandex.ru evil"))
     }
 
     // ---------- Formatting, Links, Targets, Parsers ----------
@@ -262,6 +309,43 @@ class YaMusicApiTest {
         assertFalse(autoBypassCalled)
         assertEquals(1, detectedCount)
         assertEquals(listOf("${YaMusicApi.API_BASE}/account/status"), urls)
+    }
+
+    @Test
+    fun networkErrorFallbackEnablesBypassOnlyAfterProxySucceeds() = runTest {
+        var failingCallbackCalled = false
+        lateinit var failingApi: YaMusicApi
+        failingApi = mockApi { req ->
+            val u = req.url.toString()
+            if (u.startsWith(YaMusicApi.BYPASS_451_PROXY_URL)) {
+                assertFalse(failingApi.bypass451)
+                assertEquals("OAuth test_oauth_token", req.headers[HttpHeaders.Authorization])
+            }
+            throw RuntimeException("network unreachable")
+        }
+        failingApi.onAutoBypass451 = { failingCallbackCalled = true }
+
+        assertTrue(failingApi.account().isFailure)
+        assertFalse(failingApi.bypass451)
+        assertFalse(failingCallbackCalled)
+
+        var successCallbackCalled = false
+        lateinit var recoveringApi: YaMusicApi
+        recoveringApi = mockApi { req ->
+            val u = req.url.toString()
+            if (u.startsWith(YaMusicApi.API_BASE)) {
+                throw RuntimeException("connection reset")
+            }
+            assertFalse(recoveringApi.bypass451)
+            assertEquals("OAuth test_oauth_token", req.headers[HttpHeaders.Authorization])
+            respondJson("""{"result":{"account":{"uid":9,"login":"ok"},"plus":{"hasPlus":true}}}""")
+        }
+        recoveringApi.onAutoBypass451 = { successCallbackCalled = true }
+
+        val acc = recoveringApi.account().getOrThrow()
+        assertEquals("9", acc.uid)
+        assertTrue(recoveringApi.bypass451)
+        assertTrue(successCallbackCalled)
     }
 
     @Test

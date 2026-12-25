@@ -132,13 +132,20 @@ class YaMusicApi(
             return ContentRange(start = start, end = end, total = total)
         }
 
+        internal fun isLoopbackHost(host: String): Boolean {
+            val h = host.lowercase()
+            return h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "[::1]"
+        }
+
         /** Normalize a REST API proxy URL. */
         fun normalizeApiProxy(raw: String): String? {
             val trimmed = raw.trim().trimEnd('/')
             if (trimmed.isEmpty()) return null
             val parsed = runCatching { Url(trimmed) }.getOrNull() ?: return null
-            if (parsed.protocol != URLProtocol.HTTPS && parsed.protocol != URLProtocol.HTTP) return null
             if (parsed.host.isEmpty() || parsed.user != null || parsed.password != null) return null
+            val protocolAllowed = parsed.protocol == URLProtocol.HTTPS ||
+                (parsed.protocol == URLProtocol.HTTP && isLoopbackHost(parsed.host))
+            if (!protocolAllowed) return null
             return trimmed
         }
 
@@ -287,6 +294,7 @@ class YaMusicApi(
             val p = runCatching { Url(proxyRaw) }.getOrNull()
             if (p != null &&
                 url.protocol == p.protocol &&
+                (url.protocol == URLProtocol.HTTPS || isLoopbackHost(url.host)) &&
                 url.host.equals(p.host, ignoreCase = true) &&
                 url.port == p.port
             ) {
@@ -324,16 +332,32 @@ class YaMusicApi(
         return true
     }
 
+    private fun isBuiltInProxyUrl(rawUrl: String): Boolean {
+        val url = runCatching { Url(rawUrl) }.getOrNull() ?: return false
+        val p = runCatching { Url(BYPASS_451_PROXY_URL) }.getOrNull() ?: return false
+        if (url.protocol != URLProtocol.HTTPS ||
+            !url.host.equals(p.host, ignoreCase = true) ||
+            url.port != p.port
+        ) {
+            return false
+        }
+        val prefix = p.encodedPath.trimEnd('/')
+        val urlPath = url.encodedPath
+        return prefix.isEmpty() || urlPath == prefix || urlPath.startsWith("$prefix/")
+    }
+
     private fun HttpRequestBuilder.applyBaseHeaders(
         targetUrl: String,
         clientHeader: String,
         tokenOverride: String? = null,
+        allowBuiltInProxyToken: Boolean = false,
     ) {
         header(HttpHeaders.UserAgent, userAgent())
         header("X-Yandex-Music-Client", clientHeader)
         header(HttpHeaders.AcceptLanguage, lang)
         val effectiveToken = (tokenOverride ?: _token).trim().removePrefix("OAuth ").trim()
-        if (effectiveToken.isNotEmpty() && tokenAllowed(targetUrl)) {
+        val allowed = tokenAllowed(targetUrl) || (allowBuiltInProxyToken && isBuiltInProxyUrl(targetUrl))
+        if (effectiveToken.isNotEmpty() && allowed) {
             header(HttpHeaders.Authorization, "OAuth $effectiveToken")
         }
     }
@@ -341,8 +365,9 @@ class YaMusicApi(
     internal fun HttpRequestBuilder.applyDesktopHeaders(
         targetUrl: String,
         tokenOverride: String? = null,
+        allowBuiltInProxyToken: Boolean = false,
     ) {
-        applyBaseHeaders(targetUrl, DESKTOP_CLIENT, tokenOverride)
+        applyBaseHeaders(targetUrl, DESKTOP_CLIENT, tokenOverride, allowBuiltInProxyToken)
         header("X-Yandex-Music-Without-Invocation-Info", "1")
         if (!hasPlusKnownFalse) {
             header("X-Yandex-Music-Device", deviceHeader())
@@ -361,19 +386,19 @@ class YaMusicApi(
         tokenOverride: String? = null,
         configure: HttpRequestBuilder.() -> Unit = {},
     ): Pair<HttpStatusCode, String> {
-        suspend fun sendOnce(url: String): Pair<HttpStatusCode, String> {
+        suspend fun sendOnce(url: String, allowBuiltInProxyToken: Boolean = false): Pair<HttpStatusCode, String> {
             ensureNetworkAllowed()
             val resp = client.request(url) {
                 method = httpMethod
                 when {
-                    desktop -> applyDesktopHeaders(url, tokenOverride)
+                    desktop -> applyDesktopHeaders(url, tokenOverride, allowBuiltInProxyToken)
                     androidRaw -> {
-                        applyBaseHeaders(url, ANDROID_APP_CLIENT, tokenOverride)
+                        applyBaseHeaders(url, ANDROID_APP_CLIENT, tokenOverride, allowBuiltInProxyToken)
                         if (!hasPlusKnownFalse) {
                             header("X-Yandex-Music-Device", mobileDeviceHeader())
                         }
                     }
-                    else -> applyBaseHeaders(url, clientHeader, tokenOverride)
+                    else -> applyBaseHeaders(url, clientHeader, tokenOverride, allowBuiltInProxyToken)
                 }
                 configure()
             }
@@ -398,7 +423,11 @@ class YaMusicApi(
             else -> null
         }
 
-        suspend fun sendWithRetry(url: String, allowRetry: Boolean): Pair<HttpStatusCode, String> {
+        suspend fun sendWithRetry(
+            url: String,
+            allowRetry: Boolean,
+            allowBuiltInProxyToken: Boolean = false,
+        ): Pair<HttpStatusCode, String> {
             val retryDelaysMs = if (allowRetry) longArrayOf(250L, 600L) else longArrayOf()
             var lastError: Throwable? = null
             var lastResponse: Pair<HttpStatusCode, String>? = null
@@ -407,7 +436,7 @@ class YaMusicApi(
                     delay(retryDelaysMs[attempt - 1])
                 }
                 try {
-                    val res = sendOnce(url)
+                    val res = sendOnce(url, allowBuiltInProxyToken = allowBuiltInProxyToken)
                     lastResponse = res
                     if (!isTransientGatewayStatus(res.first.value) || attempt == retryDelaysMs.size) {
                         return res
@@ -437,15 +466,17 @@ class YaMusicApi(
             val rest = if (isYandexApi && !bypass451) yandexApiRest(targetUrl) else null
             if (rest != null) {
                 val fallbackResult = runCatching {
-                    // Enable proxy temporarily so tokenAllowed() permits the Authorization header.
-                    setBypass451(true)
-                    sendWithRetry("$BYPASS_451_PROXY_URL$rest", allowRetry = true)
+                    sendWithRetry(
+                        "$BYPASS_451_PROXY_URL$rest",
+                        allowRetry = true,
+                        allowBuiltInProxyToken = true,
+                    )
                 }
+                val fallbackError = fallbackResult.exceptionOrNull()
+                if (fallbackError is CancellationException) throw fallbackError
                 fallbackResult.onSuccess {
-                    onAutoBypass451?.invoke()
+                    triggerAutoBypass451()
                     return it
-                }.onFailure {
-                    setBypass451(false)
                 }
             }
             throw err
