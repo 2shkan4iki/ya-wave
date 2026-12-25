@@ -528,8 +528,6 @@ interface AppStrings {
     val settingsCrossfade: String
     val settingsCrossfadeDesc: String
     fun secondsShort(seconds: Int): String
-    val settingsLogVolume: String
-    val settingsLogVolumeDesc: String
     val settingsAddToEnd: String
     val settingsAllowExplicit: String
     val settingsAllowExplicitDesc: String

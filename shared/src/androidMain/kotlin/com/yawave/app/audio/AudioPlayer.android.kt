@@ -6,6 +6,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Visualizer
 import android.os.Build
 import android.os.Handler
@@ -17,6 +18,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -105,7 +107,14 @@ internal class AndroidAudioPlayer(
     private var desiredPlaying = false
     private var playbackInstanceId = 0L
     private var volume = 0.8f
-    private var loudness = AudioLoudness.Square
+    private var normalizeVolume = false
+    private var activeNormGainDb = 0f
+    private var outgoingNormGainDb = 0f
+    private var preloadedNormGainDb = 0f
+    private var syncDeckBNormGainDb = 0f
+    private var activeLoudnessEnhancer: LoudnessEnhancer? = null
+    private var outgoingLoudnessEnhancer: LoudnessEnhancer? = null
+    private var syncDeckBLoudnessEnhancer: LoudnessEnhancer? = null
     private var muted = false
     private var duckGain = 1f
     private var hasAudioFocus = false
@@ -209,6 +218,16 @@ internal class AndroidAudioPlayer(
     }
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
+        load(url = url, userAgent = userAgent, autoPlay = autoPlay, expectFlac = expectFlac, normalizationGainDb = 0f)
+    }
+
+    override fun load(
+        url: String,
+        userAgent: String,
+        autoPlay: Boolean,
+        expectFlac: Boolean,
+        normalizationGainDb: Float,
+    ) {
         pendingCueInSec = 0f
         pendingSeekSeqGen.incrementAndGet()
         pendingSeek = null
@@ -224,6 +243,7 @@ internal class AndroidAudioPlayer(
         releaseSyncDeckBOnly()
         syncTransitionActive = false
         releasePlayerOnly()
+        activeNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
         preparePlayer(url, autoPlay)
     }
 
@@ -240,9 +260,30 @@ internal class AndroidAudioPlayer(
             expectFlac = expectFlac,
             durationSec = durationSec,
             djMode = djMode,
+            normalizationGainDb = 0f,
+        )
+    }
+
+    override fun crossfadeTo(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        durationSec: Float,
+        djMode: Boolean,
+        normalizationGainDb: Float,
+    ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
             djSettings = DjMixSettings(engineVersion = DjEngineVersion.V1),
             seekToSec = 0f,
             outgoingBpm = null,
+            incomingBpm = null,
+            incomingGainTrim = null,
+            normalizationGainDb = normalizationGainDb,
         )
     }
 
@@ -267,6 +308,7 @@ internal class AndroidAudioPlayer(
             outgoingBpm = outgoingBpm,
             incomingBpm = null,
             incomingGainTrim = null,
+            normalizationGainDb = 0f,
         )
     }
 
@@ -282,11 +324,39 @@ internal class AndroidAudioPlayer(
         incomingBpm: Float?,
         incomingGainTrim: Float?,
     ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+            djSettings = djSettings,
+            seekToSec = seekToSec,
+            outgoingBpm = outgoingBpm,
+            incomingBpm = incomingBpm,
+            incomingGainTrim = incomingGainTrim,
+            normalizationGainDb = 0f,
+        )
+    }
+
+    override fun crossfadeTo(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        durationSec: Float,
+        djMode: Boolean,
+        djSettings: DjMixSettings,
+        seekToSec: Float,
+        outgoingBpm: Float?,
+        incomingBpm: Float?,
+        incomingGainTrim: Float?,
+        normalizationGainDb: Float,
+    ) {
         val current = mediaPlayer
         if (!prepared || current == null || !runCatching { current.isPlaying }.getOrDefault(false) ||
             !durationSec.isFinite() || durationSec <= 0f
         ) {
-            load(url, userAgent, autoPlay = true, expectFlac = expectFlac)
+            load(url, userAgent, autoPlay = true, expectFlac = expectFlac, normalizationGainDb = normalizationGainDb)
             return
         }
         finishCrossfade()
@@ -324,6 +394,10 @@ internal class AndroidAudioPlayer(
         outgoingPlayer = current
         outgoingEqualizer = activeEqualizer
         activeEqualizer = null
+        outgoingNormGainDb = activeNormGainDb
+        activeNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
+        outgoingLoudnessEnhancer = activeLoudnessEnhancer
+        activeLoudnessEnhancer = null
         current.setOnCompletionListener { player ->
             if (outgoingPlayer === player) finishCrossfade()
         }
@@ -340,8 +414,13 @@ internal class AndroidAudioPlayer(
     }
 
     override fun preloadNext(url: String, userAgent: String, expectFlac: Boolean) {
+        preloadNext(url = url, userAgent = userAgent, expectFlac = expectFlac, normalizationGainDb = 0f)
+    }
+
+    override fun preloadNext(url: String, userAgent: String, expectFlac: Boolean, normalizationGainDb: Float) {
         if (released || url.isBlank() || url == preloadedUrl) return
         clearPreload()
+        preloadedNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
         val mp = mediaPlayerFactory()
         preloadedPlayer = mp
         preloadedUrl = url
@@ -842,11 +921,18 @@ internal class AndroidAudioPlayer(
         }
     }
 
-    override fun setLoudness(loudness: AudioLoudness) {
-        this.loudness = loudness
+    override fun setNormalizeVolume(enabled: Boolean) {
+        this.normalizeVolume = enabled
         if (!syncTransitionActive) {
             mediaPlayer?.let(::applyVolume)
             outgoingPlayer?.let(::applyVolume)
+        }
+    }
+
+    override fun setTrackNormalizationGainDb(gainDb: Float) {
+        this.activeNormGainDb = if (gainDb.isFinite()) gainDb else 0f
+        if (!syncTransitionActive) {
+            mediaPlayer?.let(::applyVolume)
         }
     }
 
@@ -856,6 +942,8 @@ internal class AndroidAudioPlayer(
             if (muted) {
                 mediaPlayer?.let { runCatching { it.setVolume(0f, 0f) } }
                 syncDeckBPlayer?.let { runCatching { it.setVolume(0f, 0f) } }
+                disableLoudnessEnhancer(activeLoudnessEnhancer)
+                disableLoudnessEnhancer(syncDeckBLoudnessEnhancer)
             }
         } else {
             mediaPlayer?.let(::applyVolume)
@@ -924,9 +1012,66 @@ internal class AndroidAudioPlayer(
     }
 
     private fun applyVolume(mp: MediaPlayer) {
-        val factor = if (mp === outgoingPlayer) outgoingGain else incomingGain
-        val v = if (muted) 0f else (loudness.gainFor(volume) * factor * duckGain).coerceIn(0f, 1f)
+        val isOutgoing = mp === outgoingPlayer
+        val factor = if (isOutgoing) outgoingGain else incomingGain
+        val normGainDb = if (isOutgoing) outgoingNormGainDb else activeNormGainDb
+        val normLinear = if (normalizeVolume) dbToLinearGain(normGainDb) else 1f
+        val targetLinear = if (muted) 0f else volumeToGain(volume) * factor * duckGain * normLinear
+        val v = targetLinear.coerceIn(0f, 1f)
         runCatching { mp.setVolume(v, v) }
+        val residualBoostDb = if (!muted && normalizeVolume && targetLinear > 1.005f) {
+            (20.0 * log10(targetLinear.toDouble())).toFloat()
+        } else {
+            0f
+        }
+        updateLoudnessEnhancer(mp, isOutgoing = isOutgoing, isSyncDeckB = false, residualBoostDb = residualBoostDb)
+    }
+
+    private fun disableLoudnessEnhancer(enhancer: LoudnessEnhancer?) {
+        enhancer ?: return
+        runCatching {
+            enhancer.setTargetGain(0)
+            enhancer.enabled = false
+        }
+    }
+
+    private fun releaseLoudnessEnhancer(enhancer: LoudnessEnhancer?) {
+        enhancer ?: return
+        runCatching { enhancer.enabled = false }
+        runCatching { enhancer.release() }
+    }
+
+    private fun updateLoudnessEnhancer(
+        mp: MediaPlayer,
+        isOutgoing: Boolean,
+        isSyncDeckB: Boolean,
+        residualBoostDb: Float,
+    ) {
+        val existing = when {
+            isSyncDeckB -> syncDeckBLoudnessEnhancer
+            isOutgoing -> outgoingLoudnessEnhancer
+            else -> activeLoudnessEnhancer
+        }
+        if (!normalizeVolume || muted || residualBoostDb <= 0.05f) {
+            disableLoudnessEnhancer(existing)
+            return
+        }
+        val enhancer = existing ?: runCatching {
+            val sessionId = mp.audioSessionId
+            if (sessionId == 0) return@runCatching null
+            LoudnessEnhancer(sessionId)
+        }.getOrNull()?.also { created ->
+            when {
+                isSyncDeckB -> syncDeckBLoudnessEnhancer = created
+                isOutgoing -> outgoingLoudnessEnhancer = created
+                else -> activeLoudnessEnhancer = created
+            }
+        } ?: return
+        val targetMb = (residualBoostDb * 100f).roundToInt().coerceIn(0, 600)
+        runCatching {
+            enhancer.setTargetGain(targetMb)
+            if (!enhancer.enabled) enhancer.enabled = true
+        }
     }
 
     private fun audioManager(): AudioManager? =
@@ -1276,6 +1421,9 @@ internal class AndroidAudioPlayer(
         outgoingPlayer = null
         outgoingEqualizer?.release()
         outgoingEqualizer = null
+        releaseLoudnessEnhancer(outgoingLoudnessEnhancer)
+        outgoingLoudnessEnhancer = null
+        outgoingNormGainDb = 0f
         val keptIncoming = incomingEqualizer
         incomingEqualizer = null
         if (djMixEnabled && keptIncoming != null && mediaPlayer != null) {
@@ -1433,7 +1581,17 @@ internal class AndroidAudioPlayer(
     }
 
     override fun prepareSyncDeckB(url: String, cueInSec: Float, expectFlac: Boolean) {
+        prepareSyncDeckB(url = url, cueInSec = cueInSec, expectFlac = expectFlac, normalizationGainDb = 0f)
+    }
+
+    override fun prepareSyncDeckB(
+        url: String,
+        cueInSec: Float,
+        expectFlac: Boolean,
+        normalizationGainDb: Float,
+    ) {
         if (released || url.isBlank()) return
+        syncDeckBNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
         releaseSyncDeckBOnly()
         syncTransitionActive = false
         val deckBGen = ++syncDeckBGen
@@ -1584,7 +1742,7 @@ internal class AndroidAudioPlayer(
         syncTransitionActive = true
         val safeTrim = if (incomingGainTrim.isFinite()) incomingGainTrim.coerceIn(0.5f, 2.0f) else 1f
         val headroom = crossfadePairHeadroom(outgoing.weightedScalarGain(), incoming.weightedScalarGain() * safeTrim)
-        val baseGain = if (muted) 0f else loudness.gainFor(volume) * duckGain
+        val baseGain = if (muted) 0f else volumeToGain(volume) * duckGain
 
         val deckA = mediaPlayer
         if (deckA != null) {
@@ -1595,8 +1753,16 @@ internal class AndroidAudioPlayer(
             } else {
                 outgoing.weightedScalarGain()
             }
-            val deckAVol = (baseGain * outScalar * headroom).coerceIn(0f, 1f)
+            val outNorm = if (normalizeVolume) dbToLinearGain(activeNormGainDb) else 1f
+            val deckATarget = baseGain * outScalar * headroom * outNorm
+            val deckAVol = deckATarget.coerceIn(0f, 1f)
             runCatching { deckA.setVolume(deckAVol, deckAVol) }
+            val outBoostDb = if (!muted && normalizeVolume && deckATarget > 1.005f) {
+                (20.0 * log10(deckATarget.toDouble())).toFloat()
+            } else {
+                0f
+            }
+            updateLoudnessEnhancer(deckA, isOutgoing = false, isSyncDeckB = false, residualBoostDb = outBoostDb)
             val outMult = if (outgoingRateMultiplier.isFinite()) outgoingRateMultiplier else 1f
             applyPlaybackParams(
                 mp = deckA,
@@ -1615,8 +1781,16 @@ internal class AndroidAudioPlayer(
             } else {
                 incoming.weightedScalarGain()
             }
-            val deckBVol = (baseGain * inScalar * safeTrim * headroom).coerceIn(0f, 1f)
+            val inNorm = if (normalizeVolume) dbToLinearGain(syncDeckBNormGainDb) else 1f
+            val deckBTarget = baseGain * inScalar * safeTrim * headroom * inNorm
+            val deckBVol = deckBTarget.coerceIn(0f, 1f)
             runCatching { deckB.setVolume(deckBVol, deckBVol) }
+            val inBoostDb = if (!muted && normalizeVolume && deckBTarget > 1.005f) {
+                (20.0 * log10(deckBTarget.toDouble())).toFloat()
+            } else {
+                0f
+            }
+            updateLoudnessEnhancer(deckB, isOutgoing = false, isSyncDeckB = true, residualBoostDb = inBoostDb)
             val inMult = if (incomingRateMultiplier.isFinite()) incomingRateMultiplier else 1f
             applyPlaybackParams(
                 mp = deckB,
@@ -1633,10 +1807,14 @@ internal class AndroidAudioPlayer(
         syncDeckBPendingStart = false
         val newDeckA = syncDeckBPlayer
         val newEqA = syncDeckBEqualizer
+        val newEnhancerA = syncDeckBLoudnessEnhancer
+        val newNormDb = syncDeckBNormGainDb
         val newPrepared = syncDeckBPrepared
         syncDeckBGen++
         syncDeckBPlayer = null
         syncDeckBEqualizer = null
+        syncDeckBLoudnessEnhancer = null
+        syncDeckBNormGainDb = 0f
         syncDeckBPrepared = false
 
         if (newDeckA == null) {
@@ -1651,6 +1829,8 @@ internal class AndroidAudioPlayer(
         BassMeterBus.reset()
         activeEqualizer?.release()
         activeEqualizer = null
+        releaseLoudnessEnhancer(activeLoudnessEnhancer)
+        activeLoudnessEnhancer = null
         val oldDeckA = mediaPlayer
         mediaPlayer = null
         oldDeckA?.let { old ->
@@ -1663,6 +1843,8 @@ internal class AndroidAudioPlayer(
         prepared = newPrepared
         newEqA?.resetFlat()
         activeEqualizer = newEqA
+        activeLoudnessEnhancer = newEnhancerA
+        activeNormGainDb = newNormDb
         syncPlaybackRate = 1f
         syncPreservePitch = true
         lastIncomingRate = 1f
@@ -1766,6 +1948,9 @@ internal class AndroidAudioPlayer(
         syncDeckBPendingStart = false
         syncDeckBEqualizer?.release()
         syncDeckBEqualizer = null
+        releaseLoudnessEnhancer(syncDeckBLoudnessEnhancer)
+        syncDeckBLoudnessEnhancer = null
+        syncDeckBNormGainDb = 0f
         val oldDeckB = syncDeckBPlayer
         syncDeckBPlayer = null
         oldDeckB?.let(::releaseMediaPlayer)
@@ -1777,6 +1962,8 @@ internal class AndroidAudioPlayer(
         finishCrossfade()
         activeEqualizer?.release()
         activeEqualizer = null
+        releaseLoudnessEnhancer(activeLoudnessEnhancer)
+        activeLoudnessEnhancer = null
         prepared = false
         pendingCueSeekInstanceId = -1L
         pendingSeekSeqGen.incrementAndGet()

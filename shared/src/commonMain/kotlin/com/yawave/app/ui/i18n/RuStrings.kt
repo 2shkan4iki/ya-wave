@@ -662,8 +662,6 @@ object RuStrings : AppStrings {
     override val settingsCrossfade: String = "Плавный переход между треками"
     override val settingsCrossfadeDesc: String = "Конец трека затихает, а следующий звучит поверх него"
     override fun secondsShort(seconds: Int): String = "$seconds с"
-    override val settingsLogVolume: String = "Логарифмическая громкость"
-    override val settingsLogVolumeDesc: String = "Громкость меняется ровнее на слух, тихие уровни настраиваются точнее"
     override val settingsAddToEnd: String = "Добавлять треки в конец плейлиста"
     override val settingsAllowExplicit: String = "Треки 18+"
     override val settingsAllowExplicitDesc: String = "Показывать и воспроизводить треки с ненормативной лексикой"

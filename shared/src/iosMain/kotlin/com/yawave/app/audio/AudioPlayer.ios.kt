@@ -26,6 +26,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.tanh
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -280,7 +281,11 @@ internal class IosAudioPlayer : AudioPlayer {
     private var desiredPlaying: Boolean = false
     private var wasPlayingBeforeInterruption: Boolean = false
     private var volume: Float = 0.8f
-    private var loudness: AudioLoudness = AudioLoudness.Square
+    private var normalizeVolume: Boolean = false
+    private var activeNormGainDb: Float = 0f
+    private var outgoingNormGainDb: Float = 0f
+    private var preloadedNormGainDb: Float = 0f
+    private var syncDeckBNormGainDb: Float = 0f
     private var muted: Boolean = false
 
     private val streamCacheDir: String? by lazy {
@@ -310,12 +315,23 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun load(url: String, userAgent: String, autoPlay: Boolean, expectFlac: Boolean) {
+        load(url = url, userAgent = userAgent, autoPlay = autoPlay, expectFlac = expectFlac, normalizationGainDb = 0f)
+    }
+
+    override fun load(
+        url: String,
+        userAgent: String,
+        autoPlay: Boolean,
+        expectFlac: Boolean,
+        normalizationGainDb: Float,
+    ) {
         pendingCueInSec = 0f
         syncPlaybackRate = 1f
         syncPreservePitch = false
         lastIncomingRate = 1f
         lastIncomingPreservePitch = false
         lastIncomingRateUpdateMark = null
+        activeNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
         beginLoad(url, userAgent, autoPlay, expectFlac, preserveOutgoing = false)
     }
 
@@ -332,9 +348,30 @@ internal class IosAudioPlayer : AudioPlayer {
             expectFlac = expectFlac,
             durationSec = durationSec,
             djMode = djMode,
+            normalizationGainDb = 0f,
+        )
+    }
+
+    override fun crossfadeTo(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        durationSec: Float,
+        djMode: Boolean,
+        normalizationGainDb: Float,
+    ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
             djSettings = DjMixSettings(engineVersion = DjEngineVersion.V1),
             seekToSec = 0f,
             outgoingBpm = null,
+            incomingBpm = null,
+            incomingGainTrim = null,
+            normalizationGainDb = normalizationGainDb,
         )
     }
 
@@ -359,6 +396,7 @@ internal class IosAudioPlayer : AudioPlayer {
             outgoingBpm = outgoingBpm,
             incomingBpm = null,
             incomingGainTrim = null,
+            normalizationGainDb = 0f,
         )
     }
 
@@ -374,11 +412,39 @@ internal class IosAudioPlayer : AudioPlayer {
         incomingBpm: Float?,
         incomingGainTrim: Float?,
     ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+            djSettings = djSettings,
+            seekToSec = seekToSec,
+            outgoingBpm = outgoingBpm,
+            incomingBpm = incomingBpm,
+            incomingGainTrim = incomingGainTrim,
+            normalizationGainDb = 0f,
+        )
+    }
+
+    override fun crossfadeTo(
+        url: String,
+        userAgent: String,
+        expectFlac: Boolean,
+        durationSec: Float,
+        djMode: Boolean,
+        djSettings: DjMixSettings,
+        seekToSec: Float,
+        outgoingBpm: Float?,
+        incomingBpm: Float?,
+        incomingGainTrim: Float?,
+        normalizationGainDb: Float,
+    ) {
         val current = player
         if (current == null || _state.value.status != PlaybackStatus.Playing ||
             !durationSec.isFinite() || durationSec <= 0f
         ) {
-            load(url, userAgent, autoPlay = true, expectFlac = expectFlac)
+            load(url, userAgent, autoPlay = true, expectFlac = expectFlac, normalizationGainDb = normalizationGainDb)
             return
         }
         finishCrossfade()
@@ -416,6 +482,8 @@ internal class IosAudioPlayer : AudioPlayer {
         outgoingTapState?.isActive = false
         activeTapState = null
         incomingTapState = null
+        outgoingNormGainDb = activeNormGainDb
+        activeNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
         fadeDurationMs = (durationSec.coerceIn(0.5f, 35f) * 1000f).toLong()
         fadeElapsedMs = 0L
         fadeDjMode = djMode
@@ -682,7 +750,7 @@ internal class IosAudioPlayer : AudioPlayer {
             }
             avPlayer.replaceCurrentItemWithPlayerItem(item)
         }
-        avPlayer.volume = loudness.gainFor(volume) * incomingGain
+        applyDeckGain(avPlayer, incomingTapState ?: activeTapState, volumeToGain(volume) * incomingGain * normLinearFor(activeNormGainDb))
         avPlayer.muted = muted
 
         observePlayerItem(item, gen)
@@ -969,14 +1037,16 @@ internal class IosAudioPlayer : AudioPlayer {
     private fun applyCrossfadeProgress(progress: Float) {
         val incoming = player ?: return
         val outgoing = outgoingPlayer ?: return
-        val baseVolume = loudness.gainFor(volume)
+        val baseVolume = volumeToGain(volume)
+        val inNorm = normLinearFor(activeNormGainDb)
+        val outNorm = normLinearFor(outgoingNormGainDb)
         if (!fadeDjMode) {
             val angle = progress.coerceIn(0f, 1f).toDouble() * (PI / 2.0)
             incomingGain = sin(angle).toFloat()
             outgoingGain = cos(angle).toFloat()
             val headroom = crossfadePairHeadroom(outgoingGain, incomingGain)
-            incoming.volume = (baseVolume * incomingGain * headroom).coerceIn(0f, 1f)
-            outgoing.volume = (baseVolume * outgoingGain * headroom).coerceIn(0f, 1f)
+            applyDeckGain(incoming, incomingTapState, baseVolume * incomingGain * headroom * inNorm)
+            applyDeckGain(outgoing, outgoingTapState, baseVolume * outgoingGain * headroom * outNorm)
             return
         }
 
@@ -1015,8 +1085,8 @@ internal class IosAudioPlayer : AudioPlayer {
         val effectiveInGain = if (inTapActive) pair.incoming.volume else incomingPlayerGain
         val effectiveOutGain = if (outTapActive) pair.outgoing.volume else outgoingPlayerGain
         val headroom = crossfadePairHeadroom(effectiveOutGain, effectiveInGain)
-        incoming.volume = (baseVolume * incomingPlayerGain * headroom).coerceIn(0f, 1f)
-        outgoing.volume = (baseVolume * outgoingPlayerGain * headroom).coerceIn(0f, 1f)
+        applyDeckGain(incoming, incomingTapState, baseVolume * incomingPlayerGain * headroom * inNorm)
+        applyDeckGain(outgoing, outgoingTapState, baseVolume * outgoingPlayerGain * headroom * outNorm)
         if (fadeDjSettings.engineVersion == DjEngineVersion.V2) {
             applyPlayerRateAndPitch(incoming, pair.incoming.playbackRate, pair.incoming.preservePitch, isIncoming = true)
             applyPlayerRateAndPitch(outgoing, pair.outgoing.playbackRate, pair.outgoing.preservePitch, isIncoming = false)
@@ -1162,7 +1232,9 @@ internal class IosAudioPlayer : AudioPlayer {
         fadeJob = null
         incomingTapState?.clearDjFrame(smooth = true)
         outgoingTapState?.clearDjFrame(smooth = false)
+        outgoingTapState?.residualBoostGain = 1f
         outgoingTapState?.isActive = false
+        outgoingNormGainDb = 0f
         if (outgoingTapState != null && activeTapState === outgoingTapState) {
             activeTapState = incomingTapState
         }
@@ -1197,7 +1269,7 @@ internal class IosAudioPlayer : AudioPlayer {
                     current.rate = 1f
                 }
             }
-            current.volume = loudness.gainFor(volume)
+            applyDeckGain(current, activeTapState, volumeToGain(volume) * normLinearFor(activeNormGainDb))
         }
         DjTelemetryBus.onTransitionState(false, 0f, null)
     }
@@ -1378,23 +1450,52 @@ internal class IosAudioPlayer : AudioPlayer {
         }
     }
 
+    private fun normLinearFor(gainDb: Float): Float =
+        if (normalizeVolume) dbToLinearGain(gainDb) else 1f
+
+    private fun applyDeckGain(avPlayer: AVPlayer, tapState: IosBeatTapState?, targetGain: Float) {
+        val safeTarget = if (targetGain.isFinite()) targetGain.coerceAtLeast(0f) else 0f
+        if (safeTarget <= 1f) {
+            avPlayer.volume = safeTarget
+            tapState?.residualBoostGain = 1f
+        } else {
+            avPlayer.volume = 1f
+            tapState?.residualBoostGain = safeTarget.coerceAtMost(2.0f)
+        }
+    }
+
+    private fun applyActivePlayerGain() {
+        val current = player ?: return
+        applyDeckGain(current, activeTapState, volumeToGain(volume) * incomingGain * normLinearFor(activeNormGainDb))
+    }
+
     override fun setVolume(volume: Float) {
         this.volume = volume.coerceIn(0f, 1f)
         if (syncTransitionActive) return
         if (outgoingPlayer != null) {
             applyCrossfadeProgress(currentCrossfadeProgress())
         } else {
-            player?.volume = loudness.gainFor(this.volume)
+            applyActivePlayerGain()
         }
     }
 
-    override fun setLoudness(loudness: AudioLoudness) {
-        this.loudness = loudness
+    override fun setNormalizeVolume(enabled: Boolean) {
+        this.normalizeVolume = enabled
         if (syncTransitionActive) return
         if (outgoingPlayer != null) {
             applyCrossfadeProgress(currentCrossfadeProgress())
         } else {
-            player?.volume = loudness.gainFor(this.volume)
+            applyActivePlayerGain()
+        }
+    }
+
+    override fun setTrackNormalizationGainDb(gainDb: Float) {
+        this.activeNormGainDb = if (gainDb.isFinite()) gainDb else 0f
+        if (syncTransitionActive) return
+        if (outgoingPlayer != null) {
+            applyCrossfadeProgress(currentCrossfadeProgress())
+        } else {
+            applyActivePlayerGain()
         }
     }
 
@@ -1448,8 +1549,13 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun preloadNext(url: String, userAgent: String, expectFlac: Boolean) {
+        preloadNext(url = url, userAgent = userAgent, expectFlac = expectFlac, normalizationGainDb = 0f)
+    }
+
+    override fun preloadNext(url: String, userAgent: String, expectFlac: Boolean, normalizationGainDb: Float) {
         if (url.isBlank() || url == currentLoadUrl || url == preloadedUrl) return
         clearPreload()
+        preloadedNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
 
         val isLocalPath = url.startsWith("/") || url.startsWith("file://", ignoreCase = true)
         val nsUrl = if (url.startsWith("/")) {
@@ -1916,8 +2022,18 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     override fun prepareSyncDeckB(url: String, cueInSec: Float, expectFlac: Boolean) {
+        prepareSyncDeckB(url = url, cueInSec = cueInSec, expectFlac = expectFlac, normalizationGainDb = 0f)
+    }
+
+    override fun prepareSyncDeckB(
+        url: String,
+        cueInSec: Float,
+        expectFlac: Boolean,
+        normalizationGainDb: Float,
+    ) {
         if (url.isBlank()) return
         releaseSyncDeckBOnly()
+        syncDeckBNormGainDb = if (normalizationGainDb.isFinite()) normalizationGainDb else 0f
         syncTransitionActive = false
         val gen = ++syncDeckBGen
         syncDeckBUrl = url
@@ -2058,7 +2174,9 @@ internal class IosAudioPlayer : AudioPlayer {
         runOnMain {
             syncTransitionActive = true
             val safeTrim = if (incomingGainTrim.isFinite()) incomingGainTrim.coerceIn(0.5f, 2.0f) else 1f
-            val baseVolume = if (muted) 0f else loudness.gainFor(volume)
+            val baseVolume = if (muted) 0f else volumeToGain(volume)
+            val outNorm = normLinearFor(activeNormGainDb)
+            val inNorm = normLinearFor(syncDeckBNormGainDb)
 
             activeTapState?.setDjFrame(outgoing)
             syncDeckBTapState?.setDjFrame(incoming)
@@ -2073,7 +2191,7 @@ internal class IosAudioPlayer : AudioPlayer {
 
             val deckA = player
             if (deckA != null) {
-                deckA.volume = (baseVolume * outPlayerGain * headroom).coerceIn(0f, 1f)
+                applyDeckGain(deckA, activeTapState, baseVolume * outPlayerGain * headroom * outNorm)
                 val outMult = if (outgoingRateMultiplier.isFinite()) outgoingRateMultiplier else 1f
                 applyPlayerRateAndPitch(
                     avPlayer = deckA,
@@ -2085,7 +2203,7 @@ internal class IosAudioPlayer : AudioPlayer {
 
             val deckB = syncDeckBPlayer
             if (deckB != null && syncDeckBPrepared) {
-                deckB.volume = (baseVolume * inPlayerGain * headroom).coerceIn(0f, 1f)
+                applyDeckGain(deckB, syncDeckBTapState, baseVolume * inPlayerGain * headroom * inNorm)
                 val inMult = if (incomingRateMultiplier.isFinite()) incomingRateMultiplier else 1f
                 applyPlayerRateAndPitch(
                     avPlayer = deckB,
@@ -2110,11 +2228,13 @@ internal class IosAudioPlayer : AudioPlayer {
             val newTap = syncDeckBTapState
             val newUrl = syncDeckBUrl
             val newFmt = syncDeckBDetectedFormat
+            val newNormDb = syncDeckBNormGainDb
             val newPrepared = syncDeckBPrepared
             syncDeckBGen++
             syncDeckBPlayer = null
             syncDeckBItem = null
             syncDeckBTapState = null
+            syncDeckBNormGainDb = 0f
             syncDeckBPrepared = false
             syncDeckBUrl = null
             syncDeckBDetectedFormat = null
@@ -2161,7 +2281,8 @@ internal class IosAudioPlayer : AudioPlayer {
             if (newDeck.rate > 0f && abs(newDeck.rate - 1f) >= 0.001f) {
                 newDeck.rate = 1f
             }
-            newDeck.volume = loudness.gainFor(volume)
+            activeNormGainDb = newNormDb
+            applyDeckGain(newDeck, activeTapState, volumeToGain(volume) * normLinearFor(activeNormGainDb))
             newDeck.muted = muted
             if (desiredPlaying && newPrepared && newDeck.rate == 0f) {
                 newDeck.play()
@@ -2211,7 +2332,7 @@ internal class IosAudioPlayer : AudioPlayer {
             if (p.rate > 0f && abs(p.rate - 1f) >= 0.001f) {
                 p.rate = 1f
             }
-            p.volume = loudness.gainFor(volume)
+            applyDeckGain(p, activeTapState, volumeToGain(volume) * normLinearFor(activeNormGainDb))
             p.muted = muted
         }
     }
@@ -2225,8 +2346,10 @@ internal class IosAudioPlayer : AudioPlayer {
         syncDeckBPollJob?.cancel()
         syncDeckBPollJob = null
         syncDeckBTapState?.clearDjFrame(smooth = false)
+        syncDeckBTapState?.residualBoostGain = 1f
         syncDeckBTapState?.isActive = false
         syncDeckBTapState = null
+        syncDeckBNormGainDb = 0f
         val oldDeckB = syncDeckBPlayer
         syncDeckBPlayer = null
         syncDeckBItem = null
@@ -2494,6 +2617,8 @@ private class IosBeatTapState {
     @kotlin.concurrent.Volatile
     var canProcessDjBands: Boolean = false
         private set
+    @kotlin.concurrent.Volatile
+    var residualBoostGain: Float = 1f
     private val djDsp: DjDspProcessor = DjDspProcessor()
     private val djPairScratch: FloatArray = FloatArray(2)
     private var djLeftScratch: FloatArray = FloatArray(4096)
@@ -2587,7 +2712,9 @@ private class IosBeatTapState {
             }
         }
         val processDj = currentFrame != null && canProcessDjBands
-        if (!meterActive && !processDj) return
+        val boostGain = residualBoostGain
+        val applyBoost = boostGain > 1.001f && canProcessDjBands
+        if (!meterActive && !processDj && !applyBoost) return
         if (processDj && pendingDspReset) {
             pendingDspReset = false
             djDsp.reset()
@@ -2636,8 +2763,19 @@ private class IosBeatTapState {
                                     val dryMix = ((baseFrame + i).toFloat() / rampTotal).coerceIn(0f, 1f)
                                     val wetMix = 1f - dryMix
                                     val idx = offset + i
-                                    ptr0[idx] = djLeftScratch[i] * wetMix + ptr0[idx] * dryMix
-                                    ptr1[idx] = djRightScratch[i] * wetMix + ptr1[idx] * dryMix
+                                    var s0 = djLeftScratch[i] * wetMix + ptr0[idx] * dryMix
+                                    var s1 = djRightScratch[i] * wetMix + ptr1[idx] * dryMix
+                                    if (applyBoost) {
+                                        s0 = softLimitBoost(s0 * boostGain)
+                                        s1 = softLimitBoost(s1 * boostGain)
+                                    }
+                                    ptr0[idx] = s0
+                                    ptr1[idx] = s1
+                                }
+                            } else if (applyBoost) {
+                                for (i in 0 until chunk) {
+                                    ptr0[offset + i] = softLimitBoost(djLeftScratch[i] * boostGain)
+                                    ptr1[offset + i] = softLimitBoost(djRightScratch[i] * boostGain)
                                 }
                             } else {
                                 for (i in 0 until chunk) {
@@ -2653,12 +2791,27 @@ private class IosBeatTapState {
                                     val dryMix = ((baseFrame + i).toFloat() / rampTotal).coerceIn(0f, 1f)
                                     val wetMix = 1f - dryMix
                                     val idx = offset + i
-                                    ptr0[idx] = djLeftScratch[i] * wetMix + ptr0[idx] * dryMix
+                                    var s0 = djLeftScratch[i] * wetMix + ptr0[idx] * dryMix
+                                    if (applyBoost) s0 = softLimitBoost(s0 * boostGain)
+                                    ptr0[idx] = s0
+                                }
+                            } else if (applyBoost) {
+                                for (i in 0 until chunk) {
+                                    ptr0[offset + i] = softLimitBoost(djLeftScratch[i] * boostGain)
                                 }
                             } else {
                                 for (i in 0 until chunk) {
                                     ptr0[offset + i] = djLeftScratch[i]
                                 }
+                            }
+                        }
+                    } else if (applyBoost) {
+                        for (i in 0 until chunk) {
+                            ptr0[offset + i] = softLimitBoost(djLeftScratch[i] * boostGain)
+                        }
+                        if (ptr1 != null) {
+                            for (i in 0 until chunk) {
+                                ptr1[offset + i] = softLimitBoost(djRightScratch[i] * boostGain)
                             }
                         }
                     }
@@ -2691,13 +2844,23 @@ private class IosBeatTapState {
                                 val localBase = f * chCount
                                 val ptrBase = sampleOffset + localBase
                                 for (c in 0 until chCount) {
-                                    ptr[ptrBase + c] = djInterleavedScratch[localBase + c] * wetMix + ptr[ptrBase + c] * dryMix
+                                    var s = djInterleavedScratch[localBase + c] * wetMix + ptr[ptrBase + c] * dryMix
+                                    if (applyBoost) s = softLimitBoost(s * boostGain)
+                                    ptr[ptrBase + c] = s
                                 }
+                            }
+                        } else if (applyBoost) {
+                            for (i in 0 until chunkSamples) {
+                                ptr[sampleOffset + i] = softLimitBoost(djInterleavedScratch[i] * boostGain)
                             }
                         } else {
                             for (i in 0 until chunkSamples) {
                                 ptr[sampleOffset + i] = djInterleavedScratch[i]
                             }
+                        }
+                    } else if (applyBoost) {
+                        for (i in 0 until chunkSamples) {
+                            ptr[sampleOffset + i] = softLimitBoost(djInterleavedScratch[i] * boostGain)
                         }
                     }
                     frameOffset += chunkFrames
@@ -2744,9 +2907,20 @@ private class IosBeatTapState {
                             if (rampingOut) {
                                 val dryMix = ((baseFrame + i).toFloat() / rampTotal).coerceIn(0f, 1f)
                                 val wetMix = 1f - dryMix
-                                ptr0[pos] = floatToInt16(djPairScratch[0] * wetMix + s0 * dryMix)
+                                var o0 = djPairScratch[0] * wetMix + s0 * dryMix
+                                var o1 = djPairScratch[1] * wetMix + s1 * dryMix
+                                if (applyBoost) {
+                                    o0 = softLimitBoost(o0 * boostGain)
+                                    o1 = softLimitBoost(o1 * boostGain)
+                                }
+                                ptr0[pos] = floatToInt16(o0)
                                 if (ptr1 != null) {
-                                    ptr1[pos] = floatToInt16(djPairScratch[1] * wetMix + s1 * dryMix)
+                                    ptr1[pos] = floatToInt16(o1)
+                                }
+                            } else if (applyBoost) {
+                                ptr0[pos] = floatToInt16(softLimitBoost(djPairScratch[0] * boostGain))
+                                if (ptr1 != null) {
+                                    ptr1[pos] = floatToInt16(softLimitBoost(djPairScratch[1] * boostGain))
                                 }
                             } else {
                                 ptr0[pos] = floatToInt16(djPairScratch[0])
@@ -2764,9 +2938,20 @@ private class IosBeatTapState {
                             if (rampingOut) {
                                 val dryMix = ((baseFrame + i).toFloat() / rampTotal).coerceIn(0f, 1f)
                                 val wetMix = 1f - dryMix
-                                ptr0[idx] = floatToInt16(djPairScratch[0] * wetMix + s0 * dryMix)
+                                var o0 = djPairScratch[0] * wetMix + s0 * dryMix
+                                var o1 = djPairScratch[1] * wetMix + s1 * dryMix
+                                if (applyBoost) {
+                                    o0 = softLimitBoost(o0 * boostGain)
+                                    o1 = softLimitBoost(o1 * boostGain)
+                                }
+                                ptr0[idx] = floatToInt16(o0)
                                 if (chCount >= 2) {
-                                    ptr0[idx + 1] = floatToInt16(djPairScratch[1] * wetMix + s1 * dryMix)
+                                    ptr0[idx + 1] = floatToInt16(o1)
+                                }
+                            } else if (applyBoost) {
+                                ptr0[idx] = floatToInt16(softLimitBoost(djPairScratch[0] * boostGain))
+                                if (chCount >= 2) {
+                                    ptr0[idx + 1] = floatToInt16(softLimitBoost(djPairScratch[1] * boostGain))
                                 }
                             } else {
                                 ptr0[idx] = floatToInt16(djPairScratch[0])
@@ -2775,6 +2960,23 @@ private class IosBeatTapState {
                                 }
                             }
                             idx += chCount
+                        }
+                    }
+                } else if (applyBoost) {
+                    if (isNonInterleaved) {
+                        for (i in 0 until chunk) {
+                            val pos = frameOffset + i
+                            ptr0[pos] = floatToInt16(softLimitBoost((ptr0[pos] / 32768f) * boostGain))
+                            if (ptr1 != null) {
+                                ptr1[pos] = floatToInt16(softLimitBoost((ptr1[pos] / 32768f) * boostGain))
+                            }
+                        }
+                    } else {
+                        val baseIdx = frameOffset * chCount
+                        val totalSamples = chunk * chCount
+                        for (i in 0 until totalSamples) {
+                            val idx = baseIdx + i
+                            ptr0[idx] = floatToInt16(softLimitBoost((ptr0[idx] / 32768f) * boostGain))
                         }
                     }
                 }
@@ -2793,6 +2995,11 @@ private class IosBeatTapState {
                 }
             }
         }
+    }
+
+    private fun softLimitBoost(sample: Float): Float {
+        if (!sample.isFinite()) return 0f
+        return tanh(sample.toDouble()).toFloat()
     }
 
     private fun floatToInt16(sample: Float): Short {

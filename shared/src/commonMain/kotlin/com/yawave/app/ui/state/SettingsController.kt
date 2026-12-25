@@ -2,7 +2,6 @@ package com.yawave.app.ui.state
 
 import com.yawave.app.audio.AudioEq
 import com.yawave.app.audio.AudioEqSettings
-import com.yawave.app.audio.AudioLoudness
 import com.yawave.app.audio.DjEngineVersion
 import com.yawave.app.audio.DjMixSettings
 import com.yawave.app.audio.DjPreset
@@ -661,12 +660,6 @@ internal class SettingsController(
         }
         store.persistSettingsNow()
         store.onReloadApp()
-    }
-
-    fun setLogVolume(enabled: Boolean) {
-        store._state.update { it.copy(logVolume = enabled) }
-        store.audioPlayer?.setLoudness(if (enabled) AudioLoudness.Decibels else AudioLoudness.Square)
-        store.persistSettingsNow()
     }
 
     fun setEqEnabled(enabled: Boolean) {

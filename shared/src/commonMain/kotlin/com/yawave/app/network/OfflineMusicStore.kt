@@ -39,6 +39,8 @@ data class OfflineTrackMeta(
     ),
     val accountUid: String = "",
     val kind: String = "",
+    val r128I: Float? = null,
+    val r128Tp: Float? = null,
 ) {
     val hasManualOwnership: Boolean get() = OfflineTrackOwner.Manual in owners
     val hasAutomaticOwnership: Boolean get() = owners.any { it != OfflineTrackOwner.Manual }
@@ -78,6 +80,8 @@ data class OfflineTrackMeta(
         explicit = explicit,
         year = year,
         kind = kind,
+        r128I = r128I,
+        r128Tp = r128Tp,
     )
 
     companion object {
@@ -109,6 +113,8 @@ data class OfflineTrackMeta(
             isAutoDownloaded = isAutoDownloaded,
             lyrics = lyrics?.let(OfflineLyricsData::fromLyrics),
             kind = track.kind,
+            r128I = track.r128I,
+            r128Tp = track.r128Tp,
         )
     }
 }

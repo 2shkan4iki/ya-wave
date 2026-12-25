@@ -3,12 +3,17 @@ package com.yawave.app.ui.state
 import com.yawave.app.audio.AudioEq
 import com.yawave.app.audio.AudioEqProcessor
 import com.yawave.app.audio.AudioEqSettings
-import com.yawave.app.audio.AudioLoudness
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.audio.PlaybackStatus
+import com.yawave.app.audio.computeTrackNormalizationGainDb
+import com.yawave.app.audio.dbToLinearGain
+import com.yawave.app.audio.volumeToGain
+import com.yawave.app.network.JsonParsers
+import com.yawave.app.network.OfflineTrackMeta
 import com.yawave.app.network.YaMusicApi
 import com.yawave.app.network.model.Track
+import kotlinx.serialization.json.Json
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -46,7 +51,8 @@ class PlayerControlsTest {
         var pauseCalls = 0
         var stopCalls = 0
         var lastVolume = 0.8f
-        var lastLoudness = AudioLoudness.Square
+        var lastNormalizeVolume = false
+        var lastNormalizationGainDb = 0f
         var lastEq = AudioEqSettings()
         var lastMuted = false
 
@@ -95,8 +101,12 @@ class PlayerControlsTest {
             lastVolume = volume
         }
 
-        override fun setLoudness(loudness: AudioLoudness) {
-            lastLoudness = loudness
+        override fun setNormalizeVolume(enabled: Boolean) {
+            lastNormalizeVolume = enabled
+        }
+
+        override fun setTrackNormalizationGainDb(gainDb: Float) {
+            lastNormalizationGainDb = gainDb
         }
 
         override fun setEqualizer(settings: AudioEqSettings) {
@@ -461,16 +471,64 @@ class PlayerControlsTest {
     }
 
     @Test
-    fun loudnessCurvesMatchRustReference() {
-        assertEquals(0.0f, AudioLoudness.Square.gainFor(0f), 0.0001f)
-        assertEquals(0.36f, AudioLoudness.Square.gainFor(0.6f), 0.0001f)
-        assertEquals(0.64f, AudioLoudness.Square.gainFor(0.8f), 0.0001f)
-        assertEquals(1.0f, AudioLoudness.Square.gainFor(1.0f), 0.0001f)
+    fun volumeCurveAndR128NormalizationMathAreAccurate() {
+        assertEquals(0.0f, volumeToGain(0f), 0.0001f)
+        assertEquals(0.36f, volumeToGain(0.6f), 0.0001f)
+        assertEquals(0.64f, volumeToGain(0.8f), 0.0001f)
+        assertEquals(1.0f, volumeToGain(1.0f), 0.0001f)
+        assertEquals(0.0f, volumeToGain(-0.5f), 0.0001f)
+        assertEquals(1.0f, volumeToGain(1.5f), 0.0001f)
+        assertEquals(0.0f, volumeToGain(Float.NaN), 0.0001f)
 
-        assertEquals(0.0f, AudioLoudness.Decibels.gainFor(0f), 0.0001f)
-        assertEquals(1.0f, AudioLoudness.Decibels.gainFor(1.0f), 0.0001f)
-        assertEquals(0.0, AudioLoudness.Square.gainDbFor(1.0f), 0.0001)
-        assertEquals(-25.0, AudioLoudness.Decibels.gainDbFor(0.5f), 0.05)
+        // Loud track (-6 LUFS) -> -8 dB attenuation
+        assertEquals(-8.0f, computeTrackNormalizationGainDb(-6.0f), 0.001f)
+        // Quiet track (-20 LUFS) -> +6 dB boost
+        assertEquals(6.0f, computeTrackNormalizationGainDb(-20.0f), 0.001f)
+        // Very quiet track (-30 LUFS) -> clamped to +6 dB
+        assertEquals(6.0f, computeTrackNormalizationGainDb(-30.0f), 0.001f)
+        // Very loud track (0 LUFS) -> clamped to -12 dB
+        assertEquals(-12.0f, computeTrackNormalizationGainDb(0.0f), 0.001f)
+        // Quiet track with high true peak (-2 dBTP) -> capped at -1 - (-2) = +1 dB
+        assertEquals(1.0f, computeTrackNormalizationGainDb(-20.0f, -2.0f), 0.001f)
+        // Track at target (-14 LUFS) with +1.5 dBTP -> -2.5 dB true-peak protection
+        assertEquals(-2.5f, computeTrackNormalizationGainDb(-14.0f, 1.5f), 0.001f)
+        // Missing / non-finite metadata -> 0 dB
+        assertEquals(0.0f, computeTrackNormalizationGainDb(null, null), 0.001f)
+        assertEquals(0.0f, computeTrackNormalizationGainDb(Float.NaN, -1.0f), 0.001f)
+        assertEquals(0.0f, computeTrackNormalizationGainDb(Float.POSITIVE_INFINITY, -1.0f), 0.001f)
+        // Non-finite true peak falls back to raw gain
+        assertEquals(6.0f, computeTrackNormalizationGainDb(-20.0f, Float.NaN), 0.001f)
+
+        assertEquals(1.0f, dbToLinearGain(0f), 0.0001f)
+        assertEquals(1.99526f, dbToLinearGain(6f), 0.001f)
+        assertEquals(0.50119f, dbToLinearGain(-6f), 0.001f)
+        assertEquals(0.25119f, dbToLinearGain(-12f), 0.001f)
+        assertEquals(1.0f, dbToLinearGain(Float.NaN), 0.0001f)
+
+        // JSON parser & OfflineTrackMeta preserve both r128I and r128Tp
+        val parsed = JsonParsers.parseTrack(
+            Json.parseToJsonElement(
+                """{"id":"99","title":"Norm","r128":{"i":-18.5,"tp":-1.25}}""",
+            ),
+        )
+        assertEquals(-18.5f, parsed?.r128I)
+        assertEquals(-1.25f, parsed?.r128Tp)
+        val restored = OfflineTrackMeta.fromTrack(
+            track = parsed!!,
+            fileName = "99.mp3",
+            formatLabel = "MP3",
+            sizeBytes = 1024L,
+            savedAtMs = 1L,
+        ).toTrack()
+        assertEquals(-18.5f, restored.r128I)
+        assertEquals(-1.25f, restored.r128Tp)
+    }
+
+    @Test
+    fun legacySettingsWithRemovedLogVolumeKeyDeserializeCleanly() {
+        val decoded = PersistedSettings.decodeOrDefault("""{"volume":0.55,"logVolume":true,"normalizeVolume":true}""")
+        assertEquals(0.55f, decoded.volume, 0.0001f)
+        assertTrue(decoded.normalizeVolume)
     }
 
     @Test
@@ -488,7 +546,7 @@ class PlayerControlsTest {
         val store1 = AppStore(api = api1, scope = backgroundScope, audioPlayer = fake1, settingsStorage = memStorage)
 
         store1.setVolume(0.42f)
-        store1.setLogVolume(true)
+        store1.setNormalizeVolume(true)
         store1.setEqEnabled(true)
         store1.selectEqPreset(14) // Rock
         store1.setEqPreamp(1.2f)
@@ -510,8 +568,8 @@ class PlayerControlsTest {
 
         assertEquals(0.42f, restored.player.volume, 0.0001f)
         assertEquals(0.42f, fake2.lastVolume, 0.0001f)
-        assertTrue(restored.logVolume)
-        assertEquals(AudioLoudness.Decibels, fake2.lastLoudness)
+        assertTrue(restored.normalizeVolume)
+        assertTrue(fake2.lastNormalizeVolume)
         assertTrue(restored.eq.enabled)
         assertEquals(14, restored.eq.presetIndex)
         assertEquals(1.2f, restored.eq.preamp, 0.0001f)

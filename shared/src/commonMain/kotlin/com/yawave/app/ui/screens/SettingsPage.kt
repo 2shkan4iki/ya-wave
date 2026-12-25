@@ -297,14 +297,6 @@ internal fun GeneralPlaybackSettingsContent(
     }
 
     SettingItemRow(
-        title = strings.settingsLogVolume,
-        description = strings.settingsLogVolumeDesc,
-        toggle = true,
-        checked = state.logVolume,
-        onClick = { store.setLogVolume(!state.logVolume) },
-    )
-
-    SettingItemRow(
         title = strings.settingsNormalizeVolume,
         description = strings.settingsNormalizeVolumeDesc,
         toggle = true,

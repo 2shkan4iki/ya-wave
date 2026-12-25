@@ -57,25 +57,24 @@ class DesktopMediaToolsTest {
     @Test
     fun localTracksUseBundledResamplerAndNoHttpOptions() {
         val file = "C:/Моя музыка/track.flac"
-        val command = ffmpegAudioCommand("C:/Program Files/ffmpeg.exe", file, "YaWave", 3f, true, windows = true)
+        val command = ffmpegAudioCommand("C:/Program Files/ffmpeg.exe", file, "YaWave", 3f, windows = true)
         assertEquals("C:/Program Files/ffmpeg.exe", command.first())
         assertEquals(file, command[command.indexOf("-i") + 1])
         assertEquals("3.0", command[command.indexOf("-ss") + 1])
         assertFalse("-user_agent" in command)
-        assertTrue(command.any { it.contains("dynaudnorm=f=50:g=5:p=0.9") })
+        assertFalse(command.any { it.contains("dynaudnorm") })
+        assertTrue(command.any { it.contains("aresample=resampler=swr") })
         assertFalse(command.any { it.contains("soxr") })
     }
 
     @Test
-    fun streamKeepsHttpUserAgentWithAndWithoutNormalization() {
-        for (normalize in listOf(true, false)) {
-            val command = ffmpegAudioCommand("ffmpeg.exe", "https://example.org/track", "YaWave", 0f, normalize, windows = true)
-            assertEquals("YaWave", command[command.indexOf("-user_agent") + 1])
-            assertTrue(command.indexOf("-user_agent") < command.indexOf("-i"))
-            assertEquals(normalize, command.any { it.contains("dynaudnorm") })
-            assertFalse(command.any { it.contains("soxr") })
-            assertEquals("pipe:1", command.last())
-        }
+    fun streamKeepsHttpUserAgentWithoutDynaudnorm() {
+        val command = ffmpegAudioCommand("ffmpeg.exe", "https://example.org/track", "YaWave", 0f, windows = true)
+        assertEquals("YaWave", command[command.indexOf("-user_agent") + 1])
+        assertTrue(command.indexOf("-user_agent") < command.indexOf("-i"))
+        assertFalse(command.any { it.contains("dynaudnorm") })
+        assertFalse(command.any { it.contains("soxr") })
+        assertEquals("pipe:1", command.last())
     }
 
     private fun executable(root: File, path: String) = root.resolve(path).apply {

@@ -91,6 +91,7 @@ data class Track(
     val backgroundVideoUri: String? = null,
     val clipIds: List<String> = emptyList(),
     val r128I: Float? = null,
+    val r128Tp: Float? = null,
     val fadeInStartSec: Float? = null,
     val fadeInStopSec: Float? = null,
     val fadeOutStartSec: Float? = null,

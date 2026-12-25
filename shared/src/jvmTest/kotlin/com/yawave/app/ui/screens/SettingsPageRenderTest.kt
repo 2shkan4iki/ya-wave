@@ -265,8 +265,6 @@ class SettingsPageRenderTest {
 
         store.setAutostart(true)
         assertTrue(store.state.value.autostart)
-        store.setLogVolume(true)
-        assertTrue(store.state.value.logVolume)
         store.setNormalizeVolume(true)
         assertTrue(store.state.value.normalizeVolume)
 

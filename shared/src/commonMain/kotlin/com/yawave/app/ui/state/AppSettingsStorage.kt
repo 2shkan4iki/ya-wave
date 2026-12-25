@@ -79,7 +79,6 @@ data class PersistedTrack(
 data class PersistedSettings(
     val volume: Float = 0.8f,
     val muted: Boolean = false,
-    val logVolume: Boolean = false,
     val audioQuality: Int = 1,
     val eq: AudioEqSettings = AudioEqSettings(),
     val shuffle: Boolean = false,

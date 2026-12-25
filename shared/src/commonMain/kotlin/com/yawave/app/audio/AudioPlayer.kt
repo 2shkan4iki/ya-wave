@@ -1,7 +1,6 @@
 package com.yawave.app.audio
 
 import kotlin.math.hypot
-import kotlin.math.log10
 import kotlin.math.pow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -14,28 +13,34 @@ enum class PlaybackStatus {
     Error,
 }
 
+/** Standard perceived-loudness square volume curve (`v * v`). */
+fun volumeToGain(volume: Float): Float {
+    val v = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0f
+    return v * v
+}
+
+/** EBU R128 loudness normalization target in LUFS. */
+const val NORMALIZATION_TARGET_LUFS = -14.0f
+
 /**
- * Volume loudness curve.
- * - [Square]: quadratic slider mapping (`v * v`)
- * - [Decibels]: 50 dB logarithmic scale (`10^((v - 1) * 50 / 20)`)
+ * Computes per-track loudness normalization gain in dB for EBU R128 metadata:
+ * targets [NORMALIZATION_TARGET_LUFS], clamps raw gain to `[-12, +6]` dB, and
+ * respects `-1.0 dBTP` true-peak headroom when [r128Tp] is provided.
  */
-enum class AudioLoudness {
-    Square,
-    Decibels;
-
-    fun gainFor(volume: Float): Float {
-        val v = volume.coerceIn(0f, 1f)
-        return when (this) {
-            Square -> v * v
-            Decibels -> if (v <= 0f) 0f else 10.0.pow(((v - 1f) * 50f / 20f).toDouble()).toFloat()
-        }
+fun computeTrackNormalizationGainDb(r128I: Float?, r128Tp: Float? = null): Float {
+    if (r128I == null || !r128I.isFinite()) return 0f
+    val rawGainDb = (NORMALIZATION_TARGET_LUFS - r128I).coerceIn(-12f, 6f)
+    return if (r128Tp != null && r128Tp.isFinite()) {
+        minOf(rawGainDb, -1.0f - r128Tp).coerceAtLeast(-12f)
+    } else {
+        rawGainDb
     }
+}
 
-    fun gainDbFor(volume: Float): Double {
-        val gain = gainFor(volume)
-        if (gain <= 0.0001f) return -100.0
-        return 20.0 * log10(gain.toDouble())
-    }
+/** Converts a gain in decibels to a linear amplitude multiplier. */
+fun dbToLinearGain(db: Float): Float {
+    if (!db.isFinite()) return 1f
+    return 10.0.pow(db.toDouble() / 20.0).toFloat()
 }
 
 data class AudioPlaybackState(
@@ -63,6 +68,18 @@ interface AudioPlayer {
         expectFlac: Boolean = false,
     )
 
+    /** Load an audio stream with explicit EBU R128 normalization gain in dB. */
+    fun load(
+        url: String,
+        userAgent: String = "",
+        autoPlay: Boolean = true,
+        expectFlac: Boolean = false,
+        normalizationGainDb: Float,
+    ) {
+        setTrackNormalizationGainDb(normalizationGainDb)
+        load(url = url, userAgent = userAgent, autoPlay = autoPlay, expectFlac = expectFlac)
+    }
+
     /**
      * Crossfade from the currently playing stream into [url] over [durationSec] seconds.
      * When [djMode] is true, applies 3-band bass-swap crossover curves.
@@ -75,6 +92,24 @@ interface AudioPlayer {
         djMode: Boolean = false,
     ) {
         load(url = url, userAgent = userAgent, autoPlay = true, expectFlac = expectFlac)
+    }
+
+    /** Crossfade into [url] with explicit incoming EBU R128 normalization gain in dB. */
+    fun crossfadeTo(
+        url: String,
+        userAgent: String = "",
+        expectFlac: Boolean = false,
+        durationSec: Float,
+        djMode: Boolean = false,
+        normalizationGainDb: Float,
+    ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+        )
     }
 
     /**
@@ -129,6 +164,37 @@ interface AudioPlayer {
         )
     }
 
+    /**
+     * Extended DJ Mix v2 crossfade entry point supporting [DjMixSettings], intro cue seek,
+     * outgoing/incoming BPM tempo sync, exact auto-gain trim, and incoming EBU R128 normalization gain.
+     */
+    fun crossfadeTo(
+        url: String,
+        userAgent: String = "",
+        expectFlac: Boolean = false,
+        durationSec: Float,
+        djMode: Boolean = false,
+        djSettings: DjMixSettings,
+        seekToSec: Float = 0f,
+        outgoingBpm: Float? = null,
+        incomingBpm: Float?,
+        incomingGainTrim: Float?,
+        normalizationGainDb: Float,
+    ) {
+        crossfadeTo(
+            url = url,
+            userAgent = userAgent,
+            expectFlac = expectFlac,
+            durationSec = durationSec,
+            djMode = djMode,
+            djSettings = djSettings,
+            seekToSec = seekToSec,
+            outgoingBpm = outgoingBpm,
+            incomingBpm = incomingBpm,
+            incomingGainTrim = incomingGainTrim,
+        )
+    }
+
     /** Updates active DJ Mix studio settings for the player. */
     fun setDjSettings(settings: DjMixSettings, enabled: Boolean) {}
 
@@ -142,11 +208,11 @@ interface AudioPlayer {
     /** Volume in the 0f..1f range. */
     fun setVolume(volume: Float)
 
-    /** Volume loudness curve mode. */
-    fun setLoudness(loudness: AudioLoudness) {}
-
-    /** Enable or disable loudness normalization (ReplayGain / dynamic normalization). */
+    /** Enable or disable EBU R128 loudness normalization. */
     fun setNormalizeVolume(enabled: Boolean) {}
+
+    /** Update the current track's EBU R128 normalization gain in dB immediately. */
+    fun setTrackNormalizationGainDb(gainDb: Float) {}
 
     /** 10-band equalizer and preamp settings. */
     fun setEqualizer(settings: AudioEqSettings) {}
@@ -160,6 +226,16 @@ interface AudioPlayer {
         userAgent: String = "",
         expectFlac: Boolean = false,
     ) {}
+
+    /** Preload the upcoming track stream with explicit EBU R128 normalization gain in dB. */
+    fun preloadNext(
+        url: String,
+        userAgent: String = "",
+        expectFlac: Boolean = false,
+        normalizationGainDb: Float,
+    ) {
+        preloadNext(url = url, userAgent = userAgent, expectFlac = expectFlac)
+    }
 
     /** Evict any preloaded upcoming track from memory. */
     fun clearPreload() {}
@@ -190,6 +266,15 @@ interface AudioPlayer {
         cueInSec: Float = 0f,
         expectFlac: Boolean = false,
     ) {}
+
+    fun prepareSyncDeckB(
+        url: String,
+        cueInSec: Float = 0f,
+        expectFlac: Boolean = false,
+        normalizationGainDb: Float,
+    ) {
+        prepareSyncDeckB(url = url, cueInSec = cueInSec, expectFlac = expectFlac)
+    }
 
     fun startSyncDeckB() {}
 

@@ -662,8 +662,6 @@ object EnStrings : AppStrings {
     override val settingsCrossfade: String = "Crossfade between tracks"
     override val settingsCrossfadeDesc: String = "Fade out the ending track into the next one"
     override fun secondsShort(seconds: Int): String = "${seconds} s"
-    override val settingsLogVolume: String = "Logarithmic volume"
-    override val settingsLogVolumeDesc: String = "Smoother perceived loudness with finer quiet-level control"
     override val settingsAddToEnd: String = "Add tracks to end of playlist"
     override val settingsAllowExplicit: String = "Explicit tracks 18+"
     override val settingsAllowExplicitDesc: String = "Show and play tracks with explicit content"

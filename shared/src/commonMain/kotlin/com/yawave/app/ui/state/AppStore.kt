@@ -1,9 +1,9 @@
 package com.yawave.app.ui.state
 
-import com.yawave.app.audio.AudioLoudness
 import com.yawave.app.audio.AudioPlaybackState
 import com.yawave.app.audio.AudioPlayer
 import com.yawave.app.audio.AutoDjPlanner
+import com.yawave.app.audio.computeTrackNormalizationGainDb
 import com.yawave.app.audio.DjEngineVersion
 import com.yawave.app.audio.DjMixOutMode
 import com.yawave.app.audio.DjMixSettings
@@ -269,7 +269,6 @@ class AppStore(
             offlinePromptDismissed = false,
             networkAvailable = initialNetworkAvailable,
             audioQuality = initialSettings.audioQuality,
-            logVolume = initialSettings.logVolume,
             eq = initialSettings.eq,
             sidebarCollapsed = initialSettings.sidebarCollapsed,
             showOnboarding = OnboardingLaunchConfig.forceShowOnboarding ||
@@ -508,8 +507,10 @@ class AppStore(
         if (audioPlayer != null) {
             val st = _state.value
             val p = st.player
-            audioPlayer.setLoudness(if (st.logVolume) AudioLoudness.Decibels else AudioLoudness.Square)
             audioPlayer.setNormalizeVolume(st.normalizeVolume)
+            p.currentTrack?.let { cur ->
+                audioPlayer.setTrackNormalizationGainDb(computeTrackNormalizationGainDb(cur.r128I, cur.r128Tp))
+            }
             audioPlayer.setEqualizer(st.eq)
             audioPlayer.setDjSettings(st.djSettings, st.djMix)
             audioPlayer.setVolume(p.volume)
@@ -671,7 +672,6 @@ class AppStore(
         return PersistedSettings(
             volume = p.volume,
             muted = p.muted,
-            logVolume = st.logVolume,
             audioQuality = st.audioQuality,
             eq = st.eq,
             shuffle = p.shuffle,
@@ -1879,7 +1879,6 @@ class AppStore(
     fun setLang(lang: String) = settingsController.setLang(lang)
     fun requestLangChange(targetLang: String) = settingsController.requestLangChange(targetLang)
     fun confirmLangChange(targetLang: String) = settingsController.confirmLangChange(targetLang)
-    fun setLogVolume(enabled: Boolean) = settingsController.setLogVolume(enabled)
     fun setEqEnabled(enabled: Boolean) = settingsController.setEqEnabled(enabled)
     fun selectEqPreset(presetIndex: Int) = settingsController.selectEqPreset(presetIndex)
     fun setEqPreamp(preamp: Float) = settingsController.setEqPreamp(preamp)
@@ -3246,7 +3245,12 @@ class AppStore(
             }
             preloadedNext = resolved
             preloadPendingTrackId = null
-            audioPlayer?.preloadNext(resolved.url, api.userAgent(), resolved.expectFlac)
+            audioPlayer?.preloadNext(
+                url = resolved.url,
+                userAgent = api.userAgent(),
+                expectFlac = resolved.expectFlac,
+                normalizationGainDb = computeTrackNormalizationGainDb(nextTrack.r128I, nextTrack.r128Tp),
+            )
             recomputeActiveDjPlan()
             scheduleNextTrackAnalysisIfNeeded()
         }
@@ -3566,6 +3570,7 @@ class AppStore(
         outgoingBpm: Float?,
         incomingBpm: Float? = null,
         incomingGainTrim: Float? = null,
+        normalizationGainDb: Float = 0f,
     ) {
         if (djMode) {
             player.crossfadeTo(
@@ -3579,6 +3584,7 @@ class AppStore(
                 outgoingBpm = outgoingBpm,
                 incomingBpm = incomingBpm,
                 incomingGainTrim = incomingGainTrim,
+                normalizationGainDb = normalizationGainDb,
             )
         } else {
             player.crossfadeTo(
@@ -3587,6 +3593,7 @@ class AppStore(
                 expectFlac = expectFlac,
                 durationSec = crossfadeSec,
                 djMode = false,
+                normalizationGainDb = normalizationGainDb,
             )
         }
     }
@@ -4173,6 +4180,7 @@ class AppStore(
         val st = _state.value
         val shouldPlay = st.player.isPlaying
         val isHost = syncRoomController.isActiveHost
+        val normGainDb = computeTrackNormalizationGainDb(track.r128I, track.r128Tp)
         val canOnlineSync = !st.offlineMode && st.networkAvailable
         val mirrorFile = if (isHost) {
             localFilePath
@@ -4200,6 +4208,7 @@ class AppStore(
                     outgoingBpm = outgoingBpm,
                     incomingBpm = incomingBpm,
                     incomingGainTrim = incomingGainTrim,
+                    normalizationGainDb = normGainDb,
                 )
                 activeAudioGen = gen
                 expectedAudioInstance = player.state.value.playbackInstanceId
@@ -4235,6 +4244,7 @@ class AppStore(
                 expectFlac = expectFlac,
                 onHostPlayerLoaded = {
                     if (gen == playbackGeneration) {
+                        player.setTrackNormalizationGainDb(normGainDb)
                         expectedAudioInstance = player.state.value.playbackInstanceId
                     }
                 },
@@ -4255,6 +4265,7 @@ class AppStore(
                 outgoingBpm = outgoingBpm,
                 incomingBpm = incomingBpm,
                 incomingGainTrim = incomingGainTrim,
+                normalizationGainDb = normGainDb,
             )
         } else {
             player.load(
@@ -4262,6 +4273,7 @@ class AppStore(
                 userAgent = api.userAgent(),
                 autoPlay = shouldPlay,
                 expectFlac = expectFlac,
+                normalizationGainDb = normGainDb,
             )
         }
         expectedAudioInstance = player.state.value.playbackInstanceId
@@ -4287,6 +4299,7 @@ class AppStore(
                         userAgent = api.userAgent(),
                         autoPlay = shouldPlay,
                         expectFlac = false,
+                        normalizationGainDb = computeTrackNormalizationGainDb(track.r128I, track.r128Tp),
                     )
                     expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
                 }
@@ -5265,11 +5278,13 @@ class AppStore(
                     activeUncensoredUrl = nextUrl
                     activeAudioGen = gen
                     trackEndedHandledForGen = -1L
+                    val curTrack = _state.value.player.currentTrack
                     audioPlayer.load(
                         url = nextUrl,
                         userAgent = api.userAgent(),
                         autoPlay = _state.value.player.isPlaying,
                         expectFlac = false,
+                        normalizationGainDb = computeTrackNormalizationGainDb(curTrack?.r128I, curTrack?.r128Tp),
                     )
                     expectedAudioInstance = audioPlayer.state.value.playbackInstanceId
                     return
