@@ -3818,9 +3818,6 @@ class AppStore(
         if (crossfadeSec <= 0f) {
             crossfadeActiveUntilMs = 0L
             clearMixVisual()
-            if (preloadHit == null) {
-                audioPlayer?.stop()
-            }
             DjTelemetryBus.resetTrack()
             releasePlaybackFiles()
         } else {
@@ -3872,7 +3869,6 @@ class AppStore(
             )
         }
         streamLoadJob = scope.launch {
-            var stoppedForSwitch = crossfadeSec > 0f || preloadHit == null
             val localReplacementPath = com.yawave.app.network.FckCensorService.localReplacementPath(
                 track.id,
                 allowWhenDisabled = _state.value.uncensoredTracks,
@@ -3982,10 +3978,6 @@ class AppStore(
                     gen = gen,
                 )
                 return@launch
-            }
-            if (!stoppedForSwitch) {
-                audioPlayer?.stop()
-                stoppedForSwitch = true
             }
             val uncensoredUrls = if (_state.value.uncensoredTracks) {
                 runCatching {
@@ -4116,6 +4108,7 @@ class AppStore(
                     return@onFailure
                 }
                 if (audioPlayer != null) {
+                    audioPlayer.stop()
                     _state.update { it.copy(player = it.player.copy(isPlaying = false)) }
                     showToast(err.message ?: strings.audioLoadFailed)
                 }

@@ -1,5 +1,6 @@
 package com.yawave.app.audio
 
+import kotlin.math.hypot
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlinx.coroutines.flow.StateFlow
@@ -271,14 +272,15 @@ internal fun detectAudioFormatFromMagic(bytes: ByteArray): DetectedAudioFormat? 
 }
 
 /**
- * Computes a shared linear multiplier in `(0f..1f]` so two overlapping crossfade decks
- * never sum above `1.0f` (`0 dBFS`).
+ * Computes a shared linear multiplier in `(0f..1f]` based on combined RMS energy
+ * so uncorrelated equal-power crossfade decks (`0.707, 0.707`) preserve unity loudness
+ * (`1.0`, no `-3 dB` midpoint dip) while still capping combined RMS above `1.0f`.
  */
 internal fun crossfadePairHeadroom(outgoingGain: Float, incomingGain: Float): Float {
     val safeOut = if (outgoingGain.isFinite()) outgoingGain.coerceAtLeast(0f) else 0f
     val safeIn = if (incomingGain.isFinite()) incomingGain.coerceAtLeast(0f) else 0f
-    val sum = safeOut + safeIn
-    return if (sum > 1f) 1f / sum else 1f
+    val rms = hypot(safeOut.toDouble(), safeIn.toDouble()).toFloat()
+    return if (rms > 1f) 1f / rms else 1f
 }
 
 expect fun createAudioPlayer(): AudioPlayer

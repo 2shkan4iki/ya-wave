@@ -21,8 +21,11 @@ import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.coroutines.coroutineContext
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -79,6 +82,7 @@ import platform.AVFAudio.setActive
 import platform.AVFoundation.AVAssetTrack
 import platform.AVFoundation.AVAudioTimePitchAlgorithmSpectral
 import platform.AVFoundation.AVAudioTimePitchAlgorithmVarispeed
+import platform.AVFoundation.AVKeyValueStatusLoaded
 import platform.AVFoundation.AVMediaTypeAudio
 import platform.AVFoundation.AVMutableAudioMix
 import platform.AVFoundation.AVMutableAudioMixInputParameters
@@ -91,7 +95,9 @@ import platform.AVFoundation.AVPlayerItemStatusFailed
 import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
 import platform.AVFoundation.AVPlayerItemTrack
 import platform.AVFoundation.AVPlayerStatusFailed
+import platform.AVFoundation.AVPlayerStatusReadyToPlay
 import platform.AVFoundation.AVPlayerTimeControlStatusPaused
+import platform.AVFoundation.AVPlayerTimeControlStatusPlaying
 import platform.AVFoundation.AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
 import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.AVURLAssetHTTPUserAgentKey
@@ -101,6 +107,7 @@ import platform.AVFoundation.audioMix
 import platform.AVFoundation.audioTimePitchAlgorithm
 import platform.AVFoundation.automaticallyWaitsToMinimizeStalling
 import platform.AVFoundation.cancelLoading
+import platform.AVFoundation.cancelPendingPrerolls
 import platform.AVFoundation.cancelPendingSeeks
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
@@ -111,9 +118,11 @@ import platform.AVFoundation.muted
 import platform.AVFoundation.pause
 import platform.AVFoundation.play
 import platform.AVFoundation.preferredForwardBufferDuration
+import platform.AVFoundation.prerollAtRate
 import platform.AVFoundation.rate
 import platform.AVFoundation.replaceCurrentItemWithPlayerItem
 import platform.AVFoundation.seekToTime
+import platform.AVFoundation.statusOfValueForKey
 import platform.AVFoundation.timeControlStatus
 import platform.AVFoundation.tracks
 import platform.AVFoundation.tracksWithMediaType
@@ -257,8 +266,12 @@ internal class IosAudioPlayer : AudioPlayer {
     private var preloadedUrl: String? = null
     private var preloadedItem: AVPlayerItem? = null
     private var preloadPlayer: AVPlayer? = null
+    private var preloadedTapState: IosBeatTapState? = null
     private var preloadedDetectedFormat: DetectedAudioFormat? = null
     private var preloadJob: Job? = null
+    private var preloadReadyJob: Job? = null
+    private var audioSessionConfigured = false
+    private var audioSessionActive = false
 
     private data class ProbeResult(
         val format: DetectedAudioFormat?,
@@ -409,9 +422,8 @@ internal class IosAudioPlayer : AudioPlayer {
         incomingGain = 0f
         outgoingGain = 1f
         player = null
-        if (djMode && outgoingTapState == null) {
-            current.currentItem?.let(::attachBeatAudioTap)
-        }
+        // Never hot-swap outgoingItem.audioMix mid-playback; if outgoingTapState is null,
+        // applyCrossfadeProgress falls back cleanly to scalar AVPlayer.volume fade.
         beginLoad(url, userAgent, autoPlay = true, expectFlac = expectFlac, preserveOutgoing = true)
     }
 
@@ -462,14 +474,18 @@ internal class IosAudioPlayer : AudioPlayer {
             candidateItem.status != AVPlayerItemStatusFailed
         val readyPreloadedItem = if (canPromotePreload) candidateItem else null
         val readyPreloadedPlayer = if (canPromotePreload) candidatePlayer else null
+        val readyPreloadedTapState = if (canPromotePreload) preloadedTapState else null
         val readyPreloadedFormat = if (canPromotePreload) preloadedDetectedFormat else null
         if (canPromotePreload) {
             preloadedUrl = null
             preloadedItem = null
             preloadPlayer = null
+            preloadedTapState = null
             preloadedDetectedFormat = null
             preloadJob?.cancel()
             preloadJob = null
+            preloadReadyJob?.cancel()
+            preloadReadyJob = null
         } else {
             clearPreload()
         }
@@ -513,6 +529,7 @@ internal class IosAudioPlayer : AudioPlayer {
                 autoPlay = autoPlay,
                 readyItem = readyPreloadedItem,
                 readyPlayer = readyPreloadedPlayer,
+                readyTapState = readyPreloadedTapState,
             )
             return
         }
@@ -542,11 +559,7 @@ internal class IosAudioPlayer : AudioPlayer {
         // Extensionless remote URL (e.g. FckCensorData raw.githubusercontent.com/tracks/<id>
         // served with Content-Type: application/octet-stream). Probe headers & magic bytes so
         // AVURLAsset receives an explicit audio MIME type instead of failing with "Cannot Open".
-        player?.pause()
-        if (!preserveOutgoing) {
-            player?.currentItem?.let(::evictPlayerItem)
-            player?.replaceCurrentItemWithPlayerItem(null)
-        }
+        // Keep current player running until probeRemoteFormat resolves so there is no dead-silence gap.
         prepareJob = scope.launch {
             val probed = probeRemoteFormat(url, userAgent, expectFlac)
             if (gen != loadGeneration) return@launch
@@ -585,7 +598,14 @@ internal class IosAudioPlayer : AudioPlayer {
             AVPlayerItem.playerItemWithURL(nsUrl)
         }
         item.preferredForwardBufferDuration = forwardBufferDurationSec
-        item.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmVarispeed
+        val useSpectralPitch = (djMixEnabled && activeDjSettings.keyLock) ||
+            (fadeDjMode && fadeDjSettings.keyLock) ||
+            syncPreservePitch
+        item.audioTimePitchAlgorithm = if (useSpectralPitch) {
+            AVAudioTimePitchAlgorithmSpectral
+        } else {
+            AVAudioTimePitchAlgorithmVarispeed
+        }
         return item
     }
 
@@ -597,8 +617,10 @@ internal class IosAudioPlayer : AudioPlayer {
         autoPlay: Boolean,
         readyItem: AVPlayerItem? = null,
         readyPlayer: AVPlayer? = null,
+        readyTapState: IosBeatTapState? = null,
     ) {
         if (gen != loadGeneration) {
+            readyTapState?.isActive = false
             readyPlayer?.pause()
             readyPlayer?.replaceCurrentItemWithPlayerItem(null)
             readyItem?.let(::evictPlayerItem)
@@ -621,11 +643,25 @@ internal class IosAudioPlayer : AudioPlayer {
                 oldPlayer.replaceCurrentItemWithPlayerItem(null)
             }
             readyPlayer.allowsExternalPlayback = true
+            if (!isLocalFile) {
+                readyPlayer.cancelPendingPrerolls()
+            }
             readyPlayer.automaticallyWaitsToMinimizeStalling = !isLocalFile
-            readyPlayer.pause()
+            if (readyPlayer.rate != 0f) {
+                readyPlayer.pause()
+            }
             player = readyPlayer
             avPlayer = readyPlayer
             item = readyItem
+            if (readyTapState != null) {
+                activeTapState?.isActive = false
+                activeTapState = readyTapState
+                if (outgoingPlayer != null) {
+                    incomingTapState = readyTapState
+                }
+                audioTapAttachedGen = gen
+                audioTapAttemptedGen = gen
+            }
         } else {
             item = readyItem ?: createPlayerItem(
                 nsUrl = nsUrl,
@@ -650,6 +686,27 @@ internal class IosAudioPlayer : AudioPlayer {
         avPlayer.muted = muted
 
         observePlayerItem(item, gen)
+
+        if (needsAudioTap() && item.audioMix == null && tapDisabledForGen != gen) {
+            if (item.asset.statusOfValueForKey("tracks", null) == AVKeyValueStatusLoaded ||
+                item.status == AVPlayerItemStatusReadyToPlay
+            ) {
+                tryAttachOptionalAudioTap(item, gen)
+            } else {
+                item.asset.loadValuesAsynchronouslyForKeys(listOf("tracks")) {
+                    runOnMain {
+                        if (gen == loadGeneration &&
+                            playbackStartedGen != gen &&
+                            sameObjC(player?.currentItem, item) &&
+                            item.audioMix == null &&
+                            tapDisabledForGen != gen
+                        ) {
+                            tryAttachOptionalAudioTap(item, gen)
+                        }
+                    }
+                }
+            }
+        }
 
         if (autoPlay && item.status == AVPlayerItemStatusReadyToPlay) {
             startReadyPlayer(avPlayer, item, gen)
@@ -873,14 +930,29 @@ internal class IosAudioPlayer : AudioPlayer {
         }
     }
 
-    private fun startCrossfade() {
+    private fun startCrossfade(startSeekSec: Double = 0.0) {
         val incoming = player ?: return
         val outgoing = outgoingPlayer ?: return
         if (fadeJob?.isActive == true) return
         fadeJob?.cancel()
         val elapsedBeforeStart = fadeElapsedMs
-        val startedAt = TimeSource.Monotonic.markNow()
         fadeJob = scope.launch {
+            if (elapsedBeforeStart == 0L) {
+                // Hold outgoing at full volume until incoming actually begins rendering audio.
+                applyCrossfadeProgress(0f)
+                val gateStartedAt = TimeSource.Monotonic.markNow()
+                while (isActive && sameObjC(player, incoming) && sameObjC(outgoingPlayer, outgoing)) {
+                    val isRendering = incoming.timeControlStatus == AVPlayerTimeControlStatusPlaying
+                    val curSec = CMTimeGetSeconds(incoming.currentTime())
+                    val hasAdvanced = curSec.isFinite() && curSec > startSeekSec + 0.01
+                    if (isRendering || hasAdvanced || gateStartedAt.elapsedNow().inWholeMilliseconds >= 3_500L) {
+                        break
+                    }
+                    fadeElapsedMs = 0L
+                    delay(16L)
+                }
+            }
+            val startedAt = TimeSource.Monotonic.markNow()
             while (isActive && sameObjC(player, incoming) && sameObjC(outgoingPlayer, outgoing)) {
                 fadeElapsedMs = elapsedBeforeStart + startedAt.elapsedNow().inWholeMilliseconds
                 val progress = (fadeElapsedMs.toFloat() / fadeDurationMs).coerceIn(0f, 1f)
@@ -899,8 +971,9 @@ internal class IosAudioPlayer : AudioPlayer {
         val outgoing = outgoingPlayer ?: return
         val baseVolume = loudness.gainFor(volume)
         if (!fadeDjMode) {
-            incomingGain = progress
-            outgoingGain = 1f - progress
+            val angle = progress.coerceIn(0f, 1f).toDouble() * (PI / 2.0)
+            incomingGain = sin(angle).toFloat()
+            outgoingGain = cos(angle).toFloat()
             val headroom = crossfadePairHeadroom(outgoingGain, incomingGain)
             incoming.volume = (baseVolume * incomingGain * headroom).coerceIn(0f, 1f)
             outgoing.volume = (baseVolume * outgoingGain * headroom).coerceIn(0f, 1f)
@@ -976,7 +1049,9 @@ internal class IosAudioPlayer : AudioPlayer {
         } else {
             AVAudioTimePitchAlgorithmVarispeed
         }
-        if (item != null && (forcePitchAlgorithm || (!effectiveUnity && (pitchChanged || item.audioTimePitchAlgorithm != targetAlg)))) {
+        if (item != null && avPlayer.rate == 0f &&
+            (forcePitchAlgorithm || (!effectiveUnity && (pitchChanged || item.audioTimePitchAlgorithm != targetAlg)))
+        ) {
             if (item.audioTimePitchAlgorithm != targetAlg) {
                 item.audioTimePitchAlgorithm = targetAlg
             }
@@ -1009,7 +1084,7 @@ internal class IosAudioPlayer : AudioPlayer {
         tryAttachOptionalAudioTap(item, gen)
         activeTapState?.isActive = desiredPlaying && BassMeterBus.captureEnabled
 
-        fun finishStart() {
+        fun finishStart(startSeekSec: Double) {
             if (gen != loadGeneration || !desiredPlaying || !sameObjC(player, avPlayer) || !sameObjC(avPlayer.currentItem, item)) return
             if (playbackStartedGen == gen) return
             if (outgoingPlayer != null && fadeDjMode) {
@@ -1030,7 +1105,7 @@ internal class IosAudioPlayer : AudioPlayer {
                     forcePitchAlgorithm = false,
                 )
             }
-            startCrossfade()
+            startCrossfade(startSeekSec)
             _state.update {
                 if (it.playbackInstanceId != gen) it else it.copy(
                     status = PlaybackStatus.Playing,
@@ -1044,7 +1119,7 @@ internal class IosAudioPlayer : AudioPlayer {
         pendingCueInSec = 0f
         cueInAppliedGen = gen
         if (!cue.isFinite() || cue <= 0.05f) {
-            finishStart()
+            finishStart(0.0)
             return
         }
         val durSec = CMTimeGetSeconds(item.duration)
@@ -1056,7 +1131,7 @@ internal class IosAudioPlayer : AudioPlayer {
             cue.coerceIn(0f, 360f).toDouble()
         }
         if (clamped <= 0.05) {
-            finishStart()
+            finishStart(0.0)
             return
         }
         pendingSeekGen = gen
@@ -1072,7 +1147,7 @@ internal class IosAudioPlayer : AudioPlayer {
                     if (finished && gen == loadGeneration && desiredPlaying &&
                         sameObjC(player, avPlayer) && sameObjC(avPlayer.currentItem, item)
                     ) {
-                        finishStart()
+                        finishStart(clamped)
                     }
                 }
             },
@@ -1111,16 +1186,6 @@ internal class IosAudioPlayer : AudioPlayer {
         fadeIncomingBpm = null
         player?.let { current ->
             val hasCustomSyncRate = abs(syncPlaybackRate - 1f) >= 0.001f
-            val targetAlg = if (hasCustomSyncRate && syncPreservePitch) {
-                AVAudioTimePitchAlgorithmSpectral
-            } else {
-                AVAudioTimePitchAlgorithmVarispeed
-            }
-            current.currentItem?.let { curItem ->
-                if (curItem.audioTimePitchAlgorithm != targetAlg) {
-                    curItem.audioTimePitchAlgorithm = targetAlg
-                }
-            }
             if (hasCustomSyncRate) {
                 if (current.rate > 0f && abs(current.rate - syncPlaybackRate) >= 0.001f) {
                     current.rate = syncPlaybackRate
@@ -1427,28 +1492,62 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     private fun preparePreloadedItem(item: AVPlayerItem, isLocalFile: Boolean) {
+        preloadReadyJob?.cancel()
+        preloadReadyJob = null
+        preloadedTapState?.isActive = false
+        preloadedTapState = null
         preloadPlayer?.let { oldPreload ->
             oldPreload.pause()
             oldPreload.currentItem?.let(::evictPlayerItem)
             oldPreload.replaceCurrentItemWithPlayerItem(null)
         }
         item.preferredForwardBufferDuration = 10.0
-        item.asset.loadValuesAsynchronouslyForKeys(listOf("playable", "duration"), completionHandler = null)
+        item.asset.loadValuesAsynchronouslyForKeys(listOf("playable", "duration", "tracks")) {
+            runOnMain {
+                if (sameObjC(preloadedItem, item) && preloadedTapState == null && needsAudioTap()) {
+                    preloadedTapState = createAndAttachAudioTap(item, initiallyActive = false)
+                }
+            }
+        }
         val warmPlayer = AVPlayer().also {
             it.allowsExternalPlayback = true
             it.muted = true
-            it.automaticallyWaitsToMinimizeStalling = !isLocalFile
+            // Must be false to safely call prerollAtRate(1.0f) without NSInvalidArgumentException.
+            it.automaticallyWaitsToMinimizeStalling = false
             it.pause()
         }
         warmPlayer.replaceCurrentItemWithPlayerItem(item)
         warmPlayer.pause()
         preloadPlayer = warmPlayer
         preloadedItem = item
+        preloadReadyJob = scope.launch {
+            while (isActive && sameObjC(preloadPlayer, warmPlayer) && sameObjC(preloadedItem, item)) {
+                if (item.status == AVPlayerItemStatusFailed || warmPlayer.status == AVPlayerStatusFailed) {
+                    break
+                }
+                if (item.status == AVPlayerItemStatusReadyToPlay &&
+                    warmPlayer.status == AVPlayerStatusReadyToPlay
+                ) {
+                    if (preloadedTapState == null && needsAudioTap()) {
+                        preloadedTapState = createAndAttachAudioTap(item, initiallyActive = false)
+                    }
+                    if (warmPlayer.rate == 0f) {
+                        warmPlayer.prerollAtRate(1.0f, completionHandler = null)
+                    }
+                    break
+                }
+                delay(25L)
+            }
+        }
     }
 
     override fun clearPreload() {
         preloadJob?.cancel()
         preloadJob = null
+        preloadReadyJob?.cancel()
+        preloadReadyJob = null
+        preloadedTapState?.isActive = false
+        preloadedTapState = null
         preloadPlayer?.pause()
         preloadPlayer?.replaceCurrentItemWithPlayerItem(null)
         preloadedItem?.let(::evictPlayerItem)
@@ -1537,32 +1636,43 @@ internal class IosAudioPlayer : AudioPlayer {
         runCatching { NSFileManager.defaultManager.removeItemAtPath(path, error = null) }
     }
 
-    private fun configureAudioSession() {
+    private fun configureAudioSession(force: Boolean = false) {
+        if (!force && audioSessionConfigured && audioSessionActive) return
         val session = AVAudioSession.sharedInstance()
         memScoped {
             val errorPtr = alloc<ObjCObjectVar<NSError?>>()
-            val ok = session.setCategory(
-                category = AVAudioSessionCategoryPlayback,
-                mode = AVAudioSessionModeDefault,
-                routeSharingPolicy = AVAudioSessionRouteSharingPolicyLongFormAudio,
-                options = 0uL,
-                error = errorPtr.ptr,
-            )
-            if (!ok || errorPtr.value != null) {
-                logPlayerError("AVAudioSession setCategory(LongFormAudio) failed", errorPtr.value)
-                errorPtr.value = null
-                val fallbackOk = session.setCategory(
-                    AVAudioSessionCategoryPlayback,
+            if (force || !audioSessionConfigured) {
+                val ok = session.setCategory(
+                    category = AVAudioSessionCategoryPlayback,
+                    mode = AVAudioSessionModeDefault,
+                    routeSharingPolicy = AVAudioSessionRouteSharingPolicyLongFormAudio,
+                    options = 0uL,
                     error = errorPtr.ptr,
                 )
-                if (!fallbackOk || errorPtr.value != null) {
-                    logPlayerError("AVAudioSession setCategory(Playback) fallback failed", errorPtr.value)
+                if (ok && errorPtr.value == null) {
+                    audioSessionConfigured = true
+                } else {
+                    logPlayerError("AVAudioSession setCategory(LongFormAudio) failed", errorPtr.value)
+                    errorPtr.value = null
+                    val fallbackOk = session.setCategory(
+                        AVAudioSessionCategoryPlayback,
+                        error = errorPtr.ptr,
+                    )
+                    if (fallbackOk && errorPtr.value == null) {
+                        audioSessionConfigured = true
+                    } else {
+                        logPlayerError("AVAudioSession setCategory(Playback) fallback failed", errorPtr.value)
+                    }
                 }
             }
-            errorPtr.value = null
-            val activeOk = session.setActive(true, error = errorPtr.ptr)
-            if (!activeOk || errorPtr.value != null) {
-                logPlayerError("AVAudioSession setActive(true) failed", errorPtr.value)
+            if (force || !audioSessionActive) {
+                errorPtr.value = null
+                val activeOk = session.setActive(true, error = errorPtr.ptr)
+                if (activeOk && errorPtr.value == null) {
+                    audioSessionActive = true
+                } else {
+                    logPlayerError("AVAudioSession setActive(true) failed", errorPtr.value)
+                }
             }
         }
     }
@@ -1582,6 +1692,7 @@ internal class IosAudioPlayer : AudioPlayer {
                 error = errorPtr.ptr,
             )
         }
+        audioSessionActive = false
     }
 
     private fun registerSessionObservers() {
@@ -1598,6 +1709,8 @@ internal class IosAudioPlayer : AudioPlayer {
                 ?: return@addObserverForName
             when (typeValue) {
                 AVAudioSessionInterruptionTypeBegan -> {
+                    audioSessionActive = false
+                    audioSessionConfigured = false
                     val wasActive = desiredPlaying || _state.value.status == PlaybackStatus.Playing
                     wasPlayingBeforeInterruption = wasActive
                     playbackStartedGen = -1L
@@ -1710,8 +1823,12 @@ internal class IosAudioPlayer : AudioPlayer {
         positionJob?.cancel()
         positionJob = scope.launch {
             var stalledSinceMark: TimeMark? = null
+            var firstTick = true
             while (isActive && gen == loadGeneration) {
-                delay(if (playbackStartedGen == gen) 250L else 50L)
+                if (!firstTick || playbackStartedGen == gen) {
+                    delay(if (playbackStartedGen == gen) 250L else 16L)
+                }
+                firstTick = false
                 if (gen != loadGeneration) break
                 val avPlayer = player ?: break
                 val item = avPlayer.currentItem ?: break
@@ -1734,8 +1851,6 @@ internal class IosAudioPlayer : AudioPlayer {
                 val safeDur = if (dur.isFinite() && dur > 0.0) dur.toFloat() else _state.value.durationSec
 
                 if (item.status == AVPlayerItemStatusReadyToPlay) {
-                    // Pulse settings can change while this item is already playing.
-                    tryAttachOptionalAudioTap(item, gen)
                     activeTapState?.isActive = desiredPlaying && BassMeterBus.captureEnabled
                     if (desiredPlaying && playbackStartedGen != gen && pendingSeekGen != gen) {
                         startReadyPlayer(avPlayer, item, gen)
@@ -1769,7 +1884,7 @@ internal class IosAudioPlayer : AudioPlayer {
                             if (stalledMs >= 1_000L) {
                                 stalledPlayRetryGen = gen
                                 stalledSinceMark = TimeSource.Monotonic.markNow()
-                                configureAudioSession()
+                                configureAudioSession(force = true)
                                 avPlayer.play()
                             }
                         } else if (stalledMs >= 1_500L && item.audioMix != null) {
@@ -1814,15 +1929,6 @@ internal class IosAudioPlayer : AudioPlayer {
         lastOutgoingPreservePitch = false
         lastOutgoingRateUpdateMark = null
 
-        if (activeTapState == null) {
-            player?.currentItem?.let { deckAItem ->
-                if (audioTapAttemptedGen == loadGeneration) {
-                    audioTapAttemptedGen = -1L
-                }
-                tryAttachOptionalAudioTap(deckAItem, loadGeneration)
-            }
-        }
-
         val isLocalPath = url.startsWith("/") || url.startsWith("file://", ignoreCase = true)
         val nsUrl = if (url.startsWith("/")) {
             NSURL.fileURLWithPath(url)
@@ -1857,6 +1963,7 @@ internal class IosAudioPlayer : AudioPlayer {
             overrideMimeType = overrideMimeType,
             forwardBufferDurationSec = 15.0,
         )
+        item.asset.loadValuesAsynchronouslyForKeys(listOf("playable", "duration", "tracks"), completionHandler = null)
         val isLocalFile = nsUrl.scheme?.equals("file", ignoreCase = true) == true
         val deckB = AVPlayer().apply {
             allowsExternalPlayback = true
@@ -2051,9 +2158,6 @@ internal class IosAudioPlayer : AudioPlayer {
             lastOutgoingPreservePitch = false
             lastOutgoingRateUpdateMark = null
 
-            if (newItem.audioTimePitchAlgorithm != AVAudioTimePitchAlgorithmVarispeed) {
-                newItem.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmVarispeed
-            }
             if (newDeck.rate > 0f && abs(newDeck.rate - 1f) >= 0.001f) {
                 newDeck.rate = 1f
             }
@@ -2104,11 +2208,6 @@ internal class IosAudioPlayer : AudioPlayer {
         lastOutgoingPreservePitch = false
         lastOutgoingRateUpdateMark = null
         player?.let { p ->
-            p.currentItem?.let { curItem ->
-                if (curItem.audioTimePitchAlgorithm != AVAudioTimePitchAlgorithmVarispeed) {
-                    curItem.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmVarispeed
-                }
-            }
             if (p.rate > 0f && abs(p.rate - 1f) >= 0.001f) {
                 p.rate = 1f
             }
@@ -2164,7 +2263,11 @@ internal class IosAudioPlayer : AudioPlayer {
     }
 
     private fun createAndAttachAudioTap(item: AVPlayerItem, initiallyActive: Boolean): IosBeatTapState? {
-        val assetTrack = item.asset.tracksWithMediaType(AVMediaTypeAudio).firstOrNull() as? AVAssetTrack
+        val assetTrack = if (item.asset.statusOfValueForKey("tracks", null) == AVKeyValueStatusLoaded) {
+            item.asset.tracksWithMediaType(AVMediaTypeAudio).firstOrNull() as? AVAssetTrack
+        } else {
+            null
+        }
         val itemTrack = if (assetTrack == null) {
             item.tracks
                 .mapNotNull { (it as? AVPlayerItemTrack)?.assetTrack }
@@ -2322,11 +2425,24 @@ internal class IosAudioPlayer : AudioPlayer {
         return true
     }
 
+    private fun needsAudioTap(): Boolean =
+        BassMeterBus.captureEnabled || djMixEnabled ||
+            (fadeDjMode && outgoingPlayer != null) || syncDeckBPlayer != null || syncTransitionActive
+
     private fun tryAttachOptionalAudioTap(item: AVPlayerItem, gen: Long) {
         if (tapDisabledForGen == gen) return
-        val needsTap = BassMeterBus.captureEnabled || djMixEnabled ||
-            (fadeDjMode && outgoingPlayer != null) || syncDeckBPlayer != null || syncTransitionActive
-        if (!needsTap || audioTapAttemptedGen == gen) return
+        // Never hot-swap audioMix on an already-playing item.
+        if (playbackStartedGen == gen) return
+        if (item.audioMix != null) {
+            audioTapAttachedGen = gen
+            audioTapAttemptedGen = gen
+            return
+        }
+        if (!needsAudioTap() || audioTapAttemptedGen == gen) return
+        val tracksAvailable = item.asset.statusOfValueForKey("tracks", null) == AVKeyValueStatusLoaded ||
+            item.status == AVPlayerItemStatusReadyToPlay ||
+            item.tracks.isNotEmpty()
+        if (!tracksAvailable) return
         audioTapAttemptedGen = gen
         if (attachBeatAudioTap(item)) audioTapAttachedGen = gen
     }
