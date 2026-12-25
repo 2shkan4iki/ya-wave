@@ -49,7 +49,27 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+private class JvmAudioLifecycleHook : NativeAudioLifecycleHook {
+    private val windowsSessionLabeled = AtomicBoolean(false)
+
+    override fun onWillStartPlayback(): Boolean {
+        if (isWindowsDesktop && windowsSessionLabeled.compareAndSet(false, true)) {
+            Thread({ labelWindowsAudioSession() }, "YaWave-WinAudioSession").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        return true
+    }
+}
+
 actual fun createAudioPlayer(): AudioPlayer {
+    if (JvmNativeAudioJni.isAvailable()) {
+        return NativeAudioPlayer(
+            backend = JvmNativeAudioBackend(),
+            lifecycleHook = JvmAudioLifecycleHook(),
+        )
+    }
     val tools = DesktopMediaTools()
     tools.mpv()?.let { return MpvAudioPlayer(it) }
     tools.ffmpeg()?.let { return FfmpegAudioPlayer(it) }

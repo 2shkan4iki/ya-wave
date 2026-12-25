@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -22,8 +23,80 @@ actual object PlatformTrackAnalyzer {
         durationHintSec: Float,
     ): TrackAudioProfile? {
         if (urlOrPath.isBlank()) return null
-        val ffmpeg = DesktopMediaTools().ffmpeg() ?: return null
 
+        if (JvmNativeAudioJni.isAvailable()) {
+            return analyzeViaNativeJni(
+                trackId = trackId,
+                urlOrPath = urlOrPath,
+                userAgent = userAgent,
+                durationHintSec = durationHintSec,
+            )
+        }
+
+        val ffmpeg = DesktopMediaTools().ffmpeg() ?: return null
+        return analyzeViaFfmpegSubprocess(
+            ffmpeg = ffmpeg,
+            trackId = trackId,
+            urlOrPath = urlOrPath,
+            userAgent = userAgent,
+            durationHintSec = durationHintSec,
+        )
+    }
+
+    private suspend fun analyzeViaNativeJni(
+        trackId: String,
+        urlOrPath: String,
+        userAgent: String,
+        durationHintSec: Float,
+    ): TrackAudioProfile? {
+        return withContext(Dispatchers.IO) {
+            withTimeoutOrNull(ANALYSIS_TIMEOUT_MS) {
+                try {
+                    val analyzer = StreamingTrackAnalyzer(TARGET_SAMPLE_RATE)
+                    val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ANALYSIS_TIMEOUT_MS)
+                    val rc = JvmNativeAudioJni.analyzeTrackMono8k(
+                        url = urlOrPath,
+                        userAgent = userAgent,
+                        targetSampleRate = TARGET_SAMPLE_RATE,
+                        callback = JvmNativePcmCallback { samples, count ->
+                            if (!coroutineContext.isActive || System.nanoTime() > deadlineNanos) {
+                                false
+                            } else {
+                                analyzer.feedPcm16(samples, count)
+                                true
+                            }
+                        },
+                    )
+                    coroutineContext.ensureActive()
+                    if (rc == 1) return@withTimeoutOrNull null
+
+                    val exitedOk = (rc == 0)
+                    val decodedSec = analyzer.decodedDurationSec
+                    val hasValidHint = durationHintSec.isFinite() && durationHintSec >= 10f
+                    val truncatedByHint = hasValidHint && decodedSec < durationHintSec * 0.70f
+                    val failedIncomplete = !exitedOk && (!hasValidHint || decodedSec < durationHintSec * 0.90f)
+
+                    if (decodedSec < MIN_DECODED_DURATION_SEC || truncatedByHint || failedIncomplete) {
+                        null
+                    } else {
+                        analyzer.finish(trackId)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+        }
+    }
+
+    private suspend fun analyzeViaFfmpegSubprocess(
+        ffmpeg: String,
+        trackId: String,
+        urlOrPath: String,
+        userAgent: String,
+        durationHintSec: Float,
+    ): TrackAudioProfile? {
         return withContext(Dispatchers.IO) {
             withTimeoutOrNull(ANALYSIS_TIMEOUT_MS) {
                 var process: Process? = null
