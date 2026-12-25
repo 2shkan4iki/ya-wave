@@ -262,7 +262,8 @@ private object AndroidProcessRuntime {
         val job = initJob ?: scope.async {
             if (initialized) return@async
             val created = withContext(offlineIoDispatcher) {
-                val createdApi = YaMusicApi()
+                val createdStorage = createTokenStorage()
+                val createdApi = YaMusicApi(deviceIdProvider = createdStorage::getOrCreateDeviceId)
                 val createdAudioPlayer = try {
                     createAudioPlayer()
                 } catch (t: Throwable) {
@@ -273,7 +274,7 @@ private object AndroidProcessRuntime {
                     CreatedRuntimeObjects(
                         api = createdApi,
                         audioPlayer = createdAudioPlayer,
-                        storage = createTokenStorage(),
+                        storage = createdStorage,
                         assetStore = AssetStore(createdApi.client),
                         connectivityMonitor = createPlatformConnectivityMonitor(),
                         screenLockMonitor = createPlatformScreenLockMonitor(),
@@ -790,7 +791,8 @@ fun App(
             // Let SplashScreenHost paint Frame 1 before scanning PATH / loading token storage.
             withFrameNanos { }
             val created = withContext(NonCancellable + offlineIoDispatcher) {
-                val createdApi = YaMusicApi()
+                val createdStorage = createTokenStorage()
+                val createdApi = YaMusicApi(deviceIdProvider = createdStorage::getOrCreateDeviceId)
                 val createdAudioPlayer = try {
                     createAudioPlayer()
                 } catch (t: Throwable) {
@@ -801,7 +803,7 @@ fun App(
                     CreatedRuntimeObjects(
                         api = createdApi,
                         audioPlayer = createdAudioPlayer,
-                        storage = createTokenStorage(),
+                        storage = createdStorage,
                         assetStore = AssetStore(createdApi.client),
                         connectivityMonitor = createPlatformConnectivityMonitor(),
                         screenLockMonitor = createPlatformScreenLockMonitor(),

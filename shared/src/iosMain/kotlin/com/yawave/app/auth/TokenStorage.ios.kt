@@ -3,7 +3,8 @@
 package com.yawave.app.auth
 
 import com.yawave.app.network.HttpClientFactory
-import kotlin.random.Random
+import com.yawave.app.sync.host.SessionTokenValidator
+import kotlin.concurrent.Volatile
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
@@ -55,14 +56,18 @@ private class IosTokenStorage : TokenStorage {
         NSBundle.mainBundle.bundleIdentifier?.takeIf { it.isNotBlank() } ?: "com.yawave.app"
     private val sessionAccount = "yawave_oauth_session"
     private val deviceIdKey = "yawave_device_id"
+    @Volatile
+    private var cachedDeviceId: String? = null
 
     override fun getOrCreateDeviceId(): String {
+        cachedDeviceId?.let { return it }
         val existing = NSUserDefaults.standardUserDefaults.stringForKey(deviceIdKey)
-        if (!existing.isNullOrBlank() && existing.length == 32) return existing
-        val hexChars = "0123456789abcdef"
-        val generated = buildString(32) {
-            repeat(32) { append(hexChars[Random.nextInt(16)]) }
+        if (!existing.isNullOrBlank() && existing.length == 32 && existing.all { it in '0'..'9' || it in 'a'..'f' }) {
+            cachedDeviceId = existing
+            return existing
         }
+        val generated = SessionTokenValidator.generateToken(16)
+        cachedDeviceId = generated
         NSUserDefaults.standardUserDefaults.setObject(generated, forKey = deviceIdKey)
         return generated
     }

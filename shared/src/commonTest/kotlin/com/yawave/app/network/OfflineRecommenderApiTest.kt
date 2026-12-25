@@ -30,7 +30,7 @@ class OfflineRecommenderApiTest {
             requests++
             assertEquals(HttpMethod.Post, request.method)
             assertEquals("/rotor/get-offline-recommender", request.url.encodedPath)
-            assertEquals(YaMusicApi.DESKTOP_CLIENT, request.headers["X-Yandex-Music-Client"])
+            assertEquals(YaMusicApi.CLIENT, request.headers["X-Yandex-Music-Client"])
             assertEquals("OAuth test-token", request.headers[HttpHeaders.Authorization])
             val body = request.body as TextContent
             assertEquals(ContentType.Application.Json, body.contentType.withoutParameters())

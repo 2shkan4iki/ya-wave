@@ -8,10 +8,9 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.yawave.app.network.ApiCrypto
 import com.yawave.app.network.model.AccountStatusResult
+import com.yawave.app.sync.host.SessionTokenValidator
 import com.yawave.app.ui.assets.PlatformAssetStorage
 import java.security.KeyStore
-import java.security.MessageDigest
-import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -20,25 +19,27 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 private class AndroidTokenStorage : TokenStorage {
+    @Volatile
     private var cachedDeviceId: String? = null
+    private val deviceIdLock = Any()
 
     private fun prefs() = PlatformAssetStorage.contextOrNull()
         ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     override fun getOrCreateDeviceId(): String {
         cachedDeviceId?.let { return it }
-        val stored = prefs()?.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
-        if (stored != null) {
-            cachedDeviceId = stored
-            return stored
+        synchronized(deviceIdLock) {
+            cachedDeviceId?.let { return it }
+            val stored = prefs()?.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
+            if (stored != null) {
+                cachedDeviceId = stored
+                return stored
+            }
+            val generated = SessionTokenValidator.generateToken(16)
+            cachedDeviceId = generated
+            runCatching { prefs()?.edit()?.putString(KEY_DEVICE_ID, generated)?.apply() }
+            return generated
         }
-        val bytes = ByteArray(32)
-        SecureRandom().nextBytes(bytes)
-        val md5 = MessageDigest.getInstance("MD5").digest(bytes)
-        val generated = md5.joinToString("") { byte -> "%02x".format(byte) }
-        cachedDeviceId = generated
-        runCatching { prefs()?.edit()?.putString(KEY_DEVICE_ID, generated)?.apply() }
-        return generated
     }
 
     override fun loadSession(): AuthSession? {

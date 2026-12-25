@@ -8,6 +8,7 @@ import com.sun.jna.WString
 import com.sun.jna.win32.StdCallLibrary
 import com.yawave.app.network.ApiCrypto
 import com.yawave.app.network.HttpClientFactory
+import com.yawave.app.sync.host.SessionTokenValidator
 import java.awt.Desktop
 import java.net.URI
 import java.nio.file.AtomicMoveNotSupportedException
@@ -16,8 +17,6 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.Base64
 
 internal open class Win32DataBlob : Structure() {
@@ -127,6 +126,10 @@ private object WindowsDpapi {
 }
 
 private class DesktopTokenStorage : TokenStorage {
+    @Volatile
+    private var cachedDeviceId: String? = null
+    private val deviceIdLock = Any()
+
     private val configDir: Path by lazy {
         val home = System.getProperty("user.home") ?: "."
         val configBase = System.getenv("XDG_CONFIG_HOME")
@@ -147,25 +150,31 @@ private class DesktopTokenStorage : TokenStorage {
     private val isWindows: Boolean by lazy { osName.contains("win") }
 
     override fun getOrCreateDeviceId(): String {
-        val existing = runCatching {
-            if (Files.exists(deviceIdPath)) {
-                Files.readString(deviceIdPath).trim()
-            } else {
-                null
+        cachedDeviceId?.let { return it }
+        synchronized(deviceIdLock) {
+            cachedDeviceId?.let { return it }
+            val existing = runCatching {
+                if (Files.exists(deviceIdPath)) {
+                    Files.readString(deviceIdPath).trim()
+                } else {
+                    null
+                }
+            }.getOrNull()
+
+            if (!existing.isNullOrBlank() && existing.length == 32 && existing.all { it in '0'..'9' || it in 'a'..'f' }) {
+                cachedDeviceId = existing
+                return existing
             }
-        }.getOrNull()
 
-        if (!existing.isNullOrBlank() && existing.length == 32 && existing.all { it in '0'..'9' || it in 'a'..'f' }) {
-            return existing
+            val generated = SessionTokenValidator.generateToken(16)
+            cachedDeviceId = generated
+            try {
+                writePrivateFileAtomically(deviceIdPath, generated)
+            } catch (_: Exception) {
+                // Ignore write errors and return the generated ID for the current session
+            }
+            return generated
         }
-
-        val generated = generateMd5HexId()
-        try {
-            writePrivateFileAtomically(deviceIdPath, generated)
-        } catch (_: Exception) {
-            // Ignore write errors and return the generated ID for the current session
-        }
-        return generated
     }
 
     override fun loadSession(): AuthSession? {
@@ -229,13 +238,6 @@ private class DesktopTokenStorage : TokenStorage {
         if (isLinux) clearFromSecretTool()
         if (isMac) clearFromKeychain()
         deleteFallbackFile()
-    }
-
-    private fun generateMd5HexId(): String {
-        val randomBytes = ByteArray(32)
-        SecureRandom().nextBytes(randomBytes)
-        val md5 = MessageDigest.getInstance("MD5").digest(randomBytes)
-        return md5.joinToString("") { byte -> "%02x".format(byte) }
     }
 
     private fun ensureConfigDir() {

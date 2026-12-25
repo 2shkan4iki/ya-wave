@@ -18,6 +18,7 @@ import com.yawave.app.network.model.DeviceCodeResponse
 import com.yawave.app.network.model.OAuthTokenResponse
 import com.yawave.app.network.model.StreamAgain
 import com.yawave.app.network.model.StreamUrl
+import com.yawave.app.sync.host.SessionTokenValidator
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeoutConfig
@@ -107,7 +108,7 @@ class YaMusicApi(
     val oauthConfig: OAuthConfig = OAuthConfig(),
     apiProxyUrl: String? = null,
     initialToken: String = "",
-    private val deviceIdProvider: () -> String = { DEFAULT_DEVICE_ID },
+    private val deviceIdProvider: () -> String = randomDeviceIdProvider(),
     private val isAndroid: Boolean = runCatching { getPlatform().isAndroid }.getOrDefault(false),
     val lrclib: LrclibApi = LrclibApi(client),
     val protectionGuard: ApiProtectionGuard = ApiProtectionGuard(),
@@ -116,10 +117,8 @@ class YaMusicApi(
         const val API_BASE = "https://api.music.yandex.net"
         const val BYPASS_451_PROXY_URL = "https://censor.kajitsy.xyz/ym-api"
         const val OAUTH_BASE = "https://oauth.yandex.ru"
-        const val ANDROID_CLIENT = "YandexMusicAndroid/24023621"
-        const val ANDROID_APP_CLIENT = "YandexMusicAndroid/24026572"
         const val DESKTOP_VERSION = "5.126.1"
-        const val DESKTOP_CLIENT = "YandexMusicDesktopAppWindows/$DESKTOP_VERSION"
+        const val CLIENT = "YandexMusicDesktopAppWindows/$DESKTOP_VERSION"
         const val UPLOAD_LIMIT: Long = 400L shl 20
         const val STREAM_TIMEOUT_MS: Long = 30_000L
         internal const val DOWNLOAD_CONNECT_TIMEOUT_MS: Long = 10_000L
@@ -128,8 +127,14 @@ class YaMusicApi(
         private const val DOWNLOAD_READ_CHUNK_SIZE: Int = 32 * 1024
         private const val MAX_PREALLOCATED_DOWNLOAD_BYTES: Long = 64L * 1024L * 1024L
         private const val MAX_INLINE_503_RETRY_AFTER_MS: Long = 10_000L
-        private const val DEFAULT_DEVICE_ID = "0123456789abcdef0123456789abcdef"
         private val PROTECTION_HTTP_STATUSES = setOf(401, 403, 429, 451)
+
+        internal fun generateDeviceId(): String = SessionTokenValidator.generateToken(16)
+
+        private fun randomDeviceIdProvider(): () -> String {
+            val id = lazy { generateDeviceId() }
+            return { id.value }
+        }
 
         internal data class ExecuteTextResult(
             val status: HttpStatusCode,
@@ -402,7 +407,7 @@ class YaMusicApi(
         tokenOverride: String? = null,
         allowBuiltInProxyToken: Boolean = false,
     ) {
-        applyBaseHeaders(targetUrl, DESKTOP_CLIENT, tokenOverride, allowBuiltInProxyToken)
+        applyBaseHeaders(targetUrl, CLIENT, tokenOverride, allowBuiltInProxyToken)
         header("X-Yandex-Music-Without-Invocation-Info", "1")
         header("X-Yandex-Music-Device", deviceHeader())
     }
@@ -413,7 +418,7 @@ class YaMusicApi(
     internal suspend fun executeResponse(
         httpMethod: HttpMethod,
         pathOrUrl: String,
-        clientHeader: String = ANDROID_CLIENT,
+        clientHeader: String = CLIENT,
         desktop: Boolean = false,
         androidRaw: Boolean = false,
         tokenOverride: String? = null,
@@ -427,7 +432,7 @@ class YaMusicApi(
                 when {
                     desktop -> applyDesktopHeaders(url, tokenOverride, allowBuiltInProxyToken)
                     androidRaw -> {
-                        applyBaseHeaders(url, ANDROID_APP_CLIENT, tokenOverride, allowBuiltInProxyToken)
+                        applyBaseHeaders(url, CLIENT, tokenOverride, allowBuiltInProxyToken)
                         header("X-Yandex-Music-Device", mobileDeviceHeader())
                     }
                     else -> applyBaseHeaders(url, clientHeader, tokenOverride, allowBuiltInProxyToken)
@@ -604,7 +609,7 @@ class YaMusicApi(
     internal suspend fun executeText(
         httpMethod: HttpMethod,
         pathOrUrl: String,
-        clientHeader: String = ANDROID_CLIENT,
+        clientHeader: String = CLIENT,
         desktop: Boolean = false,
         androidRaw: Boolean = false,
         tokenOverride: String? = null,

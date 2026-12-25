@@ -409,7 +409,7 @@ class YaMusicApiTest {
                 "/rotor/wave/last" -> respondJson("""{"result":{"seeds":["user:onyourwave","settingMoodEnergy:fun"]}}""")
                 "/rotor/session/new" -> {
                     assertEquals(HttpMethod.Post, req.method)
-                    assertEquals(YaMusicApi.DESKTOP_CLIENT, req.headers["X-Yandex-Music-Client"])
+                    assertEquals(YaMusicApi.CLIENT, req.headers["X-Yandex-Music-Client"])
                     assertEquals("1", req.headers["X-Yandex-Music-Without-Invocation-Info"])
                     assertNotNull(req.headers["X-Yandex-Music-Device"])
                     sawLessAiHeader = req.headers["X-Yandex-Music-AI-Content-Rate"] == "reduced"
@@ -671,5 +671,53 @@ class YaMusicApiTest {
 
         val alertsRaw = api.getRaw("/proxy/plus-red-alert/v1/alerts")
         assertTrue(alertsRaw.toString().contains("Renew Plus"))
+    }
+
+    @Test
+    fun defaultDeviceIdIsRandomAndStablePerInstance() {
+        val firstClient = HttpClient(MockEngine { respondJson("""{"result":{}}""") })
+        val secondClient = HttpClient(MockEngine { respondJson("""{"result":{}}""") })
+        val first = YaMusicApi(client = firstClient)
+        val second = YaMusicApi(client = secondClient)
+        try {
+            val id1 = first.deviceId()
+            val id1Again = first.deviceId()
+            val id2 = second.deviceId()
+            assertEquals(32, id1.length)
+            assertTrue(id1.all { it in '0'..'9' || it in 'a'..'f' })
+            assertEquals(id1, id1Again)
+            assertTrue(id2.all { it in '0'..'9' || it in 'a'..'f' })
+            assertTrue(id1 != id2)
+            assertTrue(first.deviceHeader().contains("device_id=${ApiCrypto.sha256Hex(id1)}"))
+        } finally {
+            first.close()
+            second.close()
+        }
+    }
+
+    @Test
+    fun allYandexRequestsUseSingleClientHeader() = runTest {
+        val seenClients = mutableListOf<String?>()
+        val desktopApi = mockApi(isAndroid = false) { req ->
+            seenClients.add(req.headers["X-Yandex-Music-Client"])
+            respondJson("""{"result":{}}""")
+        }
+        val androidApi = mockApi(isAndroid = true) { req ->
+            seenClients.add(req.headers["X-Yandex-Music-Client"])
+            respondJson("""{"result":{}}""")
+        }
+        try {
+            desktopApi.get("/account/status")
+            desktopApi.getRaw("/landing/skeleton/main")
+            desktopApi.postRaw("/collection/v1/waves/like", buildJsonObject { put("ok", true) })
+            androidApi.get("/account/status")
+            androidApi.getRaw("/landing/skeleton/main")
+            androidApi.postRaw("/collection/v1/waves/like", buildJsonObject { put("ok", true) })
+            assertEquals(6, seenClients.size)
+            assertTrue(seenClients.all { it == YaMusicApi.CLIENT })
+        } finally {
+            desktopApi.close()
+            androidApi.close()
+        }
     }
 }
