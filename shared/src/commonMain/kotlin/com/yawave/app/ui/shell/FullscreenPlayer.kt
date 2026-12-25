@@ -466,8 +466,8 @@ fun FullscreenPlayer(
         if (narrow) {
             if (beatPulse) {
                 val effectiveHero = if (heroCoverUrl != null) mobileHeroAlpha else 0f
-                val auraIntensity = 0.95f - 0.43f * effectiveHero
-                val auraCenterY = 0.50f + 0.06f * effectiveHero
+                val auraIntensity = 0.94f - 0.30f * effectiveHero
+                val auraCenterY = 0.48f + 0.22f * effectiveHero
                 BeatAuraCanvas(
                     baseColor = track?.color,
                     bassLevel = beatLevel,
@@ -638,7 +638,7 @@ fun FullscreenPlayer(
                     timeSec = auraTime,
                     centerXFraction = 0.5f,
                     centerYFraction = 0.46f,
-                    intensity = if (blurredBg && heroCoverUrl != null) 0.72f else 0.95f,
+                    intensity = if (blurredBg && heroCoverUrl != null) 0.78f else 0.94f,
                     isWinter = isWinter,
                     fallbackColor = extractedColor,
                     modifier = Modifier.fillMaxSize(),
