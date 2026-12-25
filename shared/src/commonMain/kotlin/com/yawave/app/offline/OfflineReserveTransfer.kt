@@ -16,6 +16,7 @@ import io.ktor.client.plugins.timeout
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentLength
@@ -205,10 +206,11 @@ internal suspend fun downloadOfflineReserveTrack(
                             val code = response.status.value
                             if (code == 429 || code == 403 || code == 401) {
                                 nonRetryableStatus = true
+                                val errBody = runCatching { response.bodyAsText().take(2048) }.getOrDefault("")
                                 throw api.protectionGuard.classifyAndRecordHttpFailure(
                                     code,
                                     response.headers,
-                                    "",
+                                    errBody,
                                     response.contentType()?.toString(),
                                 )
                             }

@@ -431,4 +431,47 @@ class ApiProtectionGuardTest {
         )
         assertTrue(currentSession.hasVerifiedTruthfulPlus)
     }
+
+    @Test
+    fun extractCaptchaUrlHandlesNonPrimitiveJsonWithoutCrashing() {
+        val clock = FakeClock()
+        val guard = clock.guard()
+
+        val ex = guard.classifyAndRecordHttpFailure(
+            statusCode = 403,
+            headers = Headers.Empty,
+            bodyText = """{"captcha":{"url":{"nested":1}},"redirect_url":["bad"],"x_captcha_url":{"obj":true},"smartcaptcha":true}""",
+            contentType = "application/json",
+        )
+        assertIs<ApiProtectionException.CaptchaRequired>(ex)
+        assertNull(ex.captchaUrl)
+        assertEquals(ProtectionEventKind.CaptchaRequired, guard.state.value.activeEvent)
+        assertEquals(ProtectionBlockScope.GlobalApi, guard.state.value.blockScope)
+        assertTrue(guard.isBlocked(RequestClass.Catalog))
+    }
+
+    @Test
+    fun recordWaveShadowbanDoesNotDowngradeActiveGlobalCooldown() {
+        val clock = FakeClock()
+        val events = mutableListOf<Pair<Long, ProtectionEventKind>>()
+        val guard = clock.guard(onCooldownChanged = { until, kind -> events += until to kind })
+
+        val captchaEx = guard.classifyAndRecordHttpFailure(
+            statusCode = 403,
+            headers = headersOf("x-captcha-url", "https://music.yandex.ru/captcha"),
+            bodyText = "",
+            contentType = "text/html",
+        )
+        assertIs<ApiProtectionException.CaptchaRequired>(captchaEx)
+        val globalUntil = guard.state.value.blockedUntilEpochMs
+        assertEquals(1, events.size)
+
+        val shadowbanEx = guard.recordWaveShadowban()
+        assertEquals(globalUntil, shadowbanEx.retryAtEpochMs)
+        assertEquals(ProtectionBlockScope.GlobalApi, guard.state.value.blockScope)
+        assertEquals(ProtectionEventKind.CaptchaRequired, guard.state.value.activeEvent)
+        assertEquals(globalUntil, guard.state.value.blockedUntilEpochMs)
+        assertEquals("https://music.yandex.ru/captcha", guard.state.value.captchaUrl)
+        assertEquals(1, events.size, "onCooldownChanged must not fire for WaveShadowbanned while GlobalApi is active")
+    }
 }

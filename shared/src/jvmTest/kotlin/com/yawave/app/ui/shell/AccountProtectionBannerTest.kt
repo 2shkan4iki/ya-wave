@@ -13,6 +13,9 @@ import com.yawave.app.ui.assets.LocalSpriteSheet
 import com.yawave.app.ui.i18n.LocalStrings
 import com.yawave.app.ui.i18n.stringsForLang
 import com.yawave.app.ui.state.AccountProtectionBannerState
+import com.yawave.app.ui.state.AppUiState
+import com.yawave.app.ui.state.WavePlaybackMode
+import com.yawave.app.ui.state.WaveUiState
 import com.yawave.app.ui.theme.YaWaveTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -177,6 +180,7 @@ class AccountProtectionBannerTest {
     fun waveShadowbanBannerShowsOfflineWaveActionOnlyWhenTracksDownloaded() {
         val strings = stringsForLang("ru")
         var waveClicks = 0
+        var offlineModeClicks = 0
 
         val noDownloadsScene = ImageComposeScene(width = 600, height = 220, density = Density(1f)) {
             YaWaveTheme(dark = true) {
@@ -190,7 +194,7 @@ class AccountProtectionBannerTest {
                             blockedUntilEpochMs = 100_000L,
                         ),
                         hasDownloadedTracks = false,
-                        onSwitchOfflineMode = {},
+                        onSwitchOfflineMode = { offlineModeClicks++ },
                         onSwitchOfflineWave = { waveClicks++ },
                         onOpenCaptcha = {},
                         onRetry = {},
@@ -221,7 +225,7 @@ class AccountProtectionBannerTest {
                             blockedUntilEpochMs = 100_000L,
                         ),
                         hasDownloadedTracks = true,
-                        onSwitchOfflineMode = {},
+                        onSwitchOfflineMode = { offlineModeClicks++ },
                         onSwitchOfflineWave = { waveClicks++ },
                         onOpenCaptcha = {},
                         onRetry = {},
@@ -234,8 +238,43 @@ class AccountProtectionBannerTest {
             withDownloadsScene.render()
             clickText(withDownloadsScene, strings.protectionSwitchOfflineWave)
             assertEquals(1, waveClicks)
+            assertEquals(0, offlineModeClicks)
         } finally {
             withDownloadsScene.close()
         }
+    }
+
+    @Test
+    fun waveShadowbanBannerHidesInOfflineWaveWhileGlobalBannerStaysVisible() {
+        val shadowbanBanner = AccountProtectionBannerState(
+            kind = ProtectionEventKind.WaveShadowbanned,
+            blockedUntilEpochMs = 100_000L,
+        )
+        val rateLimitedBanner = AccountProtectionBannerState(
+            kind = ProtectionEventKind.RateLimited,
+            blockedUntilEpochMs = 100_000L,
+        )
+
+        val onlineWaveShadowban = AppUiState(
+            offlineMode = false,
+            protectionBanner = shadowbanBanner,
+            wave = WaveUiState(playbackMode = WavePlaybackMode.Online),
+        )
+        assertTrue(shouldShowProtectionBanner(onlineWaveShadowban))
+
+        val offlineWaveShadowban = onlineWaveShadowban.copy(
+            wave = WaveUiState(playbackMode = WavePlaybackMode.Offline),
+        )
+        assertFalse(shouldShowProtectionBanner(offlineWaveShadowban))
+
+        val offlineWaveGlobalBanner = AppUiState(
+            offlineMode = false,
+            protectionBanner = rateLimitedBanner,
+            wave = WaveUiState(playbackMode = WavePlaybackMode.Offline),
+        )
+        assertTrue(shouldShowProtectionBanner(offlineWaveGlobalBanner))
+
+        val globalOfflineModeBanner = offlineWaveGlobalBanner.copy(offlineMode = true)
+        assertFalse(shouldShowProtectionBanner(globalOfflineModeBanner))
     }
 }

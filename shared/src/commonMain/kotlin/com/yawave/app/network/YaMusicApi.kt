@@ -541,8 +541,8 @@ class YaMusicApi(
                             direct.contentType,
                         )
                     }
-                    if (direct.status.isSuccess()) {
-                        if (shouldGuard) protectionGuard.recordSuccess()
+                    if (direct.status.isSuccess() || direct.status.value in PROTECTION_HTTP_STATUSES) {
+                        if (direct.status.isSuccess() && shouldGuard) protectionGuard.recordSuccess()
                         return direct
                     }
                 }
@@ -565,8 +565,8 @@ class YaMusicApi(
                         direct.contentType,
                     )
                 }
-                if (direct.status.isSuccess()) {
-                    if (shouldGuard) protectionGuard.recordSuccess()
+                if (direct.status.isSuccess() || direct.status.value in PROTECTION_HTTP_STATUSES) {
+                    if (direct.status.isSuccess() && shouldGuard) protectionGuard.recordSuccess()
                     return direct
                 }
             }
@@ -621,6 +621,14 @@ class YaMusicApi(
             requestClass = requestClass,
             configure = configure,
         )
+        if (!res.status.isSuccess() && res.status.value in PROTECTION_HTTP_STATUSES) {
+            throw protectionGuard.classifyAndRecordHttpFailure(
+                res.status.value,
+                res.headers,
+                res.text,
+                res.contentType,
+            )
+        }
         return res.status to res.text
     }
 
@@ -1103,10 +1111,11 @@ class YaMusicApi(
         onWrite: suspend (bytes: ByteArray, length: Int) -> Unit,
         onChunkRead: suspend (chunkBytes: Int, totalRead: Long, contentLength: Long) -> Unit = { _, _, _ -> },
         onExpectedLength: (Long) -> Unit = {},
+        requestClass: RequestClass = RequestClass.ManualDownload,
     ): Result<Long> = runCatching {
         ensureNetworkAllowed()
         require(urls.isNotEmpty()) { "No download URLs provided" }
-        protectionGuard.acquire(RequestClass.ManualDownload)
+        protectionGuard.acquire(requestClass)
 
         var expectedTotalLength = -1L
         var totalRead = 0L
@@ -1157,10 +1166,11 @@ class YaMusicApi(
                         if (!resp.status.isSuccess()) {
                             val code = resp.status.value
                             if (code == 429 || code == 403 || code == 401) {
+                                val errBody = runCatching { resp.bodyAsText().take(2048) }.getOrDefault("")
                                 throw protectionGuard.classifyAndRecordHttpFailure(
                                     code,
                                     resp.headers,
-                                    "",
+                                    errBody,
                                     resp.contentType()?.toString(),
                                 )
                             }

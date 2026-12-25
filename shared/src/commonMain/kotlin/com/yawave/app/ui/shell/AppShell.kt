@@ -103,6 +103,7 @@ import com.yawave.app.ui.state.HotkeyAction
 import com.yawave.app.ui.state.HotkeyKeyCatalog
 import com.yawave.app.ui.state.PlayerSidePanel
 import com.yawave.app.ui.state.SystemMediaAction
+import com.yawave.app.ui.state.WavePlaybackMode
 import com.yawave.app.ui.state.findHotkeyActionForKey
 import com.yawave.app.ui.state.findSystemMediaActionForKey
 import com.yawave.app.ui.state.isSettingsDestination
@@ -1122,13 +1123,7 @@ fun AppShell(
             if (isWave) 24.dp else 96.dp
         }
         val protectionBanner = state.protectionBanner
-        val showProtectionBanner = protectionBanner != null &&
-            protectionBanner.kind != ProtectionEventKind.None &&
-            !state.offlineMode &&
-            state.activeModal == null &&
-            !state.player.fullscreenOpen &&
-            !state.trailerSheet.open &&
-            !(narrow && state.trackInfoPanel != null)
+        val showProtectionBanner = shouldShowProtectionBanner(state = state, narrow = narrow)
         val showOfflineBanner = state.showOfflineModePrompt &&
             !showProtectionBanner &&
             state.activeModal == null &&
@@ -1153,10 +1148,7 @@ fun AppShell(
                     banner = activeBanner,
                     hasDownloadedTracks = state.downloadedTracks.isNotEmpty(),
                     onSwitchOfflineMode = { store.setOfflineMode(true) },
-                    onSwitchOfflineWave = {
-                        store.setOfflineMode(true)
-                        store.playWave()
-                    },
+                    onSwitchOfflineWave = store::startOfflineWave,
                     onOpenCaptcha = store::openCaptchaVerification,
                     onRetry = store::retryAfterProtectionCooldown,
                 )
@@ -1280,6 +1272,24 @@ fun AppShell(
         }
     }
     }
+}
+
+internal fun shouldShowProtectionBanner(
+    state: AppUiState,
+    narrow: Boolean = false,
+): Boolean {
+    val banner = state.protectionBanner ?: return false
+    if (banner.kind == ProtectionEventKind.None) return false
+    if (state.offlineMode) return false
+    if (banner.kind == ProtectionEventKind.WaveShadowbanned &&
+        state.wave.playbackMode == WavePlaybackMode.Offline
+    ) {
+        return false
+    }
+    return state.activeModal == null &&
+        !state.player.fullscreenOpen &&
+        !state.trailerSheet.open &&
+        !(narrow && state.trackInfoPanel != null)
 }
 
 @Composable

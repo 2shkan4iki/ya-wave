@@ -2198,6 +2198,10 @@ class AppStore(
         if (guardGuestPlaybackControl()) return
         waveController.selectWheelItem(index)
     }
+    fun startOfflineWave() {
+        if (guardGuestPlaybackControl()) return
+        waveController.startOfflineWave()
+    }
     fun playWave(
         seedOverride: List<String>? = null,
         titleOverride: String? = null,
@@ -7887,6 +7891,7 @@ class AppStore(
                     }
                     val downloadedSize = api.fetchStreamToSinkWithFallback(
                         urls = downloadUrls,
+                        requestClass = if (request.automatic) RequestClass.BackgroundAuto else RequestClass.ManualDownload,
                         onReset = {
                             if (testChunks != null) {
                                 testChunks.clear()

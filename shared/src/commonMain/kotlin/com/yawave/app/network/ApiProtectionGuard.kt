@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -340,22 +341,32 @@ class ApiProtectionGuard(
     ): ApiProtectionException.WaveShadowbanned {
         val now = nowMs()
         var until = 0L
+        var preservedGlobal = false
         _state.update { current ->
-            val duration = if (current.activeEvent == ProtectionEventKind.WaveShadowbanned) {
-                WAVE_SHADOWBAN_ESCALATED_COOLDOWN_MS
+            if (current.blockScope == ProtectionBlockScope.GlobalApi && current.blockedUntilEpochMs > now) {
+                preservedGlobal = true
+                until = current.blockedUntilEpochMs
+                current
             } else {
-                WAVE_SHADOWBAN_COOLDOWN_MS
+                preservedGlobal = false
+                val duration = if (current.activeEvent == ProtectionEventKind.WaveShadowbanned) {
+                    WAVE_SHADOWBAN_ESCALATED_COOLDOWN_MS
+                } else {
+                    WAVE_SHADOWBAN_COOLDOWN_MS
+                }
+                until = now + duration
+                current.copy(
+                    activeEvent = ProtectionEventKind.WaveShadowbanned,
+                    blockScope = ProtectionBlockScope.WaveOnly,
+                    blockedUntilEpochMs = until,
+                    captchaUrl = null,
+                    detailMessage = message,
+                )
             }
-            until = now + duration
-            current.copy(
-                activeEvent = ProtectionEventKind.WaveShadowbanned,
-                blockScope = ProtectionBlockScope.WaveOnly,
-                blockedUntilEpochMs = until,
-                captchaUrl = null,
-                detailMessage = message,
-            )
         }
-        onCooldownChanged?.invoke(until, ProtectionEventKind.WaveShadowbanned)
+        if (!preservedGlobal) {
+            onCooldownChanged?.invoke(until, ProtectionEventKind.WaveShadowbanned)
+        }
         return ApiProtectionException.WaveShadowbanned(
             message = message,
             retryAtEpochMs = until,
@@ -450,9 +461,9 @@ class ApiProtectionGuard(
 
         val obj = parseJsonObject(bodyText) ?: return null
         val captchaObj = obj["captcha"] as? JsonObject
-        captchaObj?.get("url")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { return it }
-        obj["redirect_url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { return it }
-        obj["x_captcha_url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { return it }
+        (captchaObj?.get("url") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { return it }
+        (obj["redirect_url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { return it }
+        (obj["x_captcha_url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { return it }
         return null
     }
 

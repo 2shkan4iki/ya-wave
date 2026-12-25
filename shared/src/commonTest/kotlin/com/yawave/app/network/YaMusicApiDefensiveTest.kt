@@ -267,4 +267,43 @@ class YaMusicApiDefensiveTest {
         assertEquals(1, calls)
         assertTrue(api.protectionGuard.isBlocked(RequestClass.Catalog))
     }
+
+    @Test
+    fun executeTextAndPlaysClassifyProtectionStatuses() = runTest {
+        val cases = listOf(
+            HttpStatusCode.TooManyRequests to ApiProtectionException.RateLimited::class,
+            HttpStatusCode.Forbidden to ApiProtectionException.AccessRestricted::class,
+        )
+        for ((status, expectedClass) in cases) {
+            val api = mockApi { _ ->
+                respondJson("""{"error":{"message":"blocked"}}""", status)
+            }
+            val res = api.plays("1", buildJsonObject { put("track-id", "10") })
+            val err = res.exceptionOrNull()
+            assertTrue(
+                expectedClass.isInstance(err),
+                "plays() for $status: expected $expectedClass, got $err",
+            )
+            assertTrue(api.protectionGuard.isBlocked(RequestClass.Wave))
+        }
+    }
+
+    @Test
+    fun fetchStreamToSinkWithFallbackClassifies403SmartCaptchaBodyAsCaptchaRequired() = runTest {
+        val api = mockApi { _ ->
+            respond(
+                content = """<html><body><form action="/checkcaptcha">SmartCaptcha</form></body></html>""",
+                status = HttpStatusCode.Forbidden,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Text.Html.toString()),
+            )
+        }
+        val res = api.fetchStreamToSinkWithFallback(
+            urls = listOf("https://cdn1.yandex.net/1.mp3"),
+            onReset = {},
+            onWrite = { _, _ -> },
+        )
+        assertIs<ApiProtectionException.CaptchaRequired>(res.exceptionOrNull())
+        assertEquals(ProtectionEventKind.CaptchaRequired, api.protectionGuard.state.value.activeEvent)
+        assertTrue(api.protectionGuard.isBlocked(RequestClass.ManualDownload))
+    }
 }

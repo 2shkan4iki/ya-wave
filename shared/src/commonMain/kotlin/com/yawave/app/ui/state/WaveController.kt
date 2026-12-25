@@ -378,6 +378,11 @@ internal class WaveController(
         store._state.update { it.copy(wave = it.wave.copy(selectedWheelIndex = index)) }
     }
 
+    fun startOfflineWave() {
+        savedOnlineWave = null
+        offline.start(WAVE)
+    }
+
     fun playWave(
         seedOverride: List<String>? = null,
         titleOverride: String? = null,
